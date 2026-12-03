@@ -1,0 +1,178 @@
+import { test, expect } from "@playwright/test";
+
+/**
+ * End-to-end tests for the inspector.
+ *
+ * These assert BEHAVIOUR THE ENGINE CLAIMS, against the real server and the real SQLite
+ * file -- not that a div exists. The distinction matters: a selector test passes on a page
+ * showing fabricated data.
+ */
+
+test.describe("inspector", () => {
+  test("loads and reports the corpus in the header", async ({ page }) => {
+    await page.goto("/");
+
+    await expect(page.getByTestId("stats")).toBeVisible();
+    // The demo corpus is seeded on first run; the exact count may change as the seed grows,
+    // so this asserts the shape rather than a number that will rot.
+    await expect(page.getByTestId("stats")).toContainText(/\d+ live/);
+    await expect(page.getByTestId("stats")).toContainText(/\d+ invalidated/);
+  });
+
+  test("a stale-vocabulary query resolves to the CURRENT fact, not the dead one", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    // "events bucket" appears ONLY in the invalidated fact. The live answer says "audit
+    // stream" and shares no vocabulary with the question -- so a lexical hit alone cannot
+    // produce it. This is the whole point of the REPLACED_BY redirect.
+    await page.getByTestId("query-input").fill("Where does the events bucket store things?");
+    await page.getByTestId("run-retrieve").click();
+
+    await expect(page.getByTestId("ranked-list")).toBeVisible();
+
+    await expect(page.getByTestId("ranked-mem_new_stream")).toBeVisible();
+    await expect(page.getByTestId("ranked-mem_new_stream")).toContainText("audit stream");
+
+    // And the dead fact must NEVER be shown as an answer.
+    await expect(page.getByTestId("ranked-mem_old_bucket")).toHaveCount(0);
+  });
+
+  test("shows the REPLACED_BY redirect that carried the mass", async ({ page }) => {
+    await page.goto("/");
+
+    await page.getByTestId("query-input").fill("Where does the events bucket store things?");
+    await page.getByTestId("run-retrieve").click();
+
+    await expect(page.getByTestId("redirect-list")).toBeVisible();
+    await expect(page.getByTestId("redirect-list")).toContainText("mem_old_bucket");
+    await expect(page.getByTestId("redirect-list")).toContainText("mem_new_stream");
+  });
+
+  test("renders the power iteration with a residual curve", async ({ page }) => {
+    await page.goto("/");
+
+    await page.getByTestId("query-input").fill("checkout latency");
+    await page.getByTestId("run-retrieve").click();
+
+    await expect(page.getByTestId("iterations")).toBeVisible();
+    await expect(page.getByTestId("residual-curve")).toBeVisible();
+
+    // At least one bar must be drawn; an empty curve means the trace was not recorded.
+    const bars = page.getByTestId("residual-curve").locator("> div");
+    expect(await bars.count()).toBeGreaterThan(0);
+  });
+
+  test("finds a multi-hop answer that shares no vocabulary with the question", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    // "checkout" is in the symptom fact. The resolution ("idempotency key") is two causal
+    // hops away and contains none of those words.
+    await page.getByTestId("query-input").fill("Why did checkout get slow?");
+    await page.getByTestId("run-retrieve").click();
+
+    await expect(page.getByTestId("ranked-list")).toBeVisible();
+    await expect(page.getByTestId("ranked-list")).toContainText("idempotency key");
+  });
+
+  test("context compiler never exceeds its token budget", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-context").click();
+
+    await page.getByTestId("compile-query").fill("compliance records audit stream");
+    await page.getByTestId("budget-input").fill("160");
+    await page.getByTestId("run-compile").click();
+
+    await expect(page.getByTestId("compiled-text")).toBeVisible();
+
+    const label = await page.getByTestId("token-count").textContent();
+    const match = label?.match(/(\d+)\s*\/\s*(\d+)/);
+    expect(match).not.toBeNull();
+
+    const used = Number(match![1]);
+    const budget = Number(match![2]);
+    expect(budget).toBe(160);
+    // THE HARD CEILING. If this fails the compiler is over-reporting its own limit.
+    expect(used).toBeLessThanOrEqual(budget);
+  });
+
+  test("context compiler reports omissions instead of truncating silently", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-context").click();
+
+    // A tiny budget over the whole corpus must drop most of it and SAY SO.
+    await page.getByTestId("compile-query").fill("compliance records and latency and timeout");
+    await page.getByTestId("budget-input").fill("60");
+    await page.getByTestId("run-compile").click();
+
+    const panel = page.getByTestId("omitted-panel");
+    await expect(panel).toBeVisible();
+
+    // Either it reports N omitted, or it explicitly says nothing was omitted. The one thing
+    // it must never do is stay silent about a partial result.
+    const text = (await panel.textContent()) ?? "";
+    const saysOmitted = /\d+ omitted/.test(text);
+    const saysNothingOmitted = /Nothing omitted/.test(text);
+    expect(saysOmitted || saysNothingOmitted).toBe(true);
+
+    if (saysOmitted) {
+      await expect(page.getByTestId("compiled-text")).toContainText("<OMITTED");
+    }
+  });
+
+  test("bi-temporal view separates live facts from superseded ones", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-timeline").click();
+
+    await expect(page.getByTestId("live-list")).toBeVisible();
+    await expect(page.getByTestId("dead-list")).toBeVisible();
+
+    // The superseded fact still exists -- deleting it would make "what did we believe then"
+    // unanswerable, which is the entire reason for bi-temporal storage.
+    await expect(page.getByTestId("dead-mem_old_bucket")).toBeVisible();
+    await expect(page.getByTestId("dead-mem_old_bucket")).toContainText("events bucket");
+  });
+
+  test("shows causal edges with their phi weights", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-timeline").click();
+
+    await expect(page.getByTestId("edge-list")).toBeVisible();
+    await expect(page.getByTestId("edge-list")).toContainText("REPLACED_BY");
+  });
+
+  test("commit history lists commits with hashes", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-commits").click();
+
+    await expect(page.getByTestId("commit-list")).toBeVisible();
+
+    const commits = page.getByTestId("commit-list").locator("> li");
+    expect(await commits.count()).toBeGreaterThan(0);
+  });
+
+  test("benchmark panel shows measured numbers or says they are missing", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-benchmark").click();
+
+    // Either real results are rendered, or the panel states plainly that none exist yet.
+    // It must never show invented numbers.
+    const table = page.getByTestId("benchmark-table");
+    const missing = page.getByTestId("benchmark-missing");
+
+    await expect(table.or(missing)).toBeVisible();
+
+    if (await table.isVisible()) {
+      // All four systems must be present when results exist.
+      await expect(table).toContainText("BM25-FTS5");
+      await expect(table).toContainText("Vector-Cosine");
+      await expect(table).toContainText("Static-Graph-PPR");
+      await expect(table).toContainText("TC-SynPPR");
+    }
+  });
+});

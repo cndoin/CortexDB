@@ -1,0 +1,45 @@
+import { NextResponse } from "next/server";
+import { getService } from "@/app/lib/service";
+
+export const dynamic = "force-dynamic";
+
+/** Token-budgeted context compilation, driven from the inspector playground. */
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const query = String(body.query ?? "");
+    const maxTokens = Number(body.max_tokens ?? 400);
+
+    if (!query.trim()) {
+      return NextResponse.json({ error: "a query is required" }, { status: 400 });
+    }
+
+    const service = getService();
+    const compiled = service.compileContext(query, {
+      maxTokens: Number.isFinite(maxTokens) ? maxTokens : 400,
+      guardrailReserve: Number(body.guardrail_reserve ?? 0.4),
+    });
+
+    return NextResponse.json({
+      text: compiled.text,
+      tokens: compiled.tokens,
+      max_tokens: compiled.maxTokens,
+      blocks: compiled.blocks.map((block) => ({
+        kind: block.kind,
+        tokens: block.tokens,
+        items: block.items.map((item) => ({
+          id: item.id,
+          content: item.content,
+          score: item.score,
+        })),
+      })),
+      omitted: compiled.omitted,
+      deduplicated: compiled.deduplicated,
+    });
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : String(error) },
+      { status: 400 }
+    );
+  }
+}

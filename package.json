@@ -1,0 +1,43 @@
+{
+  "name": "cortexdb",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic AI memory engine with TC-SynPPR retrieval: bi-temporal invalidation, causal graph diffusion, and token-budgeted context compilation.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "benchmark": "tsx src/benchmark/cli.ts",
+    "test": "tsx --test tests/*.test.ts",
+    "mcp": "tsx src/mcp/server.ts",
+    "typecheck": "tsc --noEmit",
+    "dev": "next dev -p 3100",
+    "build": "next build",
+    "start": "next start -p 3100",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "better-sqlite3": "^12.11.1",
+    "lucide-react": "^0.545.0",
+    "next": "15.5.4",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.1",
+    "autoprefixer": "^10.4.21",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true,
+    "esbuild@0.28.2": true,
+    "sharp@0.34.5": true
+  }
+}

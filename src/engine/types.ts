@@ -1,0 +1,154 @@
+/**
+ * Core domain types for CortexDB.
+ *
+ * The naming here follows the TC-SynPPR specification deliberately: `valid_from` /
+ * `invalidated_at` rather than `created_at` / `updated_at`, because the distinction is the
+ * whole point of bi-temporal storage. A record is not "updated" when the world changes; it
+ * keeps existing, with an end bound. Nothing is ever deleted by a correction.
+ */
+
+/** How much a fact is trusted, based on who asserted it. */
+export type SourceAuthority = "USER_STATED" | "AI_INFERRED";
+
+/**
+ * Directed causal edge kinds and their transition weights (φ).
+ *
+ * CONSTRAINED_BY outranks SUPPORTS because a constraint is a hard requirement, and
+ * REPLACED_BY outranks both because it is a pointer to current truth rather than a
+ * similarity.
+ */
+export const EDGE_PHI = {
+  CAUSED_BY: 1.0,
+  SUPPORTS: 1.0,
+  CONSTRAINED_BY: 1.5,
+  REPLACED_BY: 2.0,
+} as const;
+
+export type EdgeKind = keyof typeof EDGE_PHI;
+
+export const EDGE_KINDS: EdgeKind[] = [
+  "CAUSED_BY",
+  "SUPPORTS",
+  "CONSTRAINED_BY",
+  "REPLACED_BY",
+];
+
+export interface MemoryNode {
+  id: string;
+  /** The fact itself. Free text. */
+  content: string;
+  /** ISO timestamp from which this fact is considered true. */
+  valid_from: string;
+  /**
+   * ISO timestamp at which this fact stopped being true, or null while it is current.
+   * A non-null value does NOT mean the row is deleted -- it remains available for
+   * "what did we believe on date X" queries and for causal history.
+   */
+  invalidated_at: string | null;
+  source_authority: SourceAuthority;
+  /** Numeric form of source_authority, cached for the decay formula. */
+  alpha: number;
+  /** Times this memory has been reconfirmed. Drives the decay timescale. */
+  validation_count: number;
+  last_activated_at: string;
+  /** A guardrail is a learned rule that must survive noise. Gets a retrieval boost. */
+  is_guardrail: boolean;
+  /** Session this node came from, for multi-session benchmarking. */
+  session_id: string;
+  /** Free-form topic tag, used by the benchmark to grade recall. */
+  topic: string;
+  /** Commit that introduced this row. */
+  created_commit: number;
+}
+
+export interface MemoryEdge {
+  id: number;
+  from_id: string;
+  to_id: string;
+  kind: EdgeKind;
+  /**
+   * Base transition weight. Starts at EDGE_PHI[kind] and is strengthened by Hebbian
+   * reinforcement on verified success.
+   */
+  weight: number;
+  /** Times the two ends were co-activated on a verified success. */
+  coactivation_count: number;
+}
+
+/** Engine configuration. Every value has a stated default and a reason. */
+export interface SynPPRConfig {
+  /** PageRank damping factor. 0.85 is the standard; lower favours the seed vector. */
+  damping: number;
+  /** Power-iteration cap. */
+  maxIterations: number;
+  /** L1 residual at which the iteration is considered converged. */
+  tolerance: number;
+  /** Base decay timescale in seconds. */
+  tau0: number;
+  /** How strongly validation count extends the decay timescale. */
+  gamma: number;
+  /** Multiplier applied to guardrail nodes during final ranking. */
+  guardrailMu: number;
+  /** Number of results to keep. */
+  topK: number;
+  /** Hebbian step added to an edge weight on each co-activation. */
+  hebbianEta: number;
+  /** Upper bound on any single edge weight, so one reinforced edge cannot dominate. */
+  maxEdgeWeight: number;
+  /** Reference clock. Injected so tests and benchmarks are deterministic. */
+  now: number;
+}
+
+export const DEFAULT_CONFIG: SynPPRConfig = {
+  damping: 0.85,
+  maxIterations: 20,
+  tolerance: 1e-6,
+  // One hour. Facts should stay meaningfully warm across a working session, and cool
+  // over days -- the benchmark's multi-session episodes span hours to weeks.
+  tau0: 3600,
+  // 0.35 means ten reconfirmations roughly double the timescale (ln(11) * 0.35 ~= 0.84).
+  // Larger and a single often-repeated fact would never decay at all.
+  gamma: 0.35,
+  // 0.25 is a 25% ranking boost. Enough to keep a learned rule above noise, small enough
+  // that a guardrail cannot outrank a directly matching fact.
+  guardrailMu: 0.25,
+  topK: 10,
+  // Each verified co-activation adds 15% of the base weight. Ten of them roughly triple
+  // an edge, which is the intended ceiling of "this pathway is genuinely well-worn".
+  hebbianEta: 0.15,
+  maxEdgeWeight: 8.0,
+  now: Date.now(),
+};
+
+export interface ScoredNode {
+  node: MemoryNode;
+  /** Final rank from the power iteration, after the guardrail multiplier. */
+  score: number;
+  /** Rank at the last iteration before the guardrail multiplier, for inspection. */
+  rawScore: number;
+  /** The seed personalization value for this node. */
+  seedScore: number;
+  /** Instantaneous activity weight w_i. */
+  activity: number;
+  /** Human-readable reason this node surfaced. */
+  via: string;
+}
+
+export interface RetrievalTrace {
+  query: string;
+  seeds: { id: string; seedScore: number; activity: number }[];
+  iterations: number;
+  converged: boolean;
+  /** L1 residual at the final iteration. */
+  residual: number;
+  /**
+   * The residual curve from THIS solve, so the inspector can draw what actually happened.
+   * Recorded here rather than recomputed by the caller: a recomputation uses already
+   * normalised seeds and produces a curve that does not describe this ranking.
+   */
+  frames: { iteration: number; residual: number; mass: number; top: string }[];
+  ranked: ScoredNode[];
+  /** Nodes whose REPLACED_BY redirect fired, and where their energy went. */
+  redirects: { from: string; to: string; energy: number }[];
+  tookMs: number;
+}

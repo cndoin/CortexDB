@@ -1,0 +1,869 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  Network,
+  Search,
+  GitCommitVertical,
+  Package,
+  BarChart3,
+  CircleDot,
+  CircleSlash,
+  ShieldAlert,
+  ArrowRight,
+  RotateCcw,
+  AlertTriangle,
+  Check,
+} from "lucide-react";
+
+type Tab = "graph" | "timeline" | "commits" | "context" | "benchmark";
+
+interface MemoryNode {
+  id: string;
+  content: string;
+  valid_from: string;
+  invalidated_at: string | null;
+  topic: string;
+  is_guardrail: boolean;
+  activity: number;
+}
+
+interface Edge {
+  id: number;
+  from: string;
+  to: string;
+  kind: string;
+  weight: number;
+  coactivation_count: number;
+}
+
+interface Ranked {
+  position: number;
+  id: string;
+  content: string;
+  score: number;
+  rawScore: number;
+  seedScore: number;
+  activity: number;
+  via: string;
+  is_guardrail: boolean;
+}
+
+interface Frame {
+  iteration: number;
+  residual: number;
+  mass: number;
+  top: string;
+}
+
+interface RetrieveResult {
+  query: string;
+  iterations: number;
+  converged: boolean;
+  residual: number;
+  took_ms: number;
+  frames: Frame[];
+  seeds: { id: string; seedScore: number; activity: number; content: string }[];
+  redirects: { from: string; to: string; energy: number; from_content: string; to_content: string }[];
+  ranked: Ranked[];
+}
+
+interface Commit {
+  id: number;
+  hash: string;
+  message: string;
+  created_at: string;
+  parent_id: number | null;
+  op_count: number;
+}
+
+interface CompiledBlock {
+  kind: string;
+  tokens: number;
+  items: { id: string; content: string; score: number }[];
+}
+
+interface CompileResult {
+  text: string;
+  tokens: number;
+  max_tokens: number;
+  blocks: CompiledBlock[];
+  omitted: { id: string; content: string; reason: string }[];
+  deduplicated: string[];
+}
+
+interface BenchSystem {
+  name: string;
+  description: string;
+  recall_at_10: number;
+  ndcg_at_10: number;
+  stale_leakage_pct: number;
+  mean_ms: number;
+  p95_ms: number;
+  by_kind: Record<string, { recall_at_10: number; ndcg_at_10: number; stale_leakage_pct: number }>;
+}
+
+interface BenchPayload {
+  available: boolean;
+  message?: string;
+  corpus?: Record<string, unknown>;
+  systems?: BenchSystem[];
+  verdict?: { metric: string; winner: string; margin_vs_next: number; beats_all_baselines: boolean }[];
+}
+
+const EDGE_COLOR: Record<string, string> = {
+  CAUSED_BY: "text-blue-400",
+  SUPPORTS: "text-emerald-400",
+  CONSTRAINED_BY: "text-amber-400",
+  REPLACED_BY: "text-rose-400",
+};
+
+export default function Inspector() {
+  const [tab, setTab] = useState<Tab>("graph");
+  const [nodes, setNodes] = useState<MemoryNode[]>([]);
+  const [edges, setEdges] = useState<Edge[]>([]);
+  const [stats, setStats] = useState({ nodes: 0, live: 0, invalidated: 0, edges: 0, commits: 0 });
+  const [error, setError] = useState<string | null>(null);
+
+  const [query, setQuery] = useState("Where do compliance records get written?");
+  const [result, setResult] = useState<RetrieveResult | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [context, setContext] = useState<CompileResult | null>(null);
+  const [budget, setBudget] = useState(300);
+
+  const [commits, setCommits] = useState<Commit[]>([]);
+  const [rollbackMessage, setRollbackMessage] = useState<string | null>(null);
+
+  const [bench, setBench] = useState<BenchPayload | null>(null);
+
+  const loadMemories = useCallback(async () => {
+    const response = await fetch("/api/memories", { cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json();
+    setNodes(data.nodes ?? []);
+    setEdges(data.edges ?? []);
+    setStats(data.stats ?? stats);
+  }, []);
+
+  const loadCommits = useCallback(async () => {
+    const response = await fetch("/api/commits?limit=40", { cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json();
+    setCommits(data.commits ?? []);
+  }, []);
+
+  useEffect(() => {
+    loadMemories();
+    loadCommits();
+    fetch("/api/benchmark", { cache: "no-store" })
+      .then((r) => r.json())
+      .then(setBench)
+      .catch(() => undefined);
+  }, [loadMemories, loadCommits]);
+
+  async function runRetrieve() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/retrieve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, topK: 10 }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error ?? "retrieval failed");
+        return;
+      }
+      setResult(data);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runCompile() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/compile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, max_tokens: budget }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error ?? "compilation failed");
+        return;
+      }
+      setContext(data);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function doRollback(commitId: number) {
+    setRollbackMessage(null);
+    const response = await fetch("/api/commits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "rollback", commit_id: commitId }),
+    });
+    const data = await response.json();
+
+    if (!response.ok) {
+      setError(data.error ?? "rollback failed");
+      return;
+    }
+
+    setRollbackMessage(
+      `Reverted ${data.undone} commit(s), replaying ${data.ops} operation(s) in reverse.`
+    );
+    await loadMemories();
+    await loadCommits();
+  }
+
+  const liveNodes = nodes.filter((node) => node.invalidated_at === null);
+  const deadNodes = nodes.filter((node) => node.invalidated_at !== null);
+
+  return (
+    <div className="flex h-screen w-full flex-col overflow-hidden">
+      <header className="flex shrink-0 items-center gap-3 border-b border-line px-3 py-2">
+        <Network size={14} className="text-blue-400" />
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          CortexDB
+        </span>
+        <span className="rounded bg-panel px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-blue-400">
+          TC-SynPPR
+        </span>
+
+        <span data-testid="stats" className="ml-auto flex items-center gap-3 text-[10px] text-slate-500">
+          <span className="flex items-center gap-1">
+            <CircleDot size={8} className="text-emerald-500" />
+            {stats.live} live
+          </span>
+          <span className="flex items-center gap-1">
+            <CircleSlash size={8} className="text-rose-500" />
+            {stats.invalidated} invalidated
+          </span>
+          <span>{stats.edges} edges</span>
+          <span>{stats.commits} commits</span>
+        </span>
+      </header>
+
+      <nav className="flex shrink-0 gap-0.5 border-b border-line bg-panel px-2">
+        {(
+          [
+            ["graph", "Graph walk", Network],
+            ["context", "Context compiler", Package],
+            ["timeline", "Bi-temporal", CircleDot],
+            ["commits", "Commits", GitCommitVertical],
+            ["benchmark", "Benchmark", BarChart3],
+          ] as [Tab, string, typeof Network][]
+        ).map(([key, label, Icon]) => (
+          <button
+            key={key}
+            data-testid={`tab-${key}`}
+            onClick={() => setTab(key)}
+            className={`flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-[11px] ${
+              tab === key
+                ? "border-blue-500 text-white"
+                : "border-transparent text-slate-500 hover:text-slate-300"
+            }`}
+          >
+            <Icon size={10} />
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {error ? (
+        <div
+          data-testid="error-banner"
+          className="flex shrink-0 items-center gap-2 border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-xs text-red-300"
+        >
+          <AlertTriangle size={11} /> {error}
+          <button className="ml-auto underline" onClick={() => setError(null)}>
+            dismiss
+          </button>
+        </div>
+      ) : null}
+
+      <main className="min-h-0 flex-1 overflow-y-auto p-3">
+        {tab === "graph" ? (
+          <div className="mx-auto max-w-6xl">
+            <div className="mb-3 flex gap-2">
+              <input
+                data-testid="query-input"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") runRetrieve();
+                }}
+                placeholder="Ask the memory a question"
+                className="flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-slate-200 placeholder:text-slate-600 outline-none focus:border-blue-600"
+              />
+              <button
+                data-testid="run-retrieve"
+                onClick={runRetrieve}
+                disabled={busy}
+                className="flex items-center gap-1.5 rounded bg-blue-600 px-4 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
+              >
+                <Search size={11} /> {busy ? "walking" : "Retrieve"}
+              </button>
+            </div>
+
+            {!result ? (
+              <div className="mt-16 text-center text-slate-600">
+                <Network size={30} className="mx-auto mb-2 opacity-30" />
+                <p className="text-xs">
+                  Run a query to see the graph walk, the seeds it landed on, and why each
+                  memory ranked where it did.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-2 space-y-3">
+                  <section className="rounded border border-line bg-panel p-3">
+                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                      Ranked memories
+                    </h3>
+                    <ul data-testid="ranked-list" className="space-y-1">
+                      {result.ranked.map((entry) => (
+                        <li
+                          key={entry.id}
+                          data-testid={`ranked-${entry.id}`}
+                          className="flex items-start gap-2 rounded border border-line/60 bg-ink px-2 py-1.5"
+                        >
+                          <span className="w-5 shrink-0 text-right text-[10px] font-medium text-slate-600">
+                            {entry.position}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[11px] leading-4 text-slate-200">
+                              {entry.content}
+                            </span>
+                            <span className="mt-0.5 flex items-center gap-2 text-[9px] text-slate-600">
+                              <span className="font-mono">{entry.id}</span>
+                              <span className="text-blue-500">via {entry.via}</span>
+                              {entry.is_guardrail ? (
+                                <span className="flex items-center gap-0.5 text-amber-500">
+                                  <ShieldAlert size={7} /> guardrail
+                                </span>
+                              ) : null}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-right">
+                            <span className="block font-mono text-[10px] text-slate-400">
+                              {entry.score.toFixed(5)}
+                            </span>
+                            <span className="block text-[8px] text-slate-700">
+                              raw {entry.rawScore.toFixed(5)}
+                            </span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+
+                  <section className="rounded border border-line bg-panel p-3">
+                    <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+                      <ArrowRight size={8} /> REPLACED_BY redirects that fired
+                    </h3>
+                    {result.redirects.length === 0 ? (
+                      <p className="text-[10px] text-slate-600">
+                        None. No invalidated node received mass from this query.
+                      </p>
+                    ) : (
+                      <ul data-testid="redirect-list" className="space-y-1">
+                        {result.redirects.map((redirect) => (
+                          <li
+                            key={`${redirect.from}-${redirect.to}`}
+                            className="rounded border border-rose-900/40 bg-rose-950/20 px-2 py-1"
+                          >
+                            <div className="flex items-center gap-1.5 text-[10px]">
+                              <span className="font-mono text-rose-400">{redirect.from}</span>
+                              <ArrowRight size={8} className="text-slate-600" />
+                              <span className="font-mono text-emerald-400">{redirect.to}</span>
+                              <span className="ml-auto font-mono text-slate-500">
+                                energy {redirect.energy.toFixed(6)}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[9px] leading-3 text-slate-600">
+                              {redirect.from_content} → {redirect.to_content}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                </div>
+
+                <div className="space-y-3">
+                  <section className="rounded border border-line bg-panel p-3">
+                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                      Power iteration
+                    </h3>
+                    <dl className="mb-2 space-y-0.5 text-[10px]">
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">iterations</dt>
+                        <dd data-testid="iterations" className="font-mono text-slate-300">
+                          {result.iterations}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">converged</dt>
+                        <dd
+                          className={result.converged ? "text-emerald-400" : "text-amber-400"}
+                        >
+                          {result.converged ? "yes" : "no (max iterations)"}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">residual</dt>
+                        <dd className="font-mono text-slate-300">
+                          {result.residual.toExponential(2)}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">took</dt>
+                        <dd className="font-mono text-slate-300">{result.took_ms} ms</dd>
+                      </div>
+                    </dl>
+
+                    <div data-testid="residual-curve" className="space-y-0.5">
+                      {result.frames.map((frame) => {
+                        const max = Math.max(...result.frames.map((f) => f.residual), 1e-9);
+                        const width = Math.max(2, (frame.residual / max) * 100);
+                        return (
+                          <div key={frame.iteration} className="flex items-center gap-1">
+                            <span className="w-4 text-right text-[8px] text-slate-700">
+                              {frame.iteration}
+                            </span>
+                            <div className="h-1.5 flex-1 rounded-sm bg-ink">
+                              <div
+                                className="h-full rounded-sm bg-blue-600"
+                                style={{ width: `${width}%` }}
+                              />
+                            </div>
+                            <span className="w-14 text-right font-mono text-[8px] text-slate-600">
+                              {frame.residual.toExponential(1)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="rounded border border-line bg-panel p-3">
+                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                      Seed vector
+                    </h3>
+                    <ul data-testid="seed-list" className="space-y-1">
+                      {result.seeds.map((seed) => (
+                        <li key={seed.id} className="text-[9px]">
+                          <div className="flex items-center gap-1">
+                            <span className="font-mono text-blue-400">{seed.id}</span>
+                            <span className="ml-auto font-mono text-slate-500">
+                              {seed.seedScore.toFixed(5)}
+                            </span>
+                          </div>
+                          <div className="truncate text-slate-700">{seed.content}</div>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-[9px] leading-3 text-slate-700">
+                      Invalidated nodes CAN seed a query, so stale vocabulary lands on the
+                      dead fact and its mass is redirected to current truth. They are never
+                      returned.
+                    </p>
+                  </section>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {tab === "context" ? (
+          <div className="mx-auto max-w-5xl">
+            <div className="mb-3 flex gap-2">
+              <input
+                data-testid="compile-query"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-slate-200 outline-none focus:border-blue-600"
+              />
+              <div className="flex items-center gap-1 rounded border border-line bg-panel px-2">
+                <span className="text-[9px] text-slate-500">max tokens</span>
+                <input
+                  data-testid="budget-input"
+                  type="number"
+                  value={budget}
+                  onChange={(e) => setBudget(Number(e.target.value))}
+                  className="w-16 bg-transparent text-[11px] text-slate-200 outline-none"
+                />
+              </div>
+              <button
+                data-testid="run-compile"
+                onClick={runCompile}
+                disabled={busy}
+                className="rounded bg-blue-600 px-4 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
+              >
+                {busy ? "compiling" : "Compile"}
+              </button>
+            </div>
+
+            {!context ? (
+              <div className="mt-16 text-center text-slate-600">
+                <Package size={30} className="mx-auto mb-2 opacity-30" />
+                <p className="text-xs">
+                  Compile a query into a token-bounded context fragment.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <section className="rounded border border-line bg-panel p-3">
+                  <h3 className="mb-2 flex items-center gap-2 text-[10px] uppercase tracking-wider text-slate-500">
+                    Compiled output
+                    <span
+                      data-testid="token-count"
+                      className={`ml-auto rounded px-1.5 py-0.5 text-[9px] ${
+                        context.tokens <= context.max_tokens
+                          ? "bg-emerald-950 text-emerald-400"
+                          : "bg-red-950 text-red-400"
+                      }`}
+                    >
+                      {context.tokens} / {context.max_tokens} tokens
+                    </span>
+                  </h3>
+                  <pre
+                    data-testid="compiled-text"
+                    className="max-h-[520px] overflow-auto whitespace-pre-wrap rounded bg-ink p-2 font-mono text-[9px] leading-4 text-slate-400"
+                  >
+                    {context.text}
+                  </pre>
+                </section>
+
+                <div className="space-y-3">
+                  <section className="rounded border border-line bg-panel p-3">
+                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                      Blocks
+                    </h3>
+                    {context.blocks.map((block) => (
+                      <div key={block.kind} className="mb-2">
+                        <div className="mb-1 flex items-center gap-1">
+                          <span className="text-[9px] font-medium text-slate-400">
+                            {block.kind}
+                          </span>
+                          <span className="text-[8px] text-slate-700">
+                            {block.tokens} tokens · {block.items.length} items
+                          </span>
+                        </div>
+                        <ul className="space-y-0.5">
+                          {block.items.map((item) => (
+                            <li key={item.id} className="truncate text-[9px] text-slate-600">
+                              · {item.content}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </section>
+
+                  {context.omitted.length > 0 ? (
+                    <section
+                      data-testid="omitted-panel"
+                      className="rounded border border-amber-900/50 bg-amber-950/20 p-3"
+                    >
+                      <h3 className="mb-1 flex items-center gap-1 text-[10px] uppercase tracking-wider text-amber-500">
+                        <AlertTriangle size={8} /> {context.omitted.length} omitted
+                      </h3>
+                      <p className="mb-1 text-[9px] leading-3 text-amber-600/80">
+                        These were relevant but did not fit. The model is told so in the
+                        output; a silent truncation would look complete.
+                      </p>
+                      <ul className="space-y-0.5">
+                        {context.omitted.slice(0, 6).map((entry) => (
+                          <li key={entry.id} className="truncate text-[9px] text-slate-500">
+                            · {entry.content}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ) : (
+                    <section
+                      data-testid="omitted-panel"
+                      className="rounded border border-emerald-900/40 bg-emerald-950/20 p-2 text-[9px] text-emerald-500"
+                    >
+                      Nothing omitted: everything relevant fit in the budget.
+                    </section>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {tab === "timeline" ? (
+          <div className="mx-auto max-w-5xl">
+            <p className="mb-3 text-[10px] leading-4 text-slate-500">
+              A correction never overwrites a row. The superseded fact keeps an{" "}
+              <span className="text-rose-400">invalidated_at</span> and stays queryable for
+              &quot;what did we believe then&quot;. Activity is the instantaneous decay
+              weight <span className="font-mono text-slate-600">w_i</span>.
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <section className="rounded border border-line bg-panel p-3">
+                <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-emerald-500">
+                  <CircleDot size={8} /> Live ({liveNodes.length})
+                </h3>
+                <ul data-testid="live-list" className="space-y-[3px]">
+                  {liveNodes.map((node) => (
+                    <li
+                      key={node.id}
+                      data-testid={`live-${node.id}`}
+                      className="flex items-start gap-1.5 rounded bg-ink px-1.5 py-1"
+                    >
+                      {node.is_guardrail ? (
+                        <ShieldAlert size={8} className="mt-0.5 shrink-0 text-amber-500" />
+                      ) : (
+                        <CircleDot size={8} className="mt-0.5 shrink-0 text-emerald-600" />
+                      )}
+                      <span className="min-w-0 flex-1 text-[10px] leading-3.5 text-slate-300">
+                        {node.content}
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-slate-600">
+                        {node.activity.toFixed(3)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+
+              <section className="rounded border border-line bg-panel p-3">
+                <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-rose-500">
+                  <CircleSlash size={8} /> Superseded ({deadNodes.length})
+                </h3>
+                <ul data-testid="dead-list" className="space-y-[3px]">
+                  {deadNodes.map((node) => (
+                    <li
+                      key={node.id}
+                      data-testid={`dead-${node.id}`}
+                      className="rounded bg-ink px-1.5 py-1"
+                    >
+                      <span className="block text-[10px] leading-3.5 text-slate-500 line-through decoration-rose-800/60">
+                        {node.content}
+                      </span>
+                      <span className="text-[8px] text-slate-700">
+                        invalidated {node.invalidated_at?.slice(0, 19).replace("T", " ")}
+                      </span>
+                    </li>
+                  ))}
+                  {deadNodes.length === 0 ? (
+                    <li className="text-[10px] text-slate-700">Nothing superseded yet.</li>
+                  ) : null}
+                </ul>
+              </section>
+            </div>
+
+            <section className="mt-3 rounded border border-line bg-panel p-3">
+              <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                Causal edges ({edges.length})
+              </h3>
+              <ul data-testid="edge-list" className="grid grid-cols-2 gap-1">
+                {edges.map((edge) => (
+                  <li key={edge.id} className="flex items-center gap-1 text-[9px]">
+                    <span className="font-mono text-slate-500">{edge.from}</span>
+                    <span className={EDGE_COLOR[edge.kind] ?? "text-slate-500"}>
+                      {edge.kind}
+                    </span>
+                    <span className="font-mono text-slate-500">{edge.to}</span>
+                    <span className="ml-auto font-mono text-slate-700">
+                      φ{edge.weight.toFixed(1)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </div>
+        ) : null}
+
+        {tab === "commits" ? (
+          <div className="mx-auto max-w-4xl">
+            {rollbackMessage ? (
+              <div
+                data-testid="rollback-message"
+                className="mb-2 flex items-center gap-2 rounded border border-emerald-900/50 bg-emerald-950/30 px-2 py-1 text-[10px] text-emerald-400"
+              >
+                <Check size={9} /> {rollbackMessage}
+              </div>
+            ) : null}
+
+            <p className="mb-3 text-[10px] leading-4 text-slate-500">
+              Every mutation records an append-only commit with its operations. Rollback
+              replays them in reverse, which makes the restore exact rather than
+              approximate.
+            </p>
+
+            <ul data-testid="commit-list" className="space-y-1">
+              {commits.map((commit) => (
+                <li
+                  key={commit.id}
+                  data-testid={`commit-${commit.id}`}
+                  className="flex items-center gap-2 rounded border border-line bg-panel px-2 py-1.5"
+                >
+                  <GitCommitVertical size={10} className="shrink-0 text-slate-600" />
+                  <span className="font-mono text-[9px] text-blue-400">{commit.hash}</span>
+                  <span className="min-w-0 flex-1 truncate text-[10px] text-slate-300">
+                    {commit.message}
+                  </span>
+                  <span className="shrink-0 text-[8px] text-slate-700">
+                    {commit.op_count} ops
+                  </span>
+                  <span className="shrink-0 text-[8px] text-slate-700">
+                    {commit.created_at.slice(0, 19).replace("T", " ")}
+                  </span>
+                  <button
+                    data-testid={`rollback-${commit.id}`}
+                    onClick={() => doRollback(commit.id)}
+                    className="flex shrink-0 items-center gap-1 rounded bg-[#1e2635] px-1.5 py-0.5 text-[9px] text-slate-400 hover:text-rose-400"
+                  >
+                    <RotateCcw size={7} /> rollback
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        {tab === "benchmark" ? (
+          <div className="mx-auto max-w-5xl">
+            {!bench ? (
+              <p className="text-slate-600">loading…</p>
+            ) : !bench.available ? (
+              <div
+                data-testid="benchmark-missing"
+                className="rounded border border-amber-900/50 bg-amber-950/20 p-3 text-[11px] text-amber-400"
+              >
+                {bench.message}
+              </div>
+            ) : (
+              <>
+                <div data-testid="benchmark-table" className="overflow-x-auto">
+                  <table className="w-full border-collapse text-[11px]">
+                    <thead>
+                      <tr className="border-b border-line text-left text-[9px] uppercase tracking-wider text-slate-500">
+                        <th className="py-1.5 pr-3">System</th>
+                        <th className="py-1.5 pr-3 text-right">Recall@10</th>
+                        <th className="py-1.5 pr-3 text-right">NDCG@10</th>
+                        <th className="py-1.5 pr-3 text-right">Stale leak</th>
+                        <th className="py-1.5 pr-3 text-right">Mean ms</th>
+                        <th className="py-1.5 text-right">p95 ms</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(bench.systems ?? []).map((system) => {
+                        const ours = system.name === "TC-SynPPR";
+                        return (
+                          <tr
+                            key={system.name}
+                            className={`border-b border-line/50 ${
+                              ours ? "bg-blue-950/20 text-white" : "text-slate-400"
+                            }`}
+                          >
+                            <td className="py-1.5 pr-3">
+                              <span className={ours ? "font-medium text-blue-300" : ""}>
+                                {system.name}
+                              </span>
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono">
+                              {system.recall_at_10.toFixed(2)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono">
+                              {system.ndcg_at_10.toFixed(2)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono">
+                              {system.stale_leakage_pct.toFixed(2)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono">
+                              {system.mean_ms.toFixed(2)}
+                            </td>
+                            <td className="py-1.5 text-right font-mono">
+                              {system.p95_ms.toFixed(2)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <section className="mt-4 rounded border border-line bg-panel p-3">
+                  <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                    By query kind
+                  </h3>
+                  <table className="w-full text-[10px]">
+                    <thead>
+                      <tr className="text-left text-[9px] uppercase text-slate-600">
+                        <th className="py-1">System</th>
+                        <th className="py-1 text-right">update</th>
+                        <th className="py-1 text-right">multihop</th>
+                        <th className="py-1 text-right">migration</th>
+                        <th className="py-1 text-right">guardrail</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(bench.systems ?? []).map((system) => (
+                        <tr key={system.name} className="border-t border-line/40">
+                          <td className="py-1 text-slate-400">{system.name}</td>
+                          {["update", "multihop", "migration", "guardrail"].map((kind) => (
+                            <td
+                              key={kind}
+                              className="py-1 text-right font-mono text-slate-500"
+                            >
+                              {system.by_kind[kind]
+                                ? system.by_kind[kind].recall_at_10.toFixed(1)
+                                : "—"}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+
+                <section className="mt-3 rounded border border-line bg-panel p-3">
+                  <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                    Verdict (computed by the runner)
+                  </h3>
+                  <ul data-testid="verdict-list" className="space-y-1">
+                    {(bench.verdict ?? []).map((entry) => (
+                      <li key={entry.metric} className="flex items-center gap-2 text-[10px]">
+                        {entry.beats_all_baselines ? (
+                          <Check size={9} className="text-emerald-500" />
+                        ) : (
+                          <AlertTriangle size={9} className="text-amber-500" />
+                        )}
+                        <span className="text-slate-400">{entry.metric}</span>
+                        <span
+                          className={
+                            entry.beats_all_baselines ? "text-emerald-400" : "text-amber-400"
+                          }
+                        >
+                          {entry.winner}
+                        </span>
+                        <span className="ml-auto font-mono text-slate-600">
+                          margin {entry.margin_vs_next.toFixed(2)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              </>
+            )}
+          </div>
+        ) : null}
+      </main>
+    </div>
+  );
+}

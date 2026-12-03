@@ -1,0 +1,19 @@
+node_modules/
+.next/
+out/
+data/
+*.db
+*.db-wal
+*.db-shm
+test-results/
+playwright-report/
+next-env.d.ts
+*.tsbuildinfo
+
+# Screenshots ARE committed: the README links them and a reader on GitHub should see the
+# inspector without cloning and running it. Playwright's own artifacts stay ignored above.
+!screenshots/*.png
+
+server.log
+server.err.log
+*.log
