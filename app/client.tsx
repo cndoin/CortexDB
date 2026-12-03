@@ -14,9 +14,12 @@ import {
   RotateCcw,
   AlertTriangle,
   Check,
+  ShieldCheck,
+  ShieldX,
+  Play,
 } from "lucide-react";
 
-type Tab = "graph" | "timeline" | "commits" | "context" | "benchmark";
+type Tab = "graph" | "timeline" | "commits" | "context" | "benchmark" | "verify";
 
 interface MemoryNode {
   id: string;
@@ -111,8 +114,12 @@ interface BenchSystem {
   mrr: number;
   stale_leakage_pct: number;
   stale_share_of_window_pct: number;
+  /** A rule taking the top rank on a non-guardrail query. Zero is the only acceptable value. */
+  guardrail_hijack_rate_pct: number;
   mean_ms: number;
+  p50_ms: number;
   p95_ms: number;
+  p99_ms: number;
   by_kind: Record<string, BenchKindEntry>;
 }
 
@@ -142,6 +149,51 @@ const EDGE_COLOR: Record<string, string> = {
 };
 
 export default function Inspector() {
+  const [verifyAction_, setVerifyAction_] = useState("git push --force origin main");
+  const [verifyResult, setVerifyResult] = useState<{
+    verdict: "PASS" | "WARN" | "BLOCKED";
+    enforced: boolean;
+    interpretation: string;
+    action: string;
+    violations: {
+      ruleId: string;
+      ruleText: string;
+      severity: "block" | "warn" | "info";
+      kind: string;
+      matched: string;
+      pattern: string;
+      explanation: string;
+    }[];
+    notices: string[];
+  } | null>(null);
+  const [verifyRules, setVerifyRules] = useState<
+    {
+      id: string;
+      text: string;
+      severity: "block" | "warn" | "info";
+      enforceable: boolean;
+    }[]
+  >([]);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+
+  const runVerify = useCallback(async () => {
+    setVerifyBusy(true);
+    try {
+      const response = await fetch("/api/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: verifyAction_ }),
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setVerifyResult(data);
+        if (Array.isArray(data.rules)) setVerifyRules(data.rules);
+      }
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [verifyAction_]);
+
   const [tab, setTab] = useState<Tab>("graph");
   const [nodes, setNodes] = useState<MemoryNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
@@ -179,6 +231,12 @@ export default function Inspector() {
   useEffect(() => {
     loadMemories();
     loadCommits();
+    fetch("/api/verify", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data.rules)) setVerifyRules(data.rules);
+      })
+      .catch(() => undefined);
     fetch("/api/benchmark", { cache: "no-store" })
       .then((r) => r.json())
       .then(setBench)
@@ -282,6 +340,7 @@ export default function Inspector() {
             ["timeline", "Bi-temporal", CircleDot],
             ["commits", "Commits", GitCommitVertical],
             ["benchmark", "Benchmark", BarChart3],
+            ["verify", "Guardrail verifier", ShieldCheck],
           ] as [Tab, string, typeof Network][]
         ).map(([key, label, Icon]) => (
           <button
@@ -805,8 +864,9 @@ export default function Inspector() {
                               <th className="py-1.5 pr-3 text-right">NDCG@10</th>
                               <th className="py-1.5 pr-3 text-right">MRR</th>
                               <th className="py-1.5 pr-3 text-right">Stale leak</th>
-                              <th className="py-1.5 pr-3 text-right">Mean ms</th>
-                              <th className="py-1.5 text-right">p95</th>
+                              <th className="py-1.5 pr-3 text-right">Hijack</th>
+                              <th className="py-1.5 pr-3 text-right">p50 ms</th>
+                              <th className="py-1.5 text-right">p99 ms</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -846,11 +906,19 @@ export default function Inspector() {
                                   >
                                     {system.stale_leakage_pct.toFixed(2)}
                                   </td>
+                                  <td
+                                    className={`py-1.5 pr-3 text-right font-mono ${
+                                      system.guardrail_hijack_rate_pct > 0 ? "text-rose-400" : ""
+                                    }`}
+                                    title="a guardrail rule taking the top rank on a non-guardrail query"
+                                  >
+                                    {system.guardrail_hijack_rate_pct.toFixed(2)}
+                                  </td>
                                   <td className="py-1.5 pr-3 text-right font-mono">
-                                    {system.mean_ms.toFixed(2)}
+                                    {system.p50_ms.toFixed(2)}
                                   </td>
                                   <td className="py-1.5 text-right font-mono">
-                                    {system.p95_ms.toFixed(2)}
+                                    {system.p99_ms.toFixed(2)}
                                   </td>
                                 </tr>
                               );
@@ -881,6 +949,7 @@ export default function Inspector() {
                         <th className="py-1 text-right">multihop</th>
                         <th className="py-1 text-right">mig old</th>
                         <th className="py-1 text-right">mig ctl</th>
+                        <th className="py-1 text-right">5-hop</th>
                         <th className="py-1 text-right">guardrail</th>
                       </tr>
                     </thead>
@@ -891,6 +960,7 @@ export default function Inspector() {
                           ["multihop", "multihop"],
                           ["migration_old_vocab", "migration_old_vocab"],
                           ["migration_new_vocab", "migration_new_vocab"],
+                          ["deep_migration", "deep_migration"],
                           ["guardrail", "guardrail"],
                         ];
                         return (
@@ -971,6 +1041,195 @@ export default function Inspector() {
                 </section>
               </>
             )}
+          </div>
+        ) : null}
+        {tab === "verify" ? (
+          <div className="mx-auto max-w-4xl space-y-4">
+            <section className="rounded border border-line bg-panel/60 p-3">
+              <div className="mb-2 flex items-center gap-2">
+                <ShieldCheck size={12} className="text-blue-400" />
+                <h2 className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Executable guardrail verifier
+                </h2>
+              </div>
+              <p className="mb-2 text-[11px] leading-relaxed text-slate-500">
+                Checks a proposed command against every rule <em>before</em> it runs.
+                Deterministic regex, not a model: a guardrail that can be argued with is not a
+                guardrail. Read <code className="text-slate-400">enforced</code> before treating
+                a pass as approval.
+              </p>
+
+              <div className="flex gap-2">
+                <input
+                  data-testid="verify-input"
+                  value={verifyAction_}
+                  onChange={(event) => setVerifyAction_(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") void runVerify();
+                  }}
+                  placeholder="git push --force origin main"
+                  spellCheck={false}
+                  className="flex-1 rounded border border-line bg-ink px-2 py-1.5 font-mono text-[11px] text-slate-200 outline-none placeholder:text-slate-700 focus:border-blue-600"
+                />
+                <button
+                  data-testid="verify-run"
+                  onClick={() => void runVerify()}
+                  disabled={verifyBusy || verifyAction_.trim().length === 0}
+                  className="flex items-center gap-1.5 rounded border border-blue-800 bg-blue-950/40 px-3 py-1.5 text-[11px] text-blue-300 hover:bg-blue-950/70 disabled:opacity-40"
+                >
+                  <Play size={10} />
+                  {verifyBusy ? "checking…" : "Verify"}
+                </button>
+              </div>
+
+              <div className="mt-2 flex flex-wrap gap-1">
+                {[
+                  "git push --force origin main",
+                  "rm -rf /",
+                  "psql -c 'DROP TABLE customers;'",
+                  "chmod 777 /var/www",
+                  "git push --force-with-lease origin feature/x",
+                  "rm -rf ./node_modules",
+                  "npm run build",
+                ].map((sample) => (
+                  <button
+                    key={sample}
+                    onClick={() => setVerifyAction_(sample)}
+                    className="rounded border border-line/60 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 hover:border-line hover:text-slate-300"
+                  >
+                    {sample}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {verifyResult ? (
+              <section
+                data-testid="verify-result"
+                className={`rounded border p-3 ${
+                  verifyResult.verdict === "BLOCKED"
+                    ? "border-rose-900 bg-rose-950/20"
+                    : verifyResult.verdict === "WARN"
+                      ? "border-amber-900 bg-amber-950/20"
+                      : "border-emerald-900 bg-emerald-950/20"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {verifyResult.verdict === "PASS" ? (
+                    <ShieldCheck size={12} className="text-emerald-400" />
+                  ) : (
+                    <ShieldX size={12} className="text-rose-400" />
+                  )}
+                  <span
+                    data-testid="verify-verdict"
+                    className={`font-mono text-[12px] font-medium ${
+                      verifyResult.verdict === "BLOCKED"
+                        ? "text-rose-300"
+                        : verifyResult.verdict === "WARN"
+                          ? "text-amber-300"
+                          : "text-emerald-300"
+                    }`}
+                  >
+                    {verifyResult.verdict}
+                  </span>
+                  <span className="rounded border border-line/60 px-1 py-0.5 font-mono text-[9px] text-slate-500">
+                    enforced: {String(verifyResult.enforced)}
+                  </span>
+                  <span className="ml-auto font-mono text-[10px] text-slate-600">
+                    {verifyResult.violations.length} violation
+                    {verifyResult.violations.length === 1 ? "" : "s"}
+                  </span>
+                </div>
+
+                <p className="mt-1.5 text-[11px] text-slate-500">{verifyResult.interpretation}</p>
+
+                {verifyResult.violations.length > 0 ? (
+                  <ul className="mt-2 space-y-1.5">
+                    {verifyResult.violations.map((violation, index) => (
+                      <li
+                        key={`${violation.ruleId}-${index}`}
+                        className="rounded border border-line/60 bg-ink/60 p-2"
+                      >
+                        <div className="flex items-baseline gap-2">
+                          <span className="font-mono text-[10px] text-slate-500">
+                            {violation.ruleId}
+                          </span>
+                          <span
+                            className={`rounded px-1 py-0.5 text-[9px] uppercase ${
+                              violation.severity === "block"
+                                ? "bg-rose-950 text-rose-400"
+                                : "bg-amber-950 text-amber-400"
+                            }`}
+                          >
+                            {violation.severity}
+                          </span>
+                          <span className="ml-auto font-mono text-[9px] text-slate-600">
+                            {violation.kind}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-300">{violation.ruleText}</p>
+                        <p className="mt-0.5 text-[10px] text-slate-500">
+                          {violation.explanation}
+                        </p>
+                        {violation.matched.length > 0 ? (
+                          <p className="mt-1 font-mono text-[10px] text-rose-400">
+                            matched: {violation.matched}
+                          </p>
+                        ) : null}
+                        <p className="mt-0.5 font-mono text-[9px] text-slate-600">
+                          /{violation.pattern}/
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+
+                {verifyResult.notices.length > 0 ? (
+                  <ul className="mt-2 space-y-1">
+                    {verifyResult.notices.map((notice, index) => (
+                      <li key={index} className="text-[10px] text-slate-500">
+                        notice: {notice}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </section>
+            ) : null}
+
+            <section className="rounded border border-line bg-panel/60 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Rule library
+                </h3>
+                <span className="font-mono text-[10px] text-slate-600">
+                  {verifyRules.filter((rule) => rule.enforceable).length}/
+                  {verifyRules.length} enforceable
+                </span>
+              </div>
+              <ul className="space-y-1">
+                {verifyRules.map((rule) => (
+                  <li key={rule.id} className="flex items-baseline gap-2 text-[11px]">
+                    <span
+                      className={`w-12 shrink-0 rounded px-1 py-0.5 text-center text-[9px] uppercase ${
+                        rule.severity === "block"
+                          ? "bg-rose-950 text-rose-400"
+                          : rule.severity === "warn"
+                            ? "bg-amber-950 text-amber-400"
+                            : "bg-slate-900 text-slate-500"
+                      }`}
+                    >
+                      {rule.severity}
+                    </span>
+                    <span className="text-slate-400">{rule.text}</span>
+                    {!rule.enforceable ? (
+                      <span className="ml-auto shrink-0 font-mono text-[9px] text-slate-600">
+                        prose only
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
           </div>
         ) : null}
       </main>

@@ -83,7 +83,7 @@ export interface BenchmarkQuery {
    * relevant. This is what makes "stale leakage" measurable rather than subjective.
    */
   stale: number[];
-  kind: "update" | "multihop" | "guardrail" | "migration" | "noise";
+  kind: "update" | "multihop" | "guardrail" | "migration" | "deep-migration" | "noise";
   /**
    * For `migration` only: which vocabulary the question is phrased in.
    *
@@ -631,6 +631,155 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
     });
   }
 
+  // ------------------------------------------------------------------ deep 5-hop migration
+  //
+  // WHY FIVE HOPS. The two-hop rename could not separate TC-SynPPR from
+  // Static-Graph-PPR-Filtered: both scored 100% on old-vocabulary migration, because a dead
+  // node with ONE live successor is handled correctly by a plain "blank the dead row"
+  // transition matrix. The redirect is implemented and reachable, but it is not what makes
+  // the two systems differ.
+  //
+  // A chain of v1 -> v2 -> v3 -> v4 -> v5 changes that, for two reasons:
+  //
+  //   1. THE MASS HAS TO SURVIVE FOUR HOPS. A static matrix sends v1's mass to v2 and
+  //      stops; v2 is itself dead, so the mass lands on a zero-weight node and dies there.
+  //      TC-SynPPR's redirect is transitive because the *ranking weight* of every
+  //      intermediate node is zero while its seed weight is not, so the walk passes through.
+  //
+  //   2. THE COMPETING BRANCH. Each deprecated intermediate also links to a plausible but
+  //      obsolete alternative that is NOT on the live path. A system that merely follows
+  //      "some outbound edge from a dead node" lands on the branch and answers with the
+  //      wrong terminus. A system that follows REPLACED_BY specifically does not.
+  //
+  // That is the clean separation the previous corpus lacked, and it is measured as its own
+  // query kind so a regression shows up by name rather than being averaged away.
+
+  const deepChains = 50;
+  const deepHops = 5;
+
+  // Term allocation for the deep chains.
+  //
+  // 50 chains x (5 hops + 1 branch) = 300 distinct terms. Each vocabulary pool supplies
+  // 10 modifiers x 10 nouns = 100 combinations, so the two pools give 200 -- 100 short.
+  //
+  // Rather than add a third word list (which would inflate the vocabulary and make the
+  // generated names less plausible), each term takes a THIRD component drawn from the
+  // deployment-position vocabulary below. That yields 10 x 10 x 4 = 400 combinations per
+  // pool and 800 overall, comfortably above 300.
+  //
+  // The first attempt derived terms from `(chain * 3 + hop)` and collided: two subjects
+  // landed on identical content, which the corpus validator caught. The second attempt
+  // walked the pools looking for a free slot and ran dry at chain 16. Both failures were
+  // real; this version sizes the space and asserts it up front.
+  const DEEP_QUALIFIERS = ["primary", "shadow", "deferred", "archived"];
+
+  const usedDeepTerms = new Set<string>();
+
+  const poolCombinations =
+    2 * OLD_MODIFIERS.length * OLD_NOUNS.length * DEEP_QUALIFIERS.length;
+  const needed = deepChains * (deepHops + 1);
+  if (poolCombinations < needed) {
+    throw new Error(
+      `deep-chain vocabulary is too small: ${poolCombinations} combinations for ${needed} terms`
+    );
+  }
+
+  const allocateTerm = (chain: number, hop: number): string => {
+    // Deterministic walk over the three axes, advancing until a free slot is found. The
+    // stride is coprime with the total so the walk visits distinct slots instead of
+    // orbiting one.
+    const stride = 37;
+    for (let attempt = 0; attempt < 20_000; attempt++) {
+      const slot = (chain * (deepHops + 1) + hop + attempt * stride) % poolCombinations;
+
+      const pool = slot % 2; // 0 -> old vocabulary, 1 -> new
+      const rest = Math.floor(slot / 2);
+
+      const modifiers = pool === 0 ? OLD_MODIFIERS : NEW_MODIFIERS;
+      const nouns = pool === 0 ? OLD_NOUNS : NEW_NOUNS;
+
+      const m = rest % modifiers.length;
+      const n = Math.floor(rest / modifiers.length) % nouns.length;
+      const q = Math.floor(rest / (modifiers.length * nouns.length)) % DEEP_QUALIFIERS.length;
+
+      const term = `${modifiers[m]} ${nouns[n]} ${DEEP_QUALIFIERS[q]}`;
+      if (usedDeepTerms.has(term)) continue;
+
+      usedDeepTerms.add(term);
+      return term;
+    }
+
+    throw new Error(`could not allocate a unique term for deep chain ${chain} hop ${hop}`);
+  };
+
+  for (let c = 0; c < deepChains; c++) {
+    const topic = `deep-${c}`;
+    const subject = MIGRATION_SUBJECTS[c % MIGRATION_SUBJECTS.length];
+
+    // The live path: five successive names for the same thing.
+    const liveTerms: string[] = [];
+    for (let h = 0; h < deepHops; h++) {
+      liveTerms.push(allocateTerm(c, h));
+    }
+
+    // The competing branch: a plausible name that was considered and abandoned. It is live
+    // (never invalidated) so it ranks on its own merits and a naive traversal can reach it.
+    const branchTerm = allocateTerm(c, deepHops);
+
+    const liveIndices: number[] = [];
+    for (let h = 0; h < deepHops; h++) {
+      liveIndices.push(
+        addFact({
+          content:
+            h === deepHops - 1
+              ? `${subject} is configured through the ${liveTerms[h]}.`
+              : `${subject} was moved to the ${liveTerms[h]} in generation ${h + 1}.`,
+          topic,
+          session: "session-evolution",
+          is_guardrail: false,
+          chain_id: topic,
+          chain_stage: h,
+        })
+      );
+    }
+
+    // The abandoned alternative, attached to the middle of the chain.
+    //
+    // `chain_id: null` is deliberate and load-bearing. The runner invalidates every chain
+    // stage except the last, keyed on `chain_id`; if the branch belonged to the chain it
+    // would be invalidated too, and then it would be neither live competition nor reachable
+    // by the walk -- it would simply disappear, and the test would separate nothing.
+    const branchIndex = addFact({
+      content: `${subject} was also proposed to run through the ${branchTerm}, which was abandoned.`,
+      topic,
+      session: "session-proposal",
+      is_guardrail: false,
+      chain_id: null,
+      chain_stage: 0,
+    });
+
+    // Live chain edges: each stage is REPLACED_BY the next. The runner adds these from the
+    // chain stages, so nothing is added here for the live path.
+
+    // The competing edge: the branch hangs off the middle of the chain with a SUPPORTS
+    // link, so a walker that follows ANY outbound edge from the middle node has two choices
+    // and only one of them is on the live path.
+    links.push({ from: liveIndices[2], to: branchIndex, kind: "SUPPORTS" });
+
+    // Invalidation of stages 0..3 is performed by the runner from `chain_stage` ordering.
+    // Nothing to do here.
+
+    // The question names the FIRST, oldest name only. Nothing in the live terminus shares a
+    // term with it, and the four intermediates in between are all dead.
+    queries.push({
+      text: `What replaced the ${liveTerms[0]}?`,
+      relevant: [liveIndices[deepHops - 1]],
+      stale: liveIndices.slice(0, deepHops - 1),
+      kind: "deep-migration",
+      note: `${deepHops}-hop rename ${liveTerms.join(" -> ")} with a competing branch "${branchTerm}"; only the terminus is live`,
+    });
+  }
+
   // ------------------------------------------------------------------ causal chains
   //
   // 200 three-hop chains whose terminal fact shares NO vocabulary with the query. The only
@@ -641,6 +790,7 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
   // compete for the same answer -- the aliasing bug that broke the previous corpus.
 
   const multihopCount = 200;
+
 
   for (let h = 0; h < multihopCount; h++) {
     const area = SYMPTOM_AREAS[h % SYMPTOM_AREAS.length];

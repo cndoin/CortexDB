@@ -116,6 +116,26 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
   content,
   tokenize = 'porter unicode61'
 );
+
+/**
+ * Neural embedding cache.
+ *
+ * Keyed on a hash of (model id, content) rather than on the node id, so:
+ *   - two facts with identical text share one embedding;
+ *   - editing a fact's content produces a new key and re-embeds, instead of silently
+ *     serving a vector for text that no longer exists;
+ *   - switching models invalidates everything without a migration.
+ *
+ * Stored as a Float32 BLOB (1.5KB per vector at 384 dimensions) because a JSON array of
+ * floats is roughly 6x larger and parses far slower than a memcpy.
+ */
+CREATE TABLE IF NOT EXISTS memory_embeddings (
+  key        TEXT PRIMARY KEY,
+  model      TEXT NOT NULL,
+  dimensions INTEGER NOT NULL,
+  vector     BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);
 `;
 
 /**
@@ -388,6 +408,83 @@ export class Store {
     undo();
 
     return { undone: affected.length, ops };
+  }
+
+  /**
+   * Read cached embeddings for a set of content hashes.
+   *
+   * Returns a Map keyed by hash. Missing entries are simply absent -- the caller embeds the
+   * difference and writes it back. Deliberately not "return nulls in order": the caller has
+   * to do the set arithmetic anyway to know which texts to send to the model.
+   */
+  loadEmbeddings(keys: string[]): Map<string, Buffer> {
+    const found = new Map<string, Buffer>();
+    if (keys.length === 0) return found;
+
+    // Chunked so a 6,500-row corpus does not exceed SQLite's bound-parameter limit (999 by
+    // default in older builds).
+    const chunk = 500;
+    const statement = this.db.prepare(
+      "SELECT key, vector FROM memory_embeddings WHERE key = ?"
+    );
+
+    for (let start = 0; start < keys.length; start += chunk) {
+      for (const key of keys.slice(start, start + chunk)) {
+        const row = statement.get(key) as { key: string; vector: Buffer } | undefined;
+        if (row) found.set(row.key, Buffer.from(row.vector));
+      }
+    }
+
+    return found;
+  }
+
+  /** Persist embeddings. Replaces an existing row for the same key. */
+  saveEmbeddings(
+    entries: { key: string; model: string; dimensions: number; vector: Buffer }[]
+  ): number {
+    if (entries.length === 0) return 0;
+
+    const insert = this.db.prepare(
+      `INSERT OR REPLACE INTO memory_embeddings (key, model, dimensions, vector, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    );
+    const now = new Date().toISOString();
+
+    const write = this.db.transaction(() => {
+      for (const entry of entries) {
+        insert.run(entry.key, entry.model, entry.dimensions, entry.vector, now);
+      }
+    });
+    write();
+
+    return entries.length;
+  }
+
+  /** How many vectors are cached, and for which models. */
+  embeddingStats(): { total: number; by_model: Record<string, number> } {
+    const rows = this.db
+      .prepare("SELECT model, COUNT(*) AS count FROM memory_embeddings GROUP BY model")
+      .all() as { model: string; count: number }[];
+
+    const by_model: Record<string, number> = {};
+    let total = 0;
+    for (const row of rows) {
+      by_model[row.model] = Number(row.count);
+      total += Number(row.count);
+    }
+
+    return { total, by_model };
+  }
+
+  /** Drop cached vectors, optionally only for one model. */
+  clearEmbeddings(model?: string): number {
+    const before = this.embeddingStats().total;
+    if (model === undefined) {
+      this.db.exec("DELETE FROM memory_embeddings");
+    } else {
+      this.db.prepare("DELETE FROM memory_embeddings WHERE model = ?").run(model);
+    }
+    return before - this.embeddingStats().total;
   }
 
   /** Rebuild the FTS index from the source of truth. */

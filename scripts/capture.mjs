@@ -63,6 +63,15 @@ async function main() {
   await page.screenshot({ path: "screenshots/inspector-benchmark.png", fullPage: false });
   console.log("captured inspector-benchmark.png");
 
+
+  // ---------------------------------------------------------------- guardrail verifier
+  await page.getByTestId("tab-verify").click();
+  await page.getByTestId("verify-input").fill("psql -c 'DROP TABLE customers;'");
+  await page.getByTestId("verify-run").click();
+  await page.getByTestId("verify-result").waitFor({ state: "visible" });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "screenshots/verifier.png", fullPage: false });
+  console.log("captured verifier.png");
   await browser.close();
 }
 

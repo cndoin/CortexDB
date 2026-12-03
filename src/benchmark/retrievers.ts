@@ -45,6 +45,15 @@ import {
   type IndexedCorpus,
 } from "../engine/tc-synppr.js";
 import { DEFAULT_CONFIG, type MemoryNode, type SynPPRConfig } from "../engine/types.js";
+import type { Embedder } from "../engine/embedder.js";
+
+/** Dot product of two L2-normalised vectors, i.e. their cosine similarity. */
+function cosineOfUnitVectors(a: Float32Array, b: Float32Array): number {
+  const length = Math.min(a.length, b.length);
+  let sum = 0;
+  for (let i = 0; i < length; i++) sum += a[i] * b[i];
+  return sum;
+}
 
 export interface RankedHit {
   id: string;
@@ -150,25 +159,65 @@ export class VectorRetriever implements RetrieverInterface {
   name = "TFIDF-Cosine-Filtered";
   tier: RetrieverTier = "fair";
   description =
-    "TF-IDF over word/bigram/char-3gram vectors, cosine ranked, live rows only. Deterministic stand-in for a dense encoder.";
+    "Dense cosine over live rows only. Uses real 384-d neural embeddings when the model is available, otherwise sparse TF-IDF; the report states which.";
 
   protected idf: IdfTable;
   protected vectors = new Map<string, ReturnType<typeof weigh>>();
   protected live = new Set<string>();
 
-  constructor(nodes: MemoryNode[], private includeDead = false) {
+  /** Neural vectors, when supplied. When present they REPLACE the sparse representation. */
+  protected embeddings?: Map<string, Float32Array>;
+  protected embeddingModel: string | null = null;
+  private embedder: Embedder | null = null;
+
+  constructor(
+    nodes: MemoryNode[],
+    embeddings?: Map<string, Float32Array>,
+    embeddingModel?: string,
+    private includeDead = false
+  ) {
     this.idf = new IdfTable(nodes.map((node) => node.content));
     for (const node of nodes) {
       this.vectors.set(node.id, weigh(buildTermCounts(node.content), this.idf));
       if (node.invalidated_at === null) this.live.add(node.id);
     }
+
+    if (embeddings) {
+      // Keep only vectors for nodes that exist, so a stale map cannot score a deleted fact.
+      const known = new Set(nodes.map((node) => node.id));
+      this.embeddings = new Map([...embeddings].filter(([id]) => known.has(id)));
+      this.embeddingModel = embeddingModel ?? "unknown";
+    }
+  }
+
+  /** Give this retriever a query encoder. Without one it falls back to TF-IDF. */
+  setEmbedder(embedder: Embedder): void {
+    this.embedder = embedder;
   }
 
   protected eligible(id: string): boolean {
     return this.includeDead || this.live.has(id);
   }
 
+  async searchAsync(query: string, limit: number): Promise<RankedHit[]> {
+    if (!this.embeddings || !this.embedder) return this.search(query, limit);
+
+    const [queryVector] = await this.embedder.embed([query]);
+    if (!queryVector) return this.search(query, limit);
+
+    const scored: RankedHit[] = [];
+    for (const [id, vector] of this.embeddings) {
+      if (!this.eligible(id)) continue;
+      const score = cosineOfUnitVectors(queryVector, vector);
+      if (score > 0) scored.push({ id, score });
+    }
+
+    scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.id.localeCompare(b.id)));
+    return scored.slice(0, limit);
+  }
+
   search(query: string, limit: number): RankedHit[] {
+    // Synchronous path: sparse only. The benchmark calls searchAsync.
     const queryVector = weigh(buildTermCounts(query), this.idf);
 
     const scored: RankedHit[] = [];
@@ -197,8 +246,8 @@ export class VectorUnfiltered extends VectorRetriever {
   description =
     "Top-k cosine over EVERY row, dead or alive: how a vector store without bi-temporal state behaves.";
 
-  constructor(nodes: MemoryNode[]) {
-    super(nodes, true);
+  constructor(nodes: MemoryNode[], embeddings?: Map<string, Float32Array>, embeddingModel?: string) {
+    super(nodes, embeddings, embeddingModel, true);
   }
 }
 
@@ -324,9 +373,21 @@ export class TCSynPPRRetriever implements RetrieverInterface {
 
   private corpus: IndexedCorpus;
   private config: SynPPRConfig;
+  /** Encodes the QUERY at search time. Only needed when embeddings are supplied. */
+  private embedder: Embedder | null = null;
+  /** True when the corpus seed vectors come from a neural model. */
+  readonly usesNeuralSeeds: boolean;
 
-  constructor(nodes: MemoryNode[], edges: MemoryEdgeLike[], config: SynPPRConfig = DEFAULT_CONFIG) {
+  constructor(
+    nodes: MemoryNode[],
+    edges: MemoryEdgeLike[],
+    config: SynPPRConfig = DEFAULT_CONFIG,
+    embeddings?: Map<string, Float32Array>,
+    embeddingModel?: string
+  ) {
     this.config = config;
+    this.usesNeuralSeeds = embeddings !== undefined;
+
     this.corpus = indexCorpus(
       nodes,
       edges.map((edge) => ({
@@ -336,11 +397,32 @@ export class TCSynPPRRetriever implements RetrieverInterface {
         kind: edge.kind,
         weight: edge.weight,
         coactivation_count: edge.coactivation_count ?? 0,
-      }))
+      })),
+      embeddings,
+      embeddingModel
     );
   }
 
+  /** Provide the query encoder. Required for the neural seed path to actually run. */
+  setEmbedder(embedder: Embedder): void {
+    this.embedder = embedder;
+  }
+
+  async searchAsync(query: string, limit: number): Promise<RankedHit[]> {
+    const queryEmbedding =
+      this.usesNeuralSeeds && this.embedder
+        ? (await this.embedder.embed([query]))[0]
+        : undefined;
+
+    const trace = retrieve(this.corpus, query, {
+      config: { ...this.config, topK: limit },
+      queryEmbedding,
+    });
+    return trace.ranked.map((entry) => ({ id: entry.node.id, score: entry.score }));
+  }
+
   search(query: string, limit: number): RankedHit[] {
+    // Synchronous path: sparse seeds even when embeddings exist, because encoding is async.
     const trace = retrieve(this.corpus, query, {
       config: { ...this.config, topK: limit },
     });
@@ -354,7 +436,21 @@ export class TCSynPPRRetriever implements RetrieverInterface {
 }
 
 /** Build all systems from a store, sharing one clock and one text representation. */
-export function buildRetrievers(store: Store, config: SynPPRConfig = DEFAULT_CONFIG) {
+/**
+ * Build the six systems under test.
+ *
+ * `embeddings` is optional so the unit tests can build the suite without a 22MB ONNX model,
+ * but the benchmark ALWAYS supplies it. When it is present, both the dense vector baseline
+ * and TC-SynPPR's seed vector use real 384-dimensional neural vectors instead of sparse
+ * TF-IDF -- and the report states which representation produced the numbers, so a run
+ * without the model cannot be mistaken for a neural run.
+ */
+export function buildRetrievers(
+  store: Store,
+  config: SynPPRConfig = DEFAULT_CONFIG,
+  embeddings?: Map<string, Float32Array>,
+  embeddingModel?: string
+) {
   const nodes = (store.allNodes(true) as Record<string, unknown>[]).map(toNode);
 
   const edges = (store.allEdges() as Record<string, unknown>[]).map((row) => ({
@@ -372,13 +468,13 @@ export function buildRetrievers(store: Store, config: SynPPRConfig = DEFAULT_CON
     retrievers: [
       // Tier A -- fair fight: everyone knows about invalidation.
       new BM25Retriever(store),
-      new VectorRetriever(nodes),
+      new VectorRetriever(nodes, embeddings, embeddingModel),
       new StaticGraphPPR(nodes, edges, config),
       // Ours.
-      new TCSynPPRRetriever(nodes, edges, config),
+      new TCSynPPRRetriever(nodes, edges, config, embeddings, embeddingModel),
       // Tier B -- the real-world default, reported separately and labelled as such.
       new BM25Unfiltered(store),
-      new VectorUnfiltered(nodes),
+      new VectorUnfiltered(nodes, embeddings, embeddingModel),
     ] as RetrieverInterface[],
   };
 }

@@ -17,3 +17,12 @@ next-env.d.ts
 server.log
 server.err.log
 *.log
+
+# The quantized ONNX weights are committed on purpose.
+#
+# The README claims embeddings run offline with no API key. That claim is only true if a
+# fresh clone has the model, so 22MB of weights lives in the repository rather than being
+# downloaded on first run. A .gitignore entry here would turn a verified claim back into a
+# hopeful one.
+!models/
+!models/**

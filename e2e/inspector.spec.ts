@@ -220,4 +220,79 @@ test.describe("inspector", () => {
       expect(system.stale_leakage_pct).toBe(0);
     }
   });
+
+
+  test("guardrail verifier blocks a destructive command and explains why", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-verify").click();
+
+    await page.getByTestId("verify-input").fill("psql -c 'DROP TABLE customers;'");
+    await page.getByTestId("verify-run").click();
+
+    const result = page.getByTestId("verify-result");
+    await expect(result).toBeVisible();
+
+    // The verdict must be BLOCKED, not merely "some text appeared".
+    await expect(page.getByTestId("verify-verdict")).toHaveText("BLOCKED");
+
+    // And it must name the rule and the text that fired, because a block without an
+    // explanation is indistinguishable from a bug.
+    await expect(result).toContainText("guard-destructive-sql");
+    await expect(result).toContainText("matched:");
+  });
+
+  test("guardrail verifier passes a safe command without claiming it is a proof", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-verify").click();
+
+    await page.getByTestId("verify-input").fill("git push --force-with-lease origin feature/x");
+    await page.getByTestId("verify-run").click();
+
+    await expect(page.getByTestId("verify-verdict")).toHaveText("PASS");
+
+    // THE IMPORTANT ASSERTION. A pass must be qualified, because an agent that reads only
+    // the verdict will proceed. --force-with-lease is the safe variant and must not be
+    // blocked by a rule that forbids --force.
+    const result = page.getByTestId("verify-result");
+    await expect(result).toContainText("not a safety proof");
+  });
+
+  test("guardrail verifier warns without blocking on a soft violation", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-verify").click();
+
+    await page.getByTestId("verify-input").fill("chmod 777 /var/www");
+    await page.getByTestId("verify-run").click();
+
+    await expect(page.getByTestId("verify-verdict")).toHaveText("WARN");
+  });
+
+  test("guardrail API reports which rules are actually enforceable", async ({ request }) => {
+    const response = await request.get("/api/verify");
+    expect(response.ok()).toBeTruthy();
+
+    const data = await response.json();
+
+    // Every builtin rule must carry a pattern. A ship-blocking rule that cannot be checked is
+    // documentation, not an interlock.
+    expect(data.total_count).toBeGreaterThan(0);
+    expect(data.enforceable_count).toBe(data.total_count);
+
+    for (const rule of data.rules) {
+      expect(rule.enforceable).toBe(true);
+      expect(rule.antiPattern !== null || rule.requiredPattern !== null).toBe(true);
+    }
+  });
+
+  test("guardrail API rejects a malformed request instead of returning a false PASS", async ({
+    request,
+  }) => {
+    const empty = await request.post("/api/verify", { data: { action: "   " } });
+    expect(empty.status()).toBe(400);
+
+    const missing = await request.post("/api/verify", { data: {} });
+    expect(missing.status()).toBe(400);
+  });
 });

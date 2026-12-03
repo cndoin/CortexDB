@@ -222,8 +222,7 @@ describe("corpus invariants", () => {
     assert.equal(rules.length, 60);
   });
 
-  it("buries every guardrail under more than 100 later noise turns", () => {
-    // The spec says the rules are queried "after 100+ distractor turns". That is a property
+  it("buries every guardrail under more than 100 later noise turns", () => {    // The spec says the rules are queried "after 100+ distractor turns". That is a property
     // of the TIMELINE, not of the source order, and the previous corpus violated it while
     // looking correct: the rules were emitted first, so nothing followed them and the decay
     // term never had to work.

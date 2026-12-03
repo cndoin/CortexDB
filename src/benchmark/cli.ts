@@ -238,6 +238,14 @@ async function main() {
 
   console.log(`  corpus loaded and indexed in ${Date.now() - started}ms`);
   console.log("");
+  console.log("");
+  console.log(`  embeddings: ${report.embedding_model ?? "SPARSE TF-IDF (neural model unavailable)"}`);
+  if (report.embedded_vectors > 0) {
+    console.log(
+      `  vectors:    ${report.embedded_vectors} (${report.embedding_stats.computed} computed, ${report.embedding_stats.cached} cached, ${report.embedding_stats.ms}ms)`
+    );
+  }
+  console.log("");
   console.log(
     "system".padEnd(32) +
       "tier".padStart(8) +
@@ -246,9 +254,11 @@ async function main() {
       "ndcg@10".padStart(10) +
       "mrr".padStart(8) +
       "stale%".padStart(9) +
-      "mean ms".padStart(10)
+      "hijack%".padStart(9) +
+      "p50".padStart(8) +
+      "p99".padStart(9)
   );
-  console.log("-".repeat(95));
+  console.log("-".repeat(112));
 
   for (const system of report.systems) {
     console.log(
@@ -259,7 +269,9 @@ async function main() {
         `${fmt(system.ndcg_at_10)}%`.padStart(10) +
         fmt(system.mrr, 3).padStart(8) +
         `${fmt(system.stale_leakage_pct)}%`.padStart(9) +
-        fmt(system.mean_ms).padStart(10)
+        `${fmt(system.guardrail_hijack_rate_pct)}%`.padStart(9) +
+        fmt(system.p50_ms).padStart(8) +
+        fmt(system.p99_ms).padStart(9)
     );
   }
 

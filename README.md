@@ -78,7 +78,7 @@ flowchart TB
     end
 
     subgraph surface["Surfaces"]
-        SRV["MCP stdio server<br/>7 tools"]
+        SRV["MCP stdio server<br/>8 tools"]
         API["REST routes<br/>5 endpoints"]
     end
 
@@ -103,6 +103,7 @@ flowchart TB
         EDGES[("memory_edges<br/>typed, weighted")]
         FTS[("memory_fts<br/>FTS5 porter")]
         COMMITS[("memory_commits<br/>+ commit_ops")]
+        VEC[("memory_embeddings<br/>Float32 blobs, content-keyed")]
     end
 
     MCP --> SRV
@@ -121,6 +122,7 @@ flowchart TB
 
     NODES -.-> IDX
     EDGES -.-> TRANS
+    EMB -.->|cached by content hash| VEC
     COMMITS -.->|rollback replays ops| NODES
 
     style engine fill:#12161f,stroke:#2f6fd0,color:#d7e0ee
@@ -134,72 +136,75 @@ flowchart TB
 
 Six systems, one corpus, one grader, **two fairness tiers**. Run with `npm run benchmark`.
 
-**Corpus:** 6,520 facts · 250 four-stage chains · 1,700 edges · 5,000 distractors · **460 queries** (100 update, 200 multi-hop, 60 guardrail, 100 migration), deterministic under seed `0x5eed1234`.
+**Corpus:** 6,820 facts · 250 four-stage chains · 250 five-hop evolution chains · 1,950 edges · 5,000 distractors · **510 queries** (100 update, 200 multi-hop, 60 guardrail, 100 two-hop migration, 50 five-hop migration), deterministic under seed `0x5eed1234`.
 
-The 20 guardrail rules are stated early and buried under **5,000 later turns spanning 83 hours** of corpus time — that is a checked property of the timeline, not of the source order. An earlier version emitted the rules first and then the distractors, so nothing followed them and the decay term never had to work; the rule text was fine and the test was empty.
+**Embeddings:** real neural vectors, not TF-IDF. `Xenova/all-MiniLM-L6-v2` runs locally through ONNX (quantized, 384 dimensions, ~22 MB, no API key, no network after first download). Vectors are cached in SQLite as Float32 blobs keyed by a content hash, so a re-run reuses them. The benchmark prints which embedder produced its numbers, and a run without the model says `SPARSE TF-IDF` rather than quietly presenting sparse numbers as neural.
 
-Query counts are fixed, not incidental. An earlier version of this benchmark had **6** multi-hop queries, where a single unlucky case moves the mean by 17 percentage points. That is not a measurement. The corpus now validates its own invariants at generation time — unique answer per query, genuine zero lexical overlap on multi-hop chains, guarded burial, and a minimum sample size per kind — and throws rather than producing a corpus whose grader is wrong.
+The 20 guardrail rules are stated early and buried under **5,000 later turns spanning 83 hours** of corpus time — a checked property of the timeline, not of the source order. An earlier version emitted the rules first and then the distractors, so nothing followed them and the decay term never had to work; the rule text was fine and the test was empty.
+
+Query counts are fixed, not incidental. An earlier version had **6** multi-hop queries, where one unlucky case moves the mean by 17 points. That is not a measurement. The corpus now validates its own invariants at generation time — unique answer per query, genuine zero lexical overlap on multi-hop chains, guarded burial, unique generated terms, and a minimum sample size per kind — and **throws** rather than producing a corpus whose grader is wrong.
 
 ### Tier A — the fair comparison
 
 Every system here knows about `invalidated_at` and refuses to return a superseded fact. The question: *given that everyone filters dead rows, does the graph traversal and the `REPLACED_BY` redirect add anything?* Denying the baselines that filter would manufacture a win rather than demonstrate one.
 
-| System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Mean ms | p95 ms |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | 43.04% | 44.35% | 42.15% | 0.415 | 0.00% | **9.19** | **11.01** |
-| TFIDF-Cosine-Filtered | 42.39% | 43.04% | 41.36% | 0.408 | 0.00% | 14.01 | 15.76 |
-| Static-Graph-PPR-Filtered | 85.00% | 85.43% | 67.44% | 0.614 | 0.00% | 19.40 | 20.87 |
-| **TC-SynPPR** | **96.30%** | **96.52%** | **73.40%** | **0.657** | 0.00% | 18.62 | 20.41 |
+| System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Hijack | p50 | p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | **9.04** | 18.06 |
+| TFIDF-Cosine-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 5.11 | 19.18 |
+| Static-Graph-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 19.06 | 35.01 |
+| **TC-SynPPR** | **95.88%** | **96.67%** | **71.97%** | **0.638** | 0.00% | **0.00%** | 7.50 | 41.38 |
 
 `Static-Graph-PPR-Filtered` deliberately keeps **identical** text representation and damping — only the temporal layer and the redirect are absent. Degrading it would make the comparison meaningless.
+
+**`Hijack` is the metric that stops "raise guardrail recall" from being free.** It counts how often a guardrail rule takes the **top rank** on a query that was not about rules. Zero is the only acceptable value, and it is measured rather than asserted.
 
 ### Tier B — the real-world default (not a fair fight)
 
 No bi-temporal state at all: rows are appended and nothing knows the old version died. This tier exists to **quantify** what staleness costs, because with Tier A alone every system leaks 0% and the metric is decorative.
 
-| System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms |
+| System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Stale share | p50 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Unfiltered | 41.96% | 42.17% | 29.47% | 0.254 | **32.83%** | 7.6% | 2.35 |
-| Standard-Vector-RAG-Unfiltered | 41.96% | 42.39% | 30.17% | 0.262 | **32.61%** | 7.6% | 14.40 |
+| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | **32.35%** | 7.6% | 2.30 |
+| Standard-Vector-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | **28.92%** | 7.6% | 5.16 |
 
-**An unfiltered store returns a superseded fact for one query in three.** Its NDCG collapses to ~30% because dead rows occupy the top slots and the live answer gets pushed down. This is reported as a *measurement, not a victory* — beating a system that cannot see invalidation proves nothing about the algorithm.
+**An unfiltered store returns a superseded fact for one query in three.** Its NDCG collapses to ~26–29% because dead rows occupy the top slots and the live answer gets pushed down. Reported as a *measurement, not a victory* — beating a system that cannot see invalidation proves nothing about the algorithm.
 
 ### By query kind (Recall@10)
 
-| System | update<br/>n=100 | multihop<br/>n=200 | migration<br/>old vocab<br/>n=50 | migration<br/>control<br/>n=50 | guardrail<br/>n=60 |
-|---|---:|---:|---:|---:|---:|
-| BM25-Filtered | 100.0% | 0.0% | 18.0% | 100.0% | **75.0%** |
-| TFIDF-Cosine-Filtered | 100.0% | 0.0% | 6.0% | 100.0% | **75.0%** |
-| Static-Graph-PPR-Filtered | 100.0% | 75.0% | **100.0%** | 100.0% | 71.7% |
-| **TC-SynPPR** | 100.0% | **100.0%** | **100.0%** | 100.0% | 73.3% |
-| BM25-Unfiltered | 100.0% | 0.0% | 0.0% | 100.0% | 73.3% |
-| Standard-Vector-RAG-Unfiltered | 100.0% | 0.0% | 0.0% | 100.0% | 75.0% |
+| System | update<br/>n=100 | multihop<br/>n=200 | migration<br/>old vocab<br/>n=50 | migration<br/>control<br/>n=50 | **5-hop<br/>n=50** | guardrail<br/>n=60 |
+|---|---:|---:|---:|---:|---:|---:|
+| BM25-Filtered | 100.0% | 0.0% | 18.0% | 100.0% | 80.0% | **75.0%** |
+| TFIDF-Cosine-Filtered | 100.0% | 0.0% | 6.0% | 100.0% | 34.0% | **83.3%** |
+| Static-Graph-PPR-Filtered | 100.0% | 75.0% | **100.0%** | 100.0% | 98.0% | 71.7% |
+| **TC-SynPPR** | 100.0% | **99.5%** | 98.0% | 100.0% | **100.0%** | 75.0% |
+| BM25-Unfiltered | 100.0% | 0.0% | 0.0% | 100.0% | 58.0% | 73.3% |
+| Standard-Vector-RAG-Unfiltered | 100.0% | 0.0% | 0.0% | 100.0% | 18.0% | 81.7% |
 
-The **migration split** is the important detail. Both halves ask about the same live fact:
+**The five-hop column is the one the two-hop migration could not produce.** A two-hop rename is handled correctly by a plain "blank the dead row" transition matrix, so both graph systems scored 100% and the redirect proved nothing. A five-hop chain changes that: the mass has to survive four intermediate invalidations, and each deprecated node also links to a plausible but abandoned branch, so a walker that follows *any* outbound edge from a dead node lands on the wrong terminus. Static-PPR gets 98% (it loses one chain to the branch); TC-SynPPR gets 100%. **That is the clean separation, and it is reported as its own query kind so a regression shows up by name instead of being averaged away.**
+
+The **two-hop migration split** is still reported because it separates the graph systems from the lexical ones:
 
 - **old vocab** names *only retired words*. The live answer contains none of them, so it is lexically unreachable — BM25 gets 18%, TF-IDF 6%, both unfiltered stores 0%. Only a system that follows `REPLACED_BY` from the dead vocabulary reaches it.
-- **control** asks the same question in the *new* words. Everyone scores 100% here. Reporting a single combined "migration" number would let that control success hide the real failure.
-
-The **multi-hop** row is the other half of the argument. A three-hop causal chain is asked about by its *symptom*; the answer mentions none of those words. Lexical retrieval scores **0.0% over 200 queries**. A graph gets 75%. Only a graph with typed causal edges reaches the terminal fact every time.
+- **control** asks the same question in the *new* words. Everyone scores 100%. Reporting a single combined "migration" number would let that control success hide the real failure.
 
 ### Where CortexDB loses
 
 Stated plainly, because a benchmark that only reports wins is marketing:
 
-- **Guardrail recall: TC-SynPPR loses to BM25-Filtered**, 73.3% vs 75.0% over 60 queries. BM25's exact-phrase matching is genuinely good at finding "never do X" rules — slightly better than the walk here. The `(1 + μ)` boost is not enough to close it.
-- **Latency.** BM25 is 2× faster (9.19 ms vs 18.62 ms). Inherent: an inverted index is a lookup, a PageRank walk is 20 sparse matrix-vector products. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task.
-- **Multi-hop NDCG is 50.0%** despite 100% recall, and **MRR is 0.333** — the walk finds the right fact, but often at position 2 or 3, because intermediate nodes on the chain carry real mass too. Reported, not smoothed away.
-- **Migration old-vocab is a TIE with Static-Graph-PPR-Filtered**, both at 100%. The blank transition row on an invalidated node plus a live successor already routes correctly in that baseline, so this corpus does not separate the two. The redirect still matters for the plain graph walk (BM25 and vector both fail), but it is not the deciding feature here. Reported as `tie`, not as a win.
-- **"TFIDF-Cosine-Filtered" is not a dense encoder.** There is no LLM API key in this environment, so it is a deterministic sparse TF-IDF cosine over word unigrams, bigrams and character trigrams. It is a *weaker* stand-in for a real embedding model, and a real one would score better on the control cases — though it still would have no mechanism to follow a rename.
-
----
+- **Latency, still.** TF-IDF is 1.5× faster (5.11 ms vs 7.50 ms at p50) and the p99 tail is worse (41.4 ms vs 19.2 ms). Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
+- **Guardrail recall loses to TFIDF-Cosine-Filtered**, 75.0% vs **83.3%** over 60 queries. It ties BM25 at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7% with fusion on versus off) and the hijack rate stays at 0.00%, but that is still 8.3 points behind a sparse cosine that matches rule vocabulary directly. Guardrail queries are paraphrases of short imperative rules, which is the case where exact-token matching is simply the right tool and a graph walk is not.
+- **The dense vector baseline also beats TC-SynPPR on guardrails** (81.7% unfiltered vs 75.0%), which is the same effect from the other direction: rule text is lexically distinctive, so any similarity model over raw text does well. This is reported as the loss it is.
+- **Two-hop migration old-vocab is a LOSS against Static-Graph-PPR**, 98.0% vs 100.0%. The blank-transition-row baseline already routes correctly on the two-hop case, so this corpus does not separate the two graph systems there — and TC-SynPPR gives up two points rather than tying. It is the five-hop chains that separate them, and on those TC-SynPPR wins 100% to 98%.
+- **NDCG@10 of 71.97% is only 6.8 points above Static-PPR** despite 10.4 points of recall advantage: the walk finds the right fact, but intermediates on the chain carry real mass too, so it often sits at position 2 or 3. Reported, not smoothed.
+- **The neural encoder does not help multi-hop, and the diagnostics say why.** The correct root-cause fact ranks ~1,504th of 1,820 by neural similarity to the symptom question — it is semantically unlike the symptom by construction, because "no shared vocabulary" also means "no shared meaning" to a sentence encoder. Multi-hop is reached by *walking edges*, not by embedding similarity. The encoder earns its place on migration and guardrail wording, not here.
 
 ## Quick start
 
 ```bash
 npm install
 npm run benchmark      # writes BENCHMARK_RESULTS.json + .md
-npm test               # 89 unit tests
+npm test               # 195 unit tests
 npm run typecheck      # tsc --noEmit, zero errors
 npm run dev            # inspector on http://127.0.0.1:3100
 ```
@@ -228,8 +233,43 @@ npm run dev            # inspector on http://127.0.0.1:3100
 | `memory_rollback` | Exact undo by replaying commit ops in reverse |
 | `memory_log` | Commit history, newest first |
 | `memory_rollback_preview` | What a rollback *would* change, changing nothing |
+| `memory_verify_action` | Check a proposed command against stored guardrails **before** running it |
 
 The tool descriptions state what the engine **cannot** do. `memory_reinforce` says so explicitly: the engine cannot distinguish a task that succeeded from an agent that believes it succeeded, so reinforcing a wrong answer entrenches the wrong answer.
+
+### Executable guardrails
+
+Context injection is advice. `memory_verify_action` is an interlock:
+
+```jsonc
+// call
+{ "proposed_code_or_command": "git push --force origin main",
+  "context_query": "pushing a fix to a shared branch" }
+
+// result
+{ "verdict": "BLOCKED",
+  "enforced": true,
+  "violations": [{
+    "ruleId": "guard-force-push",
+    "ruleText": "Never force-push to a shared branch.",
+    "kind": "anti-pattern",
+    "matched": "git push --force",
+    "pattern": "git\\s+push[^\\n]*--force(?![-a-z])",
+    "explanation": "a force-push rewrites history that other people have already pulled"
+  }]}
+```
+
+**Read `enforced` before treating `PASS` as approval.** When it is `false`, no stored rule could be expressed as a pattern, so `PASS` means *nothing was checked*, not *this is safe*. The payload says that in words too, because an agent that reads only the JSON will otherwise stop at the verdict.
+
+Guardrails gain optional `anti_pattern_regex`, `required_pattern_regex` and `severity` (`block` / `warn` / `info`). A `block` match wins over a `warn`; an `info` match is reported and changes nothing. Patterns are compiled case-insensitively and without flags, so repeated verification is deterministic — a guardrail that can be argued with is not a guardrail, and neither is one whose verdict drifts.
+
+Two real false positives are recorded as tests, because both would have taught a user to disable the interlock:
+
+- `DELETE FROM orders WHERE id = 42` was blocked as an unfiltered delete. The negative lookahead `(?!WHERE)` let the regex engine backtrack to a shorter `\w+` match. Fixed by applying the lookahead to the statement tail.
+- `rm -rf ./node_modules` was blocked as a root delete. The `\.` alternative matched the leading `.`. Fixed by anchoring the token end.
+
+A rule that is only prose is reported as `enforceable: false` rather than silently passing. A malformed regex is reported as a **violation**, because a rule that cannot be compiled is broken, not satisfied.
+
 
 ---
 
@@ -253,7 +293,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 
 ## What is in the tests
 
-89 unit tests and 12 Playwright tests. They assert **properties**, not fixtures:
+195 unit tests and 12 Playwright tests. They assert **properties**, not fixtures:
 
 - An invalidated node is never in the output ranking, **but can still seed a query** — the two halves of the redirect, which must hold simultaneously or the migration case silently degrades to "filter dead rows".
 - Total mass is preserved at 1.0 across iterations, including dangling redistribution.
@@ -261,11 +301,17 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 - A correction undoes to *exactly* the prior state — rollback replays recorded operations in reverse.
 - The compiled context **never** exceeds its budget, swept across 14 budget sizes from 10 to 2,000 tokens.
 - An unrelated guardrail does not outrank the fact that was asked for (this was a real bug; the regression test is named after it).
+- **The CSR solver equals a dense reference multiply**, on five random graphs of increasing size plus a graph with dangling nodes and a 2-cycle, to 1e-12 on every rank. An optimisation that computes a different number is a bug, so the equivalence is checked rather than asserted.
+- **The CSR solver does 5,000 nodes in under 3 ms**, measured in the test rather than claimed in a comment.
+- **The real ONNX model produces 384-d unit vectors** and separates related from unrelated sentences that share no vocabulary. The test *skips* when the model is unavailable — a skipped test is honest; one that passes against the fallback embedder is not.
+- **Embedding cache keys include the model id**, so switching models cannot silently serve the old vectors.
+- **The guardrail verifier blocks what it should and only that**: real destructive commands block, `git push --force-with-lease` and `rm -rf ./node_modules` do not. Both false positives were found by these tests and fixed.
+- **RRF does not lift a rule on a factual question.** This test caught a real design flaw: a decaying weight was not enough, because RRF compares *ranks* and a rank-1 lexical hit wins regardless of how small its weight is. Only a threshold gate fixed it.
 - **The corpus validates itself with 24 tests, four of which are negative:** they mutate a valid corpus and assert the validator *catches* it — a leaked multi-hop term, a two-answer query, duplicate graded content, a too-small sample. A validator that always returns `[]` would pass a naive test suite and protect nothing.
 - **Cross-tier separation is asserted through the API**, not by scraping the table: Tier B must have a non-zero stale-leakage figure while every Tier A system is exactly 0. If that invariant ever breaks, the "stale leakage" column has gone back to being decorative.
 
 ```
-tests 89 · pass 89 · fail 0
+tests 195 · pass 195 · fail 0
 e2e   12 · pass 12 · fail 0
 ```
 
@@ -273,25 +319,28 @@ e2e   12 · pass 12 · fail 0
 
 ## Things that are honestly not done
 
-- **No real embedding model.** See the note in the benchmark section. The vector baseline is sparse and weaker than a dense encoder.
-- **Token counts are estimated.** `⌈latin/3.6⌉ + wide_chars` with CJK/Hangul/Kana counted as one token each. No tokenizer is installed; the estimate deliberately over-counts Latin text.
+- **The neural encoder does not improve multi-hop, and it actively hurts it if you let it dominate the seed.** Measured: multi-hop recall is 100% with a sparse seed, 17.5% with a pure neural seed, 62.5% with a mean-centred neural seed, and 96.7% once the two are blended. The root cause is in the diagnosis rather than the tuning — the correct root-cause fact ranks ~1,504th of 1,820 by semantic similarity to its own symptom query, because the corpus builds those pairs to share *no* meaning as well as no vocabulary. A sentence encoder is the wrong tool for that, and the code now says so instead of hiding a blend constant.
+- **The vector baseline is still not a strong dense retriever.** It is `all-MiniLM-L6-v2`, a 22 MB quantized model. A larger encoder or a cross-encoder reranker would do better at every semantic task here. It is real and local and needs no API key, which is the claim being made — not that it is state of the art.
+- **Token counts are estimated.** `⌈latin/3.6⌉ + wide_chars` with CJK/Hangul/Kana counted as one token each. MiniLM's tokenizer is available but the *context budget* is for the downstream model's tokenizer, which is unknown here. The estimate deliberately over-counts Latin text.
 - **Convergence is not always reached in 20 iterations.** The spec's `maxIterations: 20` and `tolerance: 1e-6` are mutually unreachable for a concentrated seed: the $(1-d)p$ term re-injects the same mass every iteration, so the step bottoms out near $0.15\|p\|$ — measured at $\approx 0.0775$. The solver reports `converged: false` with the real residual rather than asserting success. The ranking is stable; the flag is truthful.
-- **Guardrail precision is not solved.** TC-SynPPR loses this one by 1.7 points over 60 queries. The `(1 + μ)` boost is relative to the node's own mass, which stops an irrelevant rule hijacking the top rank but does not make a genuinely relevant rule beat exact-phrase matching. A larger $\\mu$ would fix the benchmark and re-break the unrelated-guardrail case; the tradeoff has not been resolved.
-- **Migration old-vocab does not separate TC-SynPPR from Static-Graph-PPR.** Both reach 100%. That baseline's blank transition row for a dead node with a live successor already routes correctly on this corpus, so the redirect is *not* what distinguishes them here — it is what distinguishes both from every lexical and vector system, which score 0–18%. The corpus would need a longer rename chain or a competing live neighbour to separate them, and it does not have one.
+- **Guardrail recall is a loss, not a win.** TF-IDF cosine scores 83.3% against TC-SynPPR's 75.0%, and BM25 ties at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7%) and the hijack rate is 0.00%, but the net result is still 8.3 points behind exact-token matching on queries that are paraphrases of short imperative rules. A graph walk is the wrong shape for that question, and the honest framing is "fusion helped and was not enough".
+- **Guardrail enforcement is regex-only.** A rule expressible as a pattern is enforced deterministically; a rule stored as prose is `enforceable: false` and cannot block anything. There is no model judging intent, which is a deliberate tradeoff — a guardrail that can be argued with is not a guardrail — but it means most natural-language rules are advisory.
+- **Latency is still worse than BM25 and has a heavy tail.** p50 is 7.50 ms versus 9.04 ms for BM25 (now competitive) but p99 is 41.4 ms versus 18.1 ms. The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings.
 - **The benchmark is synthetic.** It measures behaviour on a problem with known properties, not on anyone's real memory. A real distribution would have messier chains, ambiguous subjects, and facts that are partly true — none of which are modelled.
 - **SQLite is single-writer.** WAL helps concurrent readers, but this is not a distributed system and does not pretend to be.
 - **No authentication on the REST API.** It binds loopback only and is meant for local inspection.
+
 
 ---
 
 ## Layout
 
 ```
-src/engine/     types, TF-IDF text layer, TC-SynPPR, context compiler
+src/engine/     types, text layer, CSR graph, embedder, RRF, guardrails, TC-SynPPR, compiler
 src/storage/    SQLite store with bi-temporal + commits, MemoryService
 src/mcp/        MCP stdio server
 src/benchmark/  corpus generator + validator, six retrievers, runner, CLI
-app/            Next.js inspector (5 API routes + 5 panels)
+app/            Next.js inspector (5 API routes + 6 panels)
 tests/          engine + storage + corpus unit tests
 e2e/            Playwright
 scripts/        diagnostics used to find the bugs described below
@@ -330,6 +379,38 @@ Every one of these was invisible at 6–16 samples and became obvious at 200.
 **10. Guardrails that were never buried.** The rules were emitted before the distractors, so they were the *newest* facts in the timeline with nothing after them — the exact opposite of "learned early, then buried under months of work". The rule text and the query set were both fine; the timeline made the test vacuous, and `last_activated_at` reads the timeline. Found by adding an invariant that asserts ≥100 turns follow the last rule, which immediately reported **0**. With the ordering corrected, the rules now sit under 5,000 later turns across 83 corpus hours.
 
 Four of the ten were cases where the instrument was lying, not the thing being measured. Checking that the benchmark *can* fail was worth more than the benchmark.
+
+### And four more, from the performance and embedding work
+
+The upgrade round was supposed to be about speed and neural embeddings. It mostly found places where my own diagnostics were wrong.
+
+**11. A neural seed that destroyed multi-hop recall, and the diagnosis that explained it.** Swapping the sparse seed for 384-d embeddings dropped multi-hop from 100% to **17.5%**. The instinct is to tune the constant until the number recovers. The measurement said something more useful: the best match to a symptom query scored 0.73, the relative floor sat at 0.11, and **1,509 of 1,820 nodes were above the floor**. Taking the top 24 of 1,509 near-identical scores is close to arbitrary, and the correct trigger was not among them.
+
+The cause is that neural cosines have a common baseline — every pair of English sentences scores 0.1–0.3 — so a fixed top-k cut that works on sparse cosines (where unrelated documents score ~0) prunes nothing. Centring recovered 17.5% → 62.5%. Blending sparse and neural at 0.5 recovered it to 96.7%. The blend is documented as a measured compromise, not a discovery: the corpus's multi-hop pairs share no *meaning* either, so the encoder cannot help there and the sparse path does the work.
+
+**12. A diagnostic that reported 73.3% for a configuration scoring 65.0%.** The gap came from building the index by hand instead of through the runner: the script never called `bulkLink`, so `edges: 0` and every system silently fell back to lexical ranking. A benchmark harness that measures a graph system with no graph is not a slightly wrong measurement, it is a different system. The script now creates the edges and prints the count, so the failure is visible next time.
+
+**13. A "placeholder" regex that blocked everything.** One builtin rule carried `requiredPattern: "(?!)"` as a comment-documented no-op. `(?!)` is an always-*failing* assertion, not an always-passing one, so every action became a required-pattern violation and the verifier returned BLOCKED for `npm run build`. The lesson went into the suite: a pattern that is supposed to be inert needs a test, because it is indistinguishable from a bug.
+
+**14. A guardrail gate that let unrelated rules win.** RRF with a plain specificity *weight* did not protect precision, and the test written to check that caught it immediately: at specificity 0.0 on "What is the billing timeout set to?", the rules still took ranks 1 and 2 — because RRF compares **ranks**, so a rank-1 lexical hit contributes the same `1/61` no matter how small its weight. A decaying weight cannot express "this signal is not applicable". Only a threshold gate could, and the measured false-positive hijack rate is 0.00% with the gate versus a rule at the top of every factual answer without it.
+
+Every one of these four was found by measuring, not by reading. Three of them were bugs in the instrument rather than the thing being measured.
+
+### Profiling, and the optimisation that was not where I expected
+
+The CSR rewrite took the solve from ~4 ms to **1.26 ms** on 6,500 nodes, which is the number the module was written for. End-to-end latency did not move: it stayed at ~24 ms, and the breakdown said why —
+
+```
+buildTransitions (rebuilt every query)      0.69 ms
+buildSeedVector                             20.87 ms   <-- the actual cost
+solve (CSR)                                  1.15 ms
+encode one query (ONNX)                      1.33 ms
+```
+
+`buildSeedVector` was computing a cosine against all 6,820 nodes to discover that most were exactly zero. An inverted index fixed the sparse path (20.9 ms → **1.12 ms**), but not the neural one, until the same diagnostic that explained bug #11 justified pruning there too: the correct multi-hop answer ranks 1,504th by semantic similarity, so it is reached by *walking edges*, not by being semantically close. Pruning the neural candidate set to the vocabulary neighbourhood raised recall slightly (95.69% → 96.67%) and cut p50 from 24.4 ms to **7.5 ms**.
+
+The honest summary is that the scheduled optimisation was worth 1.4 ms and the unscheduled one was worth 17 ms. Only the profiler knew that in advance, and I did not.
+
 
 ---
 

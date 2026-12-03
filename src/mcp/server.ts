@@ -21,6 +21,7 @@ import {
 
 import { MemoryService } from "../storage/service.js";
 import { EDGE_KINDS } from "../engine/types.js";
+import { BUILTIN_GUARDRAILS, verifyAction, type GuardrailRule } from "../engine/guardrails.js";
 
 const DB_PATH = process.env.CORTEXDB_PATH ?? "./data/cortexdb.db";
 
@@ -180,6 +181,34 @@ const TOOLS = [
       required: ["commit_id"],
     },
   },
+  {
+    name: "memory_verify_action",
+    description:
+      "Deterministically check a proposed command or code snippet against stored guardrails " +
+      "BEFORE running it. Returns PASS, WARN or BLOCKED with the exact rule and the exact " +
+      "matched text that fired. " +
+      "READ `enforced` BEFORE TREATING PASS AS APPROVAL: when it is false, no stored rule " +
+      "could be expressed as a pattern, so PASS means 'nothing was checked', not 'this is " +
+      "safe'. " +
+      "This is a regex interlock over rules that have patterns -- it cannot reason about " +
+      "intent, and a rule stored as prose alone is not enforced.",
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        proposed_code_or_command: {
+          type: "string",
+          description: "The exact command or snippet you are about to run.",
+        },
+        context_query: {
+          type: "string",
+          description:
+            "What you are trying to accomplish, in words. Used to retrieve the relevant " +
+            "guardrails; omit to check against every stored rule.",
+        },
+      },
+      required: ["proposed_code_or_command"],
+    },
+  },
 ];
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
@@ -285,6 +314,64 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           commits: affected.map((entry) => ({ id: entry.id, message: entry.message })),
           changes_in_target_commit: diff.changes,
           note: "Nothing was changed. Rollback replays these operations in reverse.",
+        });
+      }
+
+      case "memory_verify_action": {
+        const action = String(input.proposed_code_or_command ?? "");
+        const contextQuery = String(input.context_query ?? "").trim();
+
+        // Which rules to check. With a context query, retrieve the guardrails the engine
+        // considers relevant -- which is the whole point of putting them in a memory in the
+        // first place: the rule that applies is not known ahead of time.
+        //
+        // Without one, check EVERY stored rule. That is the conservative direction: a
+        // verifier that silently checks nothing because it was not told what to look for is
+        // the failure mode that makes an interlock worse than none.
+        let rules: GuardrailRule[] = BUILTIN_GUARDRAILS;
+
+        if (contextQuery.length > 0) {
+          const relevant = service.query(contextQuery, { topK: 20 });
+
+          // Stored guardrails that the query actually reached, as prose-only rules.
+          //
+          // They are appended as `enforceable: false` rather than being guessed into a
+          // pattern: turning "never deploy on a Friday" into a regex automatically is
+          // exactly the kind of inference that produces a rule blocking the wrong thing.
+          const stored: GuardrailRule[] = relevant.ranked
+            .filter((entry) => entry.node.is_guardrail)
+            .filter((entry) => !BUILTIN_GUARDRAILS.some((rule) => rule.id === entry.node.id))
+            .map((entry) => ({
+              id: entry.node.id,
+              text: entry.node.content,
+              severity: "warn" as const,
+            }));
+
+          rules = [...BUILTIN_GUARDRAILS, ...stored];
+        }
+
+        const result = verifyAction(action, rules);
+
+        return ok({
+          verdict: result.verdict,
+          enforced: result.enforced,
+          // Stated in the payload, not only in the tool description: an agent that reads
+          // the JSON and stops there must still see this.
+          interpretation:
+            result.verdict === "BLOCKED"
+              ? "Do not run this. The violations name the rule and the exact matched text."
+              : result.enforced
+                ? "No enforceable rule fired. This is not a safety proof, only the absence of a pattern match."
+                : "No rule could be enforced mechanically. PASS here means nothing was checked.",
+          violations: result.violations,
+          notices: result.notices,
+          evaluated: result.evaluated,
+          action,
+          context_query: contextQuery || null,
+          rules_checked: rules.length,
+          enforceable_rules: rules.filter(
+            (rule) => rule.antiPattern !== undefined || rule.requiredPattern !== undefined
+          ).length,
         });
       }
 

@@ -7,12 +7,12 @@
 | property | value |
 |---|---|
 | Seed | `0x5eed1234` (fixed; the corpus is byte-identical on every run) |
-| Facts | 6520 |
-| Overwrite chains | 250 x 4 stages |
+| Facts | 6820 |
+| Overwrite chains | 300 x 4 stages |
 | Guardrail rules | 20 |
-| Causal edges | 1700 |
+| Causal edges | 1950 |
 | Distractor records | 5000 |
-| Queries | **460** (multihop: 200, update: 100, migration: 100, guardrail: 60) |
+| Queries | **510** (multihop: 200, update: 100, migration: 100, guardrail: 60, deep-migration: 50) |
 | Cutoffs | Recall@5 and Recall@10, plus NDCG@10 and MRR@10 |
 
 Query counts are fixed, not incidental. At 6 multi-hop queries a single unlucky case moves the mean by 17 percentage points, which is not a measurement.
@@ -23,10 +23,10 @@ Every system in this tier knows about `invalidated_at` and refuses to return a s
 
 | System | Tier | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms | p95 ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | A · fair | 43.04% | 44.35% | 42.15% | 0.415 | 0.00% | 0.00% | 9.17 | 10.87 |
-| TFIDF-Cosine-Filtered | A · fair | 42.39% | 43.04% | 41.36% | 0.408 | 0.00% | 0.00% | 14.41 | 16.37 |
-| Static-Graph-PPR-Filtered | A · fair | 85.00% | 85.43% | 67.44% | 0.614 | 0.00% | 0.00% | 19.47 | 21.30 |
-| **TC-SynPPR** | A · ours | 96.30% | 96.52% | 73.40% | 0.657 | 0.00% | 0.00% | 18.17 | 19.98 |
+| BM25-Filtered | A · fair | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | 0.00% | 9.30 | 10.62 |
+| TFIDF-Cosine-Filtered | A · fair | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | 0.00% | 5.86 | 6.75 |
+| Static-Graph-PPR-Filtered | A · fair | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | 0.00% | 19.47 | 23.10 |
+| **TC-SynPPR** | A · ours | 95.88% | 96.67% | 71.97% | 0.638 | 0.00% | 0.00% | 8.07 | 10.80 |
 
 ## Tier B — real-world default (not a fair fight)
 
@@ -34,8 +34,8 @@ These have **no** bi-temporal state: rows are appended and nothing knows the old
 
 | System | Tier | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms | p95 ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Unfiltered | B · unfiltered | 41.96% | 42.17% | 29.47% | 0.254 | 32.83% | 7.63% | 2.35 | 2.81 |
-| Standard-Vector-RAG-Unfiltered | B · unfiltered | 41.96% | 42.39% | 30.17% | 0.262 | 32.61% | 7.61% | 14.94 | 16.80 |
+| BM25-Unfiltered | B · unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.35% | 8.04% | 2.38 | 2.82 |
+| Standard-Vector-RAG-Unfiltered | B · unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | 7.98% | 5.70 | 7.04 |
 
 ## By query kind
 
@@ -47,39 +47,39 @@ An average over all queries hides the thing that matters, so this is broken out.
 |---|---:|---:|---:|---:|---:|---:|
 | Update | 100 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
 | Multi-hop | 200 | 0.00% | 0.00% | 0.00% | 0.000 | 0.00% |
-| Migration (old vocab) | 50 | 0.08% | 0.18% | 0.08% | 0.055 | 0.00% |
+| Migration (old vocab) | 50 | 0.00% | 0.00% | 0.00% | 0.000 | 0.00% |
 | Migration (control) | 50 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
-| Guardrail | 60 | 0.73% | 0.75% | 0.66% | 0.634 | 0.00% |
+| Guardrail | 60 | 0.73% | 0.75% | 0.65% | 0.622 | 0.00% |
 
 ### TFIDF-Cosine-Filtered
 
 | Kind | n | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak |
 |---|---:|---:|---:|---:|---:|---:|
-| Update | 100 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
+| Update | 100 | 1.00% | 1.00% | 0.99% | 0.988 | 0.00% |
 | Multi-hop | 200 | 0.00% | 0.00% | 0.00% | 0.000 | 0.00% |
-| Migration (old vocab) | 50 | 0.04% | 0.06% | 0.03% | 0.026 | 0.00% |
-| Migration (control) | 50 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
-| Guardrail | 60 | 0.72% | 0.75% | 0.64% | 0.608 | 0.00% |
+| Migration (old vocab) | 50 | 0.00% | 0.04% | 0.01% | 0.005 | 0.00% |
+| Migration (control) | 50 | 0.78% | 0.98% | 0.64% | 0.535 | 0.00% |
+| Guardrail | 60 | 0.80% | 0.83% | 0.76% | 0.732 | 0.00% |
 
 ### Static-Graph-PPR-Filtered
 
 | Kind | n | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak |
 |---|---:|---:|---:|---:|---:|---:|
 | Update | 100 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
-| Multi-hop | 200 | 0.75% | 0.75% | 0.38% | 0.250 | 0.00% |
-| Migration (old vocab) | 50 | 1.00% | 1.00% | 0.99% | 0.990 | 0.00% |
-| Migration (control) | 50 | 1.00% | 1.00% | 0.99% | 0.990 | 0.00% |
-| Guardrail | 60 | 0.68% | 0.72% | 0.60% | 0.560 | 0.00% |
+| Multi-hop | 200 | 0.75% | 0.75% | 0.36% | 0.233 | 0.00% |
+| Migration (old vocab) | 50 | 0.98% | 1.00% | 0.73% | 0.638 | 0.00% |
+| Migration (control) | 50 | 1.00% | 1.00% | 0.95% | 0.928 | 0.00% |
+| Guardrail | 60 | 0.55% | 0.68% | 0.55% | 0.515 | 0.00% |
 
 ### TC-SynPPR
 
 | Kind | n | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak |
 |---|---:|---:|---:|---:|---:|---:|
 | Update | 100 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
-| Multi-hop | 200 | 1.00% | 1.00% | 0.50% | 0.333 | 0.00% |
-| Migration (old vocab) | 50 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
-| Migration (control) | 50 | 1.00% | 1.00% | 0.99% | 0.990 | 0.00% |
-| Guardrail | 60 | 0.72% | 0.73% | 0.63% | 0.600 | 0.00% |
+| Multi-hop | 200 | 0.98% | 0.99% | 0.49% | 0.319 | 0.00% |
+| Migration (old vocab) | 50 | 0.96% | 0.98% | 0.83% | 0.773 | 0.00% |
+| Migration (control) | 50 | 1.00% | 1.00% | 0.92% | 0.889 | 0.00% |
+| Guardrail | 60 | 0.73% | 0.75% | 0.70% | 0.682 | 0.00% |
 
 ### BM25-Unfiltered
 
@@ -88,18 +88,18 @@ An average over all queries hides the thing that matters, so this is broken out.
 | Update | 100 | 1.00% | 1.00% | 0.47% | 0.293 | 100.00% |
 | Multi-hop | 200 | 0.00% | 0.00% | 0.00% | 0.000 | 0.00% |
 | Migration (old vocab) | 50 | 0.00% | 0.00% | 0.00% | 0.000 | 100.00% |
-| Migration (control) | 50 | 1.00% | 1.00% | 1.00% | 1.000 | 2.00% |
-| Guardrail | 60 | 0.72% | 0.73% | 0.65% | 0.623 | 0.00% |
+| Migration (control) | 50 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
+| Guardrail | 60 | 0.68% | 0.73% | 0.64% | 0.616 | 0.00% |
 
 ### Standard-Vector-RAG-Unfiltered
 
 | Kind | n | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak |
 |---|---:|---:|---:|---:|---:|---:|
-| Update | 100 | 1.00% | 1.00% | 0.51% | 0.346 | 100.00% |
+| Update | 100 | 0.95% | 0.99% | 0.57% | 0.427 | 99.00% |
 | Multi-hop | 200 | 0.00% | 0.00% | 0.00% | 0.000 | 0.00% |
-| Migration (old vocab) | 50 | 0.00% | 0.00% | 0.00% | 0.000 | 100.00% |
-| Migration (control) | 50 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
-| Guardrail | 60 | 0.72% | 0.75% | 0.63% | 0.595 | 0.00% |
+| Migration (old vocab) | 50 | 0.00% | 0.00% | 0.00% | 0.000 | 52.00% |
+| Migration (control) | 50 | 0.74% | 0.94% | 0.55% | 0.423 | 4.00% |
+| Guardrail | 60 | 0.78% | 0.82% | 0.74% | 0.719 | 0.00% |
 
 ## Verdict
 
@@ -107,20 +107,21 @@ Computed from the tables above by the runner, not asserted by the author. Tier A
 
 | Tier | Metric | Outcome | Winner | Margin |
 |---|---|---|---|---:|
-| fair | Recall@5 (%) vs fair baselines | win | TC-SynPPR | 11.30 |
-| fair | Recall@10 (%) vs fair baselines | win | TC-SynPPR | 11.09 |
-| fair | NDCG@10 (%) vs fair baselines | win | TC-SynPPR | 5.96 |
-| fair | MRR vs fair baselines | win | TC-SynPPR | 0.04 |
-| fair | Mean latency (ms) vs fair baselines | **loss** | BM25-Filtered | -9.00 |
-| fair | multihop Recall@10 (%) vs fair baselines | win | TC-SynPPR | 25.00 |
-| fair | guardrail Recall@10 (%) vs fair baselines | **loss** | BM25-Filtered | -1.67 |
-| fair | migration_old_vocab Recall@10 (%) vs fair baselines | **tie** | tie | 0.00 |
-| unfiltered | Stale-fact leakage (%) of an unfiltered store (not a fair fight) | **loss** | BM25-Unfiltered | 32.83 |
+| fair | Recall@5 (%) vs fair baselines | win | TC-SynPPR | 12.15 |
+| fair | Recall@10 (%) vs fair baselines | win | TC-SynPPR | 10.40 |
+| fair | NDCG@10 (%) vs fair baselines | win | TC-SynPPR | 6.80 |
+| fair | MRR vs fair baselines | win | TC-SynPPR | 0.05 |
+| fair | Mean latency (ms) vs fair baselines | **loss** | TFIDF-Cosine-Filtered | -2.21 |
+| fair | multihop Recall@10 (%) vs fair baselines | win | TC-SynPPR | 24.50 |
+| fair | guardrail Recall@10 (%) vs fair baselines | **loss** | TFIDF-Cosine-Filtered | -8.33 |
+| fair | migration_old_vocab Recall@10 (%) vs fair baselines | **loss** | Static-Graph-PPR-Filtered | -2.00 |
+| unfiltered | Stale-fact leakage (%) of an unfiltered store (not a fair fight) | **loss** | BM25-Unfiltered | 32.35 |
 
 ### Where TC-SynPPR loses the fair comparison
 
-- **Mean latency (ms) vs fair baselines** goes to **BM25-Filtered** by 9.00. Reported as a loss rather than explained away.
-- **guardrail Recall@10 (%) vs fair baselines** goes to **BM25-Filtered** by 1.67. Reported as a loss rather than explained away.
+- **Mean latency (ms) vs fair baselines** goes to **TFIDF-Cosine-Filtered** by 2.21. Reported as a loss rather than explained away.
+- **guardrail Recall@10 (%) vs fair baselines** goes to **TFIDF-Cosine-Filtered** by 8.33. Reported as a loss rather than explained away.
+- **migration_old_vocab Recall@10 (%) vs fair baselines** goes to **Static-Graph-PPR-Filtered** by 2.00. Reported as a loss rather than explained away.
 
 ## Reproducing
 

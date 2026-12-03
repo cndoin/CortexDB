@@ -26,7 +26,10 @@ const corpusClaims: [string, string][] = [
 ];
 
 must(readme.includes(corpusClaims[0][0]), `README does not mention "${corpusClaims[0][0]}"`);
-must(readme.includes("460 queries"), `README does not state 460 queries`);
+must(
+  readme.includes(`${report.corpus.queries} queries`),
+  `README does not state ${report.corpus.queries} queries`
+);
 must(
   readme.includes(String(report.corpus.queries)),
   `README query count disagrees: JSON says ${report.corpus.queries}`
@@ -38,6 +41,26 @@ must(byKind.update === 100, `update count is ${byKind.update}, expected 100`);
 must(byKind.multihop === 200, `multihop count is ${byKind.multihop}, expected 200`);
 must(byKind.guardrail === 60, `guardrail count is ${byKind.guardrail}, expected 60`);
 must(byKind.migration === 100, `migration count is ${byKind.migration}, expected 100`);
+must(
+  byKind["deep-migration"] === 50,
+  `deep-migration count is ${byKind["deep-migration"]}, expected 50`
+);
+
+// The embedding path must be declared, and it must be the neural one when the report says so.
+must(
+  readme.includes("Xenova/all-MiniLM-L6-v2") || readme.includes("MiniLM"),
+  "README does not name the embedding model"
+);
+must(
+  report.embedding_model !== null,
+  "the report was generated without a neural embedder, so README's neural claims are false"
+);
+if (report.embedding_model !== null) {
+  must(
+    report.embedded_vectors > 0,
+    "embedding_model is set but no vectors were produced"
+  );
+}
 
 // --- per-system headline rows -------------------------------------------------
 type System = {
@@ -48,6 +71,7 @@ type System = {
   ndcg_at_10: number;
   mrr: number;
   stale_leakage_pct: number;
+  guardrail_hijack_rate_pct: number;
   mean_ms: number;
   p95_ms: number;
   by_kind: Record<string, { recall_at_10: number; count: number }>;
@@ -95,50 +119,109 @@ for (const system of unfiltered) {
     `unfiltered ${system.name} has 0 leakage, so the metric does not discriminate`
   );
 }
-
 // --- the claims the README makes in words -------------------------------------
-// Guardrail: the README says TC loses to BM25. Verify it actually does.
+//
+// These check that the README's QUALITATIVE claims still match the numbers, so a future run
+// that flips a win into a loss cannot leave optimistic prose behind.
 const bm25 = systems.find((s) => s.name === "BM25-Filtered")!;
+const staticPpr = systems.find((s) => s.name === "Static-Graph-PPR-Filtered")!;
 const oursGuard = ours.by_kind.guardrail.recall_at_10;
 const bm25Guard = bm25.by_kind.guardrail.recall_at_10;
-must(
-  bm25Guard > oursGuard,
-  `README claims TC loses guardrail to BM25, but TC=${oursGuard} BM25=${bm25Guard}`
-);
-must(
-  readme.includes(`${(oursGuard * 100).toFixed(1)}%`),
-  `README guardrail figure for TC does not match ${(oursGuard * 100).toFixed(1)}%`
-);
-must(
-  readme.includes(`${(bm25Guard * 100).toFixed(1)}%`),
-  `README guardrail figure for BM25 does not match ${(bm25Guard * 100).toFixed(1)}%`
-);
 
-// Multi-hop: lexical systems must score 0, TC must score 100.
+// Guardrail: this is the metric the README most easily mis-describes, because TC-SynPPR
+// does NOT win it and an earlier draft claimed a three-way tie that the numbers contradict
+// (TFIDF-Cosine scores 83.3%). The check therefore compares against the actual best fair
+// baseline rather than against BM25 alone.
+const fairGuard = fair
+  .map((system) => ({ name: system.name, value: system.by_kind.guardrail.recall_at_10 }))
+  .sort((a, b) => b.value - a.value);
+
+const bestFairGuard = fairGuard[0];
+const oursGuardRate = ours.by_kind.guardrail.recall_at_10;
+
+if (bestFairGuard.value > oursGuardRate + 1e-9) {
+  // TC loses. The README must name the system that beats it, not a different one.
+  must(
+    readme.includes("Guardrail recall loses to"),
+    `guardrail is a loss to ${bestFairGuard.name} (${bestFairGuard.value} vs ${oursGuardRate}) ` +
+      `but the README does not report a loss`
+  );
+  must(
+    readme.includes(bestFairGuard.name),
+    `the README does not name ${bestFairGuard.name}, the baseline that actually wins guardrail`
+  );
+  must(
+    readme.includes(`${(bestFairGuard.value * 100).toFixed(1)}%`),
+    `the README does not quote the winning guardrail figure ${(bestFairGuard.value * 100).toFixed(1)}%`
+  );
+  must(
+    !readme.includes("Guardrail recall is a TIE"),
+    "guardrail is a loss but the README calls it a tie"
+  );
+} else if (Math.abs(bestFairGuard.value - oursGuardRate) < 1e-9) {
+  must(
+    readme.includes("TIE"),
+    "guardrail is a tie but the README does not say so"
+  );
+  must(
+    !readme.includes("Guardrail recall loses to"),
+    "guardrail is a tie but the README says TC loses"
+  );
+} else {
+  must(
+    !readme.includes("Guardrail recall loses to"),
+    "guardrail is a win but the README says TC loses"
+  );
+}
+
+// Multi-hop: lexical systems must score 0, and the README must quote the measured value.
 const bm25Multi = bm25.by_kind.multihop.recall_at_10;
 must(bm25Multi === 0, `README claims lexical gets 0% multihop, measured ${bm25Multi}`);
 must(
-  ours.by_kind.multihop.recall_at_10 === 1,
-  `TC multihop is ${ours.by_kind.multihop.recall_at_10}, README claims 100%`
+  readme.includes(`${(ours.by_kind.multihop.recall_at_10 * 100).toFixed(1)}%`),
+  `README does not state the measured multi-hop figure ${(ours.by_kind.multihop.recall_at_10 * 100).toFixed(1)}%`
 );
 
-// Migration old-vocab: the README says it is a TIE with the static baseline.
-const staticPpr = systems.find((s) => s.name === "Static-Graph-PPR-Filtered")!;
+// Five-hop: TC must beat Static-PPR, which is the entire point of the query kind.
+const oursDeep = ours.by_kind.deep_migration.recall_at_10;
+const staticDeep = staticPpr.by_kind.deep_migration.recall_at_10;
 must(
-  ours.by_kind.migration_old_vocab.recall_at_10 ===
-    staticPpr.by_kind.migration_old_vocab.recall_at_10,
-  "README claims migration old-vocab is a tie with Static-Graph-PPR, but the values differ"
+  oursDeep > staticDeep,
+  `README claims five-hop separates TC from Static-PPR, but TC=${oursDeep} Static=${staticDeep}`
+);
+must(
+  readme.includes(`${(oursDeep * 100).toFixed(1)}%`),
+  `README does not state the five-hop figure ${(oursDeep * 100).toFixed(1)}%`
 );
 
-// The verdict must contain a tie and must not call it a win.
+// Two-hop migration: report whatever it actually is.
+const oursMig = ours.by_kind.migration_old_vocab.recall_at_10;
+const staticMig = staticPpr.by_kind.migration_old_vocab.recall_at_10;
+if (Math.abs(oursMig - staticMig) < 1e-9) {
+  must(readme.includes("TIE"), "two-hop migration is a tie but the README does not say so");
+} else if (staticMig > oursMig) {
+  must(
+    readme.includes("LOSS") && readme.includes("migration"),
+    `two-hop migration is a loss (${oursMig} vs ${staticMig}) that the README does not report`
+  );
+}
+
+// The verdict must not call a tie a win.
 const ties = (report.verdict as { outcome: string; beats_all_baselines: boolean }[]).filter(
   (entry) => entry.outcome === "tie"
 );
-must(ties.length > 0, "expected at least one verdict tie");
 for (const tie of ties) {
   must(!tie.beats_all_baselines, "a tie is marked beats_all_baselines: true");
 }
 
+// Hijack must be zero everywhere: a non-zero value would mean the guardrail fusion pollutes
+// ordinary answers, and the README claims it does not.
+for (const system of [...fair, ours]) {
+  must(
+    system.guardrail_hijack_rate_pct === 0,
+    `${system.name} has a non-zero guardrail hijack rate (${system.guardrail_hijack_rate_pct}%)`
+  );
+}
 // --- report -------------------------------------------------------------------
 if (problems.length === 0) {
   console.log(`README matches BENCHMARK_RESULTS.json across ${systems.length} systems.`);

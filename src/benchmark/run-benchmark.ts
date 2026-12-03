@@ -27,6 +27,9 @@
 import { MemoryService } from "../storage/service.js";
 import {
   buildRetrievers,
+  VectorRetriever,
+  VectorUnfiltered,
+  TCSynPPRRetriever,
   type RetrieverInterface,
   type RankedHit,
   type RetrieverTier,
@@ -41,6 +44,13 @@ import {
   type BenchmarkQuery,
 } from "./corpus.js";
 import { DEFAULT_CONFIG, type SynPPRConfig } from "../engine/types.js";
+import {
+  embeddingKey,
+  loadNeuralEmbedder,
+  packVector,
+  unpackVector,
+  type Embedder,
+} from "../engine/embedder.js";
 
 /** Primary cutoff. */
 export const K = 10;
@@ -88,8 +98,19 @@ export interface SystemSummary {
   mrr: number;
   stale_leakage_pct: number;
   stale_share_of_window_pct: number;
+  /**
+   * How often a guardrail rule took the TOP rank on a query that was not about guardrails.
+   *
+   * This is the number that stops "raise guardrail recall" from being a free win. A system
+   * that answers "what is the billing timeout" with "never run an unfiltered DELETE" has
+   * better rule recall and is useless. Measured, not asserted.
+   */
+  guardrail_hijack_rate_pct: number;
   mean_ms: number;
   p95_ms: number;
+  /** Median latency. Reported alongside p95 and p99 because the tail is what users feel. */
+  p50_ms: number;
+  p99_ms: number;
   /** Per query-kind breakdown, because an average hides where a system actually fails. */
   by_kind: Record<string, KindSummary>;
 }
@@ -127,6 +148,11 @@ export interface BenchmarkReport {
     queries: number;
     by_kind: Record<string, number>;
   };
+  /** Which embedder produced the vectors every system used. Null means sparse TF-IDF. */
+  embedding_model: string | null;
+  embedding_stats: { computed: number; cached: number; ms: number };
+  /** How many vectors were available; 0 when the neural path was not used. */
+  embedded_vectors: number;
   systems: SystemSummary[];
   /** Verdicts computed from the numbers, not asserted alongside them. */
   verdict: VerdictEntry[];
@@ -170,6 +196,16 @@ export interface RunOptions {
   /** Writes each fact to the store, so the vectors are built from real rows. */
   dbPath?: string;
   verbose?: boolean;
+  /**
+   * Use the real ONNX model for embeddings.
+   *
+   * Defaults to true. `--no-neural` exists so the benchmark can still run on a machine with
+   * no model cache or no ONNX runtime, and when it is off the report says so in
+   * `embedding_model` rather than quietly presenting TF-IDF numbers as neural ones.
+   */
+  neural?: boolean;
+  /** Where the ONNX weights live. */
+  modelDir?: string;
 }
 
 export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkReport> {
@@ -252,8 +288,148 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
 
   service.refresh(clock);
 
-  const config: SynPPRConfig = { ...DEFAULT_CONFIG, now: clock, topK: K };
-  const { retrievers } = buildRetrievers(service.store, config);
+  // trace: false -- the benchmark never reads the residual curve, and recording 20 frames
+  // per solve across 3,060 solves is measurable allocation for nothing.
+  const config: SynPPRConfig = { ...DEFAULT_CONFIG, now: clock, topK: K, trace: false };
+  // ---------------------------------------------------------------- embeddings
+  //
+  // Computed ONCE for the whole corpus and shared by every system that wants them: the dense
+  // vector baseline and TC-SynPPR's seed vector. Vectors are cached in SQLite keyed on a
+  // content hash, so a re-run reuses them and the second run is fast.
+  //
+  // The failure mode this guards against: if the model cannot load and we silently fall back
+  // to TF-IDF, the report would claim "neural embeddings" while measuring a sparse bag of
+  // words. `embedding_model` is therefore a required field of the report and the CLI prints
+  // it, so the distinction is visible in the artifact rather than only in the source.
+  let embeddings: Map<string, Float32Array> | undefined;
+  let embedder: Embedder | undefined;
+  let embeddingModel: string | null = null;
+  let embeddingStats: { computed: number; cached: number; ms: number } = {
+    computed: 0,
+    cached: 0,
+    ms: 0,
+  };
+
+  if (options.neural !== false) {
+    const started = performance.now();
+
+    try {
+      embedder = await loadNeuralEmbedder({
+        cacheDir: options.modelDir ?? "./models",
+        allowRemote: true,
+        onProgress: (message: string) => {
+          if (options.verbose) console.log(`  ${message}`);
+        },
+      });
+
+      embeddingModel = embedder.model;
+
+      // Deduplicate by content: the corpus has repeated phrasings, and embedding the same
+      // sentence twice would be wasted work and would produce two cache rows for one vector.
+      const unique = new Map<string, string[]>();
+      for (const fact of corpus.facts) {
+        const hash = embeddingKey(embedder.model, fact.content);
+        const ids = unique.get(hash) ?? [];
+        ids.push(fact.content);
+        unique.set(hash, ids);
+      }
+
+      const keys = [...unique.keys()];
+      const cachedRows = service.store.loadEmbeddings(keys);
+
+      const missingHashes = keys.filter((key) => !cachedRows.has(key));
+
+      embeddings = new Map<string, Float32Array>();
+
+      // Reuse what SQLite already had.
+      for (const [hash, blob] of cachedRows) {
+        const text = unique.get(hash)![0];
+        embeddings.set(hash, unpackVector(blob));
+        void text;
+      }
+      embeddingStats.cached = cachedRows.size;
+
+      if (missingHashes.length > 0) {
+        if (options.verbose) {
+          console.log(`  embedding ${missingHashes.length} new texts...`);
+        }
+
+        const textsToEmbed = missingHashes.map((hash) => unique.get(hash)![0]);
+        const vectors = await embedder.embed(textsToEmbed);
+
+        const toPersist: {
+          key: string;
+          model: string;
+          dimensions: number;
+          vector: Buffer;
+        }[] = [];
+
+        for (let i = 0; i < missingHashes.length; i++) {
+          const hash = missingHashes[i];
+          const vector = vectors[i];
+          embeddings.set(hash, vector);
+          toPersist.push({
+            key: hash,
+            model: embedder.model,
+            dimensions: vector.length,
+            vector: packVector(vector),
+          });
+        }
+
+        service.store.saveEmbeddings(toPersist);
+        embeddingStats.computed = missingHashes.length;
+      }
+
+      // Re-key from content hash to node id: the retrievers index by node id.
+      const byNodeId = new Map<string, Float32Array>();
+      for (const [index, fact] of corpus.facts.entries()) {
+        const id = indexById.get(index);
+        if (!id) continue;
+        const hash = embeddingKey(embedder.model, fact.content);
+        const vector = embeddings.get(hash);
+        if (vector) byNodeId.set(id, vector);
+      }
+      embeddings = byNodeId;
+
+      embeddingStats.ms = Math.round(performance.now() - started);
+
+      if (options.verbose) {
+        console.log(
+          `  embeddings: ${embeddingStats.computed} computed, ${embeddingStats.cached} cached in ${embeddingStats.ms}ms`
+        );
+      }
+    } catch (error) {
+      // Say so, loudly, and continue with the sparse path. A benchmark that refuses to run
+      // without a model is less useful than one that runs and labels itself.
+      console.warn(
+        `  WARNING: neural embedder unavailable (${error instanceof Error ? error.message : String(error)})`
+      );
+      console.warn("  falling back to sparse TF-IDF; the report will say so.");
+      embeddings = undefined;
+      embedder = undefined;
+      embeddingModel = null;
+    }
+  }
+
+  const { retrievers } = buildRetrievers(
+    service.store,
+    config,
+    embeddings,
+    embeddingModel ?? undefined
+  );
+
+  // Hand the query encoder to the systems that need it.
+  if (embedder) {
+    for (const retriever of retrievers) {
+      if (
+        retriever instanceof VectorRetriever ||
+        retriever instanceof VectorUnfiltered ||
+        retriever instanceof TCSynPPRRetriever
+      ) {
+        retriever.setEmbedder(embedder);
+      }
+    }
+  }
 
   // Remap the corpus' indices to real node ids for grading.
   const gradedQueries = corpus.queries.map((query) => ({
@@ -266,6 +442,14 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
       .filter((id): id is string => id !== undefined),
   }));
 
+  // Node ids that are guardrails, so the hijack metric does not need to re-query the store
+  // for every row.
+  const guardrailIds = new Set(
+    ((service.store.allNodes(true) as Record<string, unknown>[]) ?? [])
+      .filter((row) => Number(row.is_guardrail) === 1)
+      .map((row) => String(row.id))
+  );
+
   const perQuery: PerQueryResult[] = [];
   const timings = new Map<string, number[]>();
 
@@ -276,7 +460,14 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
 
     for (const retriever of retrievers) {
       const started = performance.now();
-      const hits: RankedHit[] = retriever.search(query.text, K);
+      // ASYNC path: the neural systems encode the query first, the lexical ones just
+      // return immediately because their searchAsync falls through to search.
+      const searchable = retriever as RetrieverInterface & {
+        searchAsync?: (q: string, k: number) => Promise<RankedHit[]>;
+      };
+      const hits: RankedHit[] = searchable.searchAsync
+        ? await searchable.searchAsync(query.text, K)
+        : retriever.search(query.text, K);
       const ms = performance.now() - started;
 
       const ids = hits.map((hit) => hit.id);
@@ -320,6 +511,13 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
       { key: "migration", match: (r) => r.kind === "migration" },
       { key: "migration_old_vocab", match: (r) => r.kind === "migration" && r.subkind === "old-vocab" },
       { key: "migration_new_vocab", match: (r) => r.kind === "migration" && r.subkind === "new-vocab" },
+      {
+        // The five-hop chains with a competing branch. Reported separately because it is the
+        // only kind that separates TC-SynPPR from Static-Graph-PPR: both reach 100% on the
+        // two-hop rename, so averaging them together would hide the difference.
+        key: "deep_migration",
+        match: (r) => r.kind === "deep-migration",
+      },
       { key: "guardrail", match: (r) => r.kind === "guardrail" },
     ];
 
@@ -365,8 +563,24 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
         mean(rows.map((row) => row.stale_share)) * 100,
         2
       ),
+      // A rule at rank 1 for a non-guardrail query. Counted from the recorded hits, so it
+      // is the same evidence the recall numbers come from.
+      guardrail_hijack_rate_pct: round(
+        (() => {
+          const nonRule = perQuery.filter((row) => row.kind !== "guardrail");
+          if (nonRule.length === 0) return 0;
+          const hijacked = nonRule.filter((row) => {
+            const top = row.per_system[retriever.name]?.hits[0];
+            return top !== undefined && guardrailIds.has(top);
+          }).length;
+          return (hijacked / nonRule.length) * 100;
+        })(),
+        2
+      ),
       mean_ms: round(mean(times), 2),
+      p50_ms: round(percentile(times, 50), 2),
       p95_ms: round(percentile(times, 95), 2),
+      p99_ms: round(percentile(times, 99), 2),
       by_kind: byKind,
     };
   });
@@ -510,6 +724,9 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
       queries: gradedQueries.length,
       by_kind: kindCounts,
     },
+    embedding_model: embeddingModel,
+    embedding_stats: embeddingStats,
+    embedded_vectors: embeddings?.size ?? 0,
     systems,
     verdict,
     per_query: perQuery,

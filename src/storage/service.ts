@@ -9,6 +9,12 @@
 
 import { Store } from "../storage/store.js";
 import {
+  embeddingKey,
+  packVector,
+  unpackVector,
+  type Embedder,
+} from "../engine/embedder.js";
+import {
   indexCorpus,
   reinforce,
   retrieve,
@@ -111,6 +117,21 @@ export class MemoryService {
   readonly store: Store;
   readonly config: SynPPRConfig;
   private corpus: IndexedCorpus;
+  /**
+   * Neural embedder, when one has been attached.
+   *
+   * OPTIONAL, AND THAT IS A REAL LIMIT RATHER THAN A CONVENIENCE. Embedding every stored
+   * fact takes seconds and needs a 22MB model, so the service starts without one and the
+   * caller attaches it with `useEmbedder()`. Until then queries use the sparse seed path.
+   *
+   * The benchmark found this gap by measuring it: on the guardrail queries, going through
+   * this service scored 60.0% while the same engine driven directly with embeddings scored
+   * 65.0%. The production path was strictly worse than the benchmarked one, which is the
+   * kind of difference that makes a published number untrue for real users.
+   */
+  private embedder: Embedder | null = null;
+  private embeddings: Map<string, Float32Array> | undefined;
+  private embeddingModel: string | null = null;
 
   constructor(options: ServiceOptions) {
     this.store = new Store({ path: options.dbPath });
@@ -122,11 +143,113 @@ export class MemoryService {
     this.store.close();
   }
 
+  /** True when queries in this service use neural seed vectors. */
+  get usesNeuralSeeds(): boolean {
+    return this.embeddings !== undefined;
+  }
+
+  /**
+   * Attach an embedder and embed every stored fact.
+   *
+   * Vectors go through the same SQLite cache the benchmark uses, keyed on content, so a
+   * second call with an unchanged corpus does no work. Returns the cache statistics so a
+   * caller can report them rather than guessing.
+   */
+  async useEmbedder(embedder: Embedder): Promise<{ computed: number; cached: number }> {
+    this.embedder = embedder;
+
+    const nodes = this.store.allNodes() as unknown as NodeRow[];
+    const unique = new Map<string, string>();
+    for (const row of nodes) {
+      unique.set(embeddingKey(embedder.model, row.content), row.content);
+    }
+
+    const keys = [...unique.keys()];
+    const cachedRows = this.store.loadEmbeddings(keys);
+
+    const vectorsByHash = new Map<string, Float32Array>();
+    for (const [hash, blob] of cachedRows) {
+      vectorsByHash.set(hash, unpackVector(blob));
+    }
+
+    const missing = keys.filter((key) => !vectorsByHash.has(key));
+    if (missing.length > 0) {
+      const texts = missing.map((key) => unique.get(key)!);
+      const vectors = await embedder.embed(texts);
+
+      const toPersist: {
+        key: string;
+        model: string;
+        dimensions: number;
+        vector: Buffer;
+      }[] = [];
+
+      for (let i = 0; i < missing.length; i++) {
+        const vector = vectors[i];
+        vectorsByHash.set(missing[i], vector);
+        toPersist.push({
+          key: missing[i],
+          model: embedder.model,
+          dimensions: vector.length,
+          vector: packVector(vector),
+        });
+      }
+
+      this.store.saveEmbeddings(toPersist);
+    }
+
+    // Re-key to node id, which is what the index uses.
+    const byNodeId = new Map<string, Float32Array>();
+    for (const row of nodes) {
+      const vector = vectorsByHash.get(embeddingKey(embedder.model, row.content));
+      if (vector) byNodeId.set(String(row.id), vector);
+    }
+
+    this.embeddings = byNodeId;
+    this.embeddingModel = embedder.model;
+    this.corpus = this.buildCorpus();
+
+    return { computed: missing.length, cached: cachedRows.size };
+  }
+
+  /** Drop the neural path and fall back to sparse seeds. */
+  disableEmbedder(): void {
+    this.embedder = null;
+    this.embeddings = undefined;
+    this.embeddingModel = null;
+    this.corpus = this.buildCorpus();
+  }
+
+  /**
+   * Query with the neural seed path when an embedder is attached.
+   *
+   * Separate from `query()` because encoding is asynchronous and the synchronous path is
+   * used by the compiler, the inspector and every existing test. Keeping both means nothing
+   * that works today changes behaviour.
+   */
+  async queryAsync(
+    text: string,
+    options?: { topK?: number; now?: number }
+  ): Promise<RetrievalTrace> {
+    const queryEmbedding =
+      this.embedder && this.embeddings
+        ? (await this.embedder.embed([text]))[0]
+        : undefined;
+
+    const config = {
+      ...this.config,
+      now: options?.now ?? this.config.now,
+      topK: options?.topK ?? this.config.topK,
+    };
+
+    return retrieve(this.corpus, text, { config, queryEmbedding });
+  }
+
   /** Re-read the whole store into memory. Small corpora make this cheaper than caching. */
   private buildCorpus(): IndexedCorpus {
     const nodes = (this.store.allNodes() as unknown as NodeRow[]).map(rowToNode);
     const edges = this.store.allEdges().map(rowToEdge);
-    return indexCorpus(nodes, edges);
+    return indexCorpus(nodes, edges, this.embeddings, this.embeddingModel ?? undefined);
   }
 
   refresh(now?: number): void {

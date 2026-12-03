@@ -97,6 +97,13 @@ export interface SynPPRConfig {
   maxEdgeWeight: number;
   /** Reference clock. Injected so tests and benchmarks are deterministic. */
   now: number;
+  /**
+   * Record the residual curve during the solve.
+   *
+   * Defaults to true because the inspector draws it, but it allocates one small object per
+   * iteration. The benchmark sets it false: it runs 3,060 solves and never reads a frame.
+   */
+  trace?: boolean;
 }
 
 export const DEFAULT_CONFIG: SynPPRConfig = {
