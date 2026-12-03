@@ -75,7 +75,9 @@ type System = {
   stale_leakage_pct: number;
   guardrail_hijack_rate_pct: number;
   mean_ms: number;
+  p50_ms: number;
   p95_ms: number;
+  p99_ms: number;
   by_kind: Record<string, { recall_at_10: number; count: number }>;
 };
 
@@ -231,6 +233,48 @@ for (const system of [...fair, ours]) {
     system.guardrail_hijack_rate_pct === 0,
     `${system.name} has a non-zero guardrail hijack rate (${system.guardrail_hijack_rate_pct}%)`
   );
+}
+
+// --- latency prose -------------------------------------------------------------
+//
+// The README quotes p50/p99 in prose as well as in the table, and prose is where stale
+// numbers survive. Two lines carried p99 figures of 41.4 ms and 19.2 ms long after the
+// measured values had moved to 24.4 ms and 23.66 ms -- found while writing launch copy that
+// quoted the README. A table is regenerated; a sentence is not.
+//
+// This deliberately does NOT try to parse which percentile a number belongs to. An earlier
+// attempt used /p50[^.]*?(\d+\.\d+)/ and matched across sentence fragments, attributing the
+// p99 figure to p50 and vice versa -- a verifier that reports the wrong problem is worse than
+// none. Instead: every latency-looking figure the prose quotes must equal SOME measured
+// value, and the specific stale figures that caused this are named so they cannot return.
+{
+  const measured = new Set<string>();
+  for (const system of [...fair, ours, ...unfiltered]) {
+    for (const value of [system.p50_ms, system.p99_ms, system.mean_ms]) {
+      measured.add(value.toFixed(2));
+      measured.add(value.toFixed(1));
+    }
+  }
+
+  // Named because they are the exact figures that went stale, and because a generic check
+  // would accept them if some other system happened to land on the same value.
+  const forbidden = ["41.4 ms", "18.1 ms", "19.2 ms", "7.50 ms", "9.04 ms"];
+  for (const text of forbidden) {
+    must(
+      !readme.includes(text),
+      `README still quotes the stale latency figure "${text}", which no longer matches any ` +
+        `measured value`
+    );
+  }
+
+  // Every "p50"/"p99" clause that ends in "N.NN ms" must resolve to a real measurement.
+  for (const match of readme.matchAll(/\bp(?:50|99)\b[^\n]*?(\d+\.\d+)\s*ms/g)) {
+    must(
+      measured.has(match[1]),
+      `README prose quotes ${match[1]} ms near a percentile label, which is not any ` +
+        `measured p50/p99/mean value`
+    );
+  }
 }
 
 // --- installer claims ---------------------------------------------------------
