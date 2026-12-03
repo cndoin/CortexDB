@@ -571,6 +571,14 @@ The honest summary is that the scheduled optimisation was worth 1.4 ms and the u
 
 ---
 
+## Related project
+
+[**OpenForge-30**](https://github.com/cndoin/OpenForge-30) — 30 self-hosted, full-stack SaaS
+replacements, each verified by end-to-end tests (745 total). Same preference for measured
+claims over asserted ones.
+
+---
+
 ## License
 
 MIT
