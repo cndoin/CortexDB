@@ -675,3 +675,26 @@ describe("installer does not write outside the intended location", () => {
     assert.deepEqual(readdirSync(dir).sort(), before, "a directory was created for a skipped agent");
   });
 });
+
+// ------------------------------------------------------------------ project .mcp.json
+
+describe("project-level .mcp.json", () => {
+  it("merges into an existing file without dropping other servers", () => {
+    const path = write(".mcp.json", JSON.stringify({ mcpServers: { prev: { command: "p" } } }, null, 2));
+
+    const result = writeAgentConfig(path, "json", "cortexdb", ENTRY, { create: true });
+    assert.equal(result.action, "updated");
+
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    assert.deepEqual(parsed.mcpServers.prev, { command: "p" });
+    assert.equal(parsed.mcpServers.cortexdb.command, "node");
+  });
+
+  it("creates it when absent and is idempotent", () => {
+    const result = writeAgentConfig(file(".mcp.json"), "json", "cortexdb", ENTRY, { create: true });
+    assert.equal(result.action, "created");
+
+    const second = writeAgentConfig(file(".mcp.json"), "json", "cortexdb", ENTRY, { create: true });
+    assert.equal(second.action, "unchanged");
+  });
+});

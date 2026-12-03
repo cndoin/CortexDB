@@ -293,7 +293,7 @@ Stated plainly, because a benchmark that only reports wins is marketing:
 
 ```bash
 npm install
-npm run build:cli      # dist/cli.js + dist/mcp/server.js, no Next.js needed
+npm run build          # dist/cli.js + dist/mcp/server.js + the inspector
 npx cortexdb install   # wires yourself into every agent it can find
 npx cortexdb init-rules
 ```
@@ -302,7 +302,7 @@ For the engine itself:
 
 ```bash
 npm run benchmark      # writes BENCHMARK_RESULTS.json + .md
-npm test               # 242 unit tests
+npm test               # 244 unit tests
 npm run typecheck      # tsc --noEmit, zero errors
 npm run dev            # inspector on http://127.0.0.1:3100
 ```
@@ -401,7 +401,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 
 ## What is in the tests
 
-242 unit tests and 17 Playwright tests. They assert **properties**, not fixtures:
+244 unit tests and 17 Playwright tests. They assert **properties**, not fixtures:
 
 - An invalidated node is never in the output ranking, **but can still seed a query** — the two halves of the redirect, which must hold simultaneously or the migration case silently degrades to "filter dead rows".
 - Total mass is preserved at 1.0 across iterations, including dangling redistribution.
@@ -422,7 +422,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 - **The installer writes nothing outside the location it was told about.** This is a regression test for a real defect: with `--create` it wrote Cline and Claude Desktop configs into the tester's genuine `%APPDATA%` on a machine that has neither installed. `--create` now means "write the file for an agent whose root already exists", not "manufacture an installation tree".
 
 ```
-tests 242 · pass 242 · fail 0
+tests 244 · pass 244 · fail 0
 e2e   17 · pass 17 · fail 0
 ```
 
