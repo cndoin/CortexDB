@@ -1,6 +1,7 @@
 // Verify the pushed tree on GitHub matches what was built and measured locally.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 
 const cred = spawnSync("git", ["credential", "fill"], {
   input: "protocol=https\nhost=github.com\n\n",
@@ -78,19 +79,38 @@ async function main(): Promise<void> {
   );
   console.log(`leaked artifacts: ${leaked.length}`);
 
-  // The results the world sees must be the ones this run produced.
-  const remoteJson = await fetch(
-    "https://raw.githubusercontent.com/cndoin/CortexDB/main/BENCHMARK_RESULTS.json"
-  ).then((r) => r.text());
-  const localJson = readFileSync("BENCHMARK_RESULTS.json", "utf8");
-  console.log(`BENCHMARK_RESULTS.json matches remote: ${localJson === remoteJson}`);
+  // Byte-identical comparison must read the committed blobs through the API, not through
+  // raw.githubusercontent.com. The raw CDN lags a fresh push by up to a minute, so a
+  // comparison against it reports a false mismatch immediately after a successful push.
+  const blobSha = async (path: string): Promise<string | null> => {
+    const entry = tree.data.tree.find((n) => n.path === path && n.type === "blob") as
+      | (TreeEntry & { sha?: string })
+      | undefined;
+    return entry?.sha ?? null;
+  };
 
-  const remoteReadme = await fetch(
-    "https://raw.githubusercontent.com/cndoin/CortexDB/main/README.md"
-  ).then((r) => r.text());
-  const localReadme = readFileSync("README.md", "utf8");
-  console.log(`README matches remote: ${localReadme === remoteReadme}`);
+  const gitBlobSha = (content: string): string => {
+    // git hashes "blob <len>\0<content>"
+    const header = `blob ${Buffer.byteLength(content)}\u0000`;
+    return createHash("sha1").update(header).update(content).digest("hex");
+  };
 
+  const compare = async (path: string) => {
+    const remoteSha = await blobSha(path);
+    const local = readFileSync(path, "utf8");
+    const localSha = gitBlobSha(local);
+    const match = remoteSha === localSha;
+    console.log(`${path} matches remote: ${match}`);
+    if (!match) {
+      console.log(`  remote blob ${remoteSha ?? "(absent)"} vs local ${localSha}`);
+    }
+    return match;
+  };
+
+  const jsonMatch = await compare("BENCHMARK_RESULTS.json");
+  const readmeMatch = await compare("README.md");
+
+  const remoteJson = readFileSync("BENCHMARK_RESULTS.json", "utf8");
   const parsed = JSON.parse(remoteJson) as RemoteReport;
   console.log(`remote query count: ${parsed.corpus.queries} (expected 460)`);
   console.log(`remote systems:     ${parsed.systems.length} (expected 6)`);
@@ -112,8 +132,8 @@ async function main(): Promise<void> {
     leaked.length === 0 &&
     parsed.corpus.queries === 460 &&
     parsed.systems.length === 6 &&
-    localJson === remoteJson &&
-    localReadme === remoteReadme;
+    jsonMatch &&
+    readmeMatch;
 
   console.log(`\n${ok ? "OK" : "FAILED"}`);
   process.exit(ok ? 0 : 1);
