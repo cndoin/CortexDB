@@ -1,6 +1,9 @@
 {
   "name": "cortexdb",
   "version": "0.1.0",
+  "engines": {
+    "node": ">=20"
+  },
   "private": false,
   "description": "Deterministic AI memory engine with TC-SynPPR retrieval: bi-temporal invalidation, causal graph diffusion, and token-budgeted context compilation.",
   "type": "module",
