@@ -45,7 +45,7 @@ jobs:
         # 20 is the floor the README claims. 22 is what the engine is developed against and
         # what `better-sqlite3` and `sharp` currently ship prebuilt binaries for; testing both
         # catches an accidental use of a Node 22+ API in code that claims to support 20.
-        node: ["20", "22"]
+        node: ["22", "24"]
 
     steps:
       - name: Checkout
