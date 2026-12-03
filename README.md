@@ -288,6 +288,11 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 | **Bi-temporal** | Live vs superseded, with each fact's activity weight and every typed edge with its $\phi$ |
 | **Commits** | Hash, message, operation count, and one-click rollback |
 | **Benchmark** | The measured table, by-kind breakdown, and the runner's own verdict — including the losses |
+| **Guardrail verifier** | Type a command, get PASS/WARN/BLOCKED with the exact rule, pattern and matched text, plus which rules are actually enforceable |
+
+<p align="center">
+  <img src="screenshots/verifier.png" alt="Guardrail verifier showing a BLOCKED verdict with the matched text" width="880">
+</p>
 
 ---
 
