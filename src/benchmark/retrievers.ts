@@ -156,10 +156,17 @@ export class BM25Unfiltered implements RetrieverInterface {
  * not because its text representation is better.
  */
 export class VectorRetriever implements RetrieverInterface {
-  name = "TFIDF-Cosine-Filtered";
+  /**
+   * The name is chosen at construction, not fixed.
+   *
+   * It was called "TFIDF-Cosine-Filtered" unconditionally, which became a lie the moment the
+   * class started using 384-d neural vectors when they were available: the report would show
+   * a system named TF-IDF whose numbers came from MiniLM. A label that misdescribes what
+   * produced the number is worse than an ugly label, so the name follows the representation.
+   */
+  name: string;
   tier: RetrieverTier = "fair";
-  description =
-    "Dense cosine over live rows only. Uses real 384-d neural embeddings when the model is available, otherwise sparse TF-IDF; the report states which.";
+  description: string;
 
   protected idf: IdfTable;
   protected vectors = new Map<string, ReturnType<typeof weigh>>();
@@ -187,6 +194,18 @@ export class VectorRetriever implements RetrieverInterface {
       const known = new Set(nodes.map((node) => node.id));
       this.embeddings = new Map([...embeddings].filter(([id]) => known.has(id)));
       this.embeddingModel = embeddingModel ?? "unknown";
+
+      // The name tracks the representation, so the report cannot call a neural system TF-IDF.
+      const shortModel = (embeddingModel ?? "neural").split("/").pop() ?? "neural";
+      this.name = `Dense-Neural-Filtered`;
+      this.description =
+        `Cosine over live rows using ${shortModel} (384-d quantized ONNX). ` +
+        `Retrieval by meaning, with the same invalidated_at filter every fair baseline gets.`;
+    } else {
+      this.name = "TFIDF-Cosine-Filtered";
+      this.description =
+        "Sparse TF-IDF cosine over word/bigram/char-3gram vectors, live rows only. " +
+        "Fallback path: the neural model was unavailable for this run.";
     }
   }
 
@@ -241,13 +260,19 @@ export class VectorRetriever implements RetrieverInterface {
  * question phrased in the old vocabulary.
  */
 export class VectorUnfiltered extends VectorRetriever {
-  name = "Standard-Vector-RAG-Unfiltered";
   tier: RetrieverTier = "unfiltered";
-  description =
-    "Top-k cosine over EVERY row, dead or alive: how a vector store without bi-temporal state behaves.";
 
   constructor(nodes: MemoryNode[], embeddings?: Map<string, Float32Array>, embeddingModel?: string) {
     super(nodes, embeddings, embeddingModel, true);
+
+    // Same reasoning as the filtered class: the name must describe what produced the
+    // number. A neural vector store labelled "TF-IDF" is a mislabelled result.
+    this.name = embeddings
+      ? "Standard-Dense-RAG-Unfiltered"
+      : "Standard-TFIDF-RAG-Unfiltered";
+    this.description =
+      "Top-k cosine over EVERY row, dead or alive: how a vector store without bi-temporal " +
+      "state behaves. This is the real-world default, not a fair comparison.";
   }
 }
 

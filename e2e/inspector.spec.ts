@@ -170,7 +170,9 @@ test.describe("inspector", () => {
     if (await table.isVisible()) {
       // Tier A: the fair baseline set.
       await expect(table).toContainText("BM25-Filtered");
-      await expect(table).toContainText("TFIDF-Cosine-Filtered");
+      // The dense baseline is named for its representation, not for the sparse one it
+      // replaced. Asserting on "TFIDF-Cosine" here is how the label drifted the first time.
+      await expect(table).toContainText("Dense-Neural-Filtered");
       await expect(table).toContainText("Static-Graph-PPR-Filtered");
       await expect(table).toContainText("TC-SynPPR");
 

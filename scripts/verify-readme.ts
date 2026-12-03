@@ -125,6 +125,14 @@ for (const system of unfiltered) {
 // that flips a win into a loss cannot leave optimistic prose behind.
 const bm25 = systems.find((s) => s.name === "BM25-Filtered")!;
 const staticPpr = systems.find((s) => s.name === "Static-Graph-PPR-Filtered")!;
+
+// The dense baseline is named after its representation, which is the point: it uses a neural
+// model now, so calling it "TFIDF-Cosine" would misdescribe the number it produced.
+const dense = systems.find((s) => s.tier === "fair" && s.name.includes("Dense-Neural"));
+must(
+  dense !== undefined,
+  "no fair baseline uses the neural embedder, so the README's neural claims are unsupported"
+);
 const oursGuard = ours.by_kind.guardrail.recall_at_10;
 const bm25Guard = bm25.by_kind.guardrail.recall_at_10;
 

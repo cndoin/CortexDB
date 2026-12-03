@@ -23,10 +23,10 @@ Every system in this tier knows about `invalidated_at` and refuses to return a s
 
 | System | Tier | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms | p95 ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | A · fair | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | 0.00% | 9.30 | 10.62 |
-| TFIDF-Cosine-Filtered | A · fair | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | 0.00% | 5.86 | 6.75 |
-| Static-Graph-PPR-Filtered | A · fair | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | 0.00% | 19.47 | 23.10 |
-| **TC-SynPPR** | A · ours | 95.88% | 96.67% | 71.97% | 0.638 | 0.00% | 0.00% | 8.07 | 10.80 |
+| BM25-Filtered | A · fair | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | 0.00% | 9.58 | 13.11 |
+| Dense-Neural-Filtered | A · fair | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | 0.00% | 5.56 | 6.95 |
+| Static-Graph-PPR-Filtered | A · fair | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | 0.00% | 20.53 | 27.80 |
+| **TC-SynPPR** | A · ours | 95.88% | 96.67% | 71.97% | 0.638 | 0.00% | 0.00% | 8.01 | 12.56 |
 
 ## Tier B — real-world default (not a fair fight)
 
@@ -34,8 +34,8 @@ These have **no** bi-temporal state: rows are appended and nothing knows the old
 
 | System | Tier | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms | p95 ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Unfiltered | B · unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.35% | 8.04% | 2.38 | 2.82 |
-| Standard-Vector-RAG-Unfiltered | B · unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | 7.98% | 5.70 | 7.04 |
+| BM25-Unfiltered | B · unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.35% | 8.04% | 2.42 | 3.00 |
+| Standard-Dense-RAG-Unfiltered | B · unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | 7.98% | 5.75 | 7.30 |
 
 ## By query kind
 
@@ -51,7 +51,7 @@ An average over all queries hides the thing that matters, so this is broken out.
 | Migration (control) | 50 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
 | Guardrail | 60 | 0.73% | 0.75% | 0.65% | 0.622 | 0.00% |
 
-### TFIDF-Cosine-Filtered
+### Dense-Neural-Filtered
 
 | Kind | n | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak |
 |---|---:|---:|---:|---:|---:|---:|
@@ -91,7 +91,7 @@ An average over all queries hides the thing that matters, so this is broken out.
 | Migration (control) | 50 | 1.00% | 1.00% | 1.00% | 1.000 | 0.00% |
 | Guardrail | 60 | 0.68% | 0.73% | 0.64% | 0.616 | 0.00% |
 
-### Standard-Vector-RAG-Unfiltered
+### Standard-Dense-RAG-Unfiltered
 
 | Kind | n | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak |
 |---|---:|---:|---:|---:|---:|---:|
@@ -111,16 +111,16 @@ Computed from the tables above by the runner, not asserted by the author. Tier A
 | fair | Recall@10 (%) vs fair baselines | win | TC-SynPPR | 10.40 |
 | fair | NDCG@10 (%) vs fair baselines | win | TC-SynPPR | 6.80 |
 | fair | MRR vs fair baselines | win | TC-SynPPR | 0.05 |
-| fair | Mean latency (ms) vs fair baselines | **loss** | TFIDF-Cosine-Filtered | -2.21 |
+| fair | Mean latency (ms) vs fair baselines | **loss** | Dense-Neural-Filtered | -2.45 |
 | fair | multihop Recall@10 (%) vs fair baselines | win | TC-SynPPR | 24.50 |
-| fair | guardrail Recall@10 (%) vs fair baselines | **loss** | TFIDF-Cosine-Filtered | -8.33 |
+| fair | guardrail Recall@10 (%) vs fair baselines | **loss** | Dense-Neural-Filtered | -8.33 |
 | fair | migration_old_vocab Recall@10 (%) vs fair baselines | **loss** | Static-Graph-PPR-Filtered | -2.00 |
 | unfiltered | Stale-fact leakage (%) of an unfiltered store (not a fair fight) | **loss** | BM25-Unfiltered | 32.35 |
 
 ### Where TC-SynPPR loses the fair comparison
 
-- **Mean latency (ms) vs fair baselines** goes to **TFIDF-Cosine-Filtered** by 2.21. Reported as a loss rather than explained away.
-- **guardrail Recall@10 (%) vs fair baselines** goes to **TFIDF-Cosine-Filtered** by 8.33. Reported as a loss rather than explained away.
+- **Mean latency (ms) vs fair baselines** goes to **Dense-Neural-Filtered** by 2.45. Reported as a loss rather than explained away.
+- **guardrail Recall@10 (%) vs fair baselines** goes to **Dense-Neural-Filtered** by 8.33. Reported as a loss rather than explained away.
 - **migration_old_vocab Recall@10 (%) vs fair baselines** goes to **Static-Graph-PPR-Filtered** by 2.00. Reported as a loss rather than explained away.
 
 ## Reproducing
