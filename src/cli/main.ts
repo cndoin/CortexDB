@@ -165,6 +165,17 @@ export function resolveMcpServerPath(packageRoot = PACKAGE_ROOT): {
   };
 }
 
+/**
+ * True when this package is running out of npm's npx cache rather than an installed location.
+ *
+ * The cache is disposable — `npm cache clean` names it explicitly in its own help text — so a
+ * config written with a path inside one of those directories stops working the day it is cleared.
+ * Structural check rather than a hardcoded path: the cache always contains an `_npx` segment.
+ */
+export function isRunningFromNpxCache(packageRoot = PACKAGE_ROOT): boolean {
+  return packageRoot.split(/[\\/]+/).includes("_npx");
+}
+
 /** Default database location, kept outside any project so memories persist across repos. */
 export function defaultDatabasePath(): string {
   return join(homedir(), ".cortexdb", "memory.db");
@@ -358,6 +369,17 @@ function installCommand(args: ParsedArgs): void {
   if (configured > 0 || unchanged > 0 || skipped > 0) {
     line(dim("Next: `cortexdb init-rules` writes the protocol into AGENTS.md / CLAUDE.md."));
     line(dim("Restart the agent so it picks up the new MCP server."));
+    line();
+  }
+
+  // The config just written points wherever this package lives. Under npx that is a cache
+  // directory, and npm documents that clearing the cache removes it — which would leave every
+  // agent configured above pointing at a missing file, with no error that leads back here.
+  if ((configured > 0 || unchanged > 0) && isRunningFromNpxCache()) {
+    line(yellow("Heads up: this package is running from npm's npx cache."));
+    line(dim("  The agent config points into that cache, which is temporary — `npm cache clean`"));
+    line(dim("  removes it, and the server will then fail to start with a bare ENOENT."));
+    line(dim("  For a durable path: npm install -g cortexdb && cortexdb install"));
     line();
   }
 }
