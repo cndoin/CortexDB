@@ -10,6 +10,96 @@ An agent's memory is not a document store. Facts get *corrected*, vocabularies *
 
 ---
 
+## Supported agents & 10-second setup
+
+```bash
+npx cortexdb install      # auto-detects every agent you have installed
+npx cortexdb init-rules   # teaches the agent WHEN to call the memory tools
+```
+
+`install` finds your agents by their standard config paths, backs up each file it touches as
+`<name>.<timestamp>.bak`, and prints what it changed. `init-rules` appends a fenced protocol
+block to `AGENTS.md`, `CLAUDE.md` and `.cursorrules`. Both are idempotent: run them twice and
+the second run reports `unchanged`.
+
+| Agent | Config file it writes | Format | One command |
+|---|---|---|---|
+| **Claude Code** | `~/.claude.json` | JSON | `npx cortexdb install --target claude-code` |
+| **OpenAI Codex CLI** | `~/.codex/config.toml` | TOML | `npx cortexdb install --target codex` |
+| **Cursor** | `~/.cursor/mcp.json` | JSON | `npx cortexdb install --target cursor` |
+| **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | JSON | `npx cortexdb install --target windsurf` |
+| **Cline / Roo Code** | VS Code `globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` | JSON | `npx cortexdb install --target cline` |
+| **Claude Desktop** | `claude_desktop_config.json` (OS-specific, below) | JSON | `npx cortexdb install --target claude-desktop` |
+| **Hermes / any other MCP client** | you edit it | JSON | see the snippet below |
+
+Run `npx cortexdb install --dry-run` to see what it would do, and `npx cortexdb doctor` to
+check the server path, the database location and which agents were detected.
+
+<details>
+<summary><b>Manual setup</b> — if you would rather edit the file yourself</summary>
+
+Every client below uses the same entry, with two absolute paths substituted. The server is
+`dist/mcp/server.js`; the database defaults to `~/.cortexdb/memory.db` and is created on
+first use.
+
+**JSON clients** (Claude Code, Cursor, Windsurf, Cline, Claude Desktop, Hermes):
+
+```json
+{
+  "mcpServers": {
+    "cortexdb": {
+      "command": "node",
+      "args": ["/absolute/path/to/CortexDB/dist/mcp/server.js"],
+      "env": { "CORTEXDB_PATH": "/absolute/path/to/.cortexdb/memory.db" }
+    }
+  }
+}
+```
+
+Merge that `cortexdb` key into any existing `mcpServers` object. Do not replace the object:
+the other servers in it are how the rest of your setup works.
+
+**OpenAI Codex CLI** (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.cortexdb]
+command = "node"
+args = ["/absolute/path/to/CortexDB/dist/mcp/server.js"]
+
+[mcp_servers.cortexdb.env]
+CORTEXDB_PATH = "/absolute/path/to/.cortexdb/memory.db"
+```
+
+On Windows the paths need doubled backslashes inside the TOML strings
+(`"C:\\Users\\you\\CortexDB\\dist\\mcp\\server.js"`). The installer does that escaping for you.
+
+**Claude Desktop config locations:**
+
+| OS | Path |
+|---|---|
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Linux | `~/.config/Claude/claude_desktop_config.json` |
+
+Restart the client after editing. A config change is not picked up by a running process,
+which is the single most common reason an install appears not to have worked.
+
+</details>
+
+<details>
+<summary><b>What <code>init-rules</code> appends</b></summary>
+
+The block is fenced by `<!-- cortexdb:protocol:start -->` and `<!-- cortexdb:protocol:end -->`,
+so a second run replaces it rather than appending a copy. It is deliberately four call sites
+long — a longer protocol gets skimmed and then ignored.
+
+It covers: read memory before answering questions about prior decisions; write a fact when one
+is established (and supersede rather than duplicate); record causation with typed edges; check
+guardrails before destructive actions; and reinforce only what verifiably succeeded.
+
+</details>
+
+
 ## The three claims
 
 ### 1. A correction is an interval, not an overwrite
@@ -203,26 +293,39 @@ Stated plainly, because a benchmark that only reports wins is marketing:
 
 ```bash
 npm install
+npm run build:cli      # dist/cli.js + dist/mcp/server.js, no Next.js needed
+npx cortexdb install   # wires yourself into every agent it can find
+npx cortexdb init-rules
+```
+
+For the engine itself:
+
+```bash
 npm run benchmark      # writes BENCHMARK_RESULTS.json + .md
-npm test               # 195 unit tests
+npm test               # 242 unit tests
 npm run typecheck      # tsc --noEmit, zero errors
 npm run dev            # inspector on http://127.0.0.1:3100
 ```
 
 ### Use it as an MCP server
 
+The one-command path is at the top of this file. The manual equivalent, for any client:
+
 ```jsonc
 // claude_desktop_config.json / .mcp.json / equivalents
 {
   "mcpServers": {
     "cortexdb": {
-      "command": "npx",
-      "args": ["tsx", "/absolute/path/to/CortexDB/src/mcp/server.ts"],
+      "command": "node",
+      "args": ["/absolute/path/to/CortexDB/dist/mcp/server.js"],
       "env": { "CORTEXDB_PATH": "/absolute/path/to/cortexdb.db" }
     }
   }
 }
 ```
+
+`npx cortexdb mcp` runs the same server on stdio without any config, which is the quickest
+way to check that it starts on a machine where the paths are still unknown.
 
 | Tool | What it does |
 |---|---|
@@ -298,7 +401,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 
 ## What is in the tests
 
-195 unit tests and 12 Playwright tests. They assert **properties**, not fixtures:
+242 unit tests and 17 Playwright tests. They assert **properties**, not fixtures:
 
 - An invalidated node is never in the output ranking, **but can still seed a query** — the two halves of the redirect, which must hold simultaneously or the migration case silently degrades to "filter dead rows".
 - Total mass is preserved at 1.0 across iterations, including dangling redistribution.
@@ -314,10 +417,13 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 - **RRF does not lift a rule on a factual question.** This test caught a real design flaw: a decaying weight was not enough, because RRF compares *ranks* and a rank-1 lexical hit wins regardless of how small its weight is. Only a threshold gate fixed it.
 - **The corpus validates itself with 24 tests, four of which are negative:** they mutate a valid corpus and assert the validator *catches* it — a leaked multi-hop term, a two-answer query, duplicate graded content, a too-small sample. A validator that always returns `[]` would pass a naive test suite and protect nothing.
 - **Cross-tier separation is asserted through the API**, not by scraping the table: Tier B must have a non-zero stale-leakage figure while every Tier A system is exactly 0. If that invariant ever breaks, the "stale leakage" column has gone back to being decorative.
+- **The installer refuses to damage a config it cannot parse**, and that refusal is tested. A user's `~/.claude.json` holds their history and their other MCP servers; an installer that "fixes" a file it does not understand is an installer that deletes it. Same rule for a TOML file that would not parse: it fails before writing rather than leaving the agent unable to start.
+- **Every writer is idempotent, and the test asserts on the second run.** `install` gets run twice whenever a user is unsure whether it worked. A second run must report `unchanged` and make no backup, not rewrite the file. The rules block uses fenced markers for the same reason: appending on every run is the obvious implementation and it ruins a rules file after three runs.
+- **The installer writes nothing outside the location it was told about.** This is a regression test for a real defect: with `--create` it wrote Cline and Claude Desktop configs into the tester's genuine `%APPDATA%` on a machine that has neither installed. `--create` now means "write the file for an agent whose root already exists", not "manufacture an installation tree".
 
 ```
-tests 195 · pass 195 · fail 0
-e2e   12 · pass 12 · fail 0
+tests 242 · pass 242 · fail 0
+e2e   17 · pass 17 · fail 0
 ```
 
 ---
@@ -334,6 +440,9 @@ e2e   12 · pass 12 · fail 0
 - **The benchmark is synthetic.** It measures behaviour on a problem with known properties, not on anyone's real memory. A real distribution would have messier chains, ambiguous subjects, and facts that are partly true — none of which are modelled.
 - **SQLite is single-writer.** WAL helps concurrent readers, but this is not a distributed system and does not pretend to be.
 - **No authentication on the REST API.** It binds loopback only and is meant for local inspection.
+- **The installer edits files it does not own, and that cannot be made risk-free.** A `~/.claude.json` may hold history, preferences and other MCP servers. The mitigations are real — timestamped backup first, textual splice instead of parse-and-reserialise for TOML, refusal to touch a file that will not parse, atomic rename — but a config format that changes shape will break this before it breaks anything else. `--dry-run` exists for that reason.
+- **Agent detection is a path check, not a guarantee.** Six agents and their standard locations are covered; an agent installed somewhere unusual, or a config at a non-standard path, will be reported as not found. The manual snippets above exist for exactly that case, and `install` never silently decides you do not want an agent you named explicitly.
+- **`init-rules` depends on the agent reading the file.** `AGENTS.md` and `CLAUDE.md` are conventions, not a protocol. An agent that ignores its instruction file will ignore this block too; the rules reduce the chance of the agent forgetting the tools, they do not enforce it. Only `memory_verify_action` enforces anything, and only rules with patterns.
 
 
 ---
@@ -343,12 +452,13 @@ e2e   12 · pass 12 · fail 0
 ```
 src/engine/     types, text layer, CSR graph, embedder, RRF, guardrails, TC-SynPPR, compiler
 src/storage/    SQLite store with bi-temporal + commits, MemoryService
-src/mcp/        MCP stdio server
+src/mcp/        MCP stdio server (8 tools)
+src/cli/        agent registry, config writers, rules generator, command dispatch
 src/benchmark/  corpus generator + validator, six retrievers, runner, CLI
-app/            Next.js inspector (5 API routes + 6 panels)
-tests/          engine + storage + corpus unit tests
+app/            Next.js inspector (6 API routes + 6 panels)
+tests/          engine, storage, corpus, CSR, embedder, RRF, guardrails, MCP, installer
 e2e/            Playwright
-scripts/        diagnostics used to find the bugs described below
+scripts/        build steps + the diagnostics used to find the bugs described below
 ```
 
 `scripts/` is kept on purpose. Every file in it is a measurement that disproved a guess — the seed collapse, the corpus aliasing bug, the guardrail boost, the residual mismatch. Deleting them would hide how the current behaviour was arrived at.

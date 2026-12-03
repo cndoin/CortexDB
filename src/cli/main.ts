@@ -1,0 +1,691 @@
+#!/usr/bin/env node
+/**
+ * `cortexdb` — one-command installer and launcher.
+ *
+ * DESIGN CONSTRAINT: ZERO RUNTIME DEPENDENCIES FOR THE INSTALL PATH.
+ *
+ * `install` and `init-rules` must work on a machine where `npm install` has not finished, or
+ * where the user is deliberately running the CLI alone. That means they use only `node:`
+ * builtins. `mcp` is the exception -- it needs the SDK and the storage layer -- so it is
+ * imported lazily, and its failure message says exactly what is missing rather than throwing
+ * a module-resolution stack at the user.
+ *
+ * The second constraint is that every command is honest about failure. An installer that
+ * prints "done" after skipping four of six agents because the directories did not exist is
+ * worse than one that fails loudly: the user believes they are set up.
+ */
+
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
+
+import {
+  agentDefinitions,
+  ensureParentDirectory,
+  normaliseAgentId,
+  projectMcpJsonPath,
+  resolveAgent,
+  resolveAllAgents,
+  type AgentId,
+  type ResolvedAgent,
+} from "./agents.js";
+import {
+  writeAgentConfig,
+  injectJsonServer,
+  atomicWrite,
+  backupFile,
+  type ServerEntry,
+  type WriteResult,
+} from "./config-writer.js";
+import {
+  RULE_FILES,
+  applyRulesBlock,
+  hasRulesBlock,
+  renderRulesBlock,
+  type RulesResult,
+} from "./rules.js";
+
+const SERVER_NAME = "cortexdb";
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+// ---------------------------------------------------------------------------- output
+
+const useColour = process.stdout.isTTY === true && process.env.NO_COLOR === undefined;
+
+const paint = (code: string) => (text: string) => (useColour ? `\u001b[${code}m${text}\u001b[0m` : text);
+const dim = paint("2");
+const bold = paint("1");
+const green = paint("32");
+const yellow = paint("33");
+const red = paint("31");
+const cyan = paint("36");
+
+function line(text = ""): void {
+  process.stdout.write(`${text}\n`);
+}
+
+/** Diagnostics go to stderr so that stdout stays scriptable. */
+function warn(text: string): void {
+  process.stderr.write(`${yellow("warning:")} ${text}\n`);
+}
+
+function fail(text: string): never {
+  process.stderr.write(`${red("error:")} ${text}\n`);
+  process.exit(1);
+}
+
+// ---------------------------------------------------------------------------- arguments
+
+interface ParsedArgs {
+  command: string;
+  positionals: string[];
+  flags: Map<string, string | true>;
+}
+
+function parseArgs(argv: string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const flags = new Map<string, string | true>();
+
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+
+    if (token.startsWith("--")) {
+      const withoutPrefix = token.slice(2);
+      const equals = withoutPrefix.indexOf("=");
+
+      if (equals !== -1) {
+        flags.set(withoutPrefix.slice(0, equals), withoutPrefix.slice(equals + 1));
+        continue;
+      }
+
+      // A flag followed by a value that is not itself a flag takes that value.
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("-")) {
+        flags.set(withoutPrefix, next);
+        i++;
+      } else {
+        flags.set(withoutPrefix, true);
+      }
+      continue;
+    }
+
+    if (token.startsWith("-") && token.length > 1) {
+      flags.set(token.slice(1), true);
+      continue;
+    }
+
+    positionals.push(token);
+  }
+
+  return { command: positionals[0] ?? "help", positionals: positionals.slice(1), flags };
+}
+
+function flagString(flags: Map<string, string | true>, name: string): string | undefined {
+  const value = flags.get(name);
+  return typeof value === "string" ? value : undefined;
+}
+
+// ---------------------------------------------------------------------------- paths
+
+/**
+ * Where the compiled MCP server lives.
+ *
+ * Preference order matters. A globally installed package has `dist/mcp/server.js` next to
+ * `dist/cli.js`; a checkout being developed against may only have sources. Pointing the agent
+ * at a path that does not exist produces a config that looks correct and fails at runtime, so
+ * the resolver verifies existence and falls back rather than assuming.
+ */
+export function resolveMcpServerPath(packageRoot = PACKAGE_ROOT): {
+  path: string;
+  runner: "node" | "tsx";
+  note?: string;
+} {
+  const compiled = join(packageRoot, "dist", "mcp", "server.js");
+
+  if (existsSync(compiled)) {
+    return { path: compiled, runner: "node" };
+  }
+
+  // Development fallback: run the TypeScript entry through tsx.
+  const source = join(packageRoot, "src", "mcp", "server.ts");
+  if (existsSync(source)) {
+    return {
+      path: source,
+      runner: "tsx",
+      note: "dist/mcp/server.js not found; using tsx against src/ — run `npm run build:cli` for the fast path",
+    };
+  }
+
+  return {
+    path: compiled,
+    runner: "node",
+    note: "neither dist/mcp/server.js nor src/mcp/server.ts exists; the config will not start",
+  };
+}
+
+/** Default database location, kept outside any project so memories persist across repos. */
+export function defaultDatabasePath(): string {
+  return join(homedir(), ".cortexdb", "memory.db");
+}
+
+function resolvedDbPath(flags: Map<string, string | true>): string {
+  const override = flagString(flags, "db");
+  if (override !== undefined) return resolve(override.replace(/^~(?=$|[\\/])/, homedir()));
+  return defaultDatabasePath();
+}
+
+/**
+ * Build the server entry an agent should run.
+ *
+ * `env` carries the database path so the agent does not depend on the installer's working
+ * directory. Without it, a relative default resolves against whatever directory the agent
+ * happens to launch from, which differs between agents and produces "my memories vanished".
+ */
+export function buildServerEntry(
+  mcpPath: string,
+  runner: "node" | "tsx",
+  dbPath: string
+): ServerEntry {
+  const args = runner === "node" ? [mcpPath] : [mcpPath];
+
+  return {
+    command: runner === "node" ? "node" : "npx",
+    args: runner === "node" ? args : ["tsx", ...args],
+    env: { CORTEXDB_PATH: dbPath },
+  };
+}
+
+// ---------------------------------------------------------------------------- install
+
+interface InstallOutcome {
+  agent: ResolvedAgent;
+  result: WriteResult | null;
+  error?: string;
+}
+
+function installCommand(args: ParsedArgs): void {
+  const targetSpec = flagString(args.flags, "target") ?? args.positionals[0] ?? "all";
+  const create = args.flags.get("create") === true;
+  const force = args.flags.get("force") === true;
+  const dryRun = args.flags.get("dry-run") === true;
+
+  const normalised = normaliseAgentId(targetSpec);
+  if (normalised === null) {
+    fail(
+      `unknown target "${targetSpec}". ` +
+        `Expected one of: all, ${agentDefinitions().map((a) => a.id).join(", ")}`
+    );
+  }
+
+  const server = resolveMcpServerPath();
+  const dbPath = resolvedDbPath(args.flags);
+  const entry = buildServerEntry(server.path, server.runner, dbPath);
+
+  const all = resolveAllAgents();
+  const selected =
+    normalised === "all" ? all : all.filter((agent) => agent.definition.id === normalised);
+
+  line();
+  line(bold("cortexdb install"));
+  line(dim(`  server: ${server.path}`));
+  line(dim(`  runner: ${server.runner}`));
+  line(dim(`  db:     ${dbPath}`));
+  if (server.note) line(dim(`  note:   ${server.note}`));
+  if (dryRun) line(yellow("  dry run: nothing will be written"));
+  line();
+
+  const outcomes: InstallOutcome[] = [];
+
+  for (const agent of selected) {
+    try {
+      if (dryRun) {
+        outcomes.push({ agent, result: null });
+        continue;
+      }
+
+      // `--create` means "write the config even though I have not launched the agent yet".
+      //
+      // It does NOT mean "create a whole installation tree for an agent the user does not
+      // have". Measured: with --create, Cline and Claude Desktop were written into the real
+      // %APPDATA% on a machine that has neither, and the user would later find a config for
+      // an application that has never been installed -- plus a `.bak` directory tree they
+      // did not ask for.
+      //
+      // The line is drawn at the agent's OWN root, one level up from its config file. If
+      // that root does not exist, the agent is not installed and we skip it regardless of
+      // --create. `--force` overrides, for the case where someone genuinely wants the file
+      // pre-placed before installing the agent.
+      if (!agent.existed && create) {
+        const agentRoot = dirname(agent.configPath);
+        const rootExists = existsSync(agentRoot);
+
+        if (!rootExists && force !== true) {
+          outcomes.push({
+            agent,
+            result: {
+              path: agent.configPath,
+              changed: false,
+              backup: null,
+              action: "skipped",
+              notes: [
+                `${agentRoot} does not exist, so ${agent.definition.label} is probably not installed; ` +
+                  `pass --force to write it anyway`,
+              ],
+            },
+          });
+          continue;
+        }
+
+        ensureParentDirectory(agent.configPath);
+      }
+
+      const result = writeAgentConfig(
+        agent.configPath,
+        agent.definition.format,
+        SERVER_NAME,
+        entry,
+        { create }
+      );
+
+      outcomes.push({ agent, result });
+    } catch (error) {
+      outcomes.push({
+        agent,
+        result: null,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  printInstallTable(outcomes, { create, dryRun, selected: normalised });
+
+  // Also write the project-level .mcp.json when asked. Several agents read it and it is the
+  // only option that can be committed alongside the code.
+  if (args.flags.get("project") === true) {
+    const projectPath = projectMcpJsonPath();
+    try {
+      const existed = existsSync(projectPath);
+      const original = existed ? readFileSync(projectPath, "utf8") : null;
+      const injected = injectJsonServer(original, SERVER_NAME, entry);
+
+      if (injected.changed) {
+        if (existed) backupFile(projectPath);
+        atomicWrite(projectPath, injected.content);
+        line(`  ${green("✓")} .mcp.json ${existed ? "updated" : "created"} ${dim(projectPath)}`);
+      } else {
+        line(`  ${dim("·")} .mcp.json unchanged ${dim(projectPath)}`);
+      }
+    } catch (error) {
+      warn(
+        `.mcp.json not written: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+    line();
+  }
+
+  // A blank DB is created on first MCP start, but telling the user where it will be is the
+  // difference between "it works" and "where did my memories go".
+  if (!dryRun && !existsSync(dbPath)) {
+    line(dim(`  the database will be created at ${dbPath} on first use`));
+    line();
+  }
+
+  const configured = outcomes.filter(
+    (outcome) => outcome.result !== null && outcome.result.changed
+  ).length;
+  const unchanged = outcomes.filter(
+    (outcome) => outcome.result !== null && outcome.result.action === "unchanged"
+  ).length;
+  const skipped = outcomes.filter(
+    (outcome) => outcome.result !== null && outcome.result.action === "skipped"
+  ).length;
+  const errored = outcomes.filter((outcome) => outcome.error !== undefined).length;
+
+  if (errored > 0) {
+    line(red(`${errored} agent(s) failed. Nothing was written for those.`));
+    process.exitCode = 1;
+  }
+
+  if (configured === 0 && unchanged === 0 && skipped > 0) {
+    line(yellow("No agent was configured."));
+    line(dim("  Re-run with --create to write config files for agents that are not installed yet,"));
+    line(dim("  or pass --target <agent> to choose one explicitly."));
+    line();
+  }
+
+  if (configured > 0 || unchanged > 0 || skipped > 0) {
+    line(dim("Next: `cortexdb init-rules` writes the protocol into AGENTS.md / CLAUDE.md."));
+    line(dim("Restart the agent so it picks up the new MCP server."));
+    line();
+  }
+}
+
+function printInstallTable(
+  outcomes: InstallOutcome[],
+  context: { create: boolean; dryRun: boolean; selected: AgentId | "all" }
+): void {
+  const rows: { agent: string; status: string; path: string; note: string }[] = [];
+
+  for (const { agent, result, error } of outcomes) {
+    const label = agent.definition.label;
+
+    if (error !== undefined) {
+      rows.push({ agent: label, status: red("error"), path: agent.configPath, note: error });
+      continue;
+    }
+
+    if (result === null) {
+      // Dry run.
+      const state = agent.existed ? "would update" : context.create ? "would create" : "would skip";
+      rows.push({ agent: label, status: dim(state), path: agent.configPath, note: "" });
+      continue;
+    }
+
+    switch (result.action) {
+      case "created":
+        rows.push({
+          agent: label,
+          status: green("created"),
+          path: result.path,
+          note: result.backup ? `backup ${result.backup}` : "",
+        });
+        break;
+      case "updated":
+        rows.push({
+          agent: label,
+          status: green("updated"),
+          path: result.path,
+          note: result.backup ? `backup ${result.backup}` : "",
+        });
+        break;
+      case "unchanged":
+        rows.push({ agent: label, status: dim("unchanged"), path: result.path, note: "" });
+        break;
+      case "skipped":
+        rows.push({
+          agent: label,
+          status: yellow("skipped"),
+          path: result.path,
+          note: agent.definition.hint ?? "file not found",
+        });
+        break;
+    }
+  }
+
+  const agentWidth = Math.max(4, ...rows.map((row) => row.agent.length));
+  const statusWidth = Math.max(6, ...rows.map((row) => stripAnsi(row.status).length));
+
+  for (const row of rows) {
+    const padding = " ".repeat(Math.max(0, statusWidth - stripAnsi(row.status).length));
+    line(`  ${row.agent.padEnd(agentWidth)}  ${row.status}${padding}  ${dim(row.path)}`);
+    if (row.note.length > 0) {
+      line(`  ${" ".repeat(agentWidth)}  ${" ".repeat(statusWidth)}  ${dim(`└ ${row.note}`)}`);
+    }
+  }
+
+  line();
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(/\u001b\[[0-9;]*m/g, "");
+}
+
+// ---------------------------------------------------------------------------- init-rules
+
+function initRulesCommand(args: ParsedArgs): void {
+  const dryRun = args.flags.get("dry-run") === true;
+  const only = flagString(args.flags, "file");
+  const cwd = process.cwd();
+
+  const block = renderRulesBlock({ serverName: SERVER_NAME });
+
+  line();
+  line(bold("cortexdb init-rules"));
+  line(dim(`  in ${cwd}`));
+  line();
+
+  const targets = only !== undefined ? RULE_FILES.filter((file) => file.path === only) : RULE_FILES;
+
+  if (targets.length === 0) {
+    fail(`no such rules file "${only}". Expected one of: ${RULE_FILES.map((f) => f.path).join(", ")}`);
+  }
+
+  const results: { label: string; result: RulesResult }[] = [];
+
+  for (const file of targets) {
+    const path = join(cwd, file.path);
+
+    if (dryRun) {
+      const state = hasRulesBlock(path) ? "would replace" : existsSync(path) ? "would append" : "would create";
+      line(`  ${file.path.padEnd(14)}  ${dim(state)}`);
+      continue;
+    }
+
+    try {
+      const result = applyRulesBlock(path, block);
+      results.push({ label: file.path, result });
+    } catch (error) {
+      warn(`${file.path} not written: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  if (dryRun) {
+    line();
+    line(yellow("  dry run: nothing was written"));
+    line();
+    return;
+  }
+
+  const width = Math.max(...results.map((entry) => entry.label.length), 10);
+
+  for (const { label, result } of results) {
+    const status =
+      result.action === "created"
+        ? green("created")
+        : result.action === "appended"
+          ? green("appended")
+          : result.action === "replaced"
+            ? green("replaced")
+            : dim("unchanged");
+
+    const delta =
+      result.action === "unchanged"
+        ? ""
+        : dim(`  ${result.before} → ${result.after} bytes`);
+
+    line(`  ${label.padEnd(width)}  ${status}${delta}`);
+  }
+
+  line();
+  line(
+    dim(
+      "The block is fenced by markers, so re-running replaces it instead of appending a copy."
+    )
+  );
+  line();
+}
+
+// ---------------------------------------------------------------------------- doctor
+
+/**
+ * Report what would actually happen, without changing anything.
+ *
+ * This exists because the most common support question after an install is "it is not
+ * working", and the answer is almost always one of four things: the agent has no config
+ * file, the server path is wrong, the database directory is not writable, or the agent was
+ * never restarted. Printing all four takes a second and saves a round trip.
+ */
+function doctorCommand(args: ParsedArgs): void {
+  const server = resolveMcpServerPath();
+  const dbPath = resolvedDbPath(args.flags);
+
+  line();
+  line(bold("cortexdb doctor"));
+  line();
+
+  const checks: { name: string; ok: boolean; detail: string }[] = [];
+
+  checks.push({
+    name: "mcp server",
+    ok: existsSync(server.path),
+    detail: server.path,
+  });
+
+  if (server.note) {
+    checks.push({ name: "server note", ok: false, detail: server.note });
+  }
+
+  const dbDir = dirname(dbPath);
+  checks.push({
+    name: "db directory",
+    ok: existsSync(dbDir),
+    detail: existsSync(dbDir) ? dbDir : `${dbDir} (created on first use)`,
+  });
+
+  checks.push({
+    name: "node version",
+    ok: Number(process.versions.node.split(".")[0]) >= 20,
+    detail: process.version,
+  });
+
+  for (const agent of resolveAllAgents()) {
+    checks.push({
+      name: agent.definition.label,
+      ok: agent.existed,
+      detail: agent.existed ? agent.configPath : `not found (${agent.configPath})`,
+    });
+  }
+
+  const width = Math.max(...checks.map((check) => check.name.length));
+  for (const check of checks) {
+    const mark = check.ok ? green("✓") : dim("·");
+    line(`  ${mark} ${check.name.padEnd(width)}  ${dim(check.detail)}`);
+  }
+
+  line();
+  line(dim("Configured agents need a restart to pick up a new MCP server."));
+  line();
+}
+
+// ---------------------------------------------------------------------------- mcp
+
+async function mcpCommand(args: ParsedArgs): Promise<void> {
+  // Allow `cortexdb mcp --db <path>` to override, since agents call this through config.
+  const dbFlag = flagString(args.flags, "db");
+  if (dbFlag !== undefined) {
+    process.env.CORTEXDB_PATH = resolve(dbFlag);
+  } else if (process.env.CORTEXDB_PATH === undefined) {
+    const fallback = defaultDatabasePath();
+    ensureParentDirectory(fallback);
+    process.env.CORTEXDB_PATH = fallback;
+  }
+
+  // Lazy: `install` must work before dependencies are installed, and importing the server
+  // pulls in better-sqlite3 (a native module) and the MCP SDK.
+  try {
+    await import("../mcp/server.js");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(
+      `${red("error:")} could not start the MCP server: ${message}\n` +
+        `${dim("  Run `npm install` first, or `npm run build:cli` if dist/ is missing.")}\n`
+    );
+    process.exit(1);
+  }
+}
+
+// ---------------------------------------------------------------------------- help
+
+function helpCommand(): void {
+  line();
+  line(bold("cortexdb") + dim(" — deterministic AI memory engine"));
+  line();
+  line(bold("USAGE"));
+  line("  cortexdb <command> [options]");
+  line();
+  line(bold("COMMANDS"));
+  line(`  install      Register the MCP server with your AI agents`);
+  line(`  init-rules   Write the Memory & Guardrail Protocol into AGENTS.md / CLAUDE.md`);
+  line(`  mcp          Run the MCP server on stdio (used by agents, not by you)`);
+  line(`  doctor       Check that the server, database and agent configs are in place`);
+  line();
+  line(bold("INSTALL OPTIONS"));
+  line(`  --target <name>   all (default), ${agentDefinitions().map((a) => a.id).join(", ")}`);
+  line(`  --create          Write config files for agents that are not installed yet`);
+  line(`  --project         Also write ./.mcp.json`);
+  line(`  --db <path>       Database location (default ${defaultDatabasePath()})`);
+  line(`  --dry-run         Show what would change without writing`);
+  line();
+  line(bold("EXAMPLES"));
+  line(dim("  npx cortexdb install"));
+  line(dim("  npx cortexdb install --target cursor --create"));
+  line(dim("  npx cortexdb init-rules"));
+  line(dim("  npx cortexdb doctor"));
+  line();
+}
+
+// ---------------------------------------------------------------------------- main
+
+export async function run(argv: string[]): Promise<void> {
+  const args = parseArgs(argv);
+
+  switch (args.command) {
+    case "install":
+      installCommand(args);
+      return;
+    case "init-rules":
+    case "init":
+      initRulesCommand(args);
+      return;
+    case "doctor":
+      doctorCommand(args);
+      return;
+    case "mcp":
+      await mcpCommand(args);
+      return;
+    case "help":
+    case "--help":
+    case "-h":
+      helpCommand();
+      return;
+    case "version":
+    case "--version":
+    case "-v": {
+      const pkg = JSON.parse(
+        readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")
+      ) as { version?: string };
+      line(pkg.version ?? "unknown");
+      return;
+    }
+    default:
+      fail(`unknown command "${args.command}". Run \`cortexdb help\`.`);
+  }
+}
+
+/**
+ * Only auto-run when executed directly, so the module can be imported by tests without
+ * launching an MCP server or parsing the test runner's argv.
+ */
+function invokedDirectly(): boolean {
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+
+  try {
+    const self = realpathSync(fileURLToPath(import.meta.url));
+    const target = realpathSync(entry);
+    return self === target;
+  } catch {
+    // realpath can fail on exotic paths; fall back to a suffix comparison.
+    return process.argv[1].endsWith("cli.js") || process.argv[1].endsWith("cli.ts");
+  }
+}
+
+if (invokedDirectly()) {
+  run(process.argv.slice(2)).catch((error) => {
+    process.stderr.write(
+      `${red("error:")} ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`
+    );
+    process.exit(1);
+  });
+}

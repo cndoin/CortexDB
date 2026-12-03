@@ -6,7 +6,9 @@
  * quote. This script exists so the check is mechanical rather than a careful re-read.
  */
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
+const root = process.cwd();
 const report = JSON.parse(readFileSync("BENCHMARK_RESULTS.json", "utf8"));
 const readme = readFileSync("README.md", "utf8");
 
@@ -230,6 +232,68 @@ for (const system of [...fair, ours]) {
     `${system.name} has a non-zero guardrail hijack rate (${system.guardrail_hijack_rate_pct}%)`
   );
 }
+
+// --- installer claims ---------------------------------------------------------
+//
+// The README's compatibility matrix names six agents, their config paths, and a `bin` entry.
+// Each of those is a promise a reader can act on, and a stale promise costs more than no
+// promise: a developer who follows a wrong path concludes the tool is broken.
+{
+  const packageJson = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    bin?: Record<string, string>;
+    files?: string[];
+    scripts?: Record<string, string>;
+  };
+
+  must(
+    packageJson.bin?.cortexdb === "dist/cli.js",
+    "package.json does not expose a `cortexdb` bin at dist/cli.js"
+  );
+  must(
+    packageJson.scripts?.["build:cli"] !== undefined,
+    "package.json has no build:cli script, so the bin entry cannot be produced"
+  );
+
+  // The six agents the README table advertises.
+  const advertised: [string, string][] = [
+    ["Claude Code", "~/.claude.json"],
+    ["OpenAI Codex CLI", "~/.codex/config.toml"],
+    ["Cursor", "~/.cursor/mcp.json"],
+    ["Windsurf", "~/.codeium/windsurf/mcp_config.json"],
+    ["Cline / Roo Code", "cline_mcp_settings.json"],
+    ["Claude Desktop", "claude_desktop_config.json"],
+  ];
+
+  for (const [label, pathFragment] of advertised) {
+    must(
+      readme.includes(label),
+      `the README compatibility matrix does not mention ${label}`
+    );
+    must(
+      readme.includes(pathFragment),
+      `the README does not state the config path for ${label} (${pathFragment})`
+    );
+  }
+
+  // The one-command claim has to be the command that actually exists.
+  must(
+    readme.includes("npx cortexdb install"),
+    "the README does not show `npx cortexdb install` as the one-command setup"
+  );
+  must(
+    readme.includes("npx cortexdb init-rules"),
+    "the README does not show `npx cortexdb init-rules`"
+  );
+
+  // Publishing depends on these; a wrong list ships a package that cannot start.
+  for (const required of ["dist", "models"]) {
+    must(
+      packageJson.files === undefined || packageJson.files.includes(required),
+      `package.json files[] omits ${required}, so a published package would not contain it`
+    );
+  }
+}
+
 // --- report -------------------------------------------------------------------
 if (problems.length === 0) {
   console.log(`README matches BENCHMARK_RESULTS.json across ${systems.length} systems.`);

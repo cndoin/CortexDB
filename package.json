@@ -1,7 +1,7 @@
 {
   "name": "cortexdb",
   "version": "0.1.0",
-  "private": true,
+  "private": false,
   "description": "Deterministic AI memory engine with TC-SynPPR retrieval: bi-temporal invalidation, causal graph diffusion, and token-budgeted context compilation.",
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,10 @@
     "dev": "next dev -p 3100",
     "build": "next build",
     "start": "next start -p 3100",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "build:cli": "tsc -p tsconfig.cli.json && node scripts/postbuild-cli.mjs",
+    "build:all": "npm run build:cli && npm run build",
+    "prepublishOnly": "npm run build:cli"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
@@ -42,5 +45,14 @@
     "sharp@0.34.5": true,
     "onnxruntime-node@1.30.0": true,
     "protobufjs@7.6.6": true
-  }
+  },
+  "bin": {
+    "cortexdb": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "models",
+    "README.md",
+    "BENCHMARK_RESULTS.md"
+  ]
 }

@@ -26,3 +26,14 @@ server.err.log
 # hopeful one.
 !models/
 !models/**
+
+# The CLI bundle is a build artifact, produced by 
+pm run build:cli.
+#
+# prepublishOnly regenerates it before any publish, so committing it would only create a
+# second copy that drifts from the source. Note that this makes 
+px cortexdb from a fresh
+# clone depend on running the build first -- which is why the README's quick start shows
+# 
+pm run build:cli as an explicit step rather than pretending it is optional.
+dist/
