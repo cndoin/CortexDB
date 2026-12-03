@@ -1,5 +1,5 @@
 /**
- * The 4-way benchmark runner.
+ * The benchmark runner.
  *
  * Every number in BENCHMARK_RESULTS.md comes out of this file. Nothing is hand-written,
  * nothing is estimated, and the JSON it emits is the same data the prose table is built
@@ -7,13 +7,20 @@
  *
  * Fairness rules, enforced here rather than promised in a README:
  *
- *   SAME CORPUS. One generated corpus, one store, fed to all four retrievers.
- *   SAME QUERIES. One query list.
- *   SAME k. Every metric is computed at the same cutoff.
- *   SAME CLOCK. The activity decay reads config.now, set once per query.
+ *   SAME CORPUS. One generated corpus, one store, fed to every retriever.
+ *   SAME QUERIES. One query list, including the per-kind subsets.
+ *   SAME k. Every metric is computed at the same cutoffs, and Recall@5 and Recall@10 are
+ *     both reported so a system that finds the answer at rank 8 is not credited with the
+ *     same result as one that finds it at rank 1.
+ *   SAME CLOCK. The activity decay reads config.now, set once per run from the corpus.
  *   SAME GRADER. recallAtK / ndcgAtK / staleLeakage are shared functions.
  *
- * If one of these were different between systems, the comparison would be meaningless --
+ * TWO TIERS, reported apart. Tier A ("fair") is every system that knows about
+ * `invalidated_at`. Tier B ("unfiltered") is how a store with no bi-temporal state behaves.
+ * Tier B is NOT a fair fight and the report says so: it exists to quantify stale-fact
+ * leakage, which is 0% for everyone in Tier A by construction.
+ *
+ * If any of these were different between systems, the comparison would be meaningless --
  * and it would still produce a table that looked convincing.
  */
 
@@ -22,6 +29,7 @@ import {
   buildRetrievers,
   type RetrieverInterface,
   type RankedHit,
+  type RetrieverTier,
 } from "./retrievers.js";
 import {
   generateCorpus,
@@ -29,44 +37,86 @@ import {
   ndcgAtK,
   staleLeakage,
   staleShareOfWindow,
+  queryCounts,
   type BenchmarkQuery,
-  type GeneratedCorpus,
 } from "./corpus.js";
 import { DEFAULT_CONFIG, type SynPPRConfig } from "../engine/types.js";
 
+/** Primary cutoff. */
 export const K = 10;
+/** Secondary cutoff, reported alongside so shallow precision is visible. */
+export const K_SHALLOW = 5;
+
+export interface PerQueryMetrics {
+  hits: string[];
+  recall: number;
+  ndcg: number;
+  stale_leak: number;
+  stale_share: number;
+  ms: number;
+}
 
 export interface PerQueryResult {
   query: string;
   kind: BenchmarkQuery["kind"];
+  subkind?: BenchmarkQuery["subkind"];
   note: string;
-  per_system: Record<
-    string,
-    { hits: string[]; recall: number; ndcg: number; stale_leak: number; stale_share: number; ms: number }
-  >;
+  relevant: string[];
+  stale: string[];
+  per_system: Record<string, PerQueryMetrics>;
+}
+
+export interface KindSummary {
+  recall_at_5: number;
+  recall_at_10: number;
+  ndcg_at_10: number;
+  mrr: number;
+  stale_leakage_pct: number;
+  count: number;
 }
 
 export interface SystemSummary {
   name: string;
   description: string;
+  /** "fair" and "ours" are directly comparable. "unfiltered" is a separate measurement. */
+  tier: RetrieverTier;
   queries: number;
+  recall_at_5: number;
   recall_at_10: number;
   ndcg_at_10: number;
+  /** Mean reciprocal rank of the first relevant hit: 1.0 means always at position 1. */
+  mrr: number;
   stale_leakage_pct: number;
   stale_share_of_window_pct: number;
   mean_ms: number;
   p95_ms: number;
   /** Per query-kind breakdown, because an average hides where a system actually fails. */
-  by_kind: Record<
-    string,
-    { recall_at_10: number; ndcg_at_10: number; stale_leakage_pct: number; count: number }
-  >;
+  by_kind: Record<string, KindSummary>;
+}
+
+export interface VerdictEntry {
+  tier: "fair" | "unfiltered" | "all";
+  metric: string;
+  winner: string;
+  margin_vs_next: number;
+  /**
+   * Three states, not a boolean.
+   *
+   * An earlier version used `beats_all_baselines: mine >= bestOther`, which reports a TIE as
+   * a win. That happened for real: `migration_old_vocab` came out 100.00% for both
+   * TC-SynPPR and Static-Graph-PPR-Filtered, and the table printed "WIN". A zero margin is
+   * not a win and calling it one is the exact failure mode this benchmark exists to avoid.
+   */
+  outcome: "win" | "tie" | "loss";
+  /** True only for a strict win. Kept so existing consumers do not read a tie as success. */
+  beats_all_baselines: boolean;
 }
 
 export interface BenchmarkReport {
   generated_at: string;
   seed: number;
   config: SynPPRConfig;
+  cutoffs: { shallow: number; primary: number };
   corpus: {
     facts: number;
     chains: number;
@@ -78,13 +128,8 @@ export interface BenchmarkReport {
     by_kind: Record<string, number>;
   };
   systems: SystemSummary[];
-  /** Verdict computed from the numbers, not asserted alongside them. */
-  verdict: {
-    metric: string;
-    winner: string;
-    margin_vs_next: number;
-    beats_all_baselines: boolean;
-  }[];
+  /** Verdicts computed from the numbers, not asserted alongside them. */
+  verdict: VerdictEntry[];
   per_query: PerQueryResult[];
 }
 
@@ -103,6 +148,21 @@ function percentile(values: number[], p: number): number {
 function round(value: number, digits = 4): number {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
+}
+
+/**
+ * Mean reciprocal rank of the first relevant hit.
+ *
+ * Recall alone cannot distinguish "answer at position 1" from "answer at position 10".
+ * MRR makes that visible, which is where the multi-hop NDCG weakness showed up before.
+ */
+export function mrrAtK(hits: string[], relevant: string[], k: number): number {
+  if (relevant.length === 0) return 0;
+  const relevantSet = new Set(relevant);
+  for (let i = 0; i < Math.min(k, hits.length); i++) {
+    if (relevantSet.has(hits[i])) return 1 / (i + 1);
+  }
+  return 0;
 }
 
 export interface RunOptions {
@@ -124,12 +184,10 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
   // every call and would be quadratic over thousands of rows. bulkLoad writes one commit
   // and indexes once, which is what a seeder should do.
   const indexById = new Map<number, string>();
-  const idToIndex = new Map<string, number>();
 
   const rows = corpus.facts.map((fact, i) => {
     const id = `mem_${String(i).padStart(6, "0")}`;
     indexById.set(i, id);
-    idToIndex.set(id, i);
     return {
       id,
       content: fact.content,
@@ -238,7 +296,10 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
     perQuery.push({
       query: query.text,
       kind: query.kind,
+      subkind: query.subkind,
       note: query.note,
+      relevant: query.relevant,
+      stale: query.stale,
       per_system: perSystem,
     });
   }
@@ -248,14 +309,31 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
     const rows = perQuery.map((result) => result.per_system[retriever.name]);
     const times = timings.get(retriever.name)!;
 
-    const byKind: SystemSummary["by_kind"] = {};
-    for (const kind of ["update", "multihop", "guardrail", "migration"] as const) {
-      const subset = perQuery.filter((result) => result.kind === kind);
+    const byKind: Record<string, KindSummary> = {};
+
+    // "migration" is split by vocabulary: old-vocab is the real test, new-vocab is the
+    // lexical control. Reporting a combined migration number would let success on the
+    // control case hide failure on the real one.
+    const kinds: { key: string; match: (result: PerQueryResult) => boolean }[] = [
+      { key: "update", match: (r) => r.kind === "update" },
+      { key: "multihop", match: (r) => r.kind === "multihop" },
+      { key: "migration", match: (r) => r.kind === "migration" },
+      { key: "migration_old_vocab", match: (r) => r.kind === "migration" && r.subkind === "old-vocab" },
+      { key: "migration_new_vocab", match: (r) => r.kind === "migration" && r.subkind === "new-vocab" },
+      { key: "guardrail", match: (r) => r.kind === "guardrail" },
+    ];
+
+    for (const { key, match } of kinds) {
+      const subset = perQuery.filter(match);
+      if (subset.length === 0) continue;
+
       const kindRows = subset.map((result) => result.per_system[retriever.name]);
-      if (kindRows.length === 0) continue;
-      byKind[kind] = {
-        recall_at_10: round(mean(kindRows.map((row) => row.recall))),
-        ndcg_at_10: round(mean(kindRows.map((row) => row.ndcg))),
+
+      byKind[key] = {
+        recall_at_5: round(mean(subset.map((r) => recallAtK(r.per_system[retriever.name].hits, r.relevant, K_SHALLOW))), 4),
+        recall_at_10: round(mean(kindRows.map((row) => row.recall)), 4),
+        ndcg_at_10: round(mean(kindRows.map((row) => row.ndcg)), 4),
+        mrr: round(mean(subset.map((r) => mrrAtK(r.per_system[retriever.name].hits, r.relevant, K))), 4),
         stale_leakage_pct: round(mean(kindRows.map((row) => row.stale_leak)) * 100, 2),
         count: kindRows.length,
       };
@@ -264,9 +342,24 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
     return {
       name: retriever.name,
       description: retriever.description,
+      tier: retriever.tier,
       queries: rows.length,
+      recall_at_5: round(
+        mean(
+          perQuery.map((r) =>
+            recallAtK(r.per_system[retriever.name].hits, r.relevant, K_SHALLOW)
+          )
+        ) * 100,
+        2
+      ),
       recall_at_10: round(mean(rows.map((row) => row.recall)) * 100, 2),
       ndcg_at_10: round(mean(rows.map((row) => row.ndcg)) * 100, 2),
+      mrr: round(
+        mean(
+          perQuery.map((r) => mrrAtK(r.per_system[retriever.name].hits, r.relevant, K))
+        ),
+        4
+      ),
       stale_leakage_pct: round(mean(rows.map((row) => row.stale_leak)) * 100, 2),
       stale_share_of_window_pct: round(
         mean(rows.map((row) => row.stale_share)) * 100,
@@ -278,62 +371,127 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
     };
   });
 
-  // Verdict: computed from the numbers. If TC-SynPPR loses, this reports a loss.
+  // ------------------------------------------------------------------ verdict
+  //
+  // Computed from the table, in two tiers.
+  //
+  // Tier A verdicts compare TC-SynPPR against the systems that share its invalidation
+  // knowledge. Those are the only comparisons where a win means something about the
+  // algorithm.
+  //
+  // Tier B is reported as a MEASUREMENT, not a competition: the question is "how much
+  // staleness does an unfiltered store leak", not "did we beat it". A verdict line that
+  // claimed a fair win over an unfiltered baseline would be dishonest.
+
   const ours = systems.find((system) => system.name === "TC-SynPPR")!;
-  const baselines = systems.filter((system) => system.name !== "TC-SynPPR");
+  const fairBaselines = systems.filter((system) => system.tier === "fair");
+  const unfiltered = systems.filter((system) => system.tier === "unfiltered");
 
-  const verdict: BenchmarkReport["verdict"] = [];
+  const verdict: VerdictEntry[] = [];
 
-  const compareHigh = (metric: keyof SystemSummary, label: string) => {
+  /**
+   * Ties are ties.
+   *
+   * The tolerance exists because these are means over floats: a difference of 1e-9 is not a
+   * win. It is deliberately tight enough that a real 0.01 difference still counts.
+   */
+  const EPSILON = 1e-6;
+
+  const decide = (mine: number, best: number, higherIsBetter: boolean, name: string) => {
+    const delta = higherIsBetter ? mine - best : best - mine;
+    const outcome: VerdictEntry["outcome"] =
+      Math.abs(delta) <= EPSILON ? "tie" : delta > 0 ? "win" : "loss";
+
+    return {
+      winner: outcome === "tie" ? "tie" : outcome === "win" ? "TC-SynPPR" : name,
+      margin_vs_next: round(delta, 2),
+      outcome,
+      beats_all_baselines: outcome === "win",
+    };
+  };
+
+  const compareHigh = (
+    metric: keyof SystemSummary,
+    label: string,
+    tier: VerdictEntry["tier"],
+    pool: SystemSummary[]
+  ) => {
     const mine = ours[metric] as number;
-    const others = baselines.map((system) => system[metric] as number);
+    const others = pool.map((system) => system[metric] as number);
+    if (others.length === 0) return;
     const bestOther = Math.max(...others);
-    verdict.push({
-      metric: label,
-      winner: mine >= bestOther ? "TC-SynPPR" : baselines[others.indexOf(bestOther)].name,
-      margin_vs_next: round(mine - bestOther, 2),
-      beats_all_baselines: mine >= bestOther,
-    });
+    const bestName = pool[others.indexOf(bestOther)].name;
+    verdict.push({ tier, metric: label, ...decide(mine, bestOther, true, bestName) });
   };
 
-  const compareLow = (metric: keyof SystemSummary, label: string) => {
+  const compareLow = (
+    metric: keyof SystemSummary,
+    label: string,
+    tier: VerdictEntry["tier"],
+    pool: SystemSummary[]
+  ) => {
     const mine = ours[metric] as number;
-    const others = baselines.map((system) => system[metric] as number);
+    const others = pool.map((system) => system[metric] as number);
+    if (others.length === 0) return;
     const bestOther = Math.min(...others);
+    const bestName = pool[others.indexOf(bestOther)].name;
+    verdict.push({ tier, metric: label, ...decide(mine, bestOther, false, bestName) });
+  };
+
+  // Tier A: the fair fight.
+  compareHigh("recall_at_5", "Recall@5 (%) vs fair baselines", "fair", fairBaselines);
+  compareHigh("recall_at_10", "Recall@10 (%) vs fair baselines", "fair", fairBaselines);
+  compareHigh("ndcg_at_10", "NDCG@10 (%) vs fair baselines", "fair", fairBaselines);
+  compareHigh("mrr", "MRR vs fair baselines", "fair", fairBaselines);
+  compareLow("mean_ms", "Mean latency (ms) vs fair baselines", "fair", fairBaselines);
+
+  const kindCompare = (kind: string, minSamples: number) => {
+    const mine = ours.by_kind[kind];
+    if (!mine || mine.count < minSamples) return;
+
+    const entries = fairBaselines
+      .map((system) => ({ name: system.name, value: system.by_kind[kind]?.recall_at_10 }))
+      .filter((entry): entry is { name: string; value: number } => entry.value !== undefined);
+
+    if (entries.length === 0) return;
+    const best = Math.max(...entries.map((entry) => entry.value));
+    const bestName = entries.find((e) => e.value === best)!.name;
+
+    // The summary metrics are already in percentage points; these are fractions, so scale
+    // them before comparing. Without this the printed margin was 0.25 for a 25-point gap,
+    // which reads as a tie to anyone looking at the verdict table.
     verdict.push({
-      metric: label,
-      winner: mine <= bestOther ? "TC-SynPPR" : baselines[others.indexOf(bestOther)].name,
-      margin_vs_next: round(bestOther - mine, 2),
-      beats_all_baselines: mine <= bestOther,
+      tier: "fair",
+      metric: `${kind} Recall@10 (%) vs fair baselines`,
+      ...decide(mine.recall_at_10 * 100, best * 100, true, bestName),
     });
   };
 
-  compareHigh("recall_at_10", "Multi-hop + update Recall@10 (%)");
-  compareLow("stale_leakage_pct", "Stale-fact leakage (%)");
-  compareLow("mean_ms", "Mean latency (ms)");
+  kindCompare("multihop", 100);
+  kindCompare("guardrail", 50);
+  kindCompare("migration_old_vocab", 50);
 
-  const guardrailOf = (name: string) =>
-    systems.find((system) => system.name === name)?.by_kind.guardrail?.recall_at_10 ?? 0;
-
-  verdict.push({
-    metric: "Guardrail Recall@10 (%)",
-    winner:
-      guardrailOf("TC-SynPPR") >= Math.max(...baselines.map((b) => guardrailOf(b.name)))
-        ? "TC-SynPPR"
-        : [...baselines].sort((a, b) => guardrailOf(b.name) - guardrailOf(a.name))[0].name,
-    margin_vs_next: round(
-      guardrailOf("TC-SynPPR") -
-        Math.max(...baselines.map((b) => guardrailOf(b.name))),
-      2
-    ),
-    beats_all_baselines:
-      guardrailOf("TC-SynPPR") >= Math.max(...baselines.map((b) => guardrailOf(b.name))),
-  });
-
-  const kindCounts: Record<string, number> = {};
-  for (const query of gradedQueries) {
-    kindCounts[query.kind] = (kindCounts[query.kind] ?? 0) + 1;
+  // Tier B: the staleness measurement, stated as a number rather than a victory.
+  //
+  // `outcome` is "loss" here on purpose and NOT because the comparison is meaningful: these
+  // systems have no invalidation knowledge, so a "win" against them would say nothing. The
+  // entry exists so the leakage number appears in the verdict table, and it is labelled so
+  // nobody reads it as a fair result.
+  if (unfiltered.length > 0) {
+    const worst = unfiltered.reduce((a, b) =>
+      a.stale_leakage_pct >= b.stale_leakage_pct ? a : b
+    );
+    verdict.push({
+      tier: "unfiltered",
+      metric: "Stale-fact leakage (%) of an unfiltered store (not a fair fight)",
+      winner: worst.name,
+      margin_vs_next: round(worst.stale_leakage_pct - ours.stale_leakage_pct, 2),
+      outcome: "loss",
+      beats_all_baselines: false,
+    });
   }
+
+  const kindCounts: Record<string, number> = queryCounts(corpus);
 
   service.close();
 
@@ -341,13 +499,14 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
     generated_at: new Date().toISOString(),
     seed: 0x5eed1234,
     config,
+    cutoffs: { shallow: K_SHALLOW, primary: K },
     corpus: {
       facts: corpus.facts.length,
       chains: chainMembers.size,
       chain_length: 4,
       guardrails: corpus.facts.filter((fact) => fact.is_guardrail).length,
       noise_records: noiseRecords,
-      edges: corpus.links.length,
+      edges: allLinks.length,
       queries: gradedQueries.length,
       by_kind: kindCounts,
     },

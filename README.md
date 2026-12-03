@@ -132,38 +132,63 @@ flowchart TB
 
 ## Benchmark
 
-Four systems, one corpus, one grader. Run with `npm run benchmark`.
+Six systems, one corpus, one grader, **two fairness tiers**. Run with `npm run benchmark`.
 
-**Corpus:** 5,844 facts · 208 four-stage chains · 620 causal edges · 226 queries · 5,000 distractors, deterministic under seed `0x5eed1234`.
+**Corpus:** 6,520 facts · 250 four-stage chains · 1,700 edges · 5,000 distractors · **460 queries** (100 update, 200 multi-hop, 60 guardrail, 100 migration), deterministic under seed `0x5eed1234`.
 
-The fairness rules are enforced in code, not promised in prose: same corpus, same queries, same $k{=}10$, same injected clock, same grader. `Static-Graph-PPR` deliberately keeps **identical** text representation and damping — only the temporal layer and the redirect are absent. Degrading it would make the comparison meaningless.
+Query counts are fixed, not incidental. An earlier version of this benchmark had **6** multi-hop queries, where a single unlucky case moves the mean by 17 percentage points. That is not a measurement. The corpus now validates its own invariants at generation time — unique answer per query, genuine zero lexical overlap on multi-hop chains, and a minimum sample size per kind — and throws rather than producing a corpus whose grader is wrong.
 
-| System | Recall@10 | NDCG@10 | Stale leak | Mean ms | p95 ms |
-|---|---:|---:|---:|---:|---:|
-| BM25-FTS5 | 94.25% | 94.03% | 0.00% | **8.43** | **9.69** |
-| Vector-Cosine | 95.13% | 94.34% | 0.00% | 13.78 | 14.80 |
-| Static-Graph-PPR | 98.23% | 97.62% | 0.00% | 17.55 | 19.26 |
-| **TC-SynPPR** | **100.00%** | **98.29%** | 0.00% | 16.84 | 18.24 |
+### Tier A — the fair comparison
+
+Every system here knows about `invalidated_at` and refuses to return a superseded fact. The question: *given that everyone filters dead rows, does the graph traversal and the `REPLACED_BY` redirect add anything?* Denying the baselines that filter would manufacture a win rather than demonstrate one.
+
+| System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Mean ms | p95 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BM25-Filtered | 43.04% | 44.35% | 42.15% | 0.415 | 0.00% | **9.19** | **11.01** |
+| TFIDF-Cosine-Filtered | 42.39% | 43.04% | 41.36% | 0.408 | 0.00% | 14.01 | 15.76 |
+| Static-Graph-PPR-Filtered | 85.00% | 85.43% | 67.44% | 0.614 | 0.00% | 19.40 | 20.87 |
+| **TC-SynPPR** | **96.30%** | **96.52%** | **73.40%** | **0.657** | 0.00% | 18.62 | 20.41 |
+
+`Static-Graph-PPR-Filtered` deliberately keeps **identical** text representation and damping — only the temporal layer and the redirect are absent. Degrading it would make the comparison meaningless.
+
+### Tier B — the real-world default (not a fair fight)
+
+No bi-temporal state at all: rows are appended and nothing knows the old version died. This tier exists to **quantify** what staleness costs, because with Tier A alone every system leaks 0% and the metric is decorative.
+
+| System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BM25-Unfiltered | 41.96% | 42.17% | 29.47% | 0.254 | **32.83%** | 7.6% | 2.35 |
+| Standard-Vector-RAG-Unfiltered | 41.96% | 42.39% | 30.17% | 0.262 | **32.61%** | 7.6% | 14.40 |
+
+**An unfiltered store returns a superseded fact for one query in three.** Its NDCG collapses to ~30% because dead rows occupy the top slots and the live answer gets pushed down. This is reported as a *measurement, not a victory* — beating a system that cannot see invalidation proves nothing about the algorithm.
 
 ### By query kind (Recall@10)
 
-| System | update | multihop | migration | guardrail |
-|---|---:|---:|---:|---:|
-| BM25-FTS5 | 100.0% | 0.0% | 56.3% | 100.0% |
-| Vector-Cosine | 100.0% | 16.7% | 62.5% | 100.0% |
-| Static-Graph-PPR | 100.0% | 33.3% | 100.0% | 100.0% |
-| **TC-SynPPR** | **100.0%** | **100.0%** | **100.0%** | **100.0%** |
+| System | update<br/>n=100 | multihop<br/>n=200 | migration<br/>old vocab<br/>n=50 | migration<br/>control<br/>n=50 | guardrail<br/>n=60 |
+|---|---:|---:|---:|---:|---:|
+| BM25-Filtered | 100.0% | 0.0% | 18.0% | 100.0% | **75.0%** |
+| TFIDF-Cosine-Filtered | 100.0% | 0.0% | 6.0% | 100.0% | **75.0%** |
+| Static-Graph-PPR-Filtered | 100.0% | 75.0% | **100.0%** | 100.0% | 71.7% |
+| **TC-SynPPR** | 100.0% | **100.0%** | **100.0%** | 100.0% | 73.3% |
+| BM25-Unfiltered | 100.0% | 0.0% | 0.0% | 100.0% | 73.3% |
+| Standard-Vector-RAG-Unfiltered | 100.0% | 0.0% | 0.0% | 100.0% | 75.0% |
 
-The `multihop` row is the whole argument. A three-hop causal chain is asked about by its *symptom*; the answer mentions none of those words. Lexical retrieval scores 0%. A graph gets further. Only a graph with typed causal edges reaches the terminal fact every time.
+The **migration split** is the important detail. Both halves ask about the same live fact:
+
+- **old vocab** names *only retired words*. The live answer contains none of them, so it is lexically unreachable — BM25 gets 18%, TF-IDF 6%, both unfiltered stores 0%. Only a system that follows `REPLACED_BY` from the dead vocabulary reaches it.
+- **control** asks the same question in the *new* words. Everyone scores 100% here. Reporting a single combined "migration" number would let that control success hide the real failure.
+
+The **multi-hop** row is the other half of the argument. A three-hop causal chain is asked about by its *symptom*; the answer mentions none of those words. Lexical retrieval scores **0.0% over 200 queries**. A graph gets 75%. Only a graph with typed causal edges reaches the terminal fact every time.
 
 ### Where CortexDB loses
 
 Stated plainly, because a benchmark that only reports wins is marketing:
 
-- **Latency.** BM25 is 2× faster (8.43 ms vs 16.84 ms). This is inherent: an inverted index is a lookup, a PageRank walk is 20 sparse matrix-vector products. The gap would matter for a high-QPS autocomplete; it does not matter for an agent's memory, which is called a handful of times per task.
-- **NDCG on multi-hop is 0.417** despite 100% recall. The walk finds the right fact, but not always at position 1 — intermediate nodes on the chain also carry real mass. Reported in `BENCHMARK_RESULTS.json`, not smoothed away.
-- **Stale leakage is 0.00% for all four systems**, so that column does not discriminate. The baselines were given the same `invalidated_at` filter, which is the honest choice: denying them it would have manufactured a win. The migration row is where the difference actually shows up.
-- **"Vector-Cosine" is not a dense encoder.** There is no LLM API key in this environment, so it is a deterministic sparse TF-IDF cosine over word unigrams, bigrams and character trigrams. It is a *weaker* stand-in for a real embedding model, and a real one would score better on `migration` — though it would still have no mechanism to follow a rename.
+- **Guardrail recall: TC-SynPPR loses to BM25-Filtered**, 73.3% vs 75.0% over 60 queries. BM25's exact-phrase matching is genuinely good at finding "never do X" rules — slightly better than the walk here. The `(1 + μ)` boost is not enough to close it.
+- **Latency.** BM25 is 2× faster (9.19 ms vs 18.62 ms). Inherent: an inverted index is a lookup, a PageRank walk is 20 sparse matrix-vector products. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task.
+- **Multi-hop NDCG is 50.0%** despite 100% recall, and **MRR is 0.333** — the walk finds the right fact, but often at position 2 or 3, because intermediate nodes on the chain carry real mass too. Reported, not smoothed away.
+- **Migration old-vocab is a TIE with Static-Graph-PPR-Filtered**, both at 100%. The blank transition row on an invalidated node plus a live successor already routes correctly in that baseline, so this corpus does not separate the two. The redirect still matters for the plain graph walk (BM25 and vector both fail), but it is not the deciding feature here. Reported as `tie`, not as a win.
+- **"TFIDF-Cosine-Filtered" is not a dense encoder.** There is no LLM API key in this environment, so it is a deterministic sparse TF-IDF cosine over word unigrams, bigrams and character trigrams. It is a *weaker* stand-in for a real embedding model, and a real one would score better on the control cases — though it still would have no mechanism to follow a rename.
 
 ---
 
@@ -172,7 +197,7 @@ Stated plainly, because a benchmark that only reports wins is marketing:
 ```bash
 npm install
 npm run benchmark      # writes BENCHMARK_RESULTS.json + .md
-npm test               # 65 unit tests
+npm test               # 88 unit tests
 npm run typecheck      # tsc --noEmit, zero errors
 npm run dev            # inspector on http://127.0.0.1:3100
 ```
@@ -226,7 +251,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 
 ## What is in the tests
 
-65 unit tests and 11 Playwright tests. They assert **properties**, not fixtures:
+88 unit tests and 12 Playwright tests. They assert **properties**, not fixtures:
 
 - An invalidated node is never in the output ranking, **but can still seed a query** — the two halves of the redirect, which must hold simultaneously or the migration case silently degrades to "filter dead rows".
 - Total mass is preserved at 1.0 across iterations, including dangling redistribution.
@@ -234,10 +259,12 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 - A correction undoes to *exactly* the prior state — rollback replays recorded operations in reverse.
 - The compiled context **never** exceeds its budget, swept across 14 budget sizes from 10 to 2,000 tokens.
 - An unrelated guardrail does not outrank the fact that was asked for (this was a real bug; the regression test is named after it).
+- **The corpus validates itself with 23 tests, four of which are negative:** they mutate a valid corpus and assert the validator *catches* it — a leaked multi-hop term, a two-answer query, duplicate graded content, a too-small sample. A validator that always returns `[]` would pass a naive test suite and protect nothing.
+- **Cross-tier separation is asserted through the API**, not by scraping the table: Tier B must have a non-zero stale-leakage figure while every Tier A system is exactly 0. If that invariant ever breaks, the "stale leakage" column has gone back to being decorative.
 
 ```
-tests 65 · pass 65 · fail 0
-e2e   11 · pass 11 · fail 0
+tests 88 · pass 88 · fail 0
+e2e   12 · pass 12 · fail 0
 ```
 
 ---
@@ -247,6 +274,9 @@ e2e   11 · pass 11 · fail 0
 - **No real embedding model.** See the note in the benchmark section. The vector baseline is sparse and weaker than a dense encoder.
 - **Token counts are estimated.** `⌈latin/3.6⌉ + wide_chars` with CJK/Hangul/Kana counted as one token each. No tokenizer is installed; the estimate deliberately over-counts Latin text.
 - **Convergence is not always reached in 20 iterations.** The spec's `maxIterations: 20` and `tolerance: 1e-6` are mutually unreachable for a concentrated seed: the $(1-d)p$ term re-injects the same mass every iteration, so the step bottoms out near $0.15\|p\|$ — measured at $\approx 0.0775$. The solver reports `converged: false` with the real residual rather than asserting success. The ranking is stable; the flag is truthful.
+- **Guardrail precision is not solved.** TC-SynPPR loses this one by 1.7 points over 60 queries. The `(1 + μ)` boost is relative to the node's own mass, which stops an irrelevant rule hijacking the top rank but does not make a genuinely relevant rule beat exact-phrase matching. A larger $\\mu$ would fix the benchmark and re-break the unrelated-guardrail case; the tradeoff has not been resolved.
+- **Migration old-vocab does not separate TC-SynPPR from Static-Graph-PPR.** Both reach 100%. That baseline's blank transition row for a dead node with a live successor already routes correctly on this corpus, so the redirect is *not* what distinguishes them here — it is what distinguishes both from every lexical and vector system, which score 0–18%. The corpus would need a longer rename chain or a competing live neighbour to separate them, and it does not have one.
+- **The benchmark is synthetic.** It measures behaviour on a problem with known properties, not on anyone's real memory. A real distribution would have messier chains, ambiguous subjects, and facts that are partly true — none of which are modelled.
 - **SQLite is single-writer.** WAL helps concurrent readers, but this is not a distributed system and does not pretend to be.
 - **No authentication on the REST API.** It binds loopback only and is meant for local inspection.
 
@@ -258,9 +288,9 @@ e2e   11 · pass 11 · fail 0
 src/engine/     types, TF-IDF text layer, TC-SynPPR, context compiler
 src/storage/    SQLite store with bi-temporal + commits, MemoryService
 src/mcp/        MCP stdio server
-src/benchmark/  corpus generator, four retrievers, runner, CLI
-app/            Next.js inspector (6 API routes + 5 panels)
-tests/          engine + storage unit tests
+src/benchmark/  corpus generator + validator, six retrievers, runner, CLI
+app/            Next.js inspector (5 API routes + 5 panels)
+tests/          engine + storage + corpus unit tests
 e2e/            Playwright
 scripts/        diagnostics used to find the bugs described below
 ```
@@ -269,7 +299,7 @@ scripts/        diagnostics used to find the bugs described below
 
 ---
 
-## Post-mortem: the five bugs the benchmark found
+## Post-mortem: the bugs the benchmark found
 
 The benchmark was written to test the algorithm. It mostly found bugs in the benchmark, the corpus, and my own text layer — which is the useful outcome and worth recording.
 
@@ -285,7 +315,17 @@ The benchmark was written to test the algorithm. It mostly found bugs in the ben
 
 A sixth was found by looking at a screenshot rather than by a test: the inspector displayed a residual curve ending at `1.7e-6` beside a reported residual of `7.75e-2`. `explain()` had been recomputing the trace from already-normalised seeds. Fixed by recording frames inside `solve()` so the curve is by construction the run that produced the ranking.
 
-Two of these (`#4`, `#6`) were cases where the instrument was lying, not the thing being measured. Checking that the benchmark can fail was worth more than the benchmark.
+### Three more, found when the sample sizes were expanded
+
+Every one of these was invisible at 6–16 samples and became obvious at 200.
+
+**7. A migration question that named the subject.** The old-vocabulary question was originally *"How is the compliance archive configured through the events bucket?"* — and "compliance archive" appears verbatim in the **live** fact. A lexical retriever therefore found the correct answer without ever following the rename. The migration test would have measured nothing while looking like it measured everything. Fixed by naming *only* retired vocabulary in the question, and enforced by an invariant that the live fact may share no content term with it.
+
+**8. A tie reported as a win.** The verdict used `mine >= bestOther`. When `migration_old_vocab` came out 100% for both TC-SynPPR and the static baseline, the table printed **WIN** with a margin of 0.00. A zero margin is not a win. Fixed with a three-state `outcome: win | tie | loss` and an explicit tie branch in both the CLI and the UI.
+
+**9. A margin in the wrong units.** By-kind metrics are fractions while the summary metrics are percentage points. The verdict scaled one and not the other, so a **25-point** gap on multi-hop printed as `0.25` — which reads as a near-tie in the table. Fixed by scaling at the comparison site.
+
+Four of the nine were cases where the instrument was lying, not the thing being measured. Checking that the benchmark *can* fail was worth more than the benchmark.
 
 ---
 

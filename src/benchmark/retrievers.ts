@@ -1,23 +1,30 @@
 /**
- * The four retrieval systems compared by the benchmark.
+ * The retrieval systems compared by the benchmark, in TWO TIERS.
  *
- * Each one is implemented here, in this repository, against the same corpus and the same
- * queries. Nothing is called out to a library, so there is no hidden difference in
- * preprocessing that could be mistaken for an algorithmic result.
+ * TIER A -- FAIR (bi-temporal-aware). Every system here knows about `invalidated_at` and
+ * refuses to return a superseded fact. The question this tier answers is: "given that
+ * everyone filters dead rows, does the graph traversal and the REPLACED_BY redirect add
+ * anything?" That is the only claim TC-SynPPR's machinery can be credited for, and denying
+ * the baselines the filter would manufacture a win rather than demonstrate one.
  *
- *   1. BM25-FTS5        -- SQLite's own full-text ranking. The lexical baseline.
- *   2. Vector-Cosine    -- TF-IDF over word/bigram/trigram vectors, cosine ranked.
- *                          A WEAKER stand-in for a dense encoder; see text.ts for why.
- *   3. Static-Graph-PPR -- Personalized PageRank over the same causal graph, but with NO
- *                          bi-temporal invalidation, NO activity decay, and NO
- *                          REPLACED_BY redirect. This isolates the contribution of the
- *                          temporal and redirect layers, which is the actual claim.
- *   4. TC-SynPPR        -- the full algorithm.
+ *   1a. BM25-Filtered          -- SQLite FTS5 BM25, post-filtered for liveness.
+ *   1b. TFIDF-Cosine-Filtered  -- cosine over the same text representation, live rows only.
+ *   1c. Static-Graph-PPR-Filtered -- the same causal graph, damping and iteration, with NO
+ *       bi-temporal invalidation, NO activity decay and NO REPLACED_BY redirect, and the
+ *       filter applied only at the end. This is the baseline that isolates exactly what the
+ *       temporal machinery contributes.
  *
- * The point of baseline 3 is that it is not a strawman: it has the causal graph and the
- * power iteration, which are the parts people usually think of as "the graph method". What
- * it lacks is exactly the bi-temporal machinery, so a difference between 3 and 4 is
- * attributable to that machinery rather than to graph diffusion in general.
+ * TIER B -- REAL-WORLD DEFAULT (bi-temporal-unaware). These model how an off-the-shelf
+ * vector store or lexical index behaves when nobody tracks validity: rows are upserted and
+ * the old version is simply gone, or it is still there and nothing knows it died.
+ *
+ *   2a. BM25-Unfiltered            -- returns whatever the index ranks highest.
+ *   2b. Standard-Vector-RAG-Unfiltered -- top-k cosine over every row, dead or alive.
+ *
+ * Without Tier B, "stale-fact leakage" is 0.00% for every system and the metric is
+ * decorative. With it, the number measures the thing it names.
+ *
+ * All five share one corpus, one text representation and one clock.
  */
 
 import { Store } from "../storage/store.js";
@@ -44,10 +51,18 @@ export interface RankedHit {
   score: number;
 }
 
+export type RetrieverTier = "fair" | "unfiltered" | "ours";
+
 export interface RetrieverInterface {
   name: string;
   description: string;
-  /** Returns node ids, best first. Only LIVE nodes should ever be returned. */
+  /**
+   * Which fairness tier this system belongs to. Reported in the results so a reader can see
+   * immediately that Tier B is not a fair fight -- it is a measurement of the cost of not
+   * tracking validity, not a claim that TC-SynPPR beats a system competing on equal terms.
+   */
+  tier: RetrieverTier;
+  /** Returns node ids, best first. Tier A and ours return only LIVE nodes. */
   search(query: string, limit: number): RankedHit[];
 }
 
@@ -69,7 +84,7 @@ function toNode(row: Record<string, unknown>): MemoryNode {
 }
 
 /**
- * Baseline 1: SQLite FTS5 BM25.
+ * Tier A: SQLite FTS5 BM25 with the bi-temporal filter.
  *
  * The FTS index contains every node, including invalidated ones, because that is what a
  * real system built on an FTS index would do -- the index does not know about temporal
@@ -78,7 +93,8 @@ function toNode(row: Record<string, unknown>): MemoryNode {
  * then be dropped, leaving fewer than k results.
  */
 export class BM25Retriever implements RetrieverInterface {
-  name = "BM25-FTS5";
+  name = "BM25-Filtered";
+  tier: RetrieverTier = "fair";
   description = "SQLite FTS5 BM25 over node content; post-filters invalidated rows.";
 
   constructor(private store: Store) {}
@@ -102,7 +118,28 @@ export class BM25Retriever implements RetrieverInterface {
 }
 
 /**
- * Baseline 2: TF-IDF cosine.
+ * Tier B: the same lexical index with NO validity tracking.
+ *
+ * This is the realistic default. An FTS table synced from a document store returns the
+ * highest-ranked row, and if the corpus has been "updated" by appending rather than
+ * replacing, the dead row is still there and still ranks.
+ */
+export class BM25Unfiltered implements RetrieverInterface {
+  name = "BM25-Unfiltered";
+  tier: RetrieverTier = "unfiltered";
+  description =
+    "The same FTS5 index with no bi-temporal filter: returns dead rows when they rank high.";
+
+  constructor(private store: Store) {}
+
+  search(query: string, limit: number): RankedHit[] {
+    const raw = this.store.ftsSearch(query, limit);
+    return raw.map((entry) => ({ id: entry.id, score: entry.bm25 }));
+  }
+}
+
+/**
+ * Tier A: TF-IDF cosine over live rows only.
  *
  * Same vector construction the TC-SynPPR seed vector uses, so the ONLY difference between
  * this and the seed stage is the graph walk and the temporal weighting. That keeps the
@@ -110,15 +147,16 @@ export class BM25Retriever implements RetrieverInterface {
  * not because its text representation is better.
  */
 export class VectorRetriever implements RetrieverInterface {
-  name = "Vector-Cosine";
+  name = "TFIDF-Cosine-Filtered";
+  tier: RetrieverTier = "fair";
   description =
-    "TF-IDF over word/bigram/char-3gram vectors, cosine ranked. Deterministic stand-in for a dense encoder.";
+    "TF-IDF over word/bigram/char-3gram vectors, cosine ranked, live rows only. Deterministic stand-in for a dense encoder.";
 
-  private idf: IdfTable;
-  private vectors = new Map<string, ReturnType<typeof weigh>>();
-  private live = new Set<string>();
+  protected idf: IdfTable;
+  protected vectors = new Map<string, ReturnType<typeof weigh>>();
+  protected live = new Set<string>();
 
-  constructor(nodes: MemoryNode[]) {
+  constructor(nodes: MemoryNode[], private includeDead = false) {
     this.idf = new IdfTable(nodes.map((node) => node.content));
     for (const node of nodes) {
       this.vectors.set(node.id, weigh(buildTermCounts(node.content), this.idf));
@@ -126,18 +164,41 @@ export class VectorRetriever implements RetrieverInterface {
     }
   }
 
+  protected eligible(id: string): boolean {
+    return this.includeDead || this.live.has(id);
+  }
+
   search(query: string, limit: number): RankedHit[] {
     const queryVector = weigh(buildTermCounts(query), this.idf);
 
     const scored: RankedHit[] = [];
     for (const [id, vector] of this.vectors) {
-      if (!this.live.has(id)) continue;
+      if (!this.eligible(id)) continue;
       const score = cosine(queryVector, vector);
       if (score > 0) scored.push({ id, score });
     }
 
     scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.id.localeCompare(b.id)));
     return scored.slice(0, limit);
+  }
+}
+
+/**
+ * Tier B: the same vectors with NO validity tracking -- standard vector RAG.
+ *
+ * This is what a store does when an "update" is an upsert into a separate index with no
+ * notion that the previous chunk was superseded. If the ingestion pipeline appended both
+ * versions, both are retrievable, and the old one is often the better lexical match for a
+ * question phrased in the old vocabulary.
+ */
+export class VectorUnfiltered extends VectorRetriever {
+  name = "Standard-Vector-RAG-Unfiltered";
+  tier: RetrieverTier = "unfiltered";
+  description =
+    "Top-k cosine over EVERY row, dead or alive: how a vector store without bi-temporal state behaves.";
+
+  constructor(nodes: MemoryNode[]) {
+    super(nodes, true);
   }
 }
 
@@ -156,9 +217,10 @@ export class VectorRetriever implements RetrieverInterface {
  * This is a real graph-retrieval baseline, and it is the one that matters.
  */
 export class StaticGraphPPR implements RetrieverInterface {
-  name = "Static-Graph-PPR";
+  name = "Static-Graph-PPR-Filtered";
+  tier: RetrieverTier = "fair";
   description =
-    "Personalized PageRank, uniform edge weights, no temporal invalidation, no decay, no redirect.";
+    "Personalized PageRank over the same causal graph, uniform edge weights, no bi-temporal invalidation, no decay, no redirect; live rows only.";
 
   private corpus: IndexedCorpus;
   private live: Set<string>;
@@ -256,6 +318,7 @@ interface MemoryEdgeLike {
  */
 export class TCSynPPRRetriever implements RetrieverInterface {
   name = "TC-SynPPR";
+  tier: RetrieverTier = "ours";
   description =
     "Bi-temporal decay, causal edge weights, REPLACED_BY energy redirect, damped power iteration.";
 
@@ -290,7 +353,7 @@ export class TCSynPPRRetriever implements RetrieverInterface {
   }
 }
 
-/** Build all four from a store, sharing one clock. */
+/** Build all systems from a store, sharing one clock and one text representation. */
 export function buildRetrievers(store: Store, config: SynPPRConfig = DEFAULT_CONFIG) {
   const nodes = (store.allNodes(true) as Record<string, unknown>[]).map(toNode);
 
@@ -307,10 +370,15 @@ export function buildRetrievers(store: Store, config: SynPPRConfig = DEFAULT_CON
     nodes,
     edges,
     retrievers: [
+      // Tier A -- fair fight: everyone knows about invalidation.
       new BM25Retriever(store),
       new VectorRetriever(nodes),
       new StaticGraphPPR(nodes, edges, config),
+      // Ours.
       new TCSynPPRRetriever(nodes, edges, config),
+      // Tier B -- the real-world default, reported separately and labelled as such.
+      new BM25Unfiltered(store),
+      new VectorUnfiltered(nodes),
     ] as RetrieverInterface[],
   };
 }

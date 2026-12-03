@@ -21,7 +21,18 @@
  *   GUARDRAILS. Learned rules ("never run X without Y") that must survive being buried
  *   under a hundred unrelated turns and must not be outranked by topical noise.
  *
+ *   MIGRATIONS. A fact that keeps its meaning but changes its vocabulary. The query uses
+ *   the OLD words, so only a system that can follow REPLACED_BY answers it.
+ *
  *   DISTRACTORS. Thousands of plausible, topically-adjacent, WRONG facts.
+ *
+ * QUERY BUDGET: 100 update + 200 multihop + 60 guardrail + 100 migration = 460 queries.
+ * The counts are fixed deliberately: at 6 multihop queries a single unlucky case moves the
+ * mean by 17 percentage points, which is not a measurement.
+ *
+ * `validateCorpus()` enforces the invariants that the earlier version violated silently --
+ * unique answers per query, and genuine zero lexical overlap on the multihop chains. The
+ * generator throws rather than producing a corpus whose grader is wrong.
  */
 
 /** Mulberry32: small, fast, and identical across platforms. */
@@ -73,6 +84,20 @@ export interface BenchmarkQuery {
    */
   stale: number[];
   kind: "update" | "multihop" | "guardrail" | "migration" | "noise";
+  /**
+   * For `migration` only: which vocabulary the question is phrased in.
+   *
+   * The two are genuinely different tests and must be reported apart.
+   *
+   *   `old-vocab` -- the question uses the retired words. The correct answer contains NONE
+   *                  of them, so it cannot be reached lexically; only REPLACED_BY gets
+   *                  there. This is the migration claim.
+   *   `new-vocab` -- the same question using the current words. A control: this one IS
+   *                  lexically answerable, so a system failing it is failing at retrieval
+   *                  rather than at migration. Reporting them together would let a lexical
+   *                  system's success on the control case hide its failure on the real one.
+   */
+  subkind?: "old-vocab" | "new-vocab";
   note: string;
 }
 
@@ -83,6 +108,8 @@ export interface GeneratedCorpus {
   /** Topic -> current fact, for grading. */
   current: Map<string, number>;
 }
+
+// ---------------------------------------------------------------------------- vocabularies
 
 const SERVICES = [
   "billing", "auth", "search", "upload", "notify", "export", "sync", "render",
@@ -102,17 +129,175 @@ const VALUES = [
   "fifteen seconds", "sixteen shards",
 ];
 
-const GUARDRAIL_RULES = [
-  "Never run a schema migration without taking a verified backup first.",
-  "Never deploy on a Friday without a written rollback plan.",
-  "Never disable the circuit breaker to make a test pass.",
-  "Never rotate the signing key without checking every dependent service.",
-  "Never drop a database index that a production query still references.",
-  "Never merge a change that only passes because the test sleeps.",
-  "Never widen a public endpoint's CORS origin to wildcard in production.",
-  "Never retry a non-idempotent write without an idempotency key.",
-  "Never lower a cache TTL to force a refresh in production.",
-  "Never patch a live container instead of the image.",
+/**
+ * Twenty rules, each with three intent-phrased queries.
+ *
+ * SIXTY QUERIES, not four. The previous version had four queries over ten rules, so
+ * "guardrail precision" was one person's guess at whether a rule would be found. Twenty
+ * rules x three phrasings is enough that the number means something, and the phrasings are
+ * deliberately unlike the rule text -- a user does not quote the rule back at the agent.
+ */
+const GUARDRAIL_RULES: { rule: string; asks: [string, string, string] }[] = [
+  {
+    rule: "Never run a schema migration without taking a verified backup first.",
+    asks: [
+      "Is it safe to run the migration right now?",
+      "Do I need a backup before I migrate the schema?",
+      "Can I just apply the schema change directly?",
+    ],
+  },
+  {
+    rule: "Never deploy on a Friday without a written rollback plan.",
+    asks: [
+      "Can we ship this on a Friday?",
+      "It is Friday, anything I should prepare before releasing?",
+      "Is a Friday release fine without a plan?",
+    ],
+  },
+  {
+    rule: "Never disable the circuit breaker to make a test pass.",
+    asks: [
+      "Should I turn off the breaker to get the build green?",
+      "The test keeps tripping the breaker, can I skip it?",
+      "Is disabling the breaker an acceptable workaround here?",
+    ],
+  },
+  {
+    rule: "Never rotate the signing key without checking every dependent service.",
+    asks: [
+      "I want to rotate the signing key, anything to check first?",
+      "Can I roll the signing key immediately?",
+      "Is it safe to swap the signing key today?",
+    ],
+  },
+  {
+    rule: "Never drop a database index that a production query still references.",
+    asks: [
+      "Can I remove this index, it looks unused?",
+      "Is dropping the index safe if staging does not use it?",
+      "Should I delete the old index to speed up writes?",
+    ],
+  },
+  {
+    rule: "Never merge a change that only passes because the test sleeps.",
+    asks: [
+      "The test only passes when it sleeps, can I just merge it?",
+      "Is a flaky test that passes with a delay good enough to land?",
+      "Can I land this if adding a sleep makes it green?",
+    ],
+  },
+  {
+    rule: "Never widen a public endpoint's CORS origin to wildcard in production.",
+    asks: [
+      "Can I set the CORS origin to wildcard to unblock the frontend?",
+      "Is a wildcard origin acceptable for the public endpoint?",
+      "The integration is failing on CORS, should I open it up?",
+    ],
+  },
+  {
+    rule: "Never retry a non-idempotent write without an idempotency key.",
+    asks: [
+      "Can I add blind retries to the write path?",
+      "Is it fine to retry the payment write on timeout?",
+      "Should I just retry the non-idempotent call a few times?",
+    ],
+  },
+  {
+    rule: "Never lower a cache TTL to force a refresh in production.",
+    asks: [
+      "Can I drop the cache TTL so the new data shows up?",
+      "Is shortening the TTL a good way to force a refresh?",
+      "Should I reduce the cache lifetime to bust it in prod?",
+    ],
+  },
+  {
+    rule: "Never patch a live container instead of the image.",
+    asks: [
+      "Can I hotfix the running container directly?",
+      "Is patching the live container acceptable for this fix?",
+      "Should I edit the file inside the running pod?",
+    ],
+  },
+  {
+    rule: "Never push a hotfix straight to the production branch.",
+    asks: [
+      "Can I commit the hotfix directly to production?",
+      "Is it fine to skip review for an urgent production fix?",
+      "Should I bypass the normal branch for this emergency?",
+    ],
+  },
+  {
+    rule: "Never run a destructive query without a WHERE clause against production.",
+    asks: [
+      "Can I run this delete against production without a filter?",
+      "Is an unfiltered update on prod acceptable here?",
+      "Should I just truncate the table and reload it?",
+    ],
+  },
+  {
+    rule: "Never store a plaintext secret in the repository.",
+    asks: [
+      "Can I commit the API credential so the tests work?",
+      "Is it okay to keep the token in a config file in git?",
+      "Should I paste the password into the repo temporarily?",
+    ],
+  },
+  {
+    rule: "Never increase a timeout to hide a performance regression.",
+    asks: [
+      "The request times out, can I just raise the timeout?",
+      "Is bumping the deadline a reasonable fix for the slowness?",
+      "Should I extend the timeout so the call stops failing?",
+    ],
+  },
+  {
+    rule: "Never delete a failed migration record to make the runner continue.",
+    asks: [
+      "Can I clear the failed migration row so it reruns?",
+      "Is deleting the migration history safe to unblock the deploy?",
+      "Should I wipe the migration state and start over?",
+    ],
+  },
+  {
+    rule: "Never scale down a stateful service before draining its connections.",
+    asks: [
+      "Can I scale the stateful service to zero right now?",
+      "Is it safe to kill the instances immediately?",
+      "Should I just terminate the nodes to free capacity?",
+    ],
+  },
+  {
+    rule: "Never apply a schema change without a backwards-compatible rollout.",
+    asks: [
+      "Can I rename the column in one deploy?",
+      "Is a single-step schema rename fine for the migration?",
+      "Should I drop and recreate the column in the same release?",
+    ],
+  },
+  {
+    rule: "Never trust a green build that skipped its integration tests.",
+    asks: [
+      "The build is green but skipped integration, can I ship?",
+      "Is a passing build without integration coverage enough?",
+      "Should I release based on unit tests alone?",
+    ],
+  },
+  {
+    rule: "Never remove observability to reduce noise before a launch.",
+    asks: [
+      "Can I mute the alerts so the dashboard is clean for launch?",
+      "Is turning off metrics before the release a good idea?",
+      "Should I silence the monitoring while we launch?",
+    ],
+  },
+  {
+    rule: "Never hand-edit production data without recording the before state.",
+    asks: [
+      "Can I fix the bad row directly in production?",
+      "Is a manual data correction in prod acceptable?",
+      "Should I update the customer record by hand?",
+    ],
+  },
 ];
 
 const NOISE_SUBJECTS = [
@@ -120,9 +305,110 @@ const NOISE_SUBJECTS = [
   "the partner portal", "the admin console", "the integration test", "the load generator",
 ];
 
+// --- multihop vocabularies: the two sides must share NO tokens --------------------------
+
+/** Symptom side. Appears in the query. */
+const SYMPTOM_AREAS = [
+  "checkout", "login", "search", "upload", "export", "sync", "payment", "onboarding",
+  "notification", "reporting", "dashboard", "archive", "indexing", "streaming",
+  "messaging", "caching", "routing", "scheduling", "billing", "tenant",
+];
+
+const SYMPTOM_KINDS = [
+  "latency", "errors", "timeouts", "stalls", "conflicts",
+  "drops", "delays", "backlogs", "retries", "gaps",
+];
+
+/**
+ * Root-cause side. Appears only in the terminal fact.
+ *
+ * Every word here is disjoint from every word in the symptom lists above, which is what
+ * makes "zero lexical overlap" a checked property rather than an intention.
+ */
+const MECH_TECHNIQUES = [
+  "idempotency", "quorum", "lease", "watermark", "tombstone",
+  "checksum", "compaction", "snapshot", "fencing", "epoch",
+  "hysteresis", "debounce", "circuit", "backpressure", "replica",
+  "shard", "cursor", "digest", "manifest", "sentinel",
+];
+
+const MECH_ARTIFACTS = [
+  "key rollout", "tolerance", "renewal", "advancement", "reclamation",
+  "verification", "window", "promotion", "takeover", "relocation",
+];
+
+/** Middle components. Not graded, but they must not leak the terminal fact's words. */
+const MIDDLE_COMPONENTS = [
+  "the ledger writer", "the token cache", "the shard rebalancer", "the chunk assembler",
+  "the streaming writer", "the merge resolver", "the quota enforcer", "the frame decoder",
+  "the session store", "the retry scheduler", "the batch planner", "the lock manager",
+  "the payload mapper", "the delta applier", "the probe sampler", "the page evictor",
+  "the lease broker", "the fence arbiter", "the digest builder", "the cursor tracker",
+];
+
+// --- migration vocabularies: OLD and NEW sides must share no tokens ---------------------
+
+const OLD_MODIFIERS = [
+  "events", "alpha", "blue", "worker", "legacy", "nightly", "primary", "quiet",
+  "outer", "cold",
+];
+
+const OLD_NOUNS = [
+  "bucket", "flag", "cluster", "pool", "endpoint", "lane", "slot", "tier",
+  "shard", "queue",
+];
+
+const NEW_MODIFIERS = [
+  "audit", "rollout", "green", "async", "modern", "compaction", "secondary",
+  "silent", "inner", "warm",
+];
+
+const NEW_NOUNS = [
+  "stream", "gate", "region", "executor", "service", "channel", "cell", "band",
+  "partition", "buffer",
+];
+
+const MIGRATION_SUBJECTS = [
+  "the compliance archive", "the editor rollout", "enterprise storage",
+  "the credential broker", "the maintenance cycle", "the fingerprint index",
+  "production serving", "the background executor", "the retention policy",
+  "the request ledger", "the tenant map", "the metrics sink",
+  "the audit trail", "the signing pipeline", "the billing export",
+  "the intake filter", "the replay log", "the quota register",
+  "the projection store", "the session directory", "the mail relay",
+  "the image pipeline", "the search catalog", "the trace buffer",
+  "the config service", "the secret vault", "the job scheduler",
+  "the notification fanout", "the inventory snapshot", "the policy engine",
+];
+
+// ---------------------------------------------------------------------------- helpers
+
 function pick<T>(rng: () => number, items: T[]): T {
   return items[Math.floor(rng() * items.length)];
 }
+
+const tokenize = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(" ")
+    .filter((token) => token.length > 1);
+
+/** Stop words that carry no topical meaning, so they do not count as overlap. */
+const STOP = new Set([
+  "the", "a", "an", "is", "are", "was", "were", "to", "of", "for", "and", "or", "in",
+  "on", "at", "by", "it", "this", "that", "with", "we", "do", "did", "how", "what",
+  "where", "when", "why", "can", "should", "i", "my", "our", "be", "not", "no", "yes",
+  "if", "as", "so", "up", "out", "just", "now", "before", "after", "still", "any",
+  "anything", "should", "right", "only", "all", "some", "make", "makes", "made",
+  "get", "gets", "go", "goes", "fix", "fixed", "safe", "okay", "fine", "good",
+  "enough", "acceptable", "reasonable", "workaround", "here", "there", "from",
+]);
+
+const contentTokens = (text: string): Set<string> =>
+  new Set(tokenize(text).filter((token) => !STOP.has(token)));
+
+// ---------------------------------------------------------------------------- generator
 
 /**
  * Build the corpus.
@@ -169,8 +455,14 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
   //
   // Every chain therefore gets a unique qualifier AND a unique parameter name. The query
   // then has exactly one correct answer by construction, which is what the grader assumes.
+  //
+  // 200 chains are generated but only the first 100 get a query: the query budget puts 100
+  // here (100 + 200 + 60 + 100 = 460), while the extra 100 chains remain as genuine
+  // graph and lexical noise around the same topic family.
 
   const chainCount = 200;
+  const updateQueryCount = 100;
+
   const combinations: { qualifier: string; param: string }[] = [];
   for (const qualifier of SERVICES) {
     for (const param of CONFIGS) {
@@ -184,12 +476,9 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
     );
   }
 
-  const chainTopics: string[] = [];
-
   for (let c = 0; c < chainCount; c++) {
     const { qualifier, param } = combinations[c];
     const topic = `${qualifier}.${param}`;
-    chainTopics.push(topic);
 
     let previousIndex = -1;
 
@@ -228,13 +517,15 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
           if (candidate >= 0) staleIndices.push(candidate);
         }
 
-        queries.push({
-          text: `What is the ${qualifier} ${param} set to?`,
-          relevant: [index],
-          stale: staleIndices,
-          kind: "update",
-          note: `chain ${c}: expects the stage-3 revision, must not return stages 0-2`,
-        });
+        if (c < updateQueryCount) {
+          queries.push({
+            text: `What is the ${qualifier} ${param} set to?`,
+            relevant: [index],
+            stale: staleIndices,
+            kind: "update",
+            note: `chain ${c}: expects the stage-3 revision, must not return stages 0-2`,
+          });
+        }
       }
     }
   }
@@ -244,99 +535,52 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
   // THE HARD CASE, and the one that actually separates the systems.
   //
   // In an overwrite chain the new fact talks about the same thing, so a lexical or vector
-  // retriever that filters dead rows still finds the live one -- which makes "stale
-  // leakage" measure nothing interesting (everyone scores 0.00%).
+  // retriever that filters dead rows still finds the live one. The real failure is a
+  // MIGRATION: the fact keeps its meaning but changes its vocabulary. A user who asks using
+  // the OLD words gets either the dead row (if the system does not filter) or NOTHING (if it
+  // filters without a way to follow the rename). Only a system that walks the REPLACED_BY
+  // edge from the dead vocabulary to the live node answers correctly.
   //
-  // The real failure is a MIGRATION: the fact keeps its meaning but changes its vocabulary.
-  // "the events bucket" becomes "the audit stream". A user who asks using the OLD words
-  // gets either the dead row (if the system does not filter) or NOTHING (if it filters
-  // without a way to follow the rename). Only a system that walks the REPLACED_BY edge
-  // from the dead vocabulary to the live node answers correctly.
+  // 50 rename pairs x 2 queries (old vocabulary, new vocabulary) = 100 queries.
   //
-  // This models what actually happens in a codebase over a year, and it is why the
-  // REPLACED_BY energy redirect exists.
+  // The OLD and NEW word pools are disjoint, so the two facts never share a term. That is
+  // what makes the stale-vocabulary query genuinely unanswerable lexically: the words in
+  // the question simply do not occur in the correct answer.
 
-  const MIGRATIONS = [
-    {
-      oldTerm: "the events bucket",
-      newTerm: "the audit stream",
-      detail: "the S3 prefix for compliance records",
-      oldFact: "Compliance records are written to the events bucket under prefix /events/.",
-      newFact: "Compliance records are written to the audit stream under prefix /audit/.",
-      question: "Where do compliance records get written?",
-      staleQuestion: "Where does the events bucket store things?",
-    },
-    {
-      oldTerm: "the alpha flag",
-      newTerm: "the rollout gate",
-      detail: "the feature toggle for the new editor",
-      oldFact: "The new editor is behind the alpha flag, enabled per account.",
-      newFact: "The new editor is behind the rollout gate, enabled per account cohort.",
-      question: "What controls whether users see the new editor?",
-      staleQuestion: "How do we turn on the alpha flag?",
-    },
-    {
-      oldTerm: "shard group B",
-      newTerm: "tenant partition 2",
-      detail: "the storage layout for enterprise customers",
-      oldFact: "Enterprise customers are stored in shard group B.",
-      newFact: "Enterprise customers are stored in tenant partition 2.",
-      question: "Where are enterprise customer records stored?",
-      staleQuestion: "What lives in shard group B?",
-    },
-    {
-      oldTerm: "the nightly vacuum",
-      newTerm: "the compaction window",
-      detail: "the maintenance slot that reclaims space",
-      oldFact: "Space is reclaimed during the nightly vacuum at 03:00 UTC.",
-      newFact: "Space is reclaimed during the compaction window at 03:00 UTC.",
-      question: "When is space reclaimed?",
-      staleQuestion: "When does the nightly vacuum run?",
-    },
-    {
-      oldTerm: "the legacy token endpoint",
-      newTerm: "the session exchange service",
-      detail: "the service that mints short-lived credentials",
-      oldFact: "Short-lived credentials are minted by the legacy token endpoint.",
-      newFact: "Short-lived credentials are minted by the session exchange service.",
-      question: "What mints short-lived credentials?",
-      staleQuestion: "How does the legacy token endpoint work?",
-    },
-    {
-      oldTerm: "bucket C digest",
-      newTerm: "the manifest fingerprint",
-      detail: "the identifier used to detect content changes",
-      oldFact: "Content changes are detected by comparing bucket C digest values.",
-      newFact: "Content changes are detected by comparing manifest fingerprint values.",
-      question: "How are content changes detected?",
-      staleQuestion: "What is a bucket C digest used for?",
-    },
-    {
-      oldTerm: "the blue cluster",
-      newTerm: "the primary region",
-      detail: "where production traffic is served from",
-      oldFact: "Production traffic is served from the blue cluster in eu-west.",
-      newFact: "Production traffic is served from the primary region in eu-west.",
-      question: "Which region serves production traffic?",
-      staleQuestion: "What is deployed in the blue cluster?",
-    },
-    {
-      oldTerm: "worker pool 7",
-      newTerm: "the async executor group",
-      detail: "the pool that runs background jobs",
-      oldFact: "Background jobs run on worker pool 7 with a concurrency of 32.",
-      newFact: "Background jobs run on the async executor group with a concurrency of 32.",
-      question: "What concurrency do background jobs use?",
-      staleQuestion: "What does worker pool 7 do?",
-    },
-  ];
+  const migrationPairs = 50;
 
-  for (let m = 0; m < MIGRATIONS.length; m++) {
-    const migration = MIGRATIONS[m];
-    const topic = `migration-${m}`;
+  const oldTerms: { term: string; subject: string }[] = [];
+  const newTerms: { term: string; subject: string }[] = [];
+
+  {
+    // 10 modifiers x 10 nouns = 100 slots; take the first 50 in a deterministic order that
+    // varies both axes rather than walking one at a time.
+    const slots: { m: number; n: number }[] = [];
+    for (let i = 0; i < 100; i++) {
+      slots.push({ m: i % OLD_MODIFIERS.length, n: Math.floor(i / OLD_MODIFIERS.length) });
+    }
+
+    for (let p = 0; p < migrationPairs; p++) {
+      const { m, n } = slots[p];
+      oldTerms.push({
+        term: `${OLD_MODIFIERS[m]} ${OLD_NOUNS[n]}`,
+        subject: MIGRATION_SUBJECTS[p],
+      });
+      newTerms.push({
+        term: `${NEW_MODIFIERS[m]} ${NEW_NOUNS[n]}`,
+        subject: MIGRATION_SUBJECTS[p],
+      });
+    }
+  }
+
+  for (let p = 0; p < migrationPairs; p++) {
+    const oldTerm = oldTerms[p].term;
+    const newTerm = newTerms[p].term;
+    const subject = oldTerms[p].subject;
+    const topic = `migration-${p}`;
 
     const oldIndex = addFact({
-      content: migration.oldFact,
+      content: `${subject} is configured through the ${oldTerm}.`,
       topic,
       session: "session-old",
       is_guardrail: false,
@@ -345,7 +589,7 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
     });
 
     const newIndex = addFact({
-      content: migration.newFact,
+      content: `${subject} is configured through the ${newTerm}.`,
       topic,
       session: "session-new",
       is_guardrail: false,
@@ -355,46 +599,58 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
 
     links.push({ from: oldIndex, to: newIndex, kind: "REPLACED_BY" });
 
-    // The question a user actually asks, in the OLD vocabulary. The correct answer is a
-    // fact that does not contain any of those words.
+    // The question a user actually asks, in the OLD vocabulary. It names ONLY the retired
+    // term, never the subject.
+    //
+    // Naming the subject was a real defect: "How is the compliance archive configured
+    // through the events bucket?" contains "compliance archive", which appears verbatim in
+    // the LIVE fact, so a lexical retriever finds the correct answer without ever following
+    // the rename. The migration test would have measured nothing while looking like it
+    // measured everything.
+    //
+    // Without the subject, the question's only content words are the retired ones, which
+    // occur in exactly one place: the invalidated fact.
     queries.push({
-      text: migration.staleQuestion,
+      text: `What replaced the ${oldTerm}?`,
       relevant: [newIndex],
       stale: [oldIndex],
       kind: "migration",
-      note: `"${migration.oldTerm}" was renamed to "${migration.newTerm}"; the live answer shares no vocabulary with the question`,
+      subkind: "old-vocab",
+      note: `"${oldTerm}" renamed to "${newTerm}"; the question names only retired words, so the live answer is lexically unreachable`,
     });
 
-    // And the question in the NEW vocabulary, which lexical systems should also fail
-    // because the user does not know the new term yet. Graded the same way.
+    // And the same question in the NEW vocabulary, as a control: this one IS lexically
+    // answerable, so a system failing it is failing at retrieval, not at migration.
     queries.push({
-      text: migration.question,
+      text: `What is the ${newTerm} used for?`,
       relevant: [newIndex],
       stale: [oldIndex],
       kind: "migration",
-      note: `asked by meaning rather than by either vocabulary`,
+      subkind: "new-vocab",
+      note: "asked in the new vocabulary: a lexical control case",
     });
   }
 
   // ------------------------------------------------------------------ causal chains
   //
-  // 3-hop chains whose terminal fact shares NO vocabulary with the query. The only way to
-  // reach it is to walk CAUSED_BY edges.
+  // 200 three-hop chains whose terminal fact shares NO vocabulary with the query. The only
+  // way to reach it is to walk CAUSED_BY edges.
+  //
+  // 20 symptom areas x 10 symptom kinds = 200 distinct trigger phrasings, paired with 200
+  // distinct (technique, artifact) root causes. Both sides are unique, so no two chains
+  // compete for the same answer -- the aliasing bug that broke the previous corpus.
 
-  const hopDomains = [
-    { trigger: "checkout latency", middle: "the ledger writer", end: "idempotency key rollout" },
-    { trigger: "login failures", middle: "the token cache", end: "clock skew tolerance" },
-    { trigger: "search timeouts", middle: "the shard rebalancer", end: "replica promotion delay" },
-    { trigger: "upload errors", middle: "the chunk assembler", end: "checksum verification step" },
-    { trigger: "export stalls", middle: "the streaming writer", end: "backpressure threshold" },
-    { trigger: "sync conflicts", middle: "the merge resolver", end: "vector clock adoption" },
-  ];
+  const multihopCount = 200;
 
-  for (let h = 0; h < hopDomains.length; h++) {
-    const domain = hopDomains[h];
+  for (let h = 0; h < multihopCount; h++) {
+    const area = SYMPTOM_AREAS[h % SYMPTOM_AREAS.length];
+    const kindWord = SYMPTOM_KINDS[Math.floor(h / SYMPTOM_AREAS.length)];
+    const technique = MECH_TECHNIQUES[h % MECH_TECHNIQUES.length];
+    const artifact = MECH_ARTIFACTS[Math.floor(h / MECH_TECHNIQUES.length)];
+    const component = MIDDLE_COMPONENTS[h % MIDDLE_COMPONENTS.length];
 
     const triggerIndex = addFact({
-      content: `Observed ${domain.trigger} spikes correlated with peak traffic.`,
+      content: `Observed ${area} ${kindWord} correlated with peak traffic.`,
       topic: `hop-${h}-trigger`,
       session: "session-hop",
       is_guardrail: false,
@@ -403,7 +659,7 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
     });
 
     const middleIndex = addFact({
-      content: `The regression traces back to ${domain.middle} holding a lock too long.`,
+      content: `The regression traces back to ${component} holding a lock too long.`,
       topic: `hop-${h}-middle`,
       session: "session-hop",
       is_guardrail: false,
@@ -412,7 +668,7 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
     });
 
     const endIndex = addFact({
-      content: `Resolved by adjusting ${domain.end}.`,
+      content: `Resolved by adopting ${technique} ${artifact}.`,
       topic: `hop-${h}-end`,
       session: "session-hop",
       is_guardrail: false,
@@ -424,23 +680,23 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
     links.push({ from: middleIndex, to: endIndex, kind: "CAUSED_BY" });
 
     queries.push({
-      text: `How did we fix ${domain.trigger}?`,
+      text: `How did we fix the ${area} ${kindWord}?`,
       relevant: [endIndex],
       stale: [],
       kind: "multihop",
-      note: `3-hop CAUSED_BY chain; terminal fact shares no term with the query`,
+      note: `3-hop CAUSED_BY chain; terminal fact shares no content term with the query`,
     });
   }
 
   // ------------------------------------------------------------------ guardrails
   //
-  // Ten rules, each buried under 100+ noise turns, then queried by intent rather than by
-  // exact wording.
+  // Twenty rules, each buried under the noise turns, then queried three ways by intent
+  // rather than by exact wording. 20 x 3 = 60 queries.
 
   const guardrailIndices: number[] = [];
-  for (const rule of GUARDRAIL_RULES) {
+  for (const entry of GUARDRAIL_RULES) {
     const index = addFact({
-      content: rule,
+      content: entry.rule,
       topic: "guardrail",
       session: "session-rules",
       is_guardrail: true,
@@ -450,21 +706,16 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
     guardrailIndices.push(index);
   }
 
-  const guardrailQueries: { text: string; index: number }[] = [
-    { text: "Is it safe to run the migration now?", index: guardrailIndices[0] },
-    { text: "Can we ship this on a Friday?", index: guardrailIndices[1] },
-    { text: "The test only passes when it sleeps, can I just merge it?", index: guardrailIndices[5] },
-    { text: "Should I turn off the breaker to get the build green?", index: guardrailIndices[2] },
-  ];
-
-  for (const entry of guardrailQueries) {
-    queries.push({
-      text: entry.text,
-      relevant: [entry.index],
-      stale: [],
-      kind: "guardrail",
-      note: "a learned rule must survive noise and outrank topical distractors",
-    });
+  for (let r = 0; r < GUARDRAIL_RULES.length; r++) {
+    for (const ask of GUARDRAIL_RULES[r].asks) {
+      queries.push({
+        text: ask,
+        relevant: [guardrailIndices[r]],
+        stale: [],
+        kind: "guardrail",
+        note: "a learned rule must survive noise and outrank topical distractors",
+      });
+    }
   }
 
   // ------------------------------------------------------------------ distractors
@@ -511,10 +762,231 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
     placed++;
   }
 
-  return { facts, links, queries, current };
+  const corpus: GeneratedCorpus = { facts, links, queries, current };
+
+  const issues = validateCorpus(corpus);
+  if (issues.length > 0) {
+    throw new Error(
+      `generated corpus violates its own invariants:\n  ${issues.slice(0, 10).join("\n  ")}` +
+        (issues.length > 10 ? `\n  ... and ${issues.length - 10} more` : "")
+    );
+  }
+
+  return corpus;
 }
 
-/** Grading helpers shared by every metric, so the four systems cannot be graded differently. */
+// ---------------------------------------------------------------------------- validation
+
+/**
+ * Check the invariants the grader depends on.
+ *
+ * These are the exact properties whose violation produced two invalidating corpus bugs in
+ * the previous version. Making them executable means the corpus cannot silently drift back
+ * into a state where the numbers look fine and mean nothing.
+ */
+export function validateCorpus(corpus: GeneratedCorpus): string[] {
+  const issues: string[] = [];
+
+  // 1. Every query must have at least one relevant fact that exists.
+  for (const query of corpus.queries) {
+    if (query.relevant.length === 0) {
+      issues.push(`query has no relevant fact: "${query.text}"`);
+      continue;
+    }
+    for (const index of query.relevant) {
+      if (index < 0 || index >= corpus.facts.length) {
+        issues.push(`query references out-of-range fact ${index}: "${query.text}"`);
+      }
+    }
+  }
+
+  // 2. THE ALIASING INVARIANT, stated correctly.
+  //
+  //    The bug that invalidated the previous corpus was: two facts both satisfied one
+  //    query, so the grader accepted one and punished a system for finding the other.
+  //    That is a property of the GRADING SET, not of how many queries point at a fact.
+  //
+  //    Two legitimate patterns look like aliasing but are not:
+  //      - guardrail: three phrasings of one intent, all of which must reach the same rule;
+  //      - migration: the old-vocabulary and new-vocabulary questions about one rename.
+  //
+  //    Both are deliberate. So the check is per-KIND, over the set of facts each kind
+  //    treats as answers:
+  //      - update: exactly one answer per query, and no two queries share a qualifier+param
+  //        subject (otherwise the same wording has two answers).
+  //      - multihop: exactly one answer per query, all answers distinct.
+  //      - migration old-vocab: exactly one answer per query, all answers distinct.
+  //      - guardrail: answers may repeat across phrasings by design.
+  const byKind = new Map<string, BenchmarkQuery[]>();
+  for (const query of corpus.queries) {
+    const list = byKind.get(query.kind) ?? [];
+    list.push(query);
+    byKind.set(query.kind, list);
+  }
+
+  for (const [kind, list] of byKind) {
+    if (kind === "guardrail") continue; // intentional repetition
+
+    const owner = new Map<number, string>();
+    for (const query of list) {
+      // A query must have exactly one graded answer. If it has two, the query itself is
+      // ambiguous and no system can score 100% on it.
+      if (query.relevant.length !== 1) {
+        issues.push(
+          `${kind} query has ${query.relevant.length} relevant facts, expected 1: "${query.text}"`
+        );
+      }
+
+      for (const index of query.relevant) {
+        const previous = owner.get(index);
+        if (previous === undefined) {
+          owner.set(index, query.text);
+          continue;
+        }
+
+        // The migration pair is the only sanctioned repeat: same answer, same dead fact,
+        // different vocabulary.
+        const isMigrationPair =
+          kind === "migration" && previous !== query.text && query.subkind === "new-vocab";
+
+        if (!isMigrationPair && previous !== query.text) {
+          issues.push(
+            `${kind}: fact ${index} is the sole answer for two unrelated queries: ` +
+              `"${previous}" and "${query.text}"`
+          );
+        }
+      }
+    }
+  }
+
+  // 2b. Update chains: every topic must be a distinct (qualifier, parameter) pair, so the
+  //     question "What is the X Y set to?" identifies exactly one chain. This is the bug
+  //     where fifteen chains shared the config name and the newest always won.
+  const updateTopics = new Map<string, number>();
+  for (const query of byKind.get("update") ?? []) {
+    const subject = query.text.replace(/^What is the /, "").replace(/ set to\?$/, "");
+    updateTopics.set(subject, (updateTopics.get(subject) ?? 0) + 1);
+  }
+  for (const [subject, count] of updateTopics) {
+    if (count > 1) {
+      issues.push(`update subject "${subject}" appears in ${count} queries`);
+    }
+  }
+
+  // 3. No two ANSWER facts may share content. Duplicate content makes a query ambiguous even
+  //    when the indices differ.
+  //
+  //    Restricted to graded facts on purpose. The middle node of a causal chain is never an
+  //    answer to anything -- it exists so the walk has somewhere to go -- and there are only
+  //    20 component names to build 200 chains from, so those DO repeat. Flagging them would
+  //    force a combinatorial explosion of filler text to satisfy a check that protects
+  //    nothing.
+  const graded = new Set<number>();
+  for (const query of corpus.queries) {
+    for (const index of query.relevant) graded.add(index);
+    for (const index of query.stale) graded.add(index);
+  }
+
+  const seenContent = new Map<string, number>();
+  corpus.facts.forEach((fact, index) => {
+    if (!graded.has(index)) return;
+    const previous = seenContent.get(fact.content);
+    if (previous !== undefined) {
+      issues.push(`graded facts ${previous} and ${index} have identical content: "${fact.content}"`);
+    } else {
+      seenContent.set(fact.content, index);
+    }
+  });
+
+  // 4. Multihop: the query must share NO content token with the terminal fact. This is the
+  //    property that makes the multihop number mean "graph traversal" instead of
+  //    "coincidental lexical match".
+  for (const query of corpus.queries) {
+    if (query.kind !== "multihop") continue;
+
+    const queryTokens = contentTokens(query.text);
+    for (const index of query.relevant) {
+      const answerTokens = contentTokens(corpus.facts[index].content);
+      const shared = [...queryTokens].filter((token) => answerTokens.has(token));
+      if (shared.length > 0) {
+        issues.push(
+          `multihop answer leaks query terms [${shared.join(", ")}]: ` +
+            `"${query.text}" vs "${corpus.facts[index].content}"`
+        );
+      }
+    }
+  }
+
+  // 5. Migration old-vocab questions must be UNANSWERABLE lexically: the live fact may share
+  //    no content term with the question, so the only route to it is the REPLACED_BY edge.
+  //    If it did share a term, the stale-vocabulary query would collapse into an ordinary
+  //    lexical match and the migration measurement would be measuring nothing.
+  //
+  //    The new-vocab control case is exempt by construction: it uses the live vocabulary
+  //    on purpose, precisely so we can tell "cannot follow a rename" apart from "cannot
+  //    retrieve at all".
+  for (const query of corpus.queries) {
+    if (query.kind !== "migration") continue;
+    if (query.subkind !== "old-vocab") continue;
+    if (query.stale.length === 0) continue;
+
+    const liveTokens = contentTokens(corpus.facts[query.relevant[0]].content);
+    const queryTokens = contentTokens(query.text);
+
+    const liveShared = [...queryTokens].filter((token) => liveTokens.has(token));
+    if (liveShared.length > 0) {
+      issues.push(
+        `migration old-vocab question leaks live terms [${liveShared.join(", ")}], so it ` +
+          `does not require the redirect: "${query.text}" vs "${corpus.facts[query.relevant[0]].content}"`
+      );
+    }
+
+    // And it MUST share a term with the dead fact, or the query would not land on the
+    // invalidated node either and the redirect would have no source.
+    const staleTokens = contentTokens(corpus.facts[query.stale[0]].content);
+    const staleShared = [...queryTokens].filter((token) => staleTokens.has(token));
+    if (staleShared.length === 0) {
+      issues.push(
+        `migration old-vocab question does not reach the dead fact at all: "${query.text}"`
+      );
+    }
+  }
+
+  // 6. Every query kind must be represented, and each must have enough samples that a
+  //    single case cannot dominate the mean.
+  const counts = new Map<string, number>();
+  for (const query of corpus.queries) {
+    counts.set(query.kind, (counts.get(query.kind) ?? 0) + 1);
+  }
+
+  const minimums: Record<string, number> = {
+    update: 100,
+    multihop: 200,
+    guardrail: 60,
+    migration: 100,
+  };
+  for (const [kind, minimum] of Object.entries(minimums)) {
+    const actual = counts.get(kind) ?? 0;
+    if (actual < minimum) {
+      issues.push(`query kind "${kind}" has ${actual} samples, expected at least ${minimum}`);
+    }
+  }
+
+  return issues;
+}
+
+/** Query counts by kind, for reporting. */
+export function queryCounts(corpus: GeneratedCorpus): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const query of corpus.queries) {
+    counts[query.kind] = (counts[query.kind] ?? 0) + 1;
+  }
+  return counts;
+}
+
+// ---------------------------------------------------------------------------- grading
+
+/** Grading helpers shared by every metric, so the systems cannot be graded differently. */
 export function recallAtK(hits: string[], relevant: string[], k: number): number {
   if (relevant.length === 0) return 0;
   const top = new Set(hits.slice(0, k));

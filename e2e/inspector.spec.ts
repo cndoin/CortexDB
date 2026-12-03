@@ -168,11 +168,56 @@ test.describe("inspector", () => {
     await expect(table.or(missing)).toBeVisible();
 
     if (await table.isVisible()) {
-      // All four systems must be present when results exist.
-      await expect(table).toContainText("BM25-FTS5");
-      await expect(table).toContainText("Vector-Cosine");
-      await expect(table).toContainText("Static-Graph-PPR");
+      // Tier A: the fair baseline set.
+      await expect(table).toContainText("BM25-Filtered");
+      await expect(table).toContainText("TFIDF-Cosine-Filtered");
+      await expect(table).toContainText("Static-Graph-PPR-Filtered");
       await expect(table).toContainText("TC-SynPPR");
+
+      // Tier B: the unfiltered measurement. Its absence would mean the stale-leakage
+      // column has gone back to being decorative.
+      await expect(table).toContainText("Unfiltered");
+    }
+  });
+
+  test("benchmark API reports a non-zero stale-leakage gap between tiers", async ({
+    page,
+    request,
+  }) => {
+    // Read the API rather than scraping rendered text. The point of this test is that the
+    // MEASUREMENT exists and discriminates, and parsing percentages out of a table would
+    // test the table's formatting instead.
+    const response = await request.get("/api/benchmark");
+    expect(response.ok()).toBe(true);
+
+    const data = await response.json();
+    if (!data.available) {
+      // No results file yet: the panel says so, covered by the previous test.
+      return;
+    }
+
+    const systems: {
+      name: string;
+      tier: string;
+      stale_leakage_pct: number;
+    }[] = data.systems;
+
+    const fair = systems.filter((s) => s.tier === "fair");
+    const unfiltered = systems.filter((s) => s.tier === "unfiltered");
+    const ours = systems.find((s) => s.tier === "ours")!;
+
+    // Tier B must exist. Without it, stale leakage is 0% for everyone and the metric is
+    // decorative -- which is exactly the defect this tier was added to fix.
+    expect(unfiltered.length).toBeGreaterThanOrEqual(2);
+
+    // An unfiltered store leaks. A zero here means the metric stopped measuring anything.
+    const worstUnfiltered = Math.max(...unfiltered.map((s) => s.stale_leakage_pct));
+    expect(worstUnfiltered).toBeGreaterThan(0);
+
+    // And the fair systems do not, because they all filter dead rows. That equality is the
+    // reason Tier B is needed at all.
+    for (const system of [...fair, ours]) {
+      expect(system.stale_leakage_pct).toBe(0);
     }
   });
 });

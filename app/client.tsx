@@ -92,23 +92,46 @@ interface CompileResult {
   deduplicated: string[];
 }
 
+interface BenchKindEntry {
+  recall_at_5: number;
+  recall_at_10: number;
+  ndcg_at_10: number;
+  mrr: number;
+  stale_leakage_pct: number;
+  count: number;
+}
+
 interface BenchSystem {
   name: string;
   description: string;
+  tier: "fair" | "unfiltered" | "ours";
+  recall_at_5: number;
   recall_at_10: number;
   ndcg_at_10: number;
+  mrr: number;
   stale_leakage_pct: number;
+  stale_share_of_window_pct: number;
   mean_ms: number;
   p95_ms: number;
-  by_kind: Record<string, { recall_at_10: number; ndcg_at_10: number; stale_leakage_pct: number }>;
+  by_kind: Record<string, BenchKindEntry>;
+}
+
+interface VerdictEntry {
+  tier: "fair" | "unfiltered" | "all";
+  metric: string;
+  winner: string;
+  margin_vs_next: number;
+  outcome: "win" | "tie" | "loss";
+  beats_all_baselines: boolean;
 }
 
 interface BenchPayload {
   available: boolean;
   message?: string;
   corpus?: Record<string, unknown>;
+  cutoffs?: { shallow: number; primary: number };
   systems?: BenchSystem[];
-  verdict?: { metric: string; winner: string; margin_vs_next: number; beats_all_baselines: boolean }[];
+  verdict?: VerdictEntry[];
 }
 
 const EDGE_COLOR: Record<string, string> = {
@@ -749,85 +772,151 @@ export default function Inspector() {
               </div>
             ) : (
               <>
-                <div data-testid="benchmark-table" className="overflow-x-auto">
-                  <table className="w-full border-collapse text-[11px]">
-                    <thead>
-                      <tr className="border-b border-line text-left text-[9px] uppercase tracking-wider text-slate-500">
-                        <th className="py-1.5 pr-3">System</th>
-                        <th className="py-1.5 pr-3 text-right">Recall@10</th>
-                        <th className="py-1.5 pr-3 text-right">NDCG@10</th>
-                        <th className="py-1.5 pr-3 text-right">Stale leak</th>
-                        <th className="py-1.5 pr-3 text-right">Mean ms</th>
-                        <th className="py-1.5 text-right">p95 ms</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(bench.systems ?? []).map((system) => {
-                        const ours = system.name === "TC-SynPPR";
-                        return (
-                          <tr
-                            key={system.name}
-                            className={`border-b border-line/50 ${
-                              ours ? "bg-blue-950/20 text-white" : "text-slate-400"
-                            }`}
-                          >
-                            <td className="py-1.5 pr-3">
-                              <span className={ours ? "font-medium text-blue-300" : ""}>
-                                {system.name}
-                              </span>
-                            </td>
-                            <td className="py-1.5 pr-3 text-right font-mono">
-                              {system.recall_at_10.toFixed(2)}
-                            </td>
-                            <td className="py-1.5 pr-3 text-right font-mono">
-                              {system.ndcg_at_10.toFixed(2)}
-                            </td>
-                            <td className="py-1.5 pr-3 text-right font-mono">
-                              {system.stale_leakage_pct.toFixed(2)}
-                            </td>
-                            <td className="py-1.5 pr-3 text-right font-mono">
-                              {system.mean_ms.toFixed(2)}
-                            </td>
-                            <td className="py-1.5 text-right font-mono">
-                              {system.p95_ms.toFixed(2)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                <div data-testid="benchmark-table" className="space-y-4">
+                  {(["fair", "ours", "unfiltered"] as const).map((tier) => {
+                    const group = (bench.systems ?? []).filter((s) => s.tier === tier);
+                    if (group.length === 0) return null;
+
+                    return (
+                      <div key={tier}>
+                        <h3 className="mb-1 flex items-center gap-2 text-[10px] uppercase tracking-wider text-slate-500">
+                          {tier === "fair" ? (
+                            <>
+                              <Check size={8} className="text-emerald-500" /> Tier A — fair
+                              comparison
+                            </>
+                          ) : tier === "ours" ? (
+                            <>
+                              <Check size={8} className="text-blue-400" /> Tier A — ours
+                            </>
+                          ) : (
+                            <>
+                              <AlertTriangle size={8} className="text-amber-500" /> Tier B —
+                              unfiltered (not a fair fight)
+                            </>
+                          )}
+                        </h3>
+                        <table className="w-full border-collapse text-[11px]">
+                          <thead>
+                            <tr className="border-b border-line text-left text-[9px] uppercase tracking-wider text-slate-500">
+                              <th className="py-1.5 pr-3">System</th>
+                              <th className="py-1.5 pr-3 text-right">R@5</th>
+                              <th className="py-1.5 pr-3 text-right">R@10</th>
+                              <th className="py-1.5 pr-3 text-right">NDCG@10</th>
+                              <th className="py-1.5 pr-3 text-right">MRR</th>
+                              <th className="py-1.5 pr-3 text-right">Stale leak</th>
+                              <th className="py-1.5 pr-3 text-right">Mean ms</th>
+                              <th className="py-1.5 text-right">p95</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {group.map((system) => {
+                              const ours = system.tier === "ours";
+                              return (
+                                <tr
+                                  key={system.name}
+                                  className={`border-b border-line/50 ${
+                                    ours ? "bg-blue-950/20 text-white" : "text-slate-400"
+                                  }`}
+                                >
+                                  <td className="py-1.5 pr-3">
+                                    <span
+                                      className={ours ? "font-medium text-blue-300" : ""}
+                                      title={system.description}
+                                    >
+                                      {system.name}
+                                    </span>
+                                  </td>
+                                  <td className="py-1.5 pr-3 text-right font-mono">
+                                    {system.recall_at_5.toFixed(2)}
+                                  </td>
+                                  <td className="py-1.5 pr-3 text-right font-mono">
+                                    {system.recall_at_10.toFixed(2)}
+                                  </td>
+                                  <td className="py-1.5 pr-3 text-right font-mono">
+                                    {system.ndcg_at_10.toFixed(2)}
+                                  </td>
+                                  <td className="py-1.5 pr-3 text-right font-mono">
+                                    {system.mrr.toFixed(3)}
+                                  </td>
+                                  <td
+                                    className={`py-1.5 pr-3 text-right font-mono ${
+                                      system.stale_leakage_pct > 0 ? "text-amber-400" : ""
+                                    }`}
+                                  >
+                                    {system.stale_leakage_pct.toFixed(2)}
+                                  </td>
+                                  <td className="py-1.5 pr-3 text-right font-mono">
+                                    {system.mean_ms.toFixed(2)}
+                                  </td>
+                                  <td className="py-1.5 text-right font-mono">
+                                    {system.p95_ms.toFixed(2)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 <section className="mt-4 rounded border border-line bg-panel p-3">
                   <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
-                    By query kind
+                    By query kind — Recall@10
                   </h3>
+                  <p className="mb-2 text-[9px] leading-3 text-slate-600">
+                    An average hides where a system actually fails.{" "}
+                    <span className="text-slate-500">Migration (old vocab)</span> names only
+                    retired words, so the live answer is lexically unreachable;{" "}
+                    <span className="text-slate-500">Migration (control)</span> is the same
+                    question in the new words, which IS reachable.
+                  </p>
                   <table className="w-full text-[10px]">
                     <thead>
                       <tr className="text-left text-[9px] uppercase text-slate-600">
                         <th className="py-1">System</th>
                         <th className="py-1 text-right">update</th>
                         <th className="py-1 text-right">multihop</th>
-                        <th className="py-1 text-right">migration</th>
+                        <th className="py-1 text-right">mig old</th>
+                        <th className="py-1 text-right">mig ctl</th>
                         <th className="py-1 text-right">guardrail</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(bench.systems ?? []).map((system) => (
-                        <tr key={system.name} className="border-t border-line/40">
-                          <td className="py-1 text-slate-400">{system.name}</td>
-                          {["update", "multihop", "migration", "guardrail"].map((kind) => (
+                      {(bench.systems ?? []).map((system) => {
+                        const cols: [string, string][] = [
+                          ["update", "update"],
+                          ["multihop", "multihop"],
+                          ["migration_old_vocab", "migration_old_vocab"],
+                          ["migration_new_vocab", "migration_new_vocab"],
+                          ["guardrail", "guardrail"],
+                        ];
+                        return (
+                          <tr key={system.name} className="border-t border-line/40">
                             <td
-                              key={kind}
-                              className="py-1 text-right font-mono text-slate-500"
+                              className={`py-1 ${
+                                system.tier === "ours" ? "text-blue-300" : "text-slate-400"
+                              }`}
                             >
-                              {system.by_kind[kind]
-                                ? system.by_kind[kind].recall_at_10.toFixed(1)
-                                : "—"}
+                              {system.name}
                             </td>
-                          ))}
-                        </tr>
-                      ))}
+                            {cols.map(([key]) => {
+                              const entry = system.by_kind[key];
+                              return (
+                                <td
+                                  key={key}
+                                  className="py-1 text-right font-mono text-slate-500"
+                                  title={entry ? `n=${entry.count}` : "no samples"}
+                                >
+                                  {entry ? (entry.recall_at_10 * 100).toFixed(1) : "—"}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </section>
@@ -836,24 +925,45 @@ export default function Inspector() {
                   <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
                     Verdict (computed by the runner)
                   </h3>
+                  <p className="mb-2 text-[9px] leading-3 text-slate-600">
+                    A zero margin is a tie, not a win. Tier B is a measurement of what
+                    staleness costs, not a competition.
+                  </p>
                   <ul data-testid="verdict-list" className="space-y-1">
                     {(bench.verdict ?? []).map((entry) => (
-                      <li key={entry.metric} className="flex items-center gap-2 text-[10px]">
-                        {entry.beats_all_baselines ? (
-                          <Check size={9} className="text-emerald-500" />
-                        ) : (
+                      <li
+                        key={`${entry.tier}-${entry.metric}`}
+                        className="flex items-center gap-2 text-[10px]"
+                      >
+                        {entry.tier === "unfiltered" ? (
                           <AlertTriangle size={9} className="text-amber-500" />
+                        ) : entry.outcome === "win" ? (
+                          <Check size={9} className="text-emerald-500" />
+                        ) : entry.outcome === "tie" ? (
+                          <CircleDot size={9} className="text-slate-500" />
+                        ) : (
+                          <AlertTriangle size={9} className="text-rose-500" />
                         )}
+                        <span className="rounded bg-ink px-1 text-[8px] uppercase text-slate-600">
+                          {entry.tier}
+                        </span>
                         <span className="text-slate-400">{entry.metric}</span>
                         <span
                           className={
-                            entry.beats_all_baselines ? "text-emerald-400" : "text-amber-400"
+                            entry.tier === "unfiltered"
+                              ? "text-amber-400"
+                              : entry.outcome === "win"
+                                ? "text-emerald-400"
+                                : entry.outcome === "tie"
+                                  ? "text-slate-400"
+                                  : "text-rose-400"
                           }
                         >
                           {entry.winner}
                         </span>
                         <span className="ml-auto font-mono text-slate-600">
-                          margin {entry.margin_vs_next.toFixed(2)}
+                          {entry.margin_vs_next > 0 ? "+" : ""}
+                          {entry.margin_vs_next.toFixed(2)}
                         </span>
                       </li>
                     ))}
