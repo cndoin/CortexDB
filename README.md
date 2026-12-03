@@ -136,7 +136,9 @@ Six systems, one corpus, one grader, **two fairness tiers**. Run with `npm run b
 
 **Corpus:** 6,520 facts · 250 four-stage chains · 1,700 edges · 5,000 distractors · **460 queries** (100 update, 200 multi-hop, 60 guardrail, 100 migration), deterministic under seed `0x5eed1234`.
 
-Query counts are fixed, not incidental. An earlier version of this benchmark had **6** multi-hop queries, where a single unlucky case moves the mean by 17 percentage points. That is not a measurement. The corpus now validates its own invariants at generation time — unique answer per query, genuine zero lexical overlap on multi-hop chains, and a minimum sample size per kind — and throws rather than producing a corpus whose grader is wrong.
+The 20 guardrail rules are stated early and buried under **5,000 later turns spanning 83 hours** of corpus time — that is a checked property of the timeline, not of the source order. An earlier version emitted the rules first and then the distractors, so nothing followed them and the decay term never had to work; the rule text was fine and the test was empty.
+
+Query counts are fixed, not incidental. An earlier version of this benchmark had **6** multi-hop queries, where a single unlucky case moves the mean by 17 percentage points. That is not a measurement. The corpus now validates its own invariants at generation time — unique answer per query, genuine zero lexical overlap on multi-hop chains, guarded burial, and a minimum sample size per kind — and throws rather than producing a corpus whose grader is wrong.
 
 ### Tier A — the fair comparison
 
@@ -197,7 +199,7 @@ Stated plainly, because a benchmark that only reports wins is marketing:
 ```bash
 npm install
 npm run benchmark      # writes BENCHMARK_RESULTS.json + .md
-npm test               # 88 unit tests
+npm test               # 89 unit tests
 npm run typecheck      # tsc --noEmit, zero errors
 npm run dev            # inspector on http://127.0.0.1:3100
 ```
@@ -251,7 +253,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 
 ## What is in the tests
 
-88 unit tests and 12 Playwright tests. They assert **properties**, not fixtures:
+89 unit tests and 12 Playwright tests. They assert **properties**, not fixtures:
 
 - An invalidated node is never in the output ranking, **but can still seed a query** — the two halves of the redirect, which must hold simultaneously or the migration case silently degrades to "filter dead rows".
 - Total mass is preserved at 1.0 across iterations, including dangling redistribution.
@@ -259,11 +261,11 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 - A correction undoes to *exactly* the prior state — rollback replays recorded operations in reverse.
 - The compiled context **never** exceeds its budget, swept across 14 budget sizes from 10 to 2,000 tokens.
 - An unrelated guardrail does not outrank the fact that was asked for (this was a real bug; the regression test is named after it).
-- **The corpus validates itself with 23 tests, four of which are negative:** they mutate a valid corpus and assert the validator *catches* it — a leaked multi-hop term, a two-answer query, duplicate graded content, a too-small sample. A validator that always returns `[]` would pass a naive test suite and protect nothing.
+- **The corpus validates itself with 24 tests, four of which are negative:** they mutate a valid corpus and assert the validator *catches* it — a leaked multi-hop term, a two-answer query, duplicate graded content, a too-small sample. A validator that always returns `[]` would pass a naive test suite and protect nothing.
 - **Cross-tier separation is asserted through the API**, not by scraping the table: Tier B must have a non-zero stale-leakage figure while every Tier A system is exactly 0. If that invariant ever breaks, the "stale leakage" column has gone back to being decorative.
 
 ```
-tests 88 · pass 88 · fail 0
+tests 89 · pass 89 · fail 0
 e2e   12 · pass 12 · fail 0
 ```
 
@@ -315,7 +317,7 @@ The benchmark was written to test the algorithm. It mostly found bugs in the ben
 
 A sixth was found by looking at a screenshot rather than by a test: the inspector displayed a residual curve ending at `1.7e-6` beside a reported residual of `7.75e-2`. `explain()` had been recomputing the trace from already-normalised seeds. Fixed by recording frames inside `solve()` so the curve is by construction the run that produced the ranking.
 
-### Three more, found when the sample sizes were expanded
+### Six more, found when the sample sizes were expanded
 
 Every one of these was invisible at 6–16 samples and became obvious at 200.
 
@@ -325,7 +327,9 @@ Every one of these was invisible at 6–16 samples and became obvious at 200.
 
 **9. A margin in the wrong units.** By-kind metrics are fractions while the summary metrics are percentage points. The verdict scaled one and not the other, so a **25-point** gap on multi-hop printed as `0.25` — which reads as a near-tie in the table. Fixed by scaling at the comparison site.
 
-Four of the nine were cases where the instrument was lying, not the thing being measured. Checking that the benchmark *can* fail was worth more than the benchmark.
+**10. Guardrails that were never buried.** The rules were emitted before the distractors, so they were the *newest* facts in the timeline with nothing after them — the exact opposite of "learned early, then buried under months of work". The rule text and the query set were both fine; the timeline made the test vacuous, and `last_activated_at` reads the timeline. Found by adding an invariant that asserts ≥100 turns follow the last rule, which immediately reported **0**. With the ordering corrected, the rules now sit under 5,000 later turns across 83 corpus hours.
+
+Four of the ten were cases where the instrument was lying, not the thing being measured. Checking that the benchmark *can* fail was worth more than the benchmark.
 
 ---
 

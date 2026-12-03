@@ -222,6 +222,35 @@ describe("corpus invariants", () => {
     assert.equal(rules.length, 60);
   });
 
+  it("buries every guardrail under more than 100 later noise turns", () => {
+    // The spec says the rules are queried "after 100+ distractor turns". That is a property
+    // of the TIMELINE, not of the source order, and the previous corpus violated it while
+    // looking correct: the rules were emitted first, so nothing followed them and the decay
+    // term never had to work.
+    const noisy = generateCorpus({ noiseRecords: 5000 });
+
+    const ruleTimes = noisy.facts.filter((fact) => fact.is_guardrail).map((fact) => fact.at);
+    assert.ok(ruleTimes.length > 0, "expected guardrail facts");
+
+    const lastRuleAt = Math.max(...ruleTimes);
+    const turnsAfter = noisy.facts.filter(
+      (fact) => !fact.is_guardrail && fact.at > lastRuleAt
+    );
+    const distractorsAfter = turnsAfter.filter((fact) => fact.topic.startsWith("noise-"));
+
+    assert.ok(
+      turnsAfter.length >= 100,
+      `only ${turnsAfter.length} turns follow the last guardrail`
+    );
+    assert.ok(
+      distractorsAfter.length >= 100,
+      `only ${distractorsAfter.length} distractors follow the last guardrail`
+    );
+
+    // And the whole corpus must still validate with the burial in place.
+    assert.deepEqual(validateCorpus(noisy), []);
+  });
+
   it("does not reuse a real chain's qualifier+parameter for a distractor", () => {
     const noisy = generateCorpus({ noiseRecords: 200 });
 

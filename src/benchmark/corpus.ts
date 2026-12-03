@@ -690,8 +690,19 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
 
   // ------------------------------------------------------------------ guardrails
   //
-  // Twenty rules, each buried under the noise turns, then queried three ways by intent
-  // rather than by exact wording. 20 x 3 = 60 queries.
+  // Twenty rules, queried three ways by intent rather than by exact wording.
+  // 20 x 3 = 60 queries.
+  //
+  // THE RULES ARE BURIED DELIBERATELY, AND THE BURIAL IS ENFORCED.
+  //
+  // An earlier version appended all twenty rules and then the distractors, so the rules
+  // were the oldest facts in the corpus with nothing after them -- the opposite of "learned
+  // early, then buried under months of work". The rule text was fine; the timeline was not,
+  // and `last_activated_at` reads that timeline.
+  //
+  // The rules are placed at the START of the noise stream, and `validateCorpus` asserts that
+  // at least 100 distractor turns come after the last one. A rule that is the newest thing
+  // in memory is not a guardrail test, it is a lookup.
 
   const guardrailIndices: number[] = [];
   for (const entry of GUARDRAIL_RULES) {
@@ -713,7 +724,7 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
         relevant: [guardrailIndices[r]],
         stale: [],
         kind: "guardrail",
-        note: "a learned rule must survive noise and outrank topical distractors",
+        note: "a learned rule must survive >100 later noise turns and outrank topical distractors",
       });
     }
   }
@@ -952,7 +963,37 @@ export function validateCorpus(corpus: GeneratedCorpus): string[] {
     }
   }
 
-  // 6. Every query kind must be represented, and each must have enough samples that a
+  // 6. GUARDRAILS MUST BE BURIED.
+  //
+  //    "A learned rule that must survive noise" only means something if noise actually came
+  //    after it. The check is on the timeline, not on the ordering of the source code: at
+  //    least 100 non-guardrail facts must be timestamped after the last rule.
+  //
+  //    This is the invariant the previous corpus silently violated. Rules were emitted
+  //    first, so nothing followed them, and the decay term never had to work.
+  //
+  //    Only enforced when the corpus actually contains noise. With `--noise 0` there is
+  //    nothing to bury a rule under, and demanding burial there would make the zero-noise
+  //    run -- which exists to isolate the effect of stress -- impossible to produce.
+  const ruleTimes = corpus.facts
+    .filter((fact) => fact.is_guardrail)
+    .map((fact) => fact.at);
+  const lastRuleAt = ruleTimes.length > 0 ? Math.max(...ruleTimes) : -Infinity;
+
+  const turnsAfterRules = corpus.facts.filter(
+    (fact) => !fact.is_guardrail && fact.at > lastRuleAt
+  ).length;
+
+  const noiseTurns = corpus.facts.filter((fact) => fact.topic.startsWith("noise-")).length;
+
+  if (noiseTurns >= 100 && turnsAfterRules < 100) {
+    issues.push(
+      `only ${turnsAfterRules} turns follow the last guardrail, expected at least 100 ` +
+        `(a guardrail must be buried to be a guardrail)`
+    );
+  }
+
+  // 7. Every query kind must be represented, and each must have enough samples that a
   //    single case cannot dominate the mean.
   const counts = new Map<string, number>();
   for (const query of corpus.queries) {
