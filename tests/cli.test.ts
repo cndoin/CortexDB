@@ -41,6 +41,7 @@ import {
   normaliseAgentId,
   resolveAgent,
 } from "../src/cli/agents.js";
+import { resolveUiOptions } from "../src/cli/main.js";
 
 const ENTRY: ServerEntry = {
   command: "node",
@@ -696,5 +697,77 @@ describe("project-level .mcp.json", () => {
 
     const second = writeAgentConfig(file(".mcp.json"), "json", "cortexdb", ENTRY, { create: true });
     assert.equal(second.action, "unchanged");
+  });
+});
+// ------------------------------------------------------------------ ui command options
+
+describe("cortexdb ui options", () => {
+  const flags = (pairs: Record<string, string> = {}) => new Map(Object.entries(pairs));
+
+  it("defaults to port 3333 and the global database", () => {
+    const result = resolveUiOptions(flags(), [], {});
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+
+    assert.equal(result.port, 3333);
+    assert.ok(
+      result.dbPath.endsWith(".cortexdb/memory.db") ||
+        result.dbPath.endsWith(".cortexdb\\memory.db"),
+      `unexpected default db path: ${result.dbPath}`
+    );
+  });
+
+  it("accepts --port and --db", () => {
+    const result = resolveUiOptions(flags({ port: "4000", db: "/tmp/x.db" }), [], {});
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+
+    assert.equal(result.port, 4000);
+    assert.ok(result.dbPath.endsWith("x.db"));
+  });
+
+  it("hides the port under an invalid value rather than starting on a random one", () => {
+    // A port that silently fell back to the default would be worse than an error: the user
+    // would browse a URL that is not the one they asked for.
+    for (const bad of ["0", "65536", "-1", "abc", "3000.5"]) {
+      const result = resolveUiOptions(flags({ port: bad }), [], {});
+      assert.equal(result.ok, false, `port "${bad}" was accepted`);
+    }
+  });
+
+  it("prefers --db over an inherited CORTEXDB_PATH", () => {
+    // The agent configs set CORTEXDB_PATH in the MCP server's env. When a user runs `ui` with
+    // an explicit --db, that has to win, or they cannot inspect a second database.
+    const result = resolveUiOptions(flags({ db: "/explicit/y.db" }), [], {
+      CORTEXDB_PATH: "/inherited/x.db",
+    });
+
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.ok(result.dbPath.endsWith("y.db"), `--db lost to CORTEXDB_PATH: ${result.dbPath}`);
+  });
+
+  it("falls back to CORTEXDB_PATH when --db is absent", () => {
+    const result = resolveUiOptions(flags(), [], { CORTEXDB_PATH: "/inherited/x.db" });
+
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.ok(result.dbPath.endsWith("x.db"));
+  });
+
+  it("expands a leading ~ in --db", () => {
+    const result = resolveUiOptions(flags({ db: "~/custom/mem.db" }), [], {});
+
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.dbPath.includes("~"), false, "~ was not expanded");
+    assert.ok(result.dbPath.endsWith("mem.db"));
+  });
+
+  it("takes the port from a positional argument too", () => {
+    const result = resolveUiOptions(flags(), ["5000"], {});
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.port, 5000);
   });
 });

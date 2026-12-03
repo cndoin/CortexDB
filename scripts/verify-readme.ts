@@ -5,7 +5,7 @@
  * README is wrong -- and a wrong README is worse than no README because it is what people
  * quote. This script exists so the check is mechanical rather than a careful re-read.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.cwd();
@@ -284,6 +284,64 @@ for (const system of [...fair, ours]) {
     readme.includes("npx cortexdb init-rules"),
     "the README does not show `npx cortexdb init-rules`"
   );
+
+  // Zero-clone support is a claim about the repository, not about the local checkout: it only
+  // holds if `prepare` compiles the bundle that `files[]` also ships the inputs for. Checking
+  // both halves catches the failure where `prepare` exists but its inputs are excluded from
+  // the tarball -- which is exactly what happened, and it failed only for someone running
+  // `npx github:cndoin/CortexDB`, never for the person who wrote it.
+  must(
+    packageJson.scripts?.prepare !== undefined,
+    "package.json has no `prepare` script, so `npx github:cndoin/CortexDB` cannot build dist/ on install"
+  );
+  must(
+    packageJson.scripts?.prepare?.includes("build:cli") === true,
+    "`prepare` does not run build:cli, so the CLI bundle would be missing after install"
+  );
+  must(
+    !(packageJson.scripts?.prepare?.includes("build") === true && packageJson.scripts.prepare === "npm run build"),
+    "`prepare` runs the full build, which includes Next.js; zero-clone install must stay fast"
+  );
+
+  for (const input of ["src", "tsconfig.cli.json", "scripts/postbuild-cli.mjs", "app"]) {
+    must(
+      packageJson.files === undefined || packageJson.files.includes(input),
+      `files[] omits ${input}, so \`prepare\` cannot run from the published tarball`
+    );
+  }
+
+  // The README must point at the GitHub form, since that is the path that needs no clone.
+  must(
+    readme.includes("npx github:cndoin/CortexDB install"),
+    "the README does not show `npx github:cndoin/CortexDB install`"
+  );
+
+  // `cortexdb ui` is advertised in the commands table and the prose.
+  must(readme.includes("cortexdb ui"), "the README does not document `cortexdb ui`");
+  must(
+    readme.includes("--port"),
+    "the README does not document the `--port` option for `cortexdb ui`"
+  );
+
+  // CI is claimed by a badge; a badge pointing at a missing workflow is a broken image.
+  must(
+    readme.includes("actions/workflows/ci.yml/badge.svg"),
+    "the README does not carry the CI status badge"
+  );
+  must(
+    existsSync(join(root, ".github", "workflows", "ci.yml")),
+    ".github/workflows/ci.yml does not exist, so the README's CI badge is broken"
+  );
+
+  // The screenshots embedded for visitors must actually be files.
+  for (const image of [
+    "screenshots/inspector-graph.png",
+    "screenshots/inspector-benchmark.png",
+    "screenshots/verifier.png",
+  ]) {
+    must(readme.includes(image), `the README does not embed ${image}`);
+    must(existsSync(join(root, image)), `${image} is referenced but missing`);
+  }
 
   // Publishing depends on these; a wrong list ships a package that cannot start.
   for (const required of ["dist", "models"]) {

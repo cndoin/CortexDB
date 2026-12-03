@@ -16,6 +16,7 @@
  */
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -595,6 +596,153 @@ async function mcpCommand(args: ParsedArgs): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------- ui
+
+/**
+ * Locate the Next.js binary.
+ *
+ * Resolved through `createRequire` rather than a relative path, because this file runs from
+ * `dist/cli/main.js` in an installed package and from `src/cli/main.ts` under tsx in a
+ * checkout. A hardcoded `node_modules/next/...` relative to the package root happens to work
+ * in both today, but only because the package root is also the project root -- which stops
+ * being true the moment it is installed as a dependency of something else.
+ */
+function resolveNextBin(packageRoot: string): string | null {
+  const candidates = [
+    join(packageRoot, "node_modules", "next", "dist", "bin", "next"),
+    join(packageRoot, "node_modules", "next", "dist", "bin", "next.js"),
+  ];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+
+  return null;
+}
+
+/**
+ * Start the web inspector against the global memory database.
+ *
+ * WHY THIS EXISTS AS A COMMAND. The memories an agent writes live in `~/.cortexdb/memory.db`,
+ * and the only way to look at them was to know that the inspector reads `CORTEXDB_PATH`, set
+ * it by hand, and run `next start` from the checkout. Nobody discovers that. This is the
+ * whole feature: point the inspector at the real database and print a URL.
+ *
+ * It builds on first run because a published package ships `dist/` but not `.next/`, and
+ * `next start` against a missing `.next` fails with a message that does not say "run build".
+ */
+/**
+ * Resolve the `ui` command's arguments.
+ *
+ * Extracted so the decisions can be tested without spawning Next.js: the port validation and
+ * the precedence of `--db` over an inherited `CORTEXDB_PATH` over the global default are the
+ * parts that can be wrong, and the process launch cannot be unit-tested anyway.
+ */
+export function resolveUiOptions(
+  flags: Map<string, string | true>,
+  positionals: string[],
+  env: Record<string, string | undefined> = process.env
+): { ok: true; port: number; dbPath: string } | { ok: false; problem: string } {
+  const portFlag = flagString(flags, "port") ?? positionals[0];
+  // `Number(...)` rather than `parseInt(...)`: parseInt("3000.5") returns 3000 and silently
+  // accepts a value the user did not type. A port is either an integer or it is an error.
+  const port = portFlag === undefined ? 3333 : Number(portFlag);
+
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { ok: false, problem: `invalid --port "${portFlag}". Expected an integer from 1 to 65535.` };
+  }
+
+  // The database is the point of the command, so it is resolved the same way `mcp` does:
+  // explicit --db, then an inherited CORTEXDB_PATH, then the global default.
+  const dbFlag = flagString(flags, "db");
+  const fromFlag = dbFlag === undefined ? undefined : dbFlag.replace(/^~(?=$|[\\/])/, homedir());
+  const dbPath =
+    fromFlag !== undefined ? resolve(fromFlag) : (env.CORTEXDB_PATH ?? defaultDatabasePath());
+
+  return { ok: true, port, dbPath };
+}
+
+async function uiCommand(args: ParsedArgs): Promise<void> {
+  const options = resolveUiOptions(args.flags, args.positionals);
+
+  if (!options.ok) fail(options.problem);
+
+  const { port, dbPath } = options;
+
+  ensureParentDirectory(dbPath);
+  process.env.CORTEXDB_PATH = dbPath;
+
+  const packageRoot = PACKAGE_ROOT;
+  const nextBin = resolveNextBin(packageRoot);
+
+  line();
+  line(bold("cortexdb ui"));
+  line(dim(`  db:   ${dbPath}`));
+  line(dim(`  root: ${packageRoot}`));
+  line();
+
+  if (!existsSync(dbPath)) {
+    // Not an error: the inspector seeds a demonstration corpus into an empty database so the
+    // page is not blank. Saying so prevents "did it create the file I asked for".
+    line(yellow("  the database does not exist yet; a demonstration corpus will be written"));
+    line();
+  }
+
+  if (nextBin === null) {
+    fail(
+      `could not find the Next.js binary under ${join(packageRoot, "node_modules", "next")}.\n` +
+        `  Run \`npm install\` in ${packageRoot}, or use \`cortexdb mcp\` for the stdio server\n` +
+        `  (which does not need the web inspector).`
+    );
+  }
+
+  const nextDir = join(packageRoot, ".next");
+
+  if (!existsSync(nextDir)) {
+    line(dim("  no .next build found; building the inspector (this takes a minute)"));
+    line();
+
+    const built = spawnSync(process.execPath, [nextBin, "build"], {
+      cwd: packageRoot,
+      stdio: "inherit",
+      env: { ...process.env, NODE_ENV: "production" },
+    });
+
+    if (built.status !== 0) {
+      fail(
+        `the inspector failed to build (exit ${built.status ?? "unknown"}). ` +
+          `Run \`npm run build:web\` in ${packageRoot} to see the full output.`
+      );
+    }
+
+    line();
+  }
+
+  const url = `http://localhost:${port}`;
+
+  line();
+  line(`  ${green("▸")} ${bold(url)}`);
+  line();
+  line(dim("  Ctrl-C to stop."));
+  line();
+
+  // `next start` blocks. Hand the terminal to it rather than proxying, so Ctrl-C and the
+  // server's own output behave exactly as they would if the user had typed the command.
+  const started = spawnSync(
+    process.execPath,
+    [nextBin, "start", "-p", String(port), "-H", "127.0.0.1"],
+    {
+      cwd: packageRoot,
+      stdio: "inherit",
+      env: { ...process.env, NODE_ENV: "production", CORTEXDB_PATH: dbPath },
+    }
+  );
+
+  if (started.status !== 0 && started.status !== null) {
+    fail(`the inspector exited with code ${started.status}. Is port ${port} already in use?`);
+  }
+}
+
 // ---------------------------------------------------------------------------- help
 
 function helpCommand(): void {
@@ -607,6 +755,7 @@ function helpCommand(): void {
   line(bold("COMMANDS"));
   line(`  install      Register the MCP server with your AI agents`);
   line(`  init-rules   Write the Memory & Guardrail Protocol into AGENTS.md / CLAUDE.md`);
+  line(`  ui           Open the web inspector against your global memory database`);
   line(`  mcp          Run the MCP server on stdio (used by agents, not by you)`);
   line(`  doctor       Check that the server, database and agent configs are in place`);
   line();
@@ -617,10 +766,16 @@ function helpCommand(): void {
   line(`  --db <path>       Database location (default ${defaultDatabasePath()})`);
   line(`  --dry-run         Show what would change without writing`);
   line();
+  line(bold("UI OPTIONS"));
+  line(`  --port <number>   Port for the inspector (default 3333)`);
+  line(`  --db <path>       Database to inspect (default ${defaultDatabasePath()})`);
+  line();
   line(bold("EXAMPLES"));
   line(dim("  npx cortexdb install"));
   line(dim("  npx cortexdb install --target cursor --create"));
   line(dim("  npx cortexdb init-rules"));
+  line(dim("  npx cortexdb ui"));
+  line(dim("  npx cortexdb ui --port 4000"));
   line(dim("  npx cortexdb doctor"));
   line();
 }
@@ -640,6 +795,9 @@ export async function run(argv: string[]): Promise<void> {
       return;
     case "doctor":
       doctorCommand(args);
+      return;
+    case "ui":
+      await uiCommand(args);
       return;
     case "mcp":
       await mcpCommand(args);

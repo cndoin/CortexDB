@@ -1,11 +1,21 @@
 # CortexDB
 
+[![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
+[![Node 20+](https://img.shields.io/badge/node-20%2B-3c873a)](https://nodejs.org)
+[![MCP](https://img.shields.io/badge/MCP-8%20tools-6e56cf)](https://modelcontextprotocol.io)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **A deterministic AI memory engine, powered by TC-SynPPR (Temporal-Causal Synaptic Personalized PageRank).**
 
 An agent's memory is not a document store. Facts get *corrected*, vocabularies *migrate*, and chains of causation carry meaning that no single sentence contains. CortexDB is built around three claims about that problem, plus a benchmark that tries honestly to falsify them.
 
 <p align="center">
-  <img src="screenshots/inspector-graph.png" alt="CortexDB inspector showing a graph walk" width="880">
+  <img src="screenshots/inspector-graph.png" alt="CortexDB inspector showing a graph walk with per-hop provenance" width="880">
+</p>
+
+<p align="center">
+  <img src="screenshots/inspector-benchmark.png" alt="Benchmark panel: two fairness tiers, per-kind recall, and the runner's own verdict including the losses" width="440">
+  <img src="screenshots/verifier.png" alt="Guardrail verifier showing a BLOCKED verdict with the matched text" width="440">
 </p>
 
 ---
@@ -13,9 +23,18 @@ An agent's memory is not a document store. Facts get *corrected*, vocabularies *
 ## Supported agents & 10-second setup
 
 ```bash
-npx cortexdb install      # auto-detects every agent you have installed
-npx cortexdb init-rules   # teaches the agent WHEN to call the memory tools
+npx github:cndoin/CortexDB install      # works straight from GitHub, no clone
+npx github:cndoin/CortexDB init-rules   # teaches the agent WHEN to call the memory tools
 ```
+
+Because `dist/` is a build artifact and not committed, `package.json` carries a `prepare`
+script that compiles **only** the CLI and MCP bundle on install — roughly two seconds, not the
+Next.js web build. That is what makes the command above work on a machine that has never seen
+this repository.
+
+If you have already installed the package, the short forms are `npx cortexdb install` and
+`npx cortexdb ui`.
+
 
 `install` finds your agents by their standard config paths, backs up each file it touches as
 `<name>.<timestamp>.bak`, and prints what it changed. `init-rules` appends a fenced protocol
@@ -34,6 +53,28 @@ the second run reports `unchanged`.
 
 Run `npx cortexdb install --dry-run` to see what it would do, and `npx cortexdb doctor` to
 check the server path, the database location and which agents were detected.
+
+### See what your agents actually remembered
+
+```bash
+npx cortexdb ui              # http://localhost:3333
+npx cortexdb ui --port 4000  # somewhere else
+```
+
+The memories Claude Code, Codex and Cursor write live in `~/.cortexdb/memory.db`. `ui` points
+the inspector at exactly that database and prints the URL, so you can watch the graph rather
+than trusting that it works. On first run it builds the inspector (~1 minute); after that it
+starts in under a second. `--db <path>` inspects a different database.
+
+### All five commands
+
+| Command | What it does |
+|---|---|
+| `cortexdb install` | Registers the MCP server with every agent it can detect |
+| `cortexdb init-rules` | Writes the Memory & Guardrail Protocol into `AGENTS.md` / `CLAUDE.md` / `.cursorrules` |
+| `cortexdb ui` | Opens the web inspector against your global memory database |
+| `cortexdb mcp` | Runs the MCP server on stdio (what agents call, not what you call) |
+| `cortexdb doctor` | Checks the server, database, Node version and detected agents |
 
 <details>
 <summary><b>Manual setup</b> — if you would rather edit the file yourself</summary>
@@ -302,7 +343,7 @@ For the engine itself:
 
 ```bash
 npm run benchmark      # writes BENCHMARK_RESULTS.json + .md
-npm test               # 244 unit tests
+npm test               # 251 unit tests
 npm run typecheck      # tsc --noEmit, zero errors
 npm run dev            # inspector on http://127.0.0.1:3100
 ```
@@ -401,7 +442,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 
 ## What is in the tests
 
-244 unit tests and 17 Playwright tests. They assert **properties**, not fixtures:
+251 unit tests and 17 Playwright tests. They assert **properties**, not fixtures:
 
 - An invalidated node is never in the output ranking, **but can still seed a query** — the two halves of the redirect, which must hold simultaneously or the migration case silently degrades to "filter dead rows".
 - Total mass is preserved at 1.0 across iterations, including dangling redistribution.
@@ -422,7 +463,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 - **The installer writes nothing outside the location it was told about.** This is a regression test for a real defect: with `--create` it wrote Cline and Claude Desktop configs into the tester's genuine `%APPDATA%` on a machine that has neither installed. `--create` now means "write the file for an agent whose root already exists", not "manufacture an installation tree".
 
 ```
-tests 244 · pass 244 · fail 0
+tests 251 · pass 251 · fail 0
 e2e   17 · pass 17 · fail 0
 ```
 
@@ -435,6 +476,7 @@ e2e   17 · pass 17 · fail 0
 - **Token counts are estimated.** `⌈latin/3.6⌉ + wide_chars` with CJK/Hangul/Kana counted as one token each. MiniLM's tokenizer is available but the *context budget* is for the downstream model's tokenizer, which is unknown here. The estimate deliberately over-counts Latin text.
 - **Convergence is not always reached in 20 iterations.** The spec's `maxIterations: 20` and `tolerance: 1e-6` are mutually unreachable for a concentrated seed: the $(1-d)p$ term re-injects the same mass every iteration, so the step bottoms out near $0.15\|p\|$ — measured at $\approx 0.0775$. The solver reports `converged: false` with the real residual rather than asserting success. The ranking is stable; the flag is truthful.
 - **Guardrail recall is a loss, not a win.** The dense neural baseline scores 83.3% against TC-SynPPR's 75.0%, and BM25 ties at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7%) and the hijack rate is 0.00%, but the net result is still 8.3 points behind exact-token matching on queries that are paraphrases of short imperative rules. A graph walk is the wrong shape for that question, and the honest framing is "fusion helped and was not enough".
+- **The 0.00% hijack rate is measured on this corpus, not guaranteed on yours.** It holds over the benchmark's 450 factual queries, and `scripts/diagnose-hijack-scope.ts` re-confirms 0/10 on a set of ordinary factual questions against the full 6,820-fact corpus. But the 14-fact demonstration corpus does hijack: *"Where does the events bucket store things?"* returns the guardrail *"Never run a schema migration without taking a verified backup first."* at rank 1, above the correct answer at rank 2. That is a real false positive. The mechanism is corpus size — with fourteen facts a rule needs to outrank only a handful of competitors, and with 6,820 it does not. The screenshot in this README was taken on a real query and does not hide it.
 - **Guardrail enforcement is regex-only.** A rule expressible as a pattern is enforced deterministically; a rule stored as prose is `enforceable: false` and cannot block anything. There is no model judging intent, which is a deliberate tradeoff — a guardrail that can be argued with is not a guardrail — but it means most natural-language rules are advisory.
 - **Latency is still worse than BM25 and has a heavy tail.** p50 is 7.50 ms versus 9.04 ms for BM25 (now competitive) but p99 is 41.4 ms versus 18.1 ms. The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings.
 - **The benchmark is synthetic.** It measures behaviour on a problem with known properties, not on anyone's real memory. A real distribution would have messier chains, ambiguous subjects, and facts that are partly true — none of which are modelled.

@@ -1,0 +1,106 @@
+# Continuous integration.
+#
+# WHAT THIS IS FOR, AND WHAT IT IS NOT.
+#
+# It is a gate on the four claims the README makes that can be checked mechanically:
+# the typecheck is clean, the unit suite passes, the CLI actually builds and runs, and the
+# benchmark numbers in the prose match BENCHMARK_RESULTS.json.
+#
+# It is NOT a benchmark run. `npm run benchmark` encodes 6,820 facts and embeds 3,142 of them
+# through ONNX, which takes minutes and would need the 22 MB model weights downloaded on every
+# push. The committed BENCHMARK_RESULTS.json is the record of a real run; verify-readme.ts
+# checks the README against it. Re-running the benchmark belongs in a scheduled job, not here.
+#
+# Playwright is also deliberately absent. The inspector's E2E suite needs a production Next.js
+# build, which roughly triples the job time for a target that the CLI build already covers
+# structurally. It runs locally via `npm run e2e`.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Lets a maintainer re-run without pushing an empty commit.
+  workflow_dispatch:
+
+# A push that supersedes an in-flight run on the same ref cancels it. Without this, a
+# force-push leaves two runs racing and the older one can finish last and report green.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} on Ubuntu
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # 20 is the floor the README claims. 22 is what the engine is developed against and
+        # what `better-sqlite3` and `sharp` currently ship prebuilt binaries for; testing both
+        # catches an accidental use of a Node 22+ API in code that claims to support 20.
+        node: ["20", "22"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      # `npm ci` runs the `prepare` script, which compiles the CLI/MCP bundle. So a broken
+      # prepare fails here, before any test runs -- which is exactly the failure that would
+      # otherwise surface only for someone running `npx github:cndoin/CortexDB`.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npm test
+
+      # Proves the installer's own claim: that dist/cli.js exists and that the MCP server it
+      # points agents at is a real file. A `doctor` that cannot find its own server is the
+      # bug that reaches users as "MCP server failed to start".
+      - name: Build CLI and MCP bundle
+        run: npm run build:cli
+
+      - name: CLI smoke test
+        run: |
+          set -euo pipefail
+          node dist/cli.js --version
+          node dist/cli.js doctor
+          # `install --dry-run` must never write. Running it against a runner home that has no
+          # agent configs proves detection degrades to "skipped" rather than creating files.
+          node dist/cli.js install --dry-run
+          # Guard: the MCP server must be present, because every agent config points at it.
+          test -f dist/mcp/server.js
+
+      - name: README matches BENCHMARK_RESULTS.json
+        run: npx tsx scripts/verify-readme.ts
+
+      # The installer writes configs into other people's files. These assertions are the
+      # difference between "the tests pass" and "the tests pass on a machine shaped like the
+      # one that will break it".
+      - name: Installer isolation checks
+        run: |
+          set -euo pipefail
+          # No agent config may be created by a dry run.
+          before=$(find "$HOME" -maxdepth 2 -name '.claude.json' 2>/dev/null | wc -l)
+          node dist/cli.js install --dry-run > /dev/null
+          after=$(find "$HOME" -maxdepth 2 -name '.claude.json' 2>/dev/null | wc -l)
+          if [ "$before" != "$after" ]; then
+            echo "install --dry-run created a config file"
+            exit 1
+          fi
+          echo "dry run wrote nothing"

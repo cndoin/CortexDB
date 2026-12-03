@@ -16,6 +16,7 @@
     "e2e": "playwright test",
     "build:cli": "tsc -p tsconfig.cli.json && node scripts/postbuild-cli.mjs",
     "build:web": "next build",
+    "prepare": "npm run build:cli",
     "prepublishOnly": "npm run build:cli"
   },
   "dependencies": {
@@ -51,6 +52,14 @@
   },
   "files": [
     "dist",
+    "src",
+    "app",
+    "next.config.mjs",
+    "tailwind.config.ts",
+    "postcss.config.mjs",
+    "scripts/postbuild-cli.mjs",
+    "tsconfig.json",
+    "tsconfig.cli.json",
     "models",
     "README.md",
     "BENCHMARK_RESULTS.md"
