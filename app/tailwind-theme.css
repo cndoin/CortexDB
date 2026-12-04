@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+/* Tailwind 4 takes theme values from CSS instead of a JS config file.
+   These three custom colours were `theme.extend.colors` in tailwind.config.ts.
+   `inline` keeps them as literal values so bg-ink / bg-panel / border-line behave as before. */
+@theme inline {
+  --color-ink: #0a0c11;
+  --color-panel: #12161f;
+  --color-line: #1f2633;
+}
+
+/* Content detection is automatic in Tailwind 4: it scans the project for class names,
+   replacing the content glob that used to live in the JS config. If a file outside the
+   project root needs scanning, add an @source rule here. */
