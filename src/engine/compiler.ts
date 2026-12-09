@@ -248,14 +248,10 @@ export function compile(
   const factBlock: CompiledBlock = { kind: "ACTIVE_FACTS", items: [], tokens: 0 };
   const chainBlock: CompiledBlock = { kind: "CAUSAL_CHAIN", items: [], tokens: 0 };
 
-  // Space for the omission notice is reserved BEFORE packing, because the notice is part
-  // of the budget too. `noticeTemplate` is defined near the end of this function; the
-  // reservation uses the same shape so the two cannot drift.
+  const compactNotice = (count: number) => `<OMITTED count="${count}" />`;
   const reservedForNotice = Math.min(
     Math.floor(maxTokens * 0.15),
-    estimateTokens(
-      `<OMITTED count="${ranked.length}">${ranked.length} relevant memories did not fit in this budget. Retrieve again with a larger max_tokens if they may matter.</OMITTED>`
-    ) + 2
+    countTokens(compactNotice(ranked.length)) + 2,
   );
 
   // The budget actually available for memories.
@@ -355,18 +351,20 @@ export function compile(
 
   const blocks = [guardrailBlock, factBlock, chainBlock];
   const render = () => blocks.map((block) => renderBlock(block.kind, block)).filter(Boolean).join("\n\n");
-  const withNotice = (body: string) => {
-    if (omitted.length === 0) return body;
-    const notice = `<OMITTED count="${omitted.length}">${omitted.length} relevant memories did not fit in this budget. Retrieve again with a larger max_tokens if they may matter.</OMITTED>`;
-    const text = body ? `${body}\n${notice}` : notice;
-    return countTokens(text) <= maxTokens ? text : body;
+  const appendNotice = (body: string, notice: string) => body ? `${body}\n${notice}` : notice;
+  const fits = (body: string) => {
+    const notice = compactNotice(omitted.length);
+    const candidate = omitted.length > 0 && countTokens(notice) <= maxTokens
+      ? appendNotice(body, notice)
+      : body;
+    return countTokens(candidate) <= maxTokens;
   };
 
   // Check the actual XML rather than trusting the sum of per-item estimates. Remove the
   // weakest items first and keep omission metadata and block counts in sync with the text.
   let body = render();
   for (const block of [chainBlock, factBlock, guardrailBlock]) {
-    while (block.items.length > 0 && countTokens(body) > maxTokens) {
+    while (block.items.length > 0 && !fits(body)) {
       const item = block.items.pop()!;
       block.tokens -= item.tokens;
       omitted.push({
@@ -379,6 +377,16 @@ export function compile(
     }
   }
 
-  const text = withNotice(body);
+  let text = body;
+  if (omitted.length > 0) {
+    const detailed = `<OMITTED count="${omitted.length}">${omitted.length} relevant memories did not fit in this budget. Retrieve again with a larger max_tokens if they may matter.</OMITTED>`;
+    for (const notice of [detailed, compactNotice(omitted.length)]) {
+      const candidate = appendNotice(body, notice);
+      if (countTokens(candidate) <= maxTokens) {
+        text = candidate;
+        break;
+      }
+    }
+  }
   return { blocks, text, tokens: countTokens(text), maxTokens, omitted, deduplicated };
 }

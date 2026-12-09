@@ -643,6 +643,7 @@ describe("retrieval and compilation regressions", () => {
     assert.equal(output.tokens, countTokens(output.text));
     assert.ok(output.tokens <= 31);
     assert.equal(output.omitted[0]?.id, 'x"y');
+    assert.match(output.text, /<OMITTED count="1" \/>/);
     assert.ok(output.blocks.every((block) => block.items.length === 0 && block.tokens === 0));
     const roomy = compile(trace.ranked, { maxTokens: 200, countTokens });
     assert.match(roomy.text, /x&quot;y/);
