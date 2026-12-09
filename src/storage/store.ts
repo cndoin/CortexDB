@@ -73,6 +73,8 @@ CREATE TABLE IF NOT EXISTS memory_nodes (
   is_guardrail      INTEGER NOT NULL DEFAULT 0,
   session_id        TEXT NOT NULL DEFAULT '',
   topic             TEXT NOT NULL DEFAULT '',
+  -- Module 09: the lifecycle profile. Empty means the row predates typing and reads as SEMANTIC.
+  memory_type       TEXT NOT NULL DEFAULT '',
   created_commit    INTEGER NOT NULL DEFAULT 0
 );
 
@@ -282,6 +284,15 @@ export class Store {
           if (!nodeColumns.includes("recorded_at")) {
             this.db.exec("ALTER TABLE memory_nodes ADD COLUMN recorded_at TEXT NOT NULL DEFAULT ''");
           }
+          // Module 09: a memory type with its own lifecycle. Added conditionally, the same way, because a
+          // fresh database gets it from SCHEMA and only an older file needs the ALTER.
+          //
+          // Existing rows backfill to EMPTY rather than to a guessed type. `typeOf()` reads an empty value as
+          // SEMANTIC, and choosing a type for a row whose prose nobody re-read would be inventing a lifecycle
+          // decision. The empty value also makes "this row predates typing" visible to an audit.
+          if (!nodeColumns.includes("memory_type")) {
+            this.db.exec("ALTER TABLE memory_nodes ADD COLUMN memory_type TEXT NOT NULL DEFAULT ''");
+          }
           this.db.exec(MIGRATE_V2_BACKFILL);
           this.db.exec(MIGRATE_V2_INDEXES);
           this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
@@ -335,10 +346,10 @@ export class Store {
     this.nodeUpsert ??= this.db.prepare(
       `INSERT INTO memory_nodes
          (id, content, valid_from, valid_to, recorded_at, invalidated_at, source_authority, alpha,
-          validation_count, last_activated_at, is_guardrail, session_id, topic, created_commit)
+          validation_count, last_activated_at, is_guardrail, session_id, topic, memory_type, created_commit)
        VALUES
          (@id, @content, @valid_from, @valid_to, @recorded_at, @invalidated_at, @source_authority, @alpha,
-          @validation_count, @last_activated_at, @is_guardrail, @session_id, @topic, @created_commit)
+          @validation_count, @last_activated_at, @is_guardrail, @session_id, @topic, @memory_type, @created_commit)
        ON CONFLICT(id) DO UPDATE SET
          content = excluded.content,
          valid_from = excluded.valid_from,
@@ -352,9 +363,13 @@ export class Store {
          is_guardrail = excluded.is_guardrail,
          session_id = excluded.session_id,
          topic = excluded.topic,
+         memory_type = excluded.memory_type,
          created_commit = excluded.created_commit`
     );
-    this.nodeUpsert.run(node);
+    // A caller that does not know about memory_type gets an empty string rather than a missing bind, because
+    // better-sqlite3 rejects a statement whose named parameters are absent -- and every diagnostic script and
+    // test fixture predates this column.
+    this.nodeUpsert.run({ memory_type: "", ...node });
 
     if (previous?.content === node.content) return;
     if (previous) {

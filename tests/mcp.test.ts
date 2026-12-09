@@ -223,13 +223,17 @@ it("loads advisory rules without a context query over the MCP stdio transport", 
   });
 
   try {
+    // A RULE IS NOT SUPERSEDED, IT IS INVALIDATED. This fixture used to replace one guardrail with another
+    // through `replaces`, which module 09 now refuses: replacing a rule silently stops enforcing the old one,
+    // and the act would have been recorded as ordinary maintenance. Invalidating is the auditable equivalent,
+    // so the fixture uses it and the store ends in the same shape: one live rule, one retired rule.
     writer.upsert({ id: "old-rule", content: "Superseded rule", is_guardrail: true });
     writer.upsert({
       id: "current-rule",
       content: "Save a copy of invoices",
       is_guardrail: true,
-      replaces: ["old-rule"],
     });
+    writer.bulkInvalidate([{ id: "old-rule", at: new Date().toISOString(), invalidate: true }]);
     await client.connect(transport);
     const response = await client.callTool({
       name: "memory_verify_action",

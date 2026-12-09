@@ -1,4 +1,4 @@
-/**
+﻿/**
  * The memory service: the single entry point that the MCP server and the Web Inspector
  * both call.
  *
@@ -56,6 +56,7 @@ import {
   type ConflictPair,
 } from "../engine/temporal.js";
 import { nodeFromRow } from "../engine/node.js";
+import { canSupersede, classifyMemory } from "../engine/memory-types.js";
 import { TemporalRedirectIndex } from "../engine/redirect-index.js";
 import {
   configForPlan,
@@ -379,6 +380,11 @@ export class MemoryService {
         is_guardrail: Boolean(input.is_guardrail),
         session_id: String(input.session_id ?? ""),
         topic: String(input.topic ?? ""),
+        // Module 09: the type is either stated or classified, never left to a default that later code has to
+        // guess. A declared guardrail classifies as CONSTRAINT whatever its prose says.
+        memory_type: (input as { memory_type?: string }).memory_type
+          ? String((input as { memory_type?: string }).memory_type)
+          : classifyMemory(content, { is_guardrail: Boolean(input.is_guardrail) }).type,
         created_commit: 0,
       };
 
@@ -408,6 +414,16 @@ export class MemoryService {
       for (const oldId of input.replaces ?? []) {
         const old = this.store.getNode(oldId) as NodeRow | undefined;
         if (!old) continue;
+
+        // MODULE 09: A TYPE MAY FORBID SUPERSESSION, and this is enforced rather than reported.
+        //
+        // Replacing a CONSTRAINT silently stops enforcing a rule, and the store would have recorded the act as
+        // ordinary maintenance. Replacing an EPISODIC fact rewrites what happened. Both are refusals with a
+        // reason the caller can act on, rather than a warning a caller can ignore.
+        const permission = canSupersede(rowToNode(old), node);
+        if (!permission.allowed) {
+          throw new Error(`Refusing to supersede ${oldId}: ${permission.reason}`);
+        }
 
         const oldValidTo = old.valid_to === null ? null : String(old.valid_to);
         const nextValidTo = supersededValidTo(old.valid_from, node.valid_from);

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * One place that turns a stored row into a domain node.
  *
  * This exists because the mapping had been copied into the service, the benchmark's
@@ -42,6 +42,9 @@ export function nodeFromRow(row: Record<string, unknown>): MemoryNode {
     session_id: String(row.session_id ?? ""),
     topic: String(row.topic ?? ""),
     created_commit: Number(row.created_commit ?? 0),
+    // An empty value means the row predates typing, which `typeOf` reads as SEMANTIC. Keeping the empty string
+    // rather than substituting a type here is what preserves that distinction.
+    memory_type: String(row.memory_type ?? ""),
   };
 }
 
@@ -62,6 +65,7 @@ export function makeNode(partial: Partial<MemoryNode> & { id: string }): MemoryN
     session_id: "",
     topic: "",
     created_commit: 0,
+    memory_type: "",
     ...partial,
   };
   // A caller may legitimately pass `valid_to: undefined` through a Partial; normalise rather

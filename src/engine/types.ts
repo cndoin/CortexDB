@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Core domain types for CortexDB.
  *
  * The naming here follows the TC-SynPPR specification deliberately: `valid_from` /
@@ -64,6 +64,13 @@ export interface MemoryNode {
   source_authority: SourceAuthority;
   /** Numeric form of source_authority, cached for the decay formula. */
   alpha: number;
+  /**
+   * Lifecycle profile (module 09). Empty means the row predates typing and reads as SEMANTIC.
+   *
+   * Typed as a string rather than the union so an unknown value from a future writer is preserved rather than
+   * silently narrowed; `typeOf()` validates it against the profile table.
+   */
+  memory_type?: string;
   /** Times this memory has been reconfirmed. Drives the decay timescale. */
   validation_count: number;
   last_activated_at: string;
