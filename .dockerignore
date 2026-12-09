@@ -1,0 +1,70 @@
+# Build context exclusions.
+#
+# The context is what gets sent to the daemon, so excluding the wrong thing makes every build slow, and
+# including the wrong thing ships a secret. Both lists below are deliberate.
+#
+# NOT EXCLUDED ON PURPOSE:
+#   models/     the committed ONNX weights. They are in the image by design; see the Dockerfile.
+#   package-lock.json  the build needs it for a reproducible `npm ci`.
+
+# Dependencies are installed inside the image, not copied from the host: a host's node_modules may contain
+# a native binary compiled for a different libc, and copying it produces an image that starts and then
+# crashes on the first query.
+node_modules
+**/node_modules
+
+# Build output and caches are regenerated in the image.
+dist
+.next
+out
+build
+*.tsbuildinfo
+.cache
+.cov
+coverage
+
+# The Inspector is a separate deployment.
+app
+e2e
+test-results
+playwright-report
+
+# Tests are not shipped: they are run in CI, and copying them would add weight and a second copy of the
+# fixture data to the image.
+tests
+**/*.test.ts
+playwright.config.ts
+
+# Local data. A database file in the build context would be baked into a layer, and a layer is not
+# removable -- the bytes stay in the image history even after a later `rm`.
+data
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Benchmark output is generated per run.
+BENCHMARK_RESULTS.*.json
+BENCHMARK_RESULTS.*.md
+ABLATION_RAW*.json
+ABLATION_RESULTS.*.json
+
+# Secrets. A `.env` in the context is the most common way a token reaches a public image.
+.env
+.env.*
+*.pem
+*.key
+
+# VCS and editor noise.
+.git
+.gitignore
+.github
+.vscode
+.idea
+*.log
+.DS_Store
+
+# Documentation is in the repository, not the image.
+docs
+*.md
+!README.md
