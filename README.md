@@ -452,8 +452,7 @@ Context injection is advice. `memory_verify` is an interlock:
 
 ```jsonc
 // call
-{ "action": "git push --force origin main",
-  "context": "pushing a fix to a shared branch" }
+{ "action": "git push --force origin main" }
 
 // result (measured, not illustrative)
 { "verdict": "DENY",
@@ -470,6 +469,11 @@ Context injection is advice. `memory_verify` is an interlock:
     "explanation": "a force-push rewrites history that other people have already pulled"
   }]}
 ```
+
+`action` is the only required argument. `principal`, `project` and `environment` scope which rules apply;
+there is deliberately **no context query**, because an earlier version searched for rules and a rule that
+did not rank was not applied -- which is the failure this interlock exists to remove. Every stored rule
+that applies is evaluated, whether or not retrieval would have surfaced it.
 
 **`UNDECIDED` is not approval, and reading `verdict` alone is not enough.** Five verdicts exist:
 `ALLOW`, `WARN`, `DENY`, `REQUIRE_CONFIRMATION` and `UNDECIDED`. A confirmation is its own outcome
