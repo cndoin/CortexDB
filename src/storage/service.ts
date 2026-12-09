@@ -58,6 +58,7 @@ import {
 import { nodeFromRow } from "../engine/node.js";
 import { canSupersede, classifyMemory } from "../engine/memory-types.js";
 import { evaluateRetention, type RetentionPolicy } from "./retention.js";
+import { EXPORT_FORMAT, EXPORT_VERSION, buildExport, parseExport } from "./portability.js";
 import { TemporalRedirectIndex } from "../engine/redirect-index.js";
 import {
   configForPlan,
@@ -1297,5 +1298,94 @@ export class MemoryService {
       policy,
       options.now ?? this.fixedNow ?? Date.now(),
     );
+  }
+
+  /**
+   * Build a portable export of the whole store (module 18: portability).
+   *
+   * Reads through `allNodesAsNodes()` and the indexed edge list rather than raw rows, so the export carries the
+   * domain types the rest of the engine uses. The commit ledger and the embedding cache are deliberately absent;
+   * see `portability.ts` for why each is omitted.
+   */
+  exportStore(options: { issuedAt?: number } = {}) {
+    return buildExport(this.allNodesAsNodes(), this.indexed.edges, {
+      exportedAt: new Date(options.issuedAt ?? this.fixedNow ?? Date.now()).toISOString(),
+      generator: `${EXPORT_FORMAT} v${EXPORT_VERSION}`,
+    });
+  }
+
+  /**
+   * Import a previously exported document.
+   *
+   * `onCollision` decides what happens to an id that already exists. `skip` is the default because an import into a
+   * populated store is usually a merge, and overwriting a live fact with a stale copy of itself is the failure a
+   * merge must not have. `replace` exists for restoring into a wiped store.
+   */
+  importStore(
+    document: ReturnType<typeof parseExport>,
+    options: { onCollision?: "skip" | "replace"; now?: number } = {},
+  ): { inserted: number; skipped: number; edges: number } {
+    const onCollision = options.onCollision ?? "skip";
+    const now = options.now ?? this.fixedNow ?? Date.now();
+
+    return this.store.db.transaction(() => {
+      let inserted = 0;
+      let skipped = 0;
+
+      for (const node of document.nodes) {
+        if (this.store.getNode(node.id) !== undefined) {
+          if (onCollision === "skip") {
+            skipped++;
+            continue;
+          }
+          // `replace` deletes first so the write is a true replacement, not a merge that keeps the old
+          // `recorded_at` where the imported one disagrees.
+          this.store.deleteNode(node.id);
+        }
+
+        // THE ROW SHAPE IS NOT THE EXPORT SHAPE. `is_guardrail` is a BOOLEAN in the domain type and an INTEGER in
+        // the column, and SQLite bindings accept only numbers, strings, bigints, buffers and null -- so passing the
+        // boolean through throws "can only bind numbers, strings, bigints, buffers, and null". Measured, not
+        // guessed: the first version of this loop did exactly that and failed on the first import.
+        //
+        // `created_commit` has no counterpart in the export because commit ids are local to a database. 0 is the
+        // honest value: the imported row was not created by any commit in THIS database, and inventing one would
+        // make a rollback try to undo a write it never performed.
+        this.store.upsertNode({
+          id: node.id,
+          content: node.content,
+          valid_from: node.valid_from,
+          valid_to: node.valid_to,
+          recorded_at: node.recorded_at,
+          invalidated_at: node.invalidated_at,
+          source_authority: node.source_authority,
+          alpha: node.alpha,
+          validation_count: node.validation_count,
+          last_activated_at: node.last_activated_at,
+          is_guardrail: node.is_guardrail ? 1 : 0,
+          session_id: node.session_id,
+          topic: node.topic,
+          memory_type: node.memory_type,
+          created_commit: 0,
+        });
+        inserted++;
+      }
+
+      let edges = 0;
+      for (const edge of document.edges) {
+        // Edges are keyed on (from, to, kind) by the store, so a re-import of the same document is idempotent
+        // without a separate check here.
+        this.store.upsertEdge({
+          from_id: edge.from,
+          to_id: edge.to,
+          kind: edge.kind as MemoryEdge["kind"],
+          weight: edge.weight,
+        });
+        edges++;
+      }
+
+      this.refresh(now);
+      return { inserted, skipped, edges };
+    })();
   }
 }

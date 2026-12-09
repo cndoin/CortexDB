@@ -780,6 +780,71 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
     return;
   }
 
+  // EXPORT AND IMPORT ARE A SEPARATE FAMILY FROM SNAPSHOT/RESTORE, and the distinction is worth stating in code.
+  // `db-backup` copies the SQLite file, which is only readable by this engine. `db-export` writes a documented,
+  // versioned JSON document that another tool can read, and `db-import` merges one into a store. Snapshot is for
+  // self-recovery; export is for the user owning their data.
+  if (args.command === "db-export" || args.command === "db-import") {
+    const { MemoryService } = await import("../storage/service.js");
+    const { parseExport, parseJsonl, toJsonlLines, planImport } = await import("../storage/portability.js");
+    const { readFileSync, writeFileSync } = await import("node:fs");
+
+    if (args.command === "db-export") {
+      const [target] = args.positionals;
+      if (!target) fail("usage: cortexdb db-export <file.json|file.jsonl> [--db <path>]");
+
+      const service = new MemoryService({ dbPath: database });
+      try {
+        const document = service.exportStore();
+        const destination = resolve(target.replace(/^~(?=$|[\\/])/, homedir()));
+        // JSONL when the caller asked for it, JSON otherwise. The extension is the whole signal, because a second
+        // flag for a one-character difference invites the wrong combination.
+        const jsonl = destination.endsWith(".jsonl") || destination.endsWith(".ndjson");
+        const body = jsonl ? toJsonlLines(document).join("\n") + "\n" : JSON.stringify(document, null, 2);
+        writeFileSync(destination, body, "utf8");
+        line(
+          `${jsonl ? "JSONL" : "JSON"} export: ${document.counts.nodes} facts, ${document.counts.edges} edges -> ${destination}`,
+        );
+      } finally {
+        service.close();
+      }
+      return;
+    }
+
+    const [file] = args.positionals;
+    if (!file || args.positionals.length !== 1) {
+      fail("usage: cortexdb db-import <file.json|file.jsonl> [--db <path>] [--replace] [--dry-run]");
+    }
+    const source = resolve(file.replace(/^~(?=$|[\\/])/, homedir()));
+    const raw = readFileSync(source, "utf8");
+    const document = source.endsWith(".jsonl") || source.endsWith(".ndjson")
+      ? parseJsonl(raw)
+      : parseExport(JSON.parse(raw));
+
+    // A dry run reports what WOULD happen without writing. Importing into a populated store is exactly the
+    // operation where a caller wants to know the collisions first.
+    if (args.flags.has("dry-run")) {
+      const service = new MemoryService({ dbPath: database });
+      try {
+        const plan = planImport(document, new Set(service.allNodesAsNodes().map((node) => String(node.id))));
+        line(JSON.stringify({ ...plan, dry_run: true }, null, 2));
+      } finally {
+        service.close();
+      }
+      return;
+    }
+
+    const service = new MemoryService({ dbPath: database });
+    try {
+      const report = service.importStore(document, { onCollision: args.flags.has("replace") ? "replace" : "skip" });
+      line(
+        `imported ${report.inserted} facts (${report.skipped} skipped as existing) and ${report.edges} edges`,
+      );
+    } finally {
+      service.close();
+    }
+    return;
+  }
   const [file] = args.positionals;
   if (!file || args.positionals.length !== 1) {
     fail(`usage: cortexdb ${args.command} <snapshot-path> [--db <path>]`);
@@ -807,6 +872,8 @@ function helpCommand(): void {
   line(`  doctor       Check that the server, database and agent configs are in place`);
   line(`  db-check     Inspect database and audit log integrity`);
   line(`  db-checkpoint  Run a passive WAL checkpoint`);
+  line(`  db-export    Write a portable JSON/JSONL export of every fact and edge`);
+  line(`  db-import    Merge an export into a database (--dry-run reports first)`);
   line(`  db-backup    Copy a live database to a new snapshot file`);
   line(`  db-restore   Restore a snapshot to a new database file`);
   line();
@@ -855,6 +922,8 @@ export async function run(argv: string[]): Promise<void> {
       return;
     case "db-check":
     case "db-checkpoint":
+    case "db-export":
+    case "db-import":
     case "db-backup":
     case "db-restore":
       await databaseCommand(args);
