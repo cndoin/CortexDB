@@ -74,9 +74,21 @@ USER node
 
 VOLUME ["/data"]
 
-# 7777 is the MCP endpoint. A healthcheck would need to speak MCP, which a shell cannot do; the readiness line
-# the server writes to stderr is the signal, and `docker logs` shows it.
+# 7777 is the MCP endpoint. A healthcheck over MCP would need a protocol client, which a shell cannot be; the
+# readiness line the server writes to stderr is the signal, and `docker logs` shows it.
 EXPOSE 7777
+
+# THE REST PORT IS WHAT MAKES AN ORCHESTRATOR HEALTHCHECK POSSIBLE. `/health` answers without a token precisely so
+# a probe can wait for readiness without holding a secret -- it reports `{ok: true}` and nothing else to an
+# anonymous caller. Run `serve` instead of `mcp` to get it:
+#
+#   docker run -p 7399:7399 IMAGE node dist/cli.js serve --host 0.0.0.0 --port 7399
+#
+# The token is then required (a non-loopback bind refuses to start without one), and the probe below still works
+# because /health is exempt. Set CORTEXDB_HTTP_TOKEN to your own value.
+EXPOSE 7399
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:7399/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "dist/cli.js", "mcp"]

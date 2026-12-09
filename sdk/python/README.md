@@ -1,0 +1,85 @@
+# CortexDB Python client
+
+A dependency-free client for the CortexDB REST API. One file, standard library only.
+
+```bash
+cortexdb serve --port 7399          # in one terminal
+```
+
+```python
+from cortexdb import Client
+
+with Client("http://127.0.0.1:7399") as memory:
+    memory.write("the deploy pipeline requires a manual approval", topic="deploy", source="USER_STATED")
+
+    found = memory.search("deploy pipeline approval", top_k=5)
+    for entry in found["ranked"]:
+        print(entry["score"], entry["content"])
+
+    # Read the verdict, not a boolean.
+    verdict = memory.verify("git push --force origin main")
+    if verdict["verdict"] == "DENY":
+        print("blocked:", verdict["summary"])
+```
+
+## Why no `requests`
+
+The point of a Python SDK is to let a Python agent use the engine. Requiring `requests` or `httpx` for that adds an
+install step and a version conflict for something the standard library already does. `urllib.request` is not elegant,
+but it is always present — and a client that installs with nothing else is a client that gets used.
+
+## What it does not do
+
+**It does not re-implement the engine.** Every method maps to one route; the server does the work and the client
+returns the server's own JSON. A client that reshaped responses would become a second place where the semantics
+live, and the two would eventually disagree. This project has already been bitten twice by describing an API from
+memory — a README documenting a field that never existed, and an SDK assuming `node` nesting that the projection
+does not use — so the shapes here are asserted by tests that run against a real server.
+
+## The four things worth reading before you trust a result
+
+**`verdict` is not a boolean.** `memory.verify()` returns one of `ALLOW`, `WARN`, `DENY`, `REQUIRE_CONFIRMATION` or
+`UNDECIDED`. `UNDECIDED` means a rule *could have prevented* this action but could not be evaluated mechanically —
+a prose rule with no pattern. It is **not** approval, and `interpretation` says so in words for a caller that only
+pattern-matches on the verdict.
+
+**`answerability` distinguishes two kinds of empty result.** `memory.search()` returning nothing could mean "the
+store has no such fact" or "the question was not answerable from this store". Those lead to different next steps, so
+the trace carries `answerability.verdict` and `missing_terms`.
+
+**A negative feedback never invalidates.** `memory.feedback(id, helpful=False)` lowers the fact's activity weight.
+A fact that did not help once may be exactly right next time; retiring it on a single thumbs-down would make the
+store fragile.
+
+**Erasure is not invalidation.** `memory.erase([...])` destroys facts including their history. An invalidated fact
+keeps its history on purpose — that is what makes "what did we believe last week" answerable. A user who asked for
+deletion did not ask for a version trail, so erasure is separate and irreversible.
+
+## Errors
+
+`CortexDBError` carries `status` and `message`:
+
+| `status` | Meaning | What to do |
+|---:|---|---|
+| 400 | The request was wrong; the message names the field | Fix the call |
+| 401 | A token is required and was missing or wrong | Set `token=` |
+| 404 / 405 | No such route / wrong method for an existing route | Fix the path |
+| 413 | Body over the 1 MB ceiling | Send less |
+| 503 | The per-request deadline expired | Retry, or raise `timeout=` |
+| 0 | The server was unreachable; the message names the URL | Check the port |
+
+Collapsing these into one exception would make a caller retry a request that will never succeed — which is why a 400
+is not a retryable condition and a 0 is.
+
+## Tests
+
+The tests start a real `cortexdb serve` process rather than mocking HTTP, because a mocked transport would test the
+client against my memory of the API:
+
+```bash
+npm run test:python       # or: python sdk/python/test_client.py
+```
+
+11 tests, covering the round trip, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
+unreachable-server case, and the auth asymmetry: an unauthenticated `/health` answers `{ok: true}` and nothing else,
+so a container probe works without a secret while an anonymous caller learns nothing about the surface.

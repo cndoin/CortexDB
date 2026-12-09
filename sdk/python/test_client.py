@@ -1,0 +1,253 @@
+"""Tests for the Python client, run against a real `cortexdb serve` process.
+
+WHY THESE START A REAL SERVER INSTEAD OF MOCKING HTTP. The client's whole job is to agree with the server about
+routes, payload shapes and status codes. A mocked transport would test the client against my memory of the API,
+which is the exact failure this project has already hit twice -- a README documenting a field that did not exist,
+and an SDK assuming `node` nesting that the REST projection does not use. A real server either agrees or does not.
+
+Run with:  python -m pytest sdk/python/test_client.py -q
+   or:     python sdk/python/test_client.py       (no pytest needed)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from cortexdb import Client, CortexDBError  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+IS_WINDOWS = os.name == "nt"
+
+
+def _serve_command(port: int, database: str, token: str | None = None) -> list[str]:
+    """The argv that starts a server, adapted for the platform.
+
+    MEASURED: `subprocess.Popen(["npx", ...])` raises FileNotFoundError on Windows, because `npx` there is
+    `npx.cmd` -- a shell script, not an executable image. Running through the shell when on Windows is the usual fix,
+    and it has to be paired with an argv that the shell will not re-split.
+    """
+    parts = ["npx", "tsx", "src/cli/main.ts", "serve", "--port", str(port), "--db", database]
+    if token is not None:
+        parts.extend(["--token", token])
+    return parts
+
+
+def free_port() -> int:
+    """Ask the OS for an unused port rather than guessing one and colliding in CI."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class ServerCase(unittest.TestCase):
+    """Starts one server for the class; each test writes its own facts."""
+
+    proc: subprocess.Popen  # type: ignore[type-arg]
+    base_url: str
+    workdir: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.workdir = tempfile.mkdtemp(prefix="cortexdb-sdk-")
+        port = free_port()
+        cls.base_url = f"http://127.0.0.1:{port}"
+        cls.proc = subprocess.Popen(
+            _serve_command(port, os.path.join(cls.workdir, "sdk.db")),
+            cwd=str(REPO_ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={**os.environ, "NO_COLOR": "1"},
+            shell=IS_WINDOWS,
+        )
+        # Poll /health rather than sleeping a fixed time: a fixed sleep is either too short and flaky or too long and
+        # slow, and the health route exists precisely so a client can wait for readiness.
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(f"{cls.base_url}/health", timeout=1) as response:
+                    if response.status == 200:
+                        return
+            except Exception:
+                time.sleep(0.25)
+        cls.tearDownClass()
+        raise RuntimeError("the server did not become healthy within 60s")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.proc.terminate()
+        try:
+            cls.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            cls.proc.kill()
+        shutil.rmtree(cls.workdir, ignore_errors=True)
+
+    def client(self) -> Client:
+        return Client(self.base_url, timeout=20)
+
+
+class TestHealth(ServerCase):
+    def test_health_reports_routes(self) -> None:
+        health = self.client().health()
+        self.assertTrue(health["ok"])
+        # Nine routes: /health plus one per core tool. A mismatch means the client's method list and the server's
+        # route table have drifted apart.
+        self.assertEqual(health["routes"], 9)
+
+
+class TestWriteAndSearch(ServerCase):
+    def test_round_trip(self) -> None:
+        client = self.client()
+        written = client.write("the deploy pipeline requires a manual approval", topic="deploy", source="USER_STATED")
+        self.assertTrue(written["id"].startswith("mem_"))
+
+        found = client.search("deploy pipeline approval", top_k=5)
+        ids = [entry["id"] for entry in found["ranked"]]
+        self.assertIn(written["id"], ids)
+
+    def test_ranked_entries_are_flat(self) -> None:
+        # MEASURED: the REST projection returns `{id, content, score, via, ...}` directly, not `{node: {...}}`.
+        # Asserting the flat shape is what caught my own earlier assumption that it was nested.
+        client = self.client()
+        client.write("the cache ttl is five minutes", topic="cache", source="USER_STATED")
+        entry = client.search("cache ttl", top_k=1)["ranked"][0]
+        self.assertIn("id", entry)
+        self.assertIn("content", entry)
+        self.assertNotIn("node", entry)
+
+    def test_write_supersedes(self) -> None:
+        # The bi-temporal claim, exercised through the client: a replacement closes the old fact's interval.
+        client = self.client()
+        old = client.write("the project uses PostgreSQL", topic="infra", source="USER_STATED")
+        new = client.write(
+            "the project uses SQLite", topic="infra", source="USER_STATED", replaces=[old["id"]]
+        )
+        self.assertTrue(new["superseded"])
+        # The default search is at "now", so the stale fact must not be the answer.
+        contents = [entry["content"] for entry in client.search("project uses database", top_k=5)["ranked"]]
+        self.assertTrue(
+            any("SQLite" in text for text in contents),
+            f"the current fact must be reachable; got {contents}",
+        )
+
+
+class TestVerify(ServerCase):
+    def test_denies_a_force_push(self) -> None:
+        # The builtin rule set, present on a fresh store, so this exercises the real path rather than an empty one.
+        verdict = self.client().verify("git push --force origin main")
+        self.assertEqual(verdict["verdict"], "DENY")
+        self.assertTrue(verdict["fired"])
+
+    def test_allows_a_benign_action(self) -> None:
+        # The control: a verifier that denied everything would pass the test above.
+        verdict = self.client().verify("reorder the imports in main.ts")
+        self.assertIn(verdict["verdict"], {"ALLOW", "UNDECIDED"})
+
+    def test_undecided_is_not_approval(self) -> None:
+        # A prose rule with no pattern cannot be evaluated, and the interpretation must say so. Reading `verdict`
+        # alone and treating anything other than DENY as approval is the mistake this field exists to prevent.
+        client = self.client()
+        client.write(
+            "Be careful when touching the billing service",
+            topic="safety",
+            source="USER_STATED",
+            is_guardrail=True,
+        )
+        verdict = client.verify("reorder the imports in main.ts")
+        if verdict["verdict"] == "UNDECIDED":
+            self.assertIn("NOT approved", verdict["interpretation"])
+
+
+class TestErrors(ServerCase):
+    def test_missing_field_is_400_with_the_field_named(self) -> None:
+        # The message matters more than the code: it is what tells the caller which field to add.
+        with self.assertRaises(CortexDBError) as caught:
+            self.client().search("")
+        self.assertEqual(caught.exception.status, 400)
+        self.assertIn("query", caught.exception.message.lower())
+
+    def test_unknown_id_history_is_not_a_crash(self) -> None:
+        # Asking about a fact that does not exist is a normal thing to do; it must not be a 5xx.
+        try:
+            self.client().history("mem_does_not_exist")
+        except CortexDBError as error:
+            self.assertLess(error.status, 500, f"expected a client error, got {error.status}")
+
+    def test_unreachable_server_raises_with_the_url(self) -> None:
+        # A wrong port is the most common setup mistake, and the message must name the address it tried.
+        dead = Client(f"http://127.0.0.1:{free_port()}", timeout=2)
+        with self.assertRaises(CortexDBError) as caught:
+            dead.health()
+        self.assertEqual(caught.exception.status, 0)
+        self.assertIn("could not reach", caught.exception.message)
+
+
+class TestAuth(ServerCase):
+    def test_a_token_requirement_is_enforced(self) -> None:
+        # A separate server because the token is fixed at startup.
+        workdir = tempfile.mkdtemp(prefix="cortexdb-auth-")
+        port = free_port()
+        proc = subprocess.Popen(
+            _serve_command(port, os.path.join(workdir, "auth.db"), token="sdk-test-token"),
+            cwd=str(REPO_ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={**os.environ, "NO_COLOR": "1"},
+            shell=IS_WINDOWS,
+        )
+        try:
+            base = f"http://127.0.0.1:{port}"
+            deadline = time.time() + 60
+            healthy = False
+            while time.time() < deadline and not healthy:
+                try:
+                    # /health is exempt from the token precisely so a probe can wait for readiness without holding a
+                    with urllib.request.urlopen(f"{base}/health", timeout=1):
+                        healthy = True
+                except Exception:
+                    time.sleep(0.25)
+            self.assertTrue(healthy, "the auth server did not start")
+
+            # Unauthenticated liveness answers `ok` but reveals nothing about the surface; that asymmetry is the
+                # whole point. MEASURED DEFECT this replaces: /health used to return 401 with a token set, so a
+                # container healthcheck would have called a healthy server unhealthy.
+
+            # Unauthenticated liveness answers `ok` but reveals nothing about the surface; that asymmetry is the
+            # point. MEASURED DEFECT this replaces: /health used to return 401 whenever a token was set, so the
+            # Docker healthcheck in this repository would have called a healthy server unhealthy.
+            with urllib.request.urlopen(f"{base}/health", timeout=5) as probe:
+                anonymous = json.loads(probe.read().decode("utf-8"))
+            self.assertTrue(anonymous["ok"])
+            self.assertNotIn("routes", anonymous, "an unauthenticated probe must not enumerate the surface")
+
+            # A REST route without the token is 401.
+            with self.assertRaises(CortexDBError) as caught:
+                Client(base, timeout=10).search("anything")
+            self.assertEqual(caught.exception.status, 401)
+
+            # The control: the right token works, so the 401 was about auth and not about the route.
+            self.assertIsInstance(Client(base, token="sdk-test-token", timeout=10).stats(), dict)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

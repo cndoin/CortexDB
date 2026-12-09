@@ -219,6 +219,30 @@ describe("authentication follows the MCP transport's rule", () => {
     assert.equal(real.status, 401);
     assert.equal(fake.status, 401);
   });
+
+  it("answers liveness without a token but reveals nothing about the surface", async () => {
+    // THE TENSION THIS RESOLVES. A container HEALTHCHECK or a Kubernetes probe cannot carry a secret, so requiring
+    // one for /health makes the service unmonitorable. But an unauthenticated endpoint naming every route is an
+    // enumeration aid. Liveness needs to know only WHETHER the process answers, so that is all an unauthenticated
+    // caller gets.
+    //
+    // MEASURED DEFECT this replaces: auth ran before routing, so /health returned 401 whenever a token was set. The
+    // Docker healthcheck in this repository would have marked a healthy server unhealthy, and a client could not
+    // distinguish "wrong token" from "nothing listening".
+    const base = await start({ token: "secret-token" });
+    const reply = await call(base, "GET", "/health");
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.ok, true);
+    assert.equal(reply.body.routes, undefined, "an unauthenticated probe must not enumerate the surface");
+    assert.equal(reply.body.version, undefined, "and must not report the build to an anonymous caller");
+
+    // With the token, the same route reports the full liveness payload.
+    const authenticated = await fetch(base + "/health", { headers: { authorization: "Bearer secret-token" } });
+    const body = (await authenticated.json()) as { ok: boolean; routes: number; version: string };
+    assert.equal(body.ok, true);
+    assert.equal(body.routes, REST_ROUTES.length);
+    assert.equal(body.version, "test-build");
+  });
 });
 
 describe("the surface does not invent behaviour", () => {

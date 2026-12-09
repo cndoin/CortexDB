@@ -237,21 +237,37 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
 
-    // Authentication before routing, so an unauthenticated scanner cannot enumerate which routes exist by
-    // collecting 404s and 405s.
-    if (expected !== undefined) {
+    const authenticated = (() => {
+      if (expected === undefined) return true;
       const header = req.headers.authorization ?? "";
       const presented = header.startsWith("Bearer ") ? Buffer.from(header.slice(7)) : Buffer.alloc(0);
-      const ok =
-        presented.length === expected.length && presented.length > 0 && timingSafeEqual(presented, expected);
-      if (!ok) {
-        res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="cortexdb"' }).end();
-        return;
-      }
+      return presented.length === expected.length && presented.length > 0 && timingSafeEqual(presented, expected);
+    })();
+
+    // LIVENESS IS EXEMPT FROM THE TOKEN, DELIBERATELY, AND RETURNS LESS WHEN UNAUTHENTICATED.
+    //
+    // The tension is real: a container HEALTHCHECK or a Kubernetes probe cannot carry a secret, so requiring one
+    // makes the service unmonitorable. But an unauthenticated endpoint that names every route is an enumeration
+    // aid. The resolution is that liveness needs to know only WHETHER the process answers, so an unauthenticated
+    // caller gets exactly that -- `{ok: true}` and nothing about the surface.
+    //
+    // MEASURED DEFECT this replaces: auth ran before routing, so `/health` returned 401 whenever a token was set. A
+    // client could not tell "the server is up and I have the wrong token" from "nothing is listening", and the
+    // Docker healthcheck in this repository would have marked a healthy server unhealthy.
+    if (req.method === "GET" && url.pathname === "/health") {
+      send(res, 200, {
+        ok: true,
+        ...(authenticated
+          ? { version: options.version ?? "0.1.0", routes: REST_ROUTES.length }
+          : {}),
+      });
+      return;
     }
 
-    if (req.method === "GET" && url.pathname === "/health") {
-      send(res, 200, { ok: true, version: options.version ?? "0.1.0", routes: REST_ROUTES.length });
+    // Authentication before the REST routes, so an unauthenticated scanner cannot enumerate them by collecting
+    // 404s and 405s.
+    if (!authenticated) {
+      res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="cortexdb"' }).end();
       return;
     }
 
