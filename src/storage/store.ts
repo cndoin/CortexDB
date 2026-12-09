@@ -35,6 +35,25 @@ export interface StorageOptions {
   migrate?: boolean;
   /** Inspect an existing database without migrating it. */
   readonly?: boolean;
+  /**
+   * Maintain the FTS5 full-text table. Default `true`.
+   *
+   * WHY THIS IS OPTIONAL AT ALL, and it is not for speed.
+   *
+   * `memory_fts` is a SECOND copy of every fact's text, and FTS5 keeps a third in its shadow table
+   * (`memory_fts_content`). Measured: the FTS table is 33.4% of the database file. It is also NOT on the
+   * production read path -- `MemoryService.query()` serves ranking from `indexed`, which is built from
+   * `allNodes()`, and deleting every FTS row was measured to leave the ranking identical (see
+   * scripts/fts-cost.ts). Its only consumer in this tree is `BM25Retriever` in
+   * `src/benchmark/retrievers.ts`, i.e. the benchmark baseline that exists to be beaten.
+   *
+   * So a FILE can now be created without three copies of the user's text in it. That is the point: the
+   * encryption story cannot be told while two of three copies exist solely to serve a baseline, and
+   * docs/decisions/encryption-not-wired.md is blocked on exactly this.
+   *
+   * The benchmark needs it, so the default stays `true` and nothing that measures the baseline changes.
+   */
+  fullTextIndex?: boolean;
 }
 
 export interface CommitRow {
@@ -227,6 +246,23 @@ const MIGRATE_V2_INDEXES = `
 export class Store {
   readonly db: Database.Database;
 
+  /**
+   * Whether this database actually has a queryable memory_fts table.
+   *
+   * PROBED BY QUERYING THE TABLE, not by counting sqlite_master, and that is the third attempt at this. Counting the
+   * catalogue was unreliable on the one path that matters: `SCHEMA` creates `memory_fts` and the optional drop removes it
+   * in the same transaction, and the count then reported the table as present while `reindex()` immediately failed with
+   * `no such table: memory_fts`. A `SELECT` against the table answers the only question the callers actually have -- can I
+   * prepare a statement against it -- with no interpretation in between.
+   */
+  private probeFts(): boolean {
+    try {
+      this.db.prepare("SELECT COUNT(*) AS n FROM memory_fts").get();
+      return true;
+    } catch {
+      return false;
+    }
+  }
   constructor(options: StorageOptions) {
     if (options.readonly) {
       this.db = new Database(resolve(options.path), { readonly: true, fileMustExist: true });
@@ -248,6 +284,7 @@ export class Store {
 
     try {
       this.db.pragma("foreign_keys = ON");
+
       if (!options.readonly && options.migrate !== false) {
         this.db.transaction(() => {
           const version = this.db.pragma("user_version", { simple: true }) as number;
@@ -257,6 +294,45 @@ export class Store {
           if (version === STORAGE_SCHEMA_VERSION) return;
 
           this.db.exec(SCHEMA);
+
+          // ---------------------------------------------------------------- the optional FTS table
+          //
+          // `SCHEMA` creates `memory_fts` unconditionally, because a database that later wants the
+          // benchmark baseline should not need a migration to get it. When the caller has said they do
+          // not want it, the table is dropped here, immediately after creation and while it is still
+          // empty -- so this never destroys indexed text, only the empty structure.
+          //
+          // `CREATE VIRTUAL TABLE ... IF NOT EXISTS` above means a database that ALREADY has the table
+          // keeps it. Dropping here would therefore delete real data on an existing file, so the drop is
+          // conditional on the table being empty as well as on the option. A database that once had the
+          // index and is opened with fullTextIndex:false keeps its rows; they simply stop being
+          // maintained, which is the conservative choice.
+          if (options.fullTextIndex === false) {
+            const ftsCount = this.db
+              .prepare("SELECT COUNT(*) AS n FROM memory_fts")
+              .get() as { n: number };
+            if (ftsCount.n === 0) this.db.exec("DROP TABLE IF EXISTS memory_fts");
+          }
+
+          // ---------------------------------------------------------------- is there an FTS table?
+          //
+          // THREE EARLIER PLACEMENTS OF THIS WERE WRONG, and each one failed its own way:
+          //   1. after `if (version === STORAGE_SCHEMA_VERSION) return;` -- an up-to-date database returned first, so the
+          //      flag stayed `true` with no table present;
+          //   2. at the top of the try block -- unconditional, but BEFORE `db.exec(SCHEMA)`, so a fresh database resolved
+          //      it to `false` and the DEFAULT configuration then maintained no index at all;
+          //   3. after `db.exec(SCHEMA)` but past the `reindex()` call below -- so `reindex` ran with the flag still
+          //      `true` and threw `no such table: memory_fts` from inside the constructor.
+          //
+          // The requirement is narrow and must be exact: after the schema exists, after the optional drop, before any
+          // caller of the flag -- and outside every branch, because a read-only open is a legitimate way to read a file
+          // and it never enters the migrate branch at all.
+          //
+          // Asking the DATABASE rather than the option is deliberate: a file that already has the index and is opened
+          // with fullTextIndex:false keeps it (the drop is conditional on emptiness), so the two can disagree and the
+          // file is the authority.
+          // The flag is resolved once, at the end of the constructor, after this transaction commits. See the block there.
+
           const columns = this.db.pragma("table_info(memory_commits)") as { name: string }[];
           if (!columns.some((column) => column.name === "reverted")) {
             this.db.exec(`
@@ -297,9 +373,32 @@ export class Store {
           this.db.exec(MIGRATE_V2_INDEXES);
           this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
         }).immediate();
+
         this.db.pragma("journal_mode = WAL");
         this.db.pragma("synchronous = FULL");
       }
+
+      // ---------------------------------------------------------------- is there an FTS table?
+      //
+      // ONE AUTHORITATIVE RESOLUTION, AFTER EVERY BRANCH AND AFTER THE TRANSACTION COMMITS.
+      //
+      // Four earlier placements failed, each differently, and between them they are the whole lesson:
+      //   1. after `if (version === STORAGE_SCHEMA_VERSION) return;` -> an up-to-date file never reached it, so the flag kept
+      //      `true` while the file had no table, and every writer prepared statements against nothing.
+      //   2. at the top of the try block -> unconditional, but BEFORE `db.exec(SCHEMA)`, so a fresh database resolved `false`
+      //      and the DEFAULT configuration then maintained no index at all.
+      //   3. after the schema but before `reindex()` -> right for the migrate path, wrong for read-only opens, which never
+      //      enter that branch.
+      //   4. probing `sqlite_master` from inside the transaction that creates AND drops the table -> the connection's schema
+      //      cache still reported the table present, so `reindex()` threw `no such table: memory_fts` from the constructor.
+      //
+      // Both the POSITION and the PROBE had to be right; fixing one alone still failed. Resolving here means the answer
+      // describes the finished file. `probeFts` asks the table directly rather than the catalogue, because the only question
+      // the callers have is whether a statement can be prepared against it.
+      //
+      // Asking the file rather than the option is deliberate: a file that already has the index and is opened with
+      // `fullTextIndex:false` keeps it (the drop is conditional on emptiness), so the two can legitimately disagree.
+      this.ftsEnabled = this.probeFts();
     } catch (error) {
       this.db.close();
       throw error;
@@ -339,6 +438,8 @@ export class Store {
 
   private nodeUpsert?: Database.Statement;
   private nodeSelect?: Database.Statement;
+  /** Whether the database actually has a memory_fts table. See StorageOptions.fullTextIndex. */
+  private ftsEnabled = true;
   private ftsDelete?: Database.Statement;
   private ftsInsert?: Database.Statement;
 
@@ -371,6 +472,7 @@ export class Store {
     // test fixture predates this column.
     this.nodeUpsert.run({ memory_type: "", ...node });
 
+    if (!this.ftsEnabled) return;
     if (previous?.content === node.content) return;
     if (previous) {
       this.ftsDelete ??= this.db.prepare("DELETE FROM memory_fts WHERE id = ?");
@@ -416,7 +518,7 @@ export class Store {
   deleteNode(id: string): void {
     this.db.prepare("DELETE FROM memory_edges WHERE from_id = ? OR to_id = ?").run(id, id);
     this.db.prepare("DELETE FROM memory_nodes WHERE id = ?").run(id);
-    this.db.prepare("DELETE FROM memory_fts WHERE id = ?").run(id);
+    if (this.ftsEnabled) this.db.prepare("DELETE FROM memory_fts WHERE id = ?").run(id);
   }
 
   // ---------------------------------------------------------------- edges
@@ -703,6 +805,15 @@ export class Store {
 
   /** Rebuild the FTS index from the source of truth. */
   reindex(): number {
+    // PROBED RATHER THAN READ FROM THE FLAG. `reindex()` is called FROM THE CONSTRUCTOR, before the flag's single authoritative
+    // resolution at the end of it -- so on that one call the flag is not yet meaningful, and trusting it threw
+    // `no such table: memory_fts` from inside the constructor. Asking the table costs one statement and is correct at every
+    // point in the object's life, including that one.
+    if (!this.probeFts()) {
+      this.ftsEnabled = false;
+      return 0;
+    }
+    this.ftsEnabled = true;
     return this.db.transaction(() => {
       const nodes = this.allNodes();
       this.db.exec("DELETE FROM memory_fts");
@@ -718,6 +829,7 @@ export class Store {
 
   /** Full-text search returning node ids ordered by BM25. Used by the lexical baselines. */
   ftsSearch(query: string, limit = 50): { id: string; bm25: number }[] {
+    if (!this.ftsEnabled) return [];
     const tokens = [...new Set(lexicalTokens(query))];
 
     if (tokens.length === 0) return [];

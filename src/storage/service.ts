@@ -75,6 +75,18 @@ export interface ServiceOptions {
   dbPath: string;
   readonly?: boolean;
   config?: Partial<SynPPRConfig>;
+    /**
+     * Maintain the FTS5 index. Default `true`.
+     *
+     * Passed straight to `Store`. Set it to `false` to keep ONE copy of the fact text on disk instead of
+     * three -- `memory_nodes.content`, `memory_fts.content` and the FTS5 shadow table -- because
+     * `query()` ranks from `indexed` and never consults FTS. The only consumer of `ftsSearch` in this
+     * tree is the BM25 benchmark baseline, which is not part of the product path.
+     *
+     * This does NOT encrypt anything. It removes two of the three copies that make the encryption story
+     * impossible to tell; see docs/decisions/encryption-not-wired.md.
+     */
+    fullTextIndex?: boolean;
 }
 
 export interface UpsertInput {
@@ -199,7 +211,7 @@ export class MemoryService {
   };
 
   constructor(options: ServiceOptions) {
-    this.store = new Store({ path: options.dbPath, readonly: options.readonly });
+    this.store = new Store({ path: options.dbPath, readonly: options.readonly, fullTextIndex: options.fullTextIndex });
     this.config = { ...DEFAULT_CONFIG, now: Date.now(), ...options.config };
     this.fixedNow = options.config?.now;
     this.redirects = new TemporalRedirectIndex(this.store);

@@ -45,7 +45,7 @@ const TEXT_INVENTORY: Record<string, { column: string; encrypted: boolean; note:
   commit_ops: {
     column: "after_json",
     encrypted: false,
-    note: "holds EDGE images only (verified: getEdge, never a node), so no fact text today. Listed because the columns exist and a future writer could put a node image here",
+    note: "CORRECTED: bulkLoad records a full node image here, including content. An earlier note said edge images only, because the check used upsertNode, which records an edge image -- the two paths differ",
   },
   memory_write_requests: {
     column: "result_json",
@@ -232,8 +232,13 @@ describe("the inventory of stored user text", () => {
         }
       }
 
-      // THE EXACT SET. Three places, not the two the ADR originally listed: FTS5 keeps the indexed text in a shadow table as
+      // THE EXACT SET FOR THIS WRITE PATH. Three places via upsertNode: FTS5 keeps the indexed text in a shadow table as
       // well as in the virtual table, which is why "encrypt memory_nodes.content" would leave two readable copies behind.
+      //
+      // THE COUNT IS WRITE-PATH DEPENDENT, which two corrections in a row established: upsertNode records an EDGE image in
+      // commit_ops, and bulkLoad records a NODE image -- a full row, content included. So the same scan finds THREE copies
+      // after upsertNode and FOUR after bulkLoad (tests/fts-optional.test.ts asserts the four). Anyone counting copies must
+      // say which path produced the rows.
       assert.deepEqual(
         found.sort(),
         ["memory_fts.content", "memory_fts_content.c1", "memory_nodes.content"].sort(),
