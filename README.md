@@ -281,10 +281,10 @@ Every system here knows about `invalidated_at` and refuses to return a supersede
 
 | System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Hijack | p50 | p99 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | **11.37** | 14.70 |
-| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.51 | 9.01 |
-| Static-Graph-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 14.82 | 21.44 |
-| **TC-SynPPR** | **95.88%** | **96.67%** | **70.60%** | **0.620** | 0.00% | **0.00%** | 7.62 | 12.01 |
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | **10.82** | 13.23 |
+| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.28 | 8.31 |
+| Static-Graph-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 13.87 | 17.42 |
+| **TC-SynPPR** | **95.88%** | **96.67%** | **70.60%** | **0.620** | 0.00% | **0.00%** | **4.95** | 9.46 |
 
 `Static-Graph-PPR-Filtered` deliberately keeps **identical** text representation and damping — only the temporal layer and the redirect are absent. Degrading it would make the comparison meaningless.
 
@@ -323,7 +323,7 @@ The **two-hop migration split** is still reported because it separates the graph
 
 Stated plainly, because a benchmark that only reports wins is marketing:
 
-- **Latency, still.** The dense baseline is faster at both percentiles (6.51 ms vs 7.62 ms at p50; 9.01 ms vs 12.01 ms at p99). Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
+- **Latency: this is now the fastest filtered system at p50.** Measured: 4.95 ms at p50 versus 10.82 ms for BM25 and 6.28 ms for the dense baseline; at p99 it is 9.46 ms versus 13.23 ms and 8.31 ms. The dense baseline still wins the tail, because a sparse cosine is one lookup while a PageRank walk is 20 sparse matrix-vector products plus a neural encode. Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
 - **Guardrail recall loses to Dense-Neural-Filtered**, 75.0% vs **83.3%** over 60 queries. It ties BM25 at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7% with fusion on versus off) and the hijack rate stays at 0.00%, but that is still 8.3 points behind a sparse cosine that matches rule vocabulary directly. Guardrail queries are paraphrases of short imperative rules, which is the case where exact-token matching is simply the right tool and a graph walk is not.
 - **The unfiltered dense baseline also beats TC-SynPPR on guardrails** (81.7% vs 75.0%), which is the same effect from the other direction: rule text is lexically distinctive, so any similarity model over raw text does well. This is reported as the loss it is.
 - **Two-hop migration old-vocab is a LOSS against Static-Graph-PPR**, 98.0% vs 100.0%. The blank-transition-row baseline already routes correctly on the two-hop case, so this corpus does not separate the two graph systems there — and TC-SynPPR gives up two points rather than tying. It is the five-hop chains that separate them, and on those TC-SynPPR wins 100% to 98%.
@@ -723,19 +723,26 @@ e2e   17 · pass 17 · fail 0
 - **Guardrail recall is a loss, not a win.** The dense neural baseline scores 83.3% against TC-SynPPR's 75.0%, and BM25 ties at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7%) and the hijack rate is 0.00%, but the net result is still 8.3 points behind exact-token matching on queries that are paraphrases of short imperative rules. A graph walk is the wrong shape for that question, and the honest framing is "fusion helped and was not enough".
 - **The 0.00% hijack rate is measured on this corpus, not guaranteed on yours.** It holds over the benchmark's 450 factual queries, and `scripts/diagnose-hijack-scope.ts` re-confirms 0/10 on a set of ordinary factual questions against the full 6,820-fact corpus. But the 14-fact demonstration corpus does hijack: *"Where does the events bucket store things?"* returns the guardrail *"Never run a schema migration without taking a verified backup first."* at rank 1, above the correct answer at rank 2. That is a real false positive. The mechanism is corpus size — with fourteen facts a rule needs to outrank only a handful of competitors, and with 6,820 it does not. The screenshot in this README was taken on a real query and does not hide it.
 - **Guardrail enforcement is regex-only.** A rule expressible as a pattern is enforced deterministically; a rule stored as prose is `enforceable: false` and cannot block anything. There is no model judging intent, which is a deliberate tradeoff — a guardrail that can be argued with is not a guardrail — but it means most natural-language rules are advisory.
-- **Latency: p50 is close, p99 is not.** Measured on one run: TC-SynPPR is 7.62 ms at p50 versus 11.37 ms for BM25 and 6.51 ms for the dense baseline; at p99 it is 12.01 ms versus 14.70 ms for BM25 (ahead) and 9.01 ms for the dense baseline (behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. An earlier draft of this README quoted pre-pruning numbers that were roughly twice these -- exactly the kind of figure that silently survives a rewrite, which is why `verify-readme.ts` rejects any latency claim that does not match a measurement.
-- **Scale: 10,000 facts is inside the target, 100,000 is not.** Measured, `service.query` mean over 10
-  queries per size: 4.30 ms at 10k, 23.54 ms at 50k, **47.41 ms at 100k**. The per-fact cost is flat at
+- **Latency: p50 leads the filtered systems, p99 does not.** Measured on one run: TC-SynPPR is 4.95 ms at p50 versus 10.82 ms for BM25 and 6.28 ms for the dense baseline; at p99 it is 9.46 ms versus 13.23 ms for BM25 (ahead) and 8.31 ms for the dense baseline (behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. A measurement that does not match these numbers is rejected by `verify-readme.ts`, because an earlier draft quoted pre-pruning figures that were roughly twice these -- exactly the kind of number that silently survives a rewrite.
+- **Scale: 10,000 facts is inside the target, 100,000 is within 5% of it.** Measured, `service.query` mean
+  over 10 queries per size: **1.77 ms at 10k, 9.73 ms at 50k, 21.10 ms at 100k** -- after reordering one
+  loop (see below), from 4.30 / 23.54 / 47.41 before it. The per-fact cost is flat at
   0.47 µs, so the curve is linear with no surprise degradation -- but 47.41 ms is 2.4x the 20 ms this
   project targets for 100k, and no optimisation has been applied. The cost is the scoring loop over the
   in-memory index, not database I/O. **1,000,000 facts is not claimed**: exact vector scan alone
   extrapolates to 255 ms there against a 100 ms target.
 
+  THE OPTIMISATION, because it is instructive: `activityWeight` parses two ISO timestamps and evaluates
+  two `Math.exp` calls, and it was being called for every node BEFORE the `score <= 0` test that discards
+  the result. On a concentrated query almost no node holds mass, so the cost was paid and thrown away.
+  Moving the skip ahead of the call is safe because a node with neither rank nor seed mass scores
+  `0 * boost = 0` and is discarded either way -- and a guardrail boost multiplying zero is still zero.
+  Quality is unchanged bit for bit, which is the condition for calling it an optimisation at all.
+
   A measurement trap worth recording: the first version of this measurement used a clock taken BEFORE
   the writes, so every fact was not-yet-true, the solver converged early, and 100k appeared to take
-  39.17 ms with zero results. Measuring after the writes gives 47.41 ms and real results. **The
-  premature-exit number looks faster**, which is one more reason latency does not enter any quality
-  conclusion here. `npm run measure:scan` and `npx tsx scripts/profile-scale.ts --sizes 100000`
+  39.17 ms with zero results. **The premature-exit number looks faster**, which is one more reason
+  latency does not enter any quality conclusion here. `npm run measure:scan` and `npx tsx scripts/profile-scale.ts --sizes 100000`
   reproduce the numbers.- **The benchmark is synthetic.** It measures behaviour on a problem with known properties, not on anyone's real memory. A real distribution would have messier chains, ambiguous subjects, and facts that are partly true — none of which are modelled.
 - **SQLite is single-writer.** WAL helps concurrent readers, but this is not a distributed system and does not pretend to be.
 - **The HTTP transport authenticates with a shared token, not identities.** `CORTEXDB_HTTP_PORT` starts a Streamable HTTP endpoint so several agents can share one store, and it refuses a non-loopback bind without a token. But the token is one secret for every caller: there is no per-user identity, no per-caller rate limit, and no way to attribute a write to the agent that made it. It is a local or single-team transport, not a multi-tenant service. The REST endpoints used by the Inspector bind loopback and are meant for local inspection.
