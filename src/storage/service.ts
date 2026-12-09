@@ -56,7 +56,7 @@ import {
   type ConflictPair,
 } from "../engine/temporal.js";
 import { nodeFromRow } from "../engine/node.js";
-import { canSupersede, classifyMemory } from "../engine/memory-types.js";
+import { canSupersede, classifyMemory, type MemoryType } from "../engine/memory-types.js";
 import { evaluateRetention, type RetentionPolicy } from "./retention.js";
 import { EXPORT_FORMAT, EXPORT_VERSION, buildExport, parseExport } from "./portability.js";
 import { TemporalRedirectIndex } from "../engine/redirect-index.js";
@@ -96,6 +96,16 @@ export interface UpsertInput {
    * the whole point of carrying two clocks.
    */
   recorded_at?: string;
+  /**
+   * The memory type (module 09).
+   *
+   * OPTIONAL AND TYPED, rather than reachable only through a cast. The field was read via `(input as {...})` for
+   * two rounds, which meant a TypeScript caller could not pass it without lying to the compiler -- and a caller who
+   * does not pass it gets `classifyMemory`, which is the right default but not a substitute for being able to state
+   * the type when you know it.
+   */
+  memory_type?: MemoryType;
+
   /** Ids this fact supersedes. Each gets a REPLACED_BY edge from the old node. */
   replaces?: string[];
   /** Causal links to existing nodes. */

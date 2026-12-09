@@ -41,6 +41,7 @@ import {
 } from "./types.js";
 import { fuseGuardrails, reciprocalRankFusion, type RankedItem } from "./rrf.js";
 import { isTrueAt, toMillis } from "./temporal.js";
+import { profileOf } from "./memory-types.js";
 import {
   beyondV1,
   edgeWeight,
@@ -138,8 +139,28 @@ function decayWeight(node: MemoryNode, config: SynPPRConfig): number {
   const reference = Number.isFinite(lastActivated) ? lastActivated : config.now;
   const deltaSeconds = Math.max(0, (config.now - reference) / 1000);
 
-  const timescale =
-    config.tau0 * (1 + config.gamma * Math.log(1 + Math.max(0, node.validation_count)));
+  // THE TYPE'S OWN TIMESCALE, when it has one (module 09).
+  //
+  // MEASURED DEFECT: this function read only `config.tau0` and ignored `memory_type` entirely. A WORKING fact and
+  // a CONSTRAINT written in the same second at the same age scored identically -- so "independent forgetting per
+  // type" was a table in `memory-types.ts` that the ranking never consulted. Six types, one decay curve.
+  //
+  // A CONSTRAINT must not decay at all. Its profile's half-life is `null`, which `decayFor` reads as "return 1",
+  // and that is the whole reason the type exists: a rule that fades below a threshold is a rule that stops being
+  // enforced, silently. So when the profile says "no decay", this returns the authority weight and skips the
+  // exponential.
+  //
+  // The relationship to `config.tau0`: the config value is the SEMANTIC default. A typed profile overrides it,
+  // and an untyped row (empty `memory_type`, which is what a pre-typing database has) keeps `tau0` so a migration
+  // cannot change how existing facts rank.
+  const profile = profileOf(node);
+  if (profile.halfLifeSeconds === null) return node.alpha;
+
+  // The validation stretch is PRESERVED, not dropped: reconfirmation must still extend the timescale
+  // logarithmically, otherwise this change would quietly remove a designed behaviour while appearing to add one.
+  // The profile supplies the BASE timescale; gamma and validation_count modify it exactly as before.
+  const base = profile.halfLifeSeconds ?? config.tau0;
+  const timescale = base * (1 + config.gamma * Math.log(1 + Math.max(0, node.validation_count)));
 
   const decay = Math.exp(-deltaSeconds / timescale);
   return node.alpha * (0.15 + 0.85 * decay);

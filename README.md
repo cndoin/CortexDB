@@ -281,10 +281,10 @@ Every system here knows about `invalidated_at` and refuses to return a supersede
 
 | System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Hijack | p50 | p99 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | **9.04** | 18.06 |
-| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 5.11 | 19.18 |
-| Static-Graph-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 19.06 | 35.01 |
-| **TC-SynPPR** | **95.88%** | **96.67%** | **71.97%** | **0.638** | 0.00% | **0.00%** | 7.50 | 41.38 |
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | **11.37** | 14.70 |
+| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.51 | 9.01 |
+| Static-Graph-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 14.82 | 21.44 |
+| **TC-SynPPR** | **95.88%** | **96.67%** | **70.60%** | **0.620** | 0.00% | **0.00%** | 7.62 | 12.01 |
 
 `Static-Graph-PPR-Filtered` deliberately keeps **identical** text representation and damping — only the temporal layer and the redirect are absent. Degrading it would make the comparison meaningless.
 
@@ -323,11 +323,11 @@ The **two-hop migration split** is still reported because it separates the graph
 
 Stated plainly, because a benchmark that only reports wins is marketing:
 
-- **Latency, still.** The dense baseline is faster at both percentiles (8.74 ms vs 11.76 ms at p50; 20.26 ms vs 29.27 ms at p99). Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
+- **Latency, still.** The dense baseline is faster at both percentiles (6.51 ms vs 7.62 ms at p50; 9.01 ms vs 12.01 ms at p99). Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
 - **Guardrail recall loses to Dense-Neural-Filtered**, 75.0% vs **83.3%** over 60 queries. It ties BM25 at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7% with fusion on versus off) and the hijack rate stays at 0.00%, but that is still 8.3 points behind a sparse cosine that matches rule vocabulary directly. Guardrail queries are paraphrases of short imperative rules, which is the case where exact-token matching is simply the right tool and a graph walk is not.
 - **The unfiltered dense baseline also beats TC-SynPPR on guardrails** (81.7% vs 75.0%), which is the same effect from the other direction: rule text is lexically distinctive, so any similarity model over raw text does well. This is reported as the loss it is.
 - **Two-hop migration old-vocab is a LOSS against Static-Graph-PPR**, 98.0% vs 100.0%. The blank-transition-row baseline already routes correctly on the two-hop case, so this corpus does not separate the two graph systems there — and TC-SynPPR gives up two points rather than tying. It is the five-hop chains that separate them, and on those TC-SynPPR wins 100% to 98%.
-- **NDCG@10 of 71.97% is only 6.8 points above Static-PPR** despite 10.4 points of recall advantage: the walk finds the right fact, but intermediates on the chain carry real mass too, so it often sits at position 2 or 3. Reported, not smoothed.
+- **NDCG@10 of 70.60% is only 5.4 points above Static-PPR** despite 10.4 points of recall advantage: the walk finds the right fact, but intermediates on the chain carry real mass too, so it often sits at position 2 or 3. Reported, not smoothed.
 - **The neural encoder does not help multi-hop, and the diagnostics say why.** The correct root-cause fact ranks ~1,504th of 1,820 by neural similarity to the symptom question — it is semantically unlike the symptom by construction, because "no shared vocabulary" also means "no shared meaning" to a sentence encoder. Multi-hop is reached by *walking edges*, not by embedding similarity. The encoder earns its place on migration and guardrail wording, not here.
 
 ## Quick start
@@ -395,7 +395,7 @@ historical benchmark files in this repository preserve the original published ru
 | Run | Recall@10 | NDCG@10 | Rule Recall@10 | Stale-fact leakage |
 |---|---:|---:|---:|---:|
 | Original code, `ba6d7fd` | 96.67% | 71.98% | 75.00% | 0% |
-| Development branch, blended seeds | 96.67% | 70.57% | 75.00% | 0% |
+| Development branch, blended seeds | 96.67% | 70.60% | 75.00% | 0% |
 | Development branch, experimental hybrid | 93.14% | 64.05% | 88.33% | 0% |
 
 The blended run held recall and lost 1.41 points of NDCG@10 after the replacement
@@ -639,7 +639,7 @@ e2e   17 · pass 17 · fail 0
 - **Guardrail recall is a loss, not a win.** The dense neural baseline scores 83.3% against TC-SynPPR's 75.0%, and BM25 ties at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7%) and the hijack rate is 0.00%, but the net result is still 8.3 points behind exact-token matching on queries that are paraphrases of short imperative rules. A graph walk is the wrong shape for that question, and the honest framing is "fusion helped and was not enough".
 - **The 0.00% hijack rate is measured on this corpus, not guaranteed on yours.** It holds over the benchmark's 450 factual queries, and `scripts/diagnose-hijack-scope.ts` re-confirms 0/10 on a set of ordinary factual questions against the full 6,820-fact corpus. But the 14-fact demonstration corpus does hijack: *"Where does the events bucket store things?"* returns the guardrail *"Never run a schema migration without taking a verified backup first."* at rank 1, above the correct answer at rank 2. That is a real false positive. The mechanism is corpus size — with fourteen facts a rule needs to outrank only a handful of competitors, and with 6,820 it does not. The screenshot in this README was taken on a real query and does not hide it.
 - **Guardrail enforcement is regex-only.** A rule expressible as a pattern is enforced deterministically; a rule stored as prose is `enforceable: false` and cannot block anything. There is no model judging intent, which is a deliberate tradeoff — a guardrail that can be argued with is not a guardrail — but it means most natural-language rules are advisory.
-- **Latency: p50 is now competitive, p99 is not.** TC-SynPPR is 11.76 ms at p50 versus 14.69 ms for BM25 and 8.74 ms for the dense baseline; at p99 it is 29.27 ms versus 27.29 ms for BM25 (close) and 20.26 ms for the dense baseline (still behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. An earlier draft of this README quoted pre-pruning numbers that were roughly twice these — exactly the kind of figure that silently survives a rewrite, which is why `verify-readme.ts` now rejects any latency claim that does not match a measurement.
+- **Latency: p50 is close, p99 is not.** Measured on one run: TC-SynPPR is 7.62 ms at p50 versus 11.37 ms for BM25 and 6.51 ms for the dense baseline; at p99 it is 12.01 ms versus 14.70 ms for BM25 (ahead) and 9.01 ms for the dense baseline (behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. An earlier draft of this README quoted pre-pruning numbers that were roughly twice these -- exactly the kind of figure that silently survives a rewrite, which is why `verify-readme.ts` rejects any latency claim that does not match a measurement.
 - **The benchmark is synthetic.** It measures behaviour on a problem with known properties, not on anyone's real memory. A real distribution would have messier chains, ambiguous subjects, and facts that are partly true — none of which are modelled.
 - **SQLite is single-writer.** WAL helps concurrent readers, but this is not a distributed system and does not pretend to be.
 - **The HTTP transport authenticates with a shared token, not identities.** `CORTEXDB_HTTP_PORT` starts a Streamable HTTP endpoint so several agents can share one store, and it refuses a non-loopback bind without a token. But the token is one secret for every caller: there is no per-user identity, no per-caller rate limit, and no way to attribute a write to the agent that made it. It is a local or single-team transport, not a multi-tenant service. The REST endpoints used by the Inspector bind loopback and are meant for local inspection.
