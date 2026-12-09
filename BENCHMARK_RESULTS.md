@@ -179,3 +179,40 @@ npm run benchmark -- --noise 20000   # heavier
 ```
 
 The corpus is generated from a fixed seed, so two runs produce identical facts and identical queries. Latency numbers depend on the machine and are the only figures that will differ.
+
+## Scale profile
+
+Measured with `npx tsx scripts/profile-scale.ts` on the sparse lexical path, 10 results, fixed
+clock. One machine, one run per size — these are **not** acceptance numbers, and the latency
+caveat above applies to them.
+
+| Facts | Per query | p95 | RSS | Ingest |
+|---:|---:|---:|---:|---:|
+| 1,000 | 1.06 ms | 1.79 ms | 88 MB | 11,648 f/s |
+| 10,000 | 6.47 ms | 7.50 ms | 262 MB | 11,350 f/s |
+| 50,000 | 57.90 ms | 62.39 ms | 958 MB | 5,751 f/s |
+
+Query time grows roughly linearly with corpus size, which is the honest reading: the lexical path
+scans and the seed vector is built per query. At 50,000 facts a query costs 58 ms, so the
+sub-100 ms target is met at that size and **is not met at 1,000,000** — no such corpus was built
+and no claim is made about one.
+
+### What the profile found and what was done about it
+
+The per-query cost breakdown (`npx tsx scripts/profile-latency.ts`) showed `buildTransitions` at
+0.75 ms on the 6,820-fact benchmark corpus and **7.72 ms at 20,000 facts** against a 2.0 ms CSR
+solve — the single largest cost on the sparse path, paid on every query for a result that does not
+depend on the query when the relevance factor is off.
+
+That plan is now cached per corpus and weight configuration, and bypassed when relevance is
+enabled (the only factor that makes the plan query-specific) and keyed on the instant when the
+temporal filter is on. Measured effect at 50,000 facts: **76.03 → 57.90 ms** mean per query
+(−24%), p95 81.74 → 62.39 ms, RSS 1,264 → 958 MB. The 510-query quality metrics are unchanged to
+the last digit, which is the check that the cache did not change an answer.
+
+Remaining growth is in `buildSeedVector`, which scans for candidates per query. That is the next
+target and it is **not** done.
+
+A test in `tests/transition-cache.test.ts` was written wrong first: it seeded a node with no
+outgoing edges, so the relevance factor had nothing to multiply and two plans were legitimately
+identical. The cache was correct; the test was not. It now seeds edge endpoints and says so.

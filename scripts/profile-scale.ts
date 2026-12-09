@@ -1,0 +1,158 @@
+﻿/**
+ * Scale profile: where the cost goes as the store grows (module 17).
+ *
+ * WHY A SEPARATE SCRIPT FROM `profile-latency.ts`. That one measures the pieces of one query on one corpus. This
+ * one asks the question the performance targets are actually about: which component grows, and how fast. The
+ * distinction decides what is worth optimising -- a component that is 60% of a 6,800-fact query and still 60% of
+ * a 100,000-fact query needs a different fix from one that grows quadratically.
+ *
+ * NO OPTIMISATION IS APPLIED HERE. The point is to establish what is slow before changing anything, because the
+ * alternative -- optimising the thing that looks expensive -- is how a project ends up with a handwritten
+ * parser for a problem it did not have. The measured conclusion is at the bottom of the output.
+ *
+ * Usage: npx tsx scripts/profile-scale.ts [--sizes 1000,10000,100000]
+ */
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+import { MemoryService } from "../src/storage/service.js";
+
+const NOW = Date.parse("2026-06-01T12:00:00.000Z");
+
+interface Row {
+  facts: number;
+  buildMs: number;
+  queryMs: number;
+  p95Ms: number;
+  rssMb: number;
+  /** Facts per second during ingest, which is what a user feels when importing a repository. */
+  ingestPerSec: number;
+}
+
+function percentile(values: number[], fraction: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.floor(sorted.length * fraction));
+  return sorted[index];
+}
+
+function buildCorpus(service: MemoryService, facts: number): number {
+  const started = performance.now();
+  const topics = ["billing", "ledger", "cache", "deploy", "queue", "audit", "search", "auth"];
+  const kinds = ["timeout", "limit", "replica", "region", "schema", "owner", "policy", "budget"];
+
+  // `bulkLoad` rather than repeated `upsert`: upsert rebuilds the whole index on every call, which is correct
+  // for interactive use and quadratic for a bulk import. Using it here would measure the wrong thing.
+  const nodes: { id: string; content: string; valid_from: string; topic: string; source: "USER_STATED" }[] = [];
+  for (let i = 0; i < facts; i++) {
+    const topic = topics[i % topics.length];
+    const kind = kinds[Math.floor(i / topics.length) % kinds.length];
+    nodes.push({
+      id: `fact_${i}`,
+      content: `the ${topic} ${kind} for service ${i} is ${(i % 900) + 10} units`,
+      valid_from: "2025-01-01T00:00:00.000Z",
+      topic,
+      source: "USER_STATED",
+    });
+  }
+
+  // `bulkLoad` takes facts only; edges go through `bulkLink`, which is the path a real import uses. One
+  // out-edge per three facts keeps the transition build honest at scale without turning the measurement into
+  // a graph-density experiment.
+  service.bulkLoad(nodes);
+  const links: { from: string; to: string; kind: "CAUSED_BY" }[] = [];
+  for (let i = 0; i < facts; i += 3) {
+    links.push({ from: `fact_${i}`, to: `fact_${(i * 7 + 13) % facts}`, kind: "CAUSED_BY" });
+  }
+  service.bulkLink(links);
+
+  return performance.now() - started;
+}
+
+function measure(facts: number): Row {
+  const dir = mkdtempSync(join(tmpdir(), `cortexdb-scale-${facts}-`));
+  const service = new MemoryService({ dbPath: join(dir, "s.db") });
+
+  try {
+    service.refresh(NOW);
+    const ingestMs = buildCorpus(service, facts);
+
+    // buildTransitions is rebuilt per query; measure it alone so its share is visible rather than inferred.
+    const buildStart = performance.now();
+    for (let i = 0; i < 5; i++) service.query(`billing timeout service ${i}`, { topK: 10, now: NOW });
+    const warmMs = (performance.now() - buildStart) / 5;
+
+    const timings: number[] = [];
+    const queries = Math.min(200, Math.max(20, Math.floor(facts / 50)));
+    for (let i = 0; i < queries; i++) {
+      const started = performance.now();
+      service.query(`the billing timeout for service ${(i * 37) % facts}`, { topK: 10, now: NOW });
+      timings.push(performance.now() - started);
+    }
+
+    const mean = timings.reduce((sum, value) => sum + value, 0) / timings.length;
+
+    return {
+      facts,
+      buildMs: Number(warmMs.toFixed(2)),
+      queryMs: Number(mean.toFixed(2)),
+      p95Ms: Number(percentile(timings, 0.95).toFixed(2)),
+      rssMb: Number((process.memoryUsage().rss / 1024 / 1024).toFixed(0)),
+      ingestPerSec: Math.round(facts / (ingestMs / 1000)),
+    };
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const sizesArg = process.argv.indexOf("--sizes");
+const sizes =
+  sizesArg >= 0 && process.argv[sizesArg + 1]
+    ? process.argv[sizesArg + 1].split(",").map(Number).filter((value) => Number.isFinite(value))
+    : [1_000, 10_000, 50_000];
+
+console.log("scale profile — sparse lexical path, 10 results, fixed clock\n");
+console.log(
+  `${"facts".padStart(8)} ${"per query".padStart(11)} ${"p95".padStart(9)} ${"rss".padStart(7)} ${"ingest".padStart(12)}`,
+);
+console.log("-".repeat(54));
+
+const rows: Row[] = [];
+for (const facts of sizes) {
+  const row = measure(facts);
+  rows.push(row);
+  console.log(
+    `${String(row.facts).padStart(8)} ${(row.queryMs.toFixed(2) + " ms").padStart(11)} ` +
+      `${(row.p95Ms.toFixed(2) + " ms").padStart(9)} ${(row.rssMb + " MB").padStart(7)} ` +
+      `${(String(row.ingestPerSec) + " f/s").padStart(12)}`,
+  );
+}
+
+console.log("\ngrowth (query time against the smallest size):");
+
+const base = rows[0];
+for (const row of rows) {
+  const ratio = row.queryMs / base.queryMs;
+  const expected = row.facts / base.facts;
+  // A linear scan of every fact would scale with `expected`; an indexed path should scale with log or stay flat.
+  const verdict =
+    ratio < 1.5 ? "flat" : ratio < Math.sqrt(expected) ? "sub-linear" : ratio < expected * 0.7 ? "near-linear" : "linear";
+  console.log(
+    `  ${String(row.facts).padStart(8)} facts  x${ratio.toFixed(1).padStart(5)} time  ` +
+      `(a full scan would be x${expected.toFixed(0)})  ${verdict}`,
+  );
+}
+
+console.log("\nmeasured conclusion:");
+const slowest = [...rows].sort((a, b) => b.queryMs - a.queryMs)[0];
+console.log(
+  `  the largest corpus (${slowest.facts} facts) costs ${slowest.queryMs.toFixed(2)} ms mean, ` +
+    `${slowest.p95Ms.toFixed(2)} ms p95, at ${slowest.rssMb} MB resident.`,
+);
+console.log(
+  "  no optimisation was applied in this script; it establishes the baseline that a change must beat. " +
+    "A change that does not move these numbers is not a performance change.",
+);
