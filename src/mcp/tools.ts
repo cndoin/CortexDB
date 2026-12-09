@@ -1,4 +1,4 @@
-﻿/**
+/**
  * The V2 MCP tool surface (module 16).
  *
  * EIGHT TOOLS, AND WHY THESE EIGHT.
@@ -320,7 +320,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase"],
+          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention"],
           description: "Which maintenance operation.",
         },
         id: { type: "string", description: "op=related: the fact to walk from." },
@@ -356,6 +356,14 @@ export const CORE_TOOLS: ToolDefinition[] = [
           description:
             "op=erase: facts to erase permanently. Unlike invalidation this removes every copy in this " +
             "database, so it requires confirm: true.",
+        },
+        policy: {
+          type: "string",
+          description:
+            "op=retention: a retention policy spec. archive-idle:<ms> archives facts idle that long; " +
+            "erase-old:<ms>/erase plans erasure for facts whose validity ended that long ago; an optional " +
+            "/<topic> suffix restricts either to one topic. " +
+            "Returns a PLAN only; nothing is deleted. Guardrails and facts whose validity is still open are never planned for removal.",
         },
         include_chain: {
           type: "boolean",

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * The eight core tool handlers (module 16).
  *
  * WHY THE BODIES LIVE HERE RATHER THAN IN THE TRANSPORT FILE. `server.ts` owns the SDK transport, the
@@ -21,6 +21,7 @@ import { evaluatePolicy, rulesFromMemories } from "../engine/policy.js";
 import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
 import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
 import { eraseFacts } from "../storage/erase.js";
+import { parseRetentionPolicy } from "../storage/retention.js";
 import type { MemoryService } from "../storage/service.js";
 
 export interface HandlerContext {
@@ -177,6 +178,19 @@ export const search: ToolHandler = async (input, { service, now, countTokens }) 
 
 export const write: ToolHandler = async (input, { service }) => {
   const content = requires(input, "content");
+  // REFUSED RATHER THAN IGNORED. A new fact is always written open-ended: it becomes true at `valid_from` and
+  // nothing has closed it yet. A caller who sends `valid_to` is describing a fact that was already historical
+  // when they wrote it, which is what `valid_from` plus a later `replaces` expresses -- and silently dropping
+  // their field would store a fact that is still true when they meant one that is not. Measured: the first
+  // version of this handler accepted `valid_to` and discarded it, so the write looked successful and the
+  // resulting row answered questions the caller had explicitly closed.
+  if (input.valid_to !== undefined && input.valid_to !== null) {
+    throw new Error(
+      "valid_to cannot be set on write: a new fact is open-ended. To record a fact that is already historical, " +
+        "set valid_from and then close it with a successor using `replaces`, or invalidate it explicitly.",
+    );
+  }
+
   const result = service.upsert({
     content,
     request_id: input.request_id === undefined ? undefined : String(input.request_id),
@@ -426,6 +440,28 @@ export const manage: ToolHandler = async (input, { service, now }) => {
         byTopic[node.topic || "(none)"] = (byTopic[node.topic || "(none)"] ?? 0) + 1;
       }
       return { ...stats, by_topic: byTopic };
+    }
+
+    case "retention": {
+      // A PLAN, not an application. `memory_manage op=retention` answers "what would this policy remove",
+      // because the question an operator needs answered before approving a deletion schedule is exactly that.
+      // Applying it is not implemented, deliberately: an automated `erase` needs the same explicit confirmation
+      // as `op=erase`, and a retention rule able to destroy history a human never approved is worse than no
+      // retention feature at all.
+      const spec = input.policy === undefined ? undefined : String(input.policy);
+      const policy = parseRetentionPolicy(spec);
+      const plan = service.planRetention(policy, { now: optionalInstant(input, "as_of") ?? now });
+
+      return {
+        ...plan,
+        applied: false,
+        // Stated in the payload, not only in the docs: a caller that reads the JSON and stops there must not
+        // conclude anything was deleted.
+        note:
+          plan.decisions.length === 0
+            ? "Nothing matched. No data was changed, and nothing will be: this operation only reports."
+            : `${plan.decisions.length} fact(s) match the policy. NOTHING WAS CHANGED. Apply decisions individually with op=erase and confirm: true.`,
+      };
     }
 
     case "conflicts": {

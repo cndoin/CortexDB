@@ -57,6 +57,7 @@ import {
 } from "../engine/temporal.js";
 import { nodeFromRow } from "../engine/node.js";
 import { canSupersede, classifyMemory } from "../engine/memory-types.js";
+import { evaluateRetention, type RetentionPolicy } from "./retention.js";
 import { TemporalRedirectIndex } from "../engine/redirect-index.js";
 import {
   configForPlan,
@@ -1277,5 +1278,24 @@ export class MemoryService {
 
   stats() {
     return this.store.stats();
+  }
+
+  /**
+   * Evaluate a retention policy against the live store, WITHOUT changing anything (module 18).
+   *
+   * WHY THIS RETURNS A PLAN RATHER THAN APPLYING ONE. A retention feature is the only part of this system that
+   * would delete data on its own schedule, and the question an operator needs answered first is "what WOULD this
+   * remove". A method that evaluated and applied in one call could not answer that without doing it.
+   *
+   * `applyRetention` is deliberately not implemented yet, and the reason is not laziness: applying an `erase`
+   * decision needs the same confirmation semantics as `op=erase`, and getting that wrong would make an automated
+   * rule able to destroy history a human never approved. Until that path exists, this reports.
+   */
+  planRetention(policy: RetentionPolicy, options: { now?: number } = {}) {
+    return evaluateRetention(
+      this.allNodesAsNodes(),
+      policy,
+      options.now ?? this.fixedNow ?? Date.now(),
+    );
   }
 }

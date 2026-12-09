@@ -146,6 +146,71 @@ describe("manage: commit operations", () => {
     );
   });
 
+  it("reports a retention plan without changing anything", async () => {
+    // `op=retention` answers "what WOULD this policy remove". The `applied: false` field and the note are the
+    // important part: a caller reading the JSON and stopping there must not conclude data was deleted.
+    // Built through the service, not through memory_write: `valid_to` is refused on write (see the test below).
+    //
+    // `replaces` is ALSO not enough here, and the reason is the deliberate asymmetry: a successor written at the
+    // same instant cannot close the predecessor's VALID clock without producing a zero-length interval, so the
+    // service closes only the TRANSACTION clock and leaves `valid_to` null. A retention rule keys on
+    // `valid_to`, so this fact is still "open" by that measure -- which is correct, not a bug: on disk its
+    // validity never ended. `bulkInvalidate` exists precisely to close both clocks explicitly.
+    const old = service.upsert({
+      id: "mem_retired_cache",
+      content: "the retired cache policy",
+      valid_from: "2024-01-01T00:00:00.000Z",
+    });
+    service.bulkInvalidate([{ id: old.node.id, at: "2024-06-01T00:00:00.000Z" }]);
+    const live = (await HANDLERS.memory_write({ content: "the current timeout" }, ctx)) as { id: string };
+
+    const before = service.allNodesAsNodes().length;
+    const plan = (await HANDLERS.memory_manage(
+      { op: "retention", policy: "erase-old:31536000000/erase" },
+      ctx,
+    )) as { decisions: { id: string }[]; applied: boolean; note: string; summary: Record<string, number> };
+
+    assert.equal(plan.applied, false);
+    assert.match(plan.note, /NOTHING WAS CHANGED|No data was changed/);
+    assert.equal(service.allNodesAsNodes().length, before, "a plan must not delete");
+    assert.ok(plan.decisions.some((decision) => decision.id === old.node.id));
+    assert.equal(plan.decisions.some((decision) => decision.id === live.id), false);
+  });
+
+  it("reports nothing matched rather than an empty success", async () => {
+    // An empty decision list with no explanation reads as "the policy ran and found nothing", which is right --
+    // but a caller must be told the store was untouched, not left to infer it.
+    await HANDLERS.memory_write({ content: "a live fact" }, ctx);
+    const plan = (await HANDLERS.memory_manage({ op: "retention" }, ctx)) as {
+      decisions: unknown[];
+      note: string;
+    };
+    assert.equal(plan.decisions.length, 0);
+    assert.match(plan.note, /only reports/);
+  });
+
+  it("refuses a malformed retention spec instead of ignoring it", async () => {
+    // A silently dropped rule means data is kept when the operator believed it was scheduled for deletion.
+    await assert.rejects(
+      () => HANDLERS.memory_manage({ op: "retention", policy: "delete-everything:1000" }, ctx),
+      /not one of/,
+    );
+  });
+
+  it("refuses valid_to on write instead of silently dropping it", async () => {
+    // MEASURED DEFECT: the handler accepted `valid_to` and discarded it, so a caller who meant "write a fact
+    // that is already historical" got a successful-looking write whose row answered questions they had
+    // explicitly closed. A field that cannot be honoured must be refused.
+    await assert.rejects(
+      () => HANDLERS.memory_write({
+        content: "a fact the caller wanted closed",
+        valid_from: "2024-01-01T00:00:00.000Z",
+        valid_to: "2024-06-01T00:00:00.000Z",
+      } as Record<string, unknown>, ctx),
+      /valid_to cannot be set on write/,
+    );
+  });
+
   it("refuses erase without confirm", async () => {
     const written = (await HANDLERS.memory_write({ content: "a fact" }, ctx)) as { id: string };
     await assert.rejects(
