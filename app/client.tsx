@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Network,
   Search,
@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import { localeOf, otherLocale, stringsFor, type Locale } from "./i18n.js";
+import { otherMode, resolveMode, type ThemeMode } from "./theme.js";
 
 /** Short local time for a timeline label: date plus minute, no seconds. */
 function shortTime(iso: string): string {
@@ -302,6 +303,42 @@ export default function Inspector() {
     setLocale(localeOf(typeof navigator === "undefined" ? undefined : navigator.language));
   }, []);
   const t = stringsFor(locale);
+
+  // THEME. One state, one effect, and no way for a mount-time read to undo a click.
+  //
+  // MEASURED, over three attempts. The first version had two effects: one read the preference on mount, one wrote the
+  // DOM. A MutationObserver on a single click recorded THREE writes -- dark, light, dark -- because the mount effect
+  // ran again on a remount and restored the stored value over the user's choice. A `useRef` latch did not help: a new
+  // instance gets a fresh ref, so the latch was still false.
+  //
+  // The structural fix is that there is nothing left to race. The stored preference is now read ONCE as the initial
+  // state via a lazy initialiser, which React guarantees runs before the first render and never again. The effect only
+  // writes what the state already says.
+  //
+  // It reads the browser at initialisation, so the first client render can differ from the server output -- but this
+  // component is `"use client"` and the theme lives on <html>, not in the markup React hydrates, so there is no
+  // mismatch to report. The alternative (render dark, correct after mount) is what produced the flicker above.
+  const [mode, setMode] = useState<ThemeMode>(() => {
+    const stored = typeof localStorage === "undefined" ? undefined : localStorage.getItem("cortexdb.theme");
+    const systemPrefersDark =
+      typeof window === "undefined" || typeof window.matchMedia !== "function"
+        ? undefined
+        : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    return resolveMode(stored, systemPrefersDark);
+  });
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.dataset.theme = mode;
+    // Persisted so the next load paints in the chosen theme. Stored as the mode rather than as a boolean so that
+    // adding a "follow the system" option later does not require migrating what is already on disk.
+    try {
+      localStorage.setItem("cortexdb.theme", mode);
+    } catch {
+      // A browser with storage disabled is not a reason to fail to render; the theme simply does not persist.
+    }
+  }, [mode]);
+
   const [nodes, setNodes] = useState<MemoryNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
   const [stats, setStats] = useState({ nodes: 0, live: 0, invalidated: 0, edges: 0, commits: 0 });
@@ -424,7 +461,7 @@ export default function Inspector() {
     <div className="flex h-screen w-full flex-col overflow-hidden">
       <header className="flex shrink-0 items-center gap-3 border-b border-line px-3 py-2">
         <Network size={14} className="text-blue-400" />
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400" title={t.appSubtitle}>
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted" title={t.appSubtitle}>
           CortexDB
         </span>
         <span className="rounded bg-panel px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-blue-400">
@@ -440,18 +477,28 @@ export default function Inspector() {
           lang={otherLocale(locale)}
           onClick={() => setLocale(otherLocale(locale))}
           title={t.localeLabel}
-          className="rounded border border-line px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-slate-400 hover:border-blue-700 hover:text-slate-200"
+          className="rounded border border-line px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-muted hover:border-blue-700 hover:text-text"
         >
           {otherLocale(locale) === "zh" ? "中文" : "EN"}
         </button>
+        {/* Labelled with the mode it switches TO, for the same reason as the language toggle above. */}
+        <button
+          data-testid="theme-toggle"
+          onClick={() => setMode(otherMode(mode))}
+          title={mode === "dark" ? t.themeLight : t.themeDark}
+          aria-label={mode === "dark" ? t.themeLight : t.themeDark}
+          className="rounded border border-line px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-muted hover:border-accent hover:text-text"
+        >
+          {mode === "dark" ? t.themeLight : t.themeDark}
+        </button>
 
-        <span data-testid="stats" className="ml-auto flex items-center gap-3 text-[10px] text-slate-500">
+        <span data-testid="stats" className="ml-auto flex items-center gap-3 text-[10px] text-muted">
           <span className="flex items-center gap-1">
-            <CircleDot size={8} className="text-emerald-500" />
+            <CircleDot size={8} className="text-emerald-600" />
             {stats.live} {t.statLive.toLowerCase()}
           </span>
           <span className="flex items-center gap-1">
-            <CircleSlash size={8} className="text-rose-500" />
+            <CircleSlash size={8} className="text-rose-600" />
             {stats.invalidated} {t.statInvalidated.toLowerCase()}
           </span>
           <span>
@@ -483,7 +530,7 @@ export default function Inspector() {
             className={`flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-[11px] ${
               tab === key
                 ? "border-blue-500 text-white"
-                : "border-transparent text-slate-500 hover:text-slate-300"
+                : "border-transparent text-muted hover:text-text"
             }`}
           >
             <Icon size={10} />
@@ -495,7 +542,7 @@ export default function Inspector() {
       {error ? (
         <div
           data-testid="error-banner"
-          className="flex shrink-0 items-center gap-2 border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-xs text-red-300"
+          className="flex shrink-0 items-center gap-2 border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-xs text-red-700"
         >
           <span className="font-semibold uppercase">{t.error}</span>
           <AlertTriangle size={11} /> {error}
@@ -517,7 +564,7 @@ export default function Inspector() {
                   if (e.key === "Enter") runRetrieve();
                 }}
                 placeholder="Ask the memory a question"
-                className="flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-slate-200 placeholder:text-slate-600 outline-none focus:border-blue-600"
+                className="flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-text placeholder:text-faint outline-none focus:border-blue-600"
               />
               <button
                 data-testid="run-retrieve"
@@ -530,7 +577,7 @@ export default function Inspector() {
             </div>
 
             {!result ? (
-              <div className="mt-16 text-center text-slate-600">
+              <div className="mt-16 text-center text-faint">
                 <Network size={30} className="mx-auto mb-2 opacity-30" />
                 <p className="text-xs">
                   Run a query to see the graph walk, the seeds it landed on, and why each
@@ -541,7 +588,7 @@ export default function Inspector() {
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-2 space-y-3">
                   <section className="rounded border border-line bg-panel p-3">
-                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
                       Ranked memories
                     </h3>
                     <ul data-testid="ranked-list" className="space-y-1">
@@ -551,14 +598,14 @@ export default function Inspector() {
                           data-testid={`ranked-${entry.id}`}
                           className="flex items-start gap-2 rounded border border-line/60 bg-ink px-2 py-1.5"
                         >
-                          <span className="w-5 shrink-0 text-right text-[10px] font-medium text-slate-600">
+                          <span className="w-5 shrink-0 text-right text-[10px] font-medium text-faint">
                             {entry.position}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block text-[11px] leading-4 text-slate-200">
+                            <span className="block text-[11px] leading-4 text-text">
                               {entry.content}
                             </span>
-                            <span className="mt-0.5 flex items-center gap-2 text-[9px] text-slate-600">
+                            <span className="mt-0.5 flex items-center gap-2 text-[9px] text-faint">
                               <span className="font-mono">{entry.id}</span>
                               <span className="text-blue-500">via {entry.via}</span>
                               {entry.is_guardrail ? (
@@ -569,10 +616,10 @@ export default function Inspector() {
                             </span>
                           </span>
                           <span className="shrink-0 text-right">
-                            <span className="block font-mono text-[10px] text-slate-400">
+                            <span className="block font-mono text-[10px] text-muted">
                               {entry.score.toFixed(5)}
                             </span>
-                            <span className="block text-[8px] text-slate-700">
+                            <span className="block text-[8px] text-faint">
                               raw {entry.rawScore.toFixed(5)}
                             </span>
                           </span>
@@ -582,11 +629,11 @@ export default function Inspector() {
                   </section>
 
                   <section className="rounded border border-line bg-panel p-3">
-                    <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+                    <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted">
                       <ArrowRight size={8} /> REPLACED_BY redirects that fired
                     </h3>
                     {result.redirects.length === 0 ? (
-                      <p className="text-[10px] text-slate-600">
+                      <p className="text-[10px] text-faint">
                         None. No invalidated node received mass from this query.
                       </p>
                     ) : (
@@ -598,13 +645,13 @@ export default function Inspector() {
                           >
                             <div className="flex items-center gap-1.5 text-[10px]">
                               <span className="font-mono text-rose-400">{redirect.from}</span>
-                              <ArrowRight size={8} className="text-slate-600" />
+                              <ArrowRight size={8} className="text-faint" />
                               <span className="font-mono text-emerald-400">{redirect.to}</span>
-                              <span className="ml-auto font-mono text-slate-500">
+                              <span className="ml-auto font-mono text-muted">
                                 energy {redirect.energy.toFixed(6)}
                               </span>
                             </div>
-                            <p className="mt-0.5 text-[9px] leading-3 text-slate-600">
+                            <p className="mt-0.5 text-[9px] leading-3 text-faint">
                               {redirect.from_content} → {redirect.to_content}
                             </p>
                           </li>
@@ -616,18 +663,18 @@ export default function Inspector() {
 
                 <div className="space-y-3">
                   <section className="rounded border border-line bg-panel p-3">
-                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
                       Power iteration
                     </h3>
                     <dl className="mb-2 space-y-0.5 text-[10px]">
                       <div className="flex justify-between">
-                        <dt className="text-slate-500">iterations</dt>
-                        <dd data-testid="iterations" className="font-mono text-slate-300">
+                        <dt className="text-muted">iterations</dt>
+                        <dd data-testid="iterations" className="font-mono text-text">
                           {result.iterations}
                         </dd>
                       </div>
                       <div className="flex justify-between">
-                        <dt className="text-slate-500">converged</dt>
+                        <dt className="text-muted">converged</dt>
                         <dd
                           className={result.converged ? "text-emerald-400" : "text-amber-400"}
                         >
@@ -635,14 +682,14 @@ export default function Inspector() {
                         </dd>
                       </div>
                       <div className="flex justify-between">
-                        <dt className="text-slate-500">residual</dt>
-                        <dd className="font-mono text-slate-300">
+                        <dt className="text-muted">residual</dt>
+                        <dd className="font-mono text-text">
                           {result.residual.toExponential(2)}
                         </dd>
                       </div>
                       <div className="flex justify-between">
-                        <dt className="text-slate-500">took</dt>
-                        <dd className="font-mono text-slate-300">{result.took_ms} ms</dd>
+                        <dt className="text-muted">took</dt>
+                        <dd className="font-mono text-text">{result.took_ms} ms</dd>
                       </div>
                     </dl>
 
@@ -652,7 +699,7 @@ export default function Inspector() {
                         const width = Math.max(2, (frame.residual / max) * 100);
                         return (
                           <div key={frame.iteration} className="flex items-center gap-1">
-                            <span className="w-4 text-right text-[8px] text-slate-700">
+                            <span className="w-4 text-right text-[8px] text-faint">
                               {frame.iteration}
                             </span>
                             <div className="h-1.5 flex-1 rounded-sm bg-ink">
@@ -661,7 +708,7 @@ export default function Inspector() {
                                 style={{ width: `${width}%` }}
                               />
                             </div>
-                            <span className="w-14 text-right font-mono text-[8px] text-slate-600">
+                            <span className="w-14 text-right font-mono text-[8px] text-faint">
                               {frame.residual.toExponential(1)}
                             </span>
                           </div>
@@ -671,7 +718,7 @@ export default function Inspector() {
                   </section>
 
                   <section className="rounded border border-line bg-panel p-3">
-                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
                       Seed vector
                     </h3>
                     <ul data-testid="seed-list" className="space-y-1">
@@ -679,15 +726,15 @@ export default function Inspector() {
                         <li key={seed.id} className="text-[9px]">
                           <div className="flex items-center gap-1">
                             <span className="font-mono text-blue-400">{seed.id}</span>
-                            <span className="ml-auto font-mono text-slate-500">
+                            <span className="ml-auto font-mono text-muted">
                               {seed.seedScore.toFixed(5)}
                             </span>
                           </div>
-                          <div className="truncate text-slate-700">{seed.content}</div>
+                          <div className="truncate text-faint">{seed.content}</div>
                         </li>
                       ))}
                     </ul>
-                    <p className="mt-2 text-[9px] leading-3 text-slate-700">
+                    <p className="mt-2 text-[9px] leading-3 text-faint">
                       Invalidated nodes CAN seed a query, so stale vocabulary lands on the
                       dead fact and its mass is redirected to current truth. They are never
                       returned.
@@ -706,16 +753,16 @@ export default function Inspector() {
                 data-testid="compile-query"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-slate-200 outline-none focus:border-blue-600"
+                className="flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-text outline-none focus:border-blue-600"
               />
               <div className="flex items-center gap-1 rounded border border-line bg-panel px-2">
-                <span className="text-[9px] text-slate-500">max tokens</span>
+                <span className="text-[9px] text-muted">max tokens</span>
                 <input
                   data-testid="budget-input"
                   type="number"
                   value={budget}
                   onChange={(e) => setBudget(Number(e.target.value))}
-                  className="w-16 bg-transparent text-[11px] text-slate-200 outline-none"
+                  className="w-16 bg-transparent text-[11px] text-text outline-none"
                 />
               </div>
               <button
@@ -729,7 +776,7 @@ export default function Inspector() {
             </div>
 
             {!context ? (
-              <div className="mt-16 text-center text-slate-600">
+              <div className="mt-16 text-center text-faint">
                 <Package size={30} className="mx-auto mb-2 opacity-30" />
                 <p className="text-xs">
                   Compile a query into a token-bounded context fragment.
@@ -738,7 +785,7 @@ export default function Inspector() {
             ) : (
               <div className="grid grid-cols-2 gap-3">
                 <section className="rounded border border-line bg-panel p-3">
-                  <h3 className="mb-2 flex items-center gap-2 text-[10px] uppercase tracking-wider text-slate-500">
+                  <h3 className="mb-2 flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted">
                     Compiled output
                     <span
                       data-testid="token-count"
@@ -753,7 +800,7 @@ export default function Inspector() {
                   </h3>
                   <pre
                     data-testid="compiled-text"
-                    className="max-h-[520px] overflow-auto whitespace-pre-wrap rounded bg-ink p-2 font-mono text-[9px] leading-4 text-slate-400"
+                    className="max-h-[520px] overflow-auto whitespace-pre-wrap rounded bg-ink p-2 font-mono text-[9px] leading-4 text-muted"
                   >
                     {context.text}
                   </pre>
@@ -761,22 +808,22 @@ export default function Inspector() {
 
                 <div className="space-y-3">
                   <section className="rounded border border-line bg-panel p-3">
-                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                    <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
                       Blocks
                     </h3>
                     {context.blocks.map((block) => (
                       <div key={block.kind} className="mb-2">
                         <div className="mb-1 flex items-center gap-1">
-                          <span className="text-[9px] font-medium text-slate-400">
+                          <span className="text-[9px] font-medium text-muted">
                             {block.kind}
                           </span>
-                          <span className="text-[8px] text-slate-700">
+                          <span className="text-[8px] text-faint">
                             {block.tokens} tokens · {block.items.length} items
                           </span>
                         </div>
                         <ul className="space-y-0.5">
                           {block.items.map((item) => (
-                            <li key={item.id} className="truncate text-[9px] text-slate-600">
+                            <li key={item.id} className="truncate text-[9px] text-faint">
                               · {item.content}
                             </li>
                           ))}
@@ -799,7 +846,7 @@ export default function Inspector() {
                       </p>
                       <ul className="space-y-0.5">
                         {context.omitted.slice(0, 6).map((entry) => (
-                          <li key={entry.id} className="truncate text-[9px] text-slate-500">
+                          <li key={entry.id} className="truncate text-[9px] text-muted">
                             · {entry.content}
                           </li>
                         ))}
@@ -808,7 +855,7 @@ export default function Inspector() {
                   ) : (
                     <section
                       data-testid="omitted-panel"
-                      className="rounded border border-emerald-900/40 bg-emerald-950/20 p-2 text-[9px] text-emerald-500"
+                      className="rounded border border-emerald-900/40 bg-emerald-950/20 p-2 text-[9px] text-emerald-600"
                     >
                       Nothing omitted: everything relevant fit in the budget.
                     </section>
@@ -821,16 +868,16 @@ export default function Inspector() {
 
         {tab === "timeline" ? (
           <div className="mx-auto max-w-5xl">
-            <p className="mb-3 text-[10px] leading-4 text-slate-500">
+            <p className="mb-3 text-[10px] leading-4 text-muted">
               A correction never overwrites a row. The superseded fact keeps an{" "}
               <span className="text-rose-400">invalidated_at</span> and stays queryable for
               &quot;what did we believe then&quot;. Activity is the instantaneous decay
-              weight <span className="font-mono text-slate-600">w_i</span>.
+              weight <span className="font-mono text-faint">w_i</span>.
             </p>
 
             <div className="grid grid-cols-2 gap-3">
               <section className="rounded border border-line bg-panel p-3">
-                <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-emerald-500">
+                <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-emerald-600">
                   <CircleDot size={8} /> Live ({liveNodes.length})
                 </h3>
                 <ul data-testid="live-list" className="space-y-[3px]">
@@ -845,10 +892,10 @@ export default function Inspector() {
                       ) : (
                         <CircleDot size={8} className="mt-0.5 shrink-0 text-emerald-600" />
                       )}
-                      <span className="min-w-0 flex-1 text-[10px] leading-3.5 text-slate-300">
+                      <span className="min-w-0 flex-1 text-[10px] leading-3.5 text-text">
                         {node.content}
                       </span>
-                      <span className="shrink-0 font-mono text-[9px] text-slate-600">
+                      <span className="shrink-0 font-mono text-[9px] text-faint">
                         {node.activity.toFixed(3)}
                       </span>
                     </li>
@@ -857,7 +904,7 @@ export default function Inspector() {
               </section>
 
               <section className="rounded border border-line bg-panel p-3">
-                <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-rose-500">
+                <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-rose-600">
                   <CircleSlash size={8} /> Superseded ({deadNodes.length})
                 </h3>
                 <ul data-testid="dead-list" className="space-y-[3px]">
@@ -867,34 +914,34 @@ export default function Inspector() {
                       data-testid={`dead-${node.id}`}
                       className="rounded bg-ink px-1.5 py-1"
                     >
-                      <span className="block text-[10px] leading-3.5 text-slate-500 line-through decoration-rose-800/60">
+                      <span className="block text-[10px] leading-3.5 text-muted line-through decoration-rose-800/60">
                         {node.content}
                       </span>
-                      <span className="text-[8px] text-slate-700">
+                      <span className="text-[8px] text-faint">
                         invalidated {node.invalidated_at?.slice(0, 19).replace("T", " ")}
                       </span>
                     </li>
                   ))}
                   {deadNodes.length === 0 ? (
-                    <li className="text-[10px] text-slate-700">Nothing superseded yet.</li>
+                    <li className="text-[10px] text-faint">Nothing superseded yet.</li>
                   ) : null}
                 </ul>
               </section>
             </div>
 
             <section className="mt-3 rounded border border-line bg-panel p-3">
-              <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+              <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
                 Causal edges ({edges.length})
               </h3>
               <ul data-testid="edge-list" className="grid grid-cols-2 gap-1">
                 {edges.map((edge) => (
                   <li key={edge.id} className="flex items-center gap-1 text-[9px]">
-                    <span className="font-mono text-slate-500">{edge.from}</span>
-                    <span className={EDGE_COLOR[edge.kind] ?? "text-slate-500"}>
+                    <span className="font-mono text-muted">{edge.from}</span>
+                    <span className={EDGE_COLOR[edge.kind] ?? "text-muted"}>
                       {edge.kind}
                     </span>
-                    <span className="font-mono text-slate-500">{edge.to}</span>
-                    <span className="ml-auto font-mono text-slate-700">
+                    <span className="font-mono text-muted">{edge.to}</span>
+                    <span className="ml-auto font-mono text-faint">
                       φ{edge.weight.toFixed(1)}
                     </span>
                   </li>
@@ -915,7 +962,7 @@ export default function Inspector() {
               </div>
             ) : null}
 
-            <p className="mb-3 text-[10px] leading-4 text-slate-500">
+            <p className="mb-3 text-[10px] leading-4 text-muted">
               Every mutation records an append-only commit with its operations. Rollback
               replays them in reverse, which makes the restore exact rather than
               approximate.
@@ -928,21 +975,21 @@ export default function Inspector() {
                   data-testid={`commit-${commit.id}`}
                   className="flex items-center gap-2 rounded border border-line bg-panel px-2 py-1.5"
                 >
-                  <GitCommitVertical size={10} className="shrink-0 text-slate-600" />
+                  <GitCommitVertical size={10} className="shrink-0 text-faint" />
                   <span className="font-mono text-[9px] text-blue-400">{commit.hash}</span>
-                  <span className="min-w-0 flex-1 truncate text-[10px] text-slate-300">
+                  <span className="min-w-0 flex-1 truncate text-[10px] text-text">
                     {commit.message}
                   </span>
-                  <span className="shrink-0 text-[8px] text-slate-700">
+                  <span className="shrink-0 text-[8px] text-faint">
                     {commit.op_count} ops
                   </span>
-                  <span className="shrink-0 text-[8px] text-slate-700">
+                  <span className="shrink-0 text-[8px] text-faint">
                     {commit.created_at.slice(0, 19).replace("T", " ")}
                   </span>
                   <button
                     data-testid={`rollback-${commit.id}`}
                     onClick={() => doRollback(commit.id)}
-                    className="flex shrink-0 items-center gap-1 rounded bg-[#1e2635] px-1.5 py-0.5 text-[9px] text-slate-400 hover:text-rose-400"
+                    className="flex shrink-0 items-center gap-1 rounded bg-[#1e2635] px-1.5 py-0.5 text-[9px] text-muted hover:text-rose-400"
                   >
                     <RotateCcw size={7} /> rollback
                   </button>
@@ -955,7 +1002,7 @@ export default function Inspector() {
         {tab === "benchmark" ? (
           <div className="mx-auto max-w-5xl">
             {!bench ? (
-              <p className="text-slate-600">loading…</p>
+              <p className="text-faint">loading…</p>
             ) : !bench.available ? (
               <div
                 data-testid="benchmark-missing"
@@ -972,10 +1019,10 @@ export default function Inspector() {
 
                     return (
                       <div key={tier}>
-                        <h3 className="mb-1 flex items-center gap-2 text-[10px] uppercase tracking-wider text-slate-500">
+                        <h3 className="mb-1 flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted">
                           {tier === "fair" ? (
                             <>
-                              <Check size={8} className="text-emerald-500" /> Tier A — fair
+                              <Check size={8} className="text-emerald-600" /> Tier A — fair
                               comparison
                             </>
                           ) : tier === "ours" ? (
@@ -991,7 +1038,7 @@ export default function Inspector() {
                         </h3>
                         <table className="w-full border-collapse text-[11px]">
                           <thead>
-                            <tr className="border-b border-line text-left text-[9px] uppercase tracking-wider text-slate-500">
+                            <tr className="border-b border-line text-left text-[9px] uppercase tracking-wider text-muted">
                               <th className="py-1.5 pr-3">System</th>
                               <th className="py-1.5 pr-3 text-right">R@5</th>
                               <th className="py-1.5 pr-3 text-right">R@10</th>
@@ -1010,7 +1057,7 @@ export default function Inspector() {
                                 <tr
                                   key={system.name}
                                   className={`border-b border-line/50 ${
-                                    ours ? "bg-blue-950/20 text-white" : "text-slate-400"
+                                    ours ? "bg-blue-950/20 text-white" : "text-muted"
                                   }`}
                                 >
                                   <td className="py-1.5 pr-3">
@@ -1065,19 +1112,19 @@ export default function Inspector() {
                 </div>
 
                 <section className="mt-4 rounded border border-line bg-panel p-3">
-                  <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                  <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
                     By query kind — Recall@10
                   </h3>
-                  <p className="mb-2 text-[9px] leading-3 text-slate-600">
+                  <p className="mb-2 text-[9px] leading-3 text-faint">
                     An average hides where a system actually fails.{" "}
-                    <span className="text-slate-500">Migration (old vocab)</span> names only
+                    <span className="text-muted">Migration (old vocab)</span> names only
                     retired words, so the live answer is lexically unreachable;{" "}
-                    <span className="text-slate-500">Migration (control)</span> is the same
+                    <span className="text-muted">Migration (control)</span> is the same
                     question in the new words, which IS reachable.
                   </p>
                   <table className="w-full text-[10px]">
                     <thead>
-                      <tr className="text-left text-[9px] uppercase text-slate-600">
+                      <tr className="text-left text-[9px] uppercase text-faint">
                         <th className="py-1">System</th>
                         <th className="py-1 text-right">update</th>
                         <th className="py-1 text-right">multihop</th>
@@ -1101,7 +1148,7 @@ export default function Inspector() {
                           <tr key={system.name} className="border-t border-line/40">
                             <td
                               className={`py-1 ${
-                                system.tier === "ours" ? "text-blue-300" : "text-slate-400"
+                                system.tier === "ours" ? "text-blue-300" : "text-muted"
                               }`}
                             >
                               {system.name}
@@ -1111,7 +1158,7 @@ export default function Inspector() {
                               return (
                                 <td
                                   key={key}
-                                  className="py-1 text-right font-mono text-slate-500"
+                                  className="py-1 text-right font-mono text-muted"
                                   title={entry ? `n=${entry.count}` : "no samples"}
                                 >
                                   {entry ? (entry.recall_at_10 * 100).toFixed(1) : "—"}
@@ -1126,10 +1173,10 @@ export default function Inspector() {
                 </section>
 
                 <section className="mt-3 rounded border border-line bg-panel p-3">
-                  <h3 className="mb-2 text-[10px] uppercase tracking-wider text-slate-500">
+                  <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
                     Verdict (computed by the runner)
                   </h3>
-                  <p className="mb-2 text-[9px] leading-3 text-slate-600">
+                  <p className="mb-2 text-[9px] leading-3 text-faint">
                     A zero margin is a tie, not a win. Tier B is a measurement of what
                     staleness costs, not a competition.
                   </p>
@@ -1142,16 +1189,16 @@ export default function Inspector() {
                         {entry.tier === "unfiltered" ? (
                           <AlertTriangle size={9} className="text-amber-500" />
                         ) : entry.outcome === "win" ? (
-                          <Check size={9} className="text-emerald-500" />
+                          <Check size={9} className="text-emerald-600" />
                         ) : entry.outcome === "tie" ? (
-                          <CircleDot size={9} className="text-slate-500" />
+                          <CircleDot size={9} className="text-muted" />
                         ) : (
-                          <AlertTriangle size={9} className="text-rose-500" />
+                          <AlertTriangle size={9} className="text-rose-600" />
                         )}
-                        <span className="rounded bg-ink px-1 text-[8px] uppercase text-slate-600">
+                        <span className="rounded bg-ink px-1 text-[8px] uppercase text-faint">
                           {entry.tier}
                         </span>
-                        <span className="text-slate-400">{entry.metric}</span>
+                        <span className="text-muted">{entry.metric}</span>
                         <span
                           className={
                             entry.tier === "unfiltered"
@@ -1159,13 +1206,13 @@ export default function Inspector() {
                               : entry.outcome === "win"
                                 ? "text-emerald-400"
                                 : entry.outcome === "tie"
-                                  ? "text-slate-400"
+                                  ? "text-muted"
                                   : "text-rose-400"
                           }
                         >
                           {entry.winner}
                         </span>
-                        <span className="ml-auto font-mono text-slate-600">
+                        <span className="ml-auto font-mono text-faint">
                           {entry.margin_vs_next > 0 ? "+" : ""}
                           {entry.margin_vs_next.toFixed(2)}
                         </span>
@@ -1182,19 +1229,19 @@ export default function Inspector() {
             <section className="rounded border border-line bg-panel/60 p-3">
               <div className="mb-2 flex items-center gap-2">
                 <AlertTriangle size={12} className="text-amber-400" />
-                <h2 className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                <h2 className="text-[11px] font-medium uppercase tracking-wide text-muted">
                   Fact conflicts
                 </h2>
                 <button
                   data-testid="conflicts-refresh"
                   onClick={loadConflicts}
                   disabled={conflictsBusy}
-                  className="ml-auto rounded border border-line px-2 py-0.5 text-[10px] text-slate-300 hover:bg-line/40 disabled:opacity-50"
+                  className="ml-auto rounded border border-line px-2 py-0.5 text-[10px] text-text hover:bg-line/40 disabled:opacity-50"
                 >
                   {conflictsBusy ? "scanning…" : "Rescan"}
                 </button>
               </div>
-              <p className="text-[11px] leading-relaxed text-slate-500">
+              <p className="text-[11px] leading-relaxed text-muted">
                 Two facts conflict when they assert <em>incompatible values</em> for the same
                 subject and attribute while both are live. Temporal overlap alone is not a
                 conflict — a fact and its exception can both hold — and a supersession is a
@@ -1203,11 +1250,11 @@ export default function Inspector() {
             </section>
 
             {conflicts === null ? (
-              <p className="px-3 text-[11px] text-slate-500">
+              <p className="px-3 text-[11px] text-muted">
                 {conflictsBusy ? "Scanning every live fact…" : "Not scanned yet."}
               </p>
             ) : conflicts.conflicts.length === 0 ? (
-              <p data-testid="conflicts-empty" className="px-3 text-[11px] text-slate-500">
+              <p data-testid="conflicts-empty" className="px-3 text-[11px] text-muted">
                 No conflicts across {conflicts.examined} examined fact
                 {conflicts.examined === 1 ? "" : "s"}.{" "}
                 {conflicts.unparsed.length > 0
@@ -1234,40 +1281,40 @@ export default function Inspector() {
                             ? "text-rose-400"
                             : conflict.severity === "warning"
                               ? "text-amber-400"
-                              : "text-slate-400"
+                              : "text-muted"
                         }
                       >
                         {conflict.severity}
                       </span>
-                      <span className="text-slate-500">{conflict.kind}</span>
-                      <span className="font-mono normal-case text-slate-300">
+                      <span className="text-muted">{conflict.kind}</span>
+                      <span className="font-mono normal-case text-text">
                         {conflict.subject}
                       </span>
                     </div>
 
-                    <p className="mb-2 text-[11px] text-slate-400">{conflict.because}</p>
+                    <p className="mb-2 text-[11px] text-muted">{conflict.because}</p>
 
                     <div className="grid gap-2 sm:grid-cols-2">
                       {[conflict.left, conflict.right].map((side) => (
                         <div key={side.nodeId} className="rounded border border-line/60 bg-ink/40 p-2">
-                          <div className="font-mono text-[10px] text-slate-500">{side.nodeId}</div>
-                          <div className="text-[11px] text-slate-300">
+                          <div className="font-mono text-[10px] text-muted">{side.nodeId}</div>
+                          <div className="text-[11px] text-text">
                             {side.attribute} = {side.negated ? "not " : ""}
                             {side.value}
                           </div>
-                          <div className="text-[10px] text-slate-500">{side.authority}</div>
+                          <div className="text-[10px] text-muted">{side.authority}</div>
                         </div>
                       ))}
                     </div>
 
                     <div className="mt-2 border-t border-line/60 pt-2 text-[11px]">
-                      <span className="text-slate-500">suggested: </span>
-                      <span className="font-mono text-slate-300">{conflict.suggestion.action}</span>
-                      <span className="text-slate-500">
+                      <span className="text-muted">suggested: </span>
+                      <span className="font-mono text-text">{conflict.suggestion.action}</span>
+                      <span className="text-muted">
                         {" "}
                         · confidence {conflict.suggestion.confidence.toFixed(2)}
                       </span>
-                      <p className="mt-1 text-slate-400">{conflict.suggestion.rationale}</p>
+                      <p className="mt-1 text-muted">{conflict.suggestion.rationale}</p>
                     </div>
                   </li>
                 ))}
@@ -1276,18 +1323,18 @@ export default function Inspector() {
 
             {conflicts !== null && conflicts.undecided.length > 0 ? (
               <section className="rounded border border-line bg-panel/40 p-3">
-                <h3 className="mb-1 text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                <h3 className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted">
                   Overlapping but not shown to contradict
                 </h3>
-                <p className="mb-1 text-[11px] text-slate-500">
+                <p className="mb-1 text-[11px] text-muted">
                   Reported, not escalated. Two live facts about the same subject can legitimately
                   overlap, and calling that a conflict would teach an operator to ignore this panel.
                 </p>
                 <ul className="space-y-1">
                   {conflicts.undecided.map((pair) => (
-                    <li key={`${pair.left}-${pair.right}`} className="text-[10px] text-slate-500">
-                      <span className="font-mono text-slate-400">{pair.left}</span> ·{" "}
-                      <span className="font-mono text-slate-400">{pair.right}</span> — {pair.reason}
+                    <li key={`${pair.left}-${pair.right}`} className="text-[10px] text-muted">
+                      <span className="font-mono text-muted">{pair.left}</span> ·{" "}
+                      <span className="font-mono text-muted">{pair.right}</span> — {pair.reason}
                     </li>
                   ))}
                 </ul>
@@ -1300,33 +1347,33 @@ export default function Inspector() {
             <section className="rounded border border-line bg-panel/60 p-3">
               <div className="mb-2 flex items-center gap-2">
                 <GitCompareArrows size={12} className="text-blue-400" />
-                <h2 className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                <h2 className="text-[11px] font-medium uppercase tracking-wide text-muted">
                   Two points in time
                 </h2>
               </div>
-              <p className="mb-2 text-[11px] leading-relaxed text-slate-500">
+              <p className="mb-2 text-[11px] leading-relaxed text-muted">
                 What was true then, what is true now, and which single fact replaced which. A
                 supersession shows up as one removal and one addition — pairing them requires the
-                recorded <code className="text-slate-400">REPLACED_BY</code> edge, not a guess that
+                recorded <code className="text-muted">REPLACED_BY</code> edge, not a guess that
                 two sentences look alike.
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
-                <label className="text-[10px] uppercase tracking-wide text-slate-600">before</label>
+                <label className="text-[10px] uppercase tracking-wide text-faint">before</label>
                 <input
                   data-testid="diff-before"
                   type="datetime-local"
                   value={diffBefore}
                   onChange={(event) => setDiffBefore(event.target.value)}
-                  className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-slate-200 outline-none focus:border-blue-600"
+                  className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-text outline-none focus:border-blue-600"
                 />
-                <label className="text-[10px] uppercase tracking-wide text-slate-600">after</label>
+                <label className="text-[10px] uppercase tracking-wide text-faint">after</label>
                 <input
                   data-testid="diff-after"
                   type="datetime-local"
                   value={diffAfter}
                   onChange={(event) => setDiffAfter(event.target.value)}
-                  className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-slate-200 outline-none focus:border-blue-600"
+                  className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-text outline-none focus:border-blue-600"
                 />
                 <button
                   data-testid="diff-run"
@@ -1351,14 +1398,14 @@ export default function Inspector() {
                     <span className="rounded bg-amber-950/40 px-1.5 py-0.5 text-amber-400">
                       ~{diffResult.counts.changed} changed
                     </span>
-                    <span className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-500">
+                    <span className="rounded bg-panel px-1.5 py-0.5 text-muted">
                       {diffResult.counts.unchanged} unchanged
                     </span>
                   </div>
 
                   {diffResult.changed.length > 0 ? (
                     <div>
-                      <div className="mb-1 text-[10px] uppercase tracking-wide text-slate-600">
+                      <div className="mb-1 text-[10px] uppercase tracking-wide text-faint">
                         Replaced
                       </div>
                       <div className="space-y-1.5">
@@ -1371,7 +1418,7 @@ export default function Inspector() {
                               {pair.from.content}
                             </div>
                             <div className="mt-0.5 text-emerald-400">{pair.to.content}</div>
-                            <div className="mt-1 text-[9.5px] text-slate-600">
+                            <div className="mt-1 text-[9.5px] text-faint">
                               {pair.topic || "untopiced"} · from {shortTime(pair.from.valid_from)} to{" "}
                               {shortTime(pair.to.valid_from)}
                             </div>
@@ -1383,7 +1430,7 @@ export default function Inspector() {
 
                   {diffResult.added.length > 0 ? (
                     <div>
-                      <div className="mb-1 text-[10px] uppercase tracking-wide text-slate-600">
+                      <div className="mb-1 text-[10px] uppercase tracking-wide text-faint">
                         Newly true
                       </div>
                       <ul className="space-y-0.5 font-mono text-[10.5px] text-emerald-400/90">
@@ -1396,7 +1443,7 @@ export default function Inspector() {
 
                   {diffResult.removed.length > 0 ? (
                     <div>
-                      <div className="mb-1 text-[10px] uppercase tracking-wide text-slate-600">
+                      <div className="mb-1 text-[10px] uppercase tracking-wide text-faint">
                         No longer true
                       </div>
                       <ul className="space-y-0.5 font-mono text-[10.5px] text-rose-400/80">
@@ -1416,14 +1463,14 @@ export default function Inspector() {
             <section className="rounded border border-line bg-panel/60 p-3">
               <div className="mb-2 flex items-center gap-2">
                 <ShieldCheck size={12} className="text-blue-400" />
-                <h2 className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                <h2 className="text-[11px] font-medium uppercase tracking-wide text-muted">
                   Executable guardrail verifier
                 </h2>
               </div>
-              <p className="mb-2 text-[11px] leading-relaxed text-slate-500">
+              <p className="mb-2 text-[11px] leading-relaxed text-muted">
                 Checks a proposed command against every rule <em>before</em> it runs.
                 Deterministic regex, not a model: a guardrail that can be argued with is not a
-                guardrail. Read <code className="text-slate-400">enforced</code> before treating
+                guardrail. Read <code className="text-muted">enforced</code> before treating
                 a pass as approval.
               </p>
 
@@ -1437,7 +1484,7 @@ export default function Inspector() {
                   }}
                   placeholder="git push --force origin main"
                   spellCheck={false}
-                  className="flex-1 rounded border border-line bg-ink px-2 py-1.5 font-mono text-[11px] text-slate-200 outline-none placeholder:text-slate-700 focus:border-blue-600"
+                  className="flex-1 rounded border border-line bg-ink px-2 py-1.5 font-mono text-[11px] text-text outline-none placeholder:text-faint focus:border-blue-600"
                 />
                 <button
                   data-testid="verify-run"
@@ -1463,7 +1510,7 @@ export default function Inspector() {
                   <button
                     key={sample}
                     onClick={() => setVerifyAction_(sample)}
-                    className="rounded border border-line/60 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 hover:border-line hover:text-slate-300"
+                    className="rounded border border-line/60 px-1.5 py-0.5 font-mono text-[10px] text-muted hover:border-line hover:text-text"
                   >
                     {sample}
                   </button>
@@ -1492,7 +1539,7 @@ export default function Inspector() {
                     data-testid="verify-verdict"
                     className={`font-mono text-[12px] font-medium ${
                       verifyResult.verdict === "BLOCKED"
-                        ? "text-rose-300"
+                        ? "text-rose-700"
                         : verifyResult.verdict === "WARN"
                           ? "text-amber-300"
                           : "text-emerald-300"
@@ -1500,16 +1547,16 @@ export default function Inspector() {
                   >
                     {verifyResult.verdict}
                   </span>
-                  <span className="rounded border border-line/60 px-1 py-0.5 font-mono text-[9px] text-slate-500">
+                  <span className="rounded border border-line/60 px-1 py-0.5 font-mono text-[9px] text-muted">
                     enforced: {String(verifyResult.enforced)}
                   </span>
-                  <span className="ml-auto font-mono text-[10px] text-slate-600">
+                  <span className="ml-auto font-mono text-[10px] text-faint">
                     {verifyResult.violations.length} violation
                     {verifyResult.violations.length === 1 ? "" : "s"}
                   </span>
                 </div>
 
-                <p className="mt-1.5 text-[11px] text-slate-500">{verifyResult.interpretation}</p>
+                <p className="mt-1.5 text-[11px] text-muted">{verifyResult.interpretation}</p>
 
                 {verifyResult.violations.length > 0 ? (
                   <ul className="mt-2 space-y-1.5">
@@ -1519,7 +1566,7 @@ export default function Inspector() {
                         className="rounded border border-line/60 bg-ink/60 p-2"
                       >
                         <div className="flex items-baseline gap-2">
-                          <span className="font-mono text-[10px] text-slate-500">
+                          <span className="font-mono text-[10px] text-muted">
                             {violation.ruleId}
                           </span>
                           <span
@@ -1531,12 +1578,12 @@ export default function Inspector() {
                           >
                             {violation.severity}
                           </span>
-                          <span className="ml-auto font-mono text-[9px] text-slate-600">
+                          <span className="ml-auto font-mono text-[9px] text-faint">
                             {violation.kind}
                           </span>
                         </div>
-                        <p className="mt-1 text-[11px] text-slate-300">{violation.ruleText}</p>
-                        <p className="mt-0.5 text-[10px] text-slate-500">
+                        <p className="mt-1 text-[11px] text-text">{violation.ruleText}</p>
+                        <p className="mt-0.5 text-[10px] text-muted">
                           {violation.explanation}
                         </p>
                         {violation.matched.length > 0 ? (
@@ -1544,7 +1591,7 @@ export default function Inspector() {
                             matched: {violation.matched}
                           </p>
                         ) : null}
-                        <p className="mt-0.5 font-mono text-[9px] text-slate-600">
+                        <p className="mt-0.5 font-mono text-[9px] text-faint">
                           /{violation.pattern}/
                         </p>
                       </li>
@@ -1555,7 +1602,7 @@ export default function Inspector() {
                 {verifyResult.notices.length > 0 ? (
                   <ul className="mt-2 space-y-1">
                     {verifyResult.notices.map((notice, index) => (
-                      <li key={index} className="text-[10px] text-slate-500">
+                      <li key={index} className="text-[10px] text-muted">
                         notice: {notice}
                       </li>
                     ))}
@@ -1566,10 +1613,10 @@ export default function Inspector() {
 
             <section className="rounded border border-line bg-panel/60 p-3">
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                <h3 className="text-[11px] font-medium uppercase tracking-wide text-muted">
                   Rule library
                 </h3>
-                <span className="font-mono text-[10px] text-slate-600">
+                <span className="font-mono text-[10px] text-faint">
                   {verifyRules.filter((rule) => rule.enforceable).length}/
                   {verifyRules.length} enforceable
                 </span>
@@ -1583,14 +1630,14 @@ export default function Inspector() {
                           ? "bg-rose-950 text-rose-400"
                           : rule.severity === "warn"
                             ? "bg-amber-950 text-amber-400"
-                            : "bg-slate-900 text-slate-500"
+                            : "bg-panel text-muted"
                       }`}
                     >
                       {rule.severity}
                     </span>
-                    <span className="text-slate-400">{rule.text}</span>
+                    <span className="text-muted">{rule.text}</span>
                     {!rule.enforceable ? (
-                      <span className="ml-auto shrink-0 font-mono text-[9px] text-slate-600">
+                      <span className="ml-auto shrink-0 font-mono text-[9px] text-faint">
                         prose only
                       </span>
                     ) : null}

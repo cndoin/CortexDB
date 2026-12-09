@@ -3,10 +3,19 @@
 /* Tailwind 4 takes theme values from CSS instead of a JS config file.
    These three custom colours were `theme.extend.colors` in tailwind.config.ts.
    `inline` keeps them as literal values so bg-ink / bg-panel / border-line behave as before. */
+/* EVERY COLOUR IS A CSS CUSTOM PROPERTY so one attribute on <html> swaps the whole palette.
+   The values are NOT written here: they are emitted from app/theme.ts, which measures every pair in tests/theme.test.ts.
+   A palette split between a stylesheet and a TypeScript file drifts; this project has already been burned by exactly
+   that with the OpenAPI document. */
 @theme inline {
-  --color-ink: #0a0c11;
-  --color-panel: #12161f;
-  --color-line: #1f2633;
+  --color-ink: var(--ink);
+  --color-panel: var(--panel);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-thumb: var(--thumb);
 }
 
 /* Content detection is automatic in Tailwind 4: it scans the project for class names,

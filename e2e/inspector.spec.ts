@@ -19,6 +19,85 @@ test.describe("inspector", () => {
     await expect(page.getByTestId("stats")).toContainText(/\d+ invalidated/);
   });
 
+  test("the theme toggle repaints the page, and both palettes stay readable", async ({ page }) => {
+    await page.goto("/");
+
+    // MEASURED, not eyeballed. Module 19 claims 深色和浅色模式, and there are three ways to fail it: a toggle that flips
+    // an attribute while the page stays dark, a light page whose text cannot be read, and a page that forgets the
+    // choice on reload.
+    //
+    // THREE CORRECTIONS IN THIS TEST, all mine, all found by running it:
+    //   1. It first asserted the page STARTS dark. Playwright reports prefers-color-scheme: light with empty storage, so
+    //      the page correctly starts light -- that assertion was testing the harness rather than the toggle.
+    //   2. It then compared colours read immediately after the click against a pre-click snapshot, but body has a 120 ms
+    //      colour transition, so it compared two mid-transition frames.
+    //   3. Worst, its settle helper seeded its memo with "", and "".split("|") yields undefined, so the contrast check
+    //      compared undefined with undefined and reported 1.0 -- indistinguishable from a real colour collision.
+    // The helper now waits for the value to be stable AND requires it to be a real reading before returning.
+    const snapshot = () =>
+      page.evaluate(() => {
+        const style = getComputedStyle(document.body);
+        return {
+          background: style.backgroundColor,
+          color: style.color,
+          theme: document.documentElement.dataset.theme ?? "",
+        };
+      });
+
+    const settled = async () => {
+      let previous: Awaited<ReturnType<typeof snapshot>> | null = null;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const current = await snapshot();
+        if (
+          previous !== null &&
+          current.background === previous.background &&
+          current.color === previous.color &&
+          current.theme === previous.theme &&
+          current.theme !== ""
+        ) {
+          return current;
+        }
+        previous = current;
+        await page.waitForTimeout(100);
+      }
+      throw new Error(`the page never settled: ${JSON.stringify(previous)}`);
+    };
+
+    const luminance = (rgb: string) => {
+      const parts = (rgb.match(/\d+/g) ?? ["0", "0", "0"]).slice(0, 3).map(Number) as [number, number, number];
+      const channel = (value: number) => {
+        const scaled = value / 255;
+        return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(parts[0]) + 0.7152 * channel(parts[1]) + 0.0722 * channel(parts[2]);
+    };
+    const ratio = (foreground: string, background: string) => {
+      const a = luminance(foreground);
+      const b = luminance(background);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    };
+
+    const first = await settled();
+    expect(["dark", "light"]).toContain(first.theme);
+
+    await page.getByTestId("theme-toggle").click();
+    const expected = first.theme === "dark" ? "light" : "dark";
+    await expect.poll(async () => (await settled()).theme).toBe(expected);
+
+    const second = await settled();
+    expect(second.background).not.toBe(first.background);
+    expect(second.color).not.toBe(first.color);
+
+    // The readability claim, computed from what the browser actually applied -- in BOTH palettes, because a toggle only
+    // proves the attribute changed, not that either theme is usable.
+    expect(ratio(first.color, first.background)).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(second.color, second.background)).toBeGreaterThanOrEqual(4.5);
+
+    // And it survives a reload, or the toggle is decoration rather than a preference.
+    await page.reload();
+    await expect.poll(async () => (await settled()).theme).toBe(expected);
+  });
+
   test("the language toggle switches the whole surface, not just one label", async ({ page }) => {
     await page.goto("/");
 

@@ -25,6 +25,8 @@ export interface Strings {
   readonly appTitle: string;
   readonly appSubtitle: string;
   readonly localeLabel: string;
+  readonly themeLight: string;
+  readonly themeDark: string;
   readonly refresh: string;
   readonly loading: string;
   readonly error: string;
@@ -110,6 +112,8 @@ const EN: Strings = {
   appTitle: "CortexDB Inspector",
   appSubtitle: "Local-first temporal memory for AI agents",
   localeLabel: "Language",
+  themeLight: "Light",
+  themeDark: "Dark",
   refresh: "Refresh",
   loading: "Loading",
   error: "Error",
@@ -185,6 +189,8 @@ const ZH: Strings = {
   appTitle: "CortexDB 检视台",
   appSubtitle: "面向 AI Agent 的本地优先时间记忆",
   localeLabel: "语言",
+  themeLight: "浅色",
+  themeDark: "深色",
   refresh: "刷新",
   loading: "加载中",
   error: "错误",

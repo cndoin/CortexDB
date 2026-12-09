@@ -1,7 +1,17 @@
 @import "./tailwind-theme.css";
 
-:root {
+/* Dark is the default and light is an override, rather than both being equal branches: a page rendered before the
+   preference is read must look like the product's default, not like an unstyled flash. `color-scheme` is set per theme so
+   the browser's own scrollbars and form controls follow, instead of staying dark on a light page. */
+:root,
+[data-theme="dark"] {
   color-scheme: dark;
+  --ink: #0a0c11; --panel: #12161f; --line: #57667f; --text: #d7e0ee; --muted: #94a3b8; --faint: #7c8ba1; --accent: #3b82f6; --thumb: #232c3b;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --ink: #f8fafc; --panel: #ffffff; --line: #7c8ba1; --text: #1e293b; --muted: #475569; --faint: #475569; --accent: #2563eb; --thumb: #94a3b8;
 }
 
 html,
@@ -9,11 +19,15 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: #0a0c11;
-  color: #d7e0ee;
+  /* `background-color` rather than the `background` shorthand: the shorthand resets background-image, which a caller
+     embedding this may have set, and it is not this stylesheet's business to clear it. */
+  background-color: var(--ink);
+  color: var(--text);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
+  /* A theme change is a large-area colour change; without this it reads as a flicker. */
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 * {
@@ -26,14 +40,14 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0a0c11;
+  background: var(--ink);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #232c3b;
+  background: var(--thumb);
   border-radius: 5px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2f3a4d;
+  background: var(--line);
 }
