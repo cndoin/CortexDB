@@ -6,6 +6,7 @@
  * the guarantee the compiler actually makes.
  */
 import { compile, estimateTokens } from "../src/engine/compiler.js";
+import { makeNode } from "../src/engine/node.js";
 
 const subjects = [
   "database migration", "cache invalidation", "queue backpressure", "auth token rotation",
@@ -15,23 +16,14 @@ const subjects = [
 ];
 
 const ranked = subjects.map((subject, i) => ({
-  node: {
+  node: makeNode({
     id: `n${i}`,
     content:
       `The ${subject} procedure was revised after the ${i}th incident: it now requires an ` +
       `explicit approval step, a two-person review, a documented rollback path and a ` +
       `monitoring check that fires within five minutes of the change landing.`,
-    valid_from: "2026-01-01T00:00:00Z",
-    invalidated_at: null,
-    source_authority: "AI_INFERRED" as const,
-    alpha: 0.6,
-    validation_count: 0,
-    last_activated_at: "2026-01-01T00:00:00Z",
     is_guardrail: i === 0,
-    session_id: "",
-    topic: "",
-    created_commit: 0,
-  },
+  }),
   score: 1 - i * 0.01,
   rawScore: 1 - i * 0.01,
   seedScore: 0,

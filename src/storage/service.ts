@@ -36,6 +36,21 @@ import {
   type SourceAuthority,
   type SynPPRConfig,
 } from "../engine/types.js";
+import {
+  buildTimeline,
+  canonicalInstant,
+  detectConflicts,
+  intervalOf,
+  isAnswerableAt,
+  isCurrentlyTrue,
+  supersededValidTo,
+  toMillis,
+  validateValidity,
+  type TimelineEntry,
+  type ConflictPair,
+} from "../engine/temporal.js";
+import { nodeFromRow } from "../engine/node.js";
+import { TemporalRedirectIndex } from "../engine/redirect-index.js";
 
 export interface ServiceOptions {
   dbPath: string;
@@ -54,6 +69,16 @@ export interface UpsertInput {
   topic?: string;
   /** When this fact becomes true. Defaults to now. */
   valid_from?: string;
+  /** When this fact stops being true, if it is already known. Defaults to open. */
+  valid_to?: string | null;
+  /**
+   * When the database recorded this version. Defaults to now.
+   *
+   * Supplied for imports and for reproducing a historical write. It is NOT the valid time:
+   * a backdated correction takes `valid_from` in the past and leaves this at now, which is
+   * the whole point of carrying two clocks.
+   */
+  recorded_at?: string;
   /** Ids this fact supersedes. Each gets a REPLACED_BY edge from the old node. */
   replaces?: string[];
   /** Causal links to existing nodes. */
@@ -71,6 +96,8 @@ interface NodeRow {
   id: string;
   content: string;
   valid_from: string;
+  valid_to: string | null;
+  recorded_at: string;
   invalidated_at: string | null;
   source_authority: string;
   alpha: number;
@@ -83,20 +110,9 @@ interface NodeRow {
 }
 
 function rowToNode(row: NodeRow): MemoryNode {
-  return {
-    id: row.id,
-    content: row.content,
-    valid_from: row.valid_from,
-    invalidated_at: row.invalidated_at,
-    source_authority: row.source_authority as SourceAuthority,
-    alpha: row.alpha,
-    validation_count: row.validation_count,
-    last_activated_at: row.last_activated_at,
-    is_guardrail: row.is_guardrail === 1,
-    session_id: row.session_id,
-    topic: row.topic,
-    created_commit: row.created_commit,
-  };
+  // One mapping, shared with the benchmark and the diagnostics. A second copy is how the
+  // `activation_count` drift happened; see src/engine/node.ts.
+  return nodeFromRow(row as unknown as Record<string, unknown>);
 }
 
 function rowToEdge(row: Record<string, unknown>): MemoryEdge {
@@ -108,6 +124,13 @@ function rowToEdge(row: Record<string, unknown>): MemoryEdge {
     weight: Number(row.weight),
     coactivation_count: Number(row.coactivation_count),
   };
+}
+
+/** Parse a temporal query argument, rejecting anything that is not an instant. */
+function canonicalMillis(value: string): number {
+  const millis = toMillis(value);
+  if (millis === null) throw new Error(`Not a timestamp: ${value}`);
+  return millis;
 }
 
 interface CorpusRows {
@@ -124,6 +147,8 @@ interface EmbeddedSnapshot {
 export class MemoryService {
   readonly store: Store;
   readonly config: SynPPRConfig;
+  /** Version chain index. Rebuilt from the graph on demand; see module 04. */
+  readonly redirects: TemporalRedirectIndex;
   private corpus: IndexedCorpus | undefined;
   private dataVersion: number | undefined;
   private fixedNow: number | undefined;
@@ -137,6 +162,7 @@ export class MemoryService {
     this.store = new Store({ path: options.dbPath, readonly: options.readonly });
     this.config = { ...DEFAULT_CONFIG, now: Date.now(), ...options.config };
     this.fixedNow = options.config?.now;
+    this.redirects = new TemporalRedirectIndex(this.store);
     this.readCorpusRows = this.store.db.transaction(() => ({
       nodes: this.store.allNodes() as unknown as NodeRow[],
       edges: this.store.allEdges(),
@@ -290,6 +316,7 @@ export class MemoryService {
         if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId)) throw new Error("Invalid request_id");
         fingerprint = createHash("sha256").update(JSON.stringify([
           requestedId, content, source, Boolean(input.is_guardrail), input.valid_from,
+          input.valid_to ?? null, input.recorded_at ?? null,
           String(input.session_id ?? ""), String(input.topic ?? ""), input.replaces ?? [],
           (input.links ?? []).map(({ to, kind }) => [to, kind]),
         ])).digest("hex");
@@ -312,10 +339,24 @@ export class MemoryService {
       const existing = this.store.getNode(id) as NodeRow | undefined;
       if (!existing && this.store.hasAllocatedId(id)) throw new Error(`Memory ID was already allocated: ${id}`);
 
+      // Both clocks are validated and canonicalised before anything is written. An inverted
+      // valid interval is an empty interval: the row would be stored, indexed, and never
+      // answerable, which is a silent write failure rather than a loud one.
+      const validity = validateValidity(
+        {
+          validFrom: input.valid_from ?? now,
+          validTo: input.valid_to ?? null,
+          recordedAt: input.recorded_at ?? now,
+        },
+        Date.parse(now),
+      );
+
       const node: MemoryNode = {
         id,
         content,
-        valid_from: input.valid_from ?? now,
+        valid_from: validity.valid_from,
+        valid_to: validity.valid_to,
+        recorded_at: validity.recorded_at,
         invalidated_at: null,
         source_authority: source,
         alpha: source === "USER_STATED" ? 1.0 : 0.6,
@@ -354,18 +395,50 @@ export class MemoryService {
         const old = this.store.getNode(oldId) as NodeRow | undefined;
         if (!old) continue;
 
-        // Do not re-invalidate something already invalidated: that would move its
-        // invalidated_at forward and corrupt the bi-temporal history.
-        if (old.invalidated_at === null) {
+        const oldValidTo = old.valid_to === null ? null : String(old.valid_to);
+        const nextValidTo = supersededValidTo(old.valid_from, node.valid_from);
+
+        // VALID TIME closes at the instant the successor became true, whatever the record
+        // time is. This is what makes "changed at 11:00, learned at 14:05" representable.
+        // It is done whenever the successor is actually later than the old fact, and skipped
+        // when it is not: a successor dated BEFORE the fact it replaces cannot end it later.
+        const shouldCloseValidity =
+          oldValidTo === null &&
+          toMillis(nextValidTo) !== null &&
+          (toMillis(node.valid_from) ?? 0) > (toMillis(old.valid_from) ?? 0);
+
+        // TRANSACTION TIME closes only when the successor is ALREADY true.
+        //
+        // A scheduled replacement (recorded today, true from December) must not retire the
+        // current record today. Doing that closes both clocks on the old fact -- valid until
+        // December, but "no longer current" right now -- and leaves the interval [now, December)
+        // with no answer at all: the old fact is suppressed by its transaction clock and the new
+        // one has not started. The question "when do deploys run" would have no reply for five
+        // months, which is a worse failure than staleness because it is silent.
+        //
+        // So for a future-dated successor only the VALID clock moves. The old row stays the
+        // current record and stays answerable until the successor's window opens, at which point
+        // `valid_to` does the work with no further write.
+        const successorIsLive = (toMillis(node.valid_from) ?? 0) <= (toMillis(node.recorded_at) ?? 0);
+        const shouldCloseRecord = successorIsLive && old.invalidated_at === null;
+
+        if (shouldCloseValidity || shouldCloseRecord) {
+          const after = {
+            ...old,
+            valid_to: shouldCloseValidity ? nextValidTo : old.valid_to,
+            invalidated_at: shouldCloseRecord ? node.recorded_at : old.invalidated_at,
+          };
           commit.record({
             seq: 0,
             op: "invalidate",
             target_kind: "node",
             target_id: oldId,
             before_json: JSON.stringify(old),
-            after_json: JSON.stringify({ ...old, invalidated_at: now }),
+            after_json: JSON.stringify(after),
           });
-          this.store.invalidateNode(oldId, now);
+
+          if (shouldCloseValidity) this.store.expireNode(oldId, nextValidTo);
+          if (shouldCloseRecord) this.store.invalidateNode(oldId, node.recorded_at);
           superseded.push(oldId);
         }
 
@@ -377,6 +450,21 @@ export class MemoryService {
           kind: "REPLACED_BY",
           weight: 2.0,
         });
+
+        // Keep the version index in step in the SAME transaction. A redirect table that lags the
+        // graph answers "what is current" with the previous version, which is worse than not
+        // having an index: it looks authoritative and is wrong.
+        const redirect = this.redirects.add({
+          from_id: oldId,
+          to_id: id,
+          effective_at: node.valid_from,
+          recorded_at: node.recorded_at,
+        });
+        if (redirect.cycle) {
+          // A cycle makes every member unanswerable. Refusing the write here keeps the database
+          // in a state where `current(id)` is always defined.
+          throw new Error(`Refusing a replacement that would close a cycle: ${redirect.cycle.join(" -> ")}`);
+        }
       }
 
       let edgeCount = 0;
@@ -407,8 +495,28 @@ export class MemoryService {
       if (!this.store.getNode(from)) throw new Error(`no node ${from}`);
       if (!this.store.getNode(to)) throw new Error(`no node ${to}`);
 
+      // A REPLACED_BY edge asserted directly is a version link too, so it must pass the same
+      // cycle check as a supersession. Letting the raw edge through would leave the index and the
+      // graph disagreeing, which `verify()` reports but nothing prevents.
+      if (kind === "REPLACED_BY") {
+        const cycle = this.redirects.findCycle(from, to);
+        if (cycle) throw new Error(`Refusing a replacement that would close a cycle: ${cycle.join(" -> ")}`);
+      }
+
       const commit = this.store.beginCommit(`edge ${from} -[${kind}]-> ${to}`);
-      return this.store.recordEdgeInsert(commit, { from_id: from, to_id: to, kind });
+      const inserted = this.store.recordEdgeInsert(commit, { from_id: from, to_id: to, kind });
+
+      if (kind === "REPLACED_BY" && inserted.created) {
+        const target = this.store.getNode(to)!;
+        this.redirects.add({
+          from_id: from,
+          to_id: to,
+          effective_at: String(target.valid_from),
+          recorded_at: String(target.recorded_at ?? target.valid_from),
+        });
+      }
+
+      return inserted;
     }).immediate();
     this.corpus = undefined;
     return result;
@@ -508,6 +616,8 @@ export class MemoryService {
       session_id?: string;
       topic?: string;
       valid_from?: string;
+      valid_to?: string | null;
+      recorded_at?: string;
     }[]
   ): number {
     this.store.db.transaction(() => {
@@ -520,10 +630,16 @@ export class MemoryService {
         }
         const source = row.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
         const at = row.valid_from ?? now;
+        const validity = validateValidity(
+          { validFrom: at, validTo: row.valid_to ?? null, recordedAt: row.recorded_at ?? at },
+          Date.parse(at),
+        );
         const after = {
           id: row.id,
           content: row.content,
-          valid_from: at,
+          valid_from: validity.valid_from,
+          valid_to: validity.valid_to,
+          recorded_at: validity.recorded_at,
           invalidated_at: null,
           source_authority: source,
           alpha: source === "USER_STATED" ? 1 : 0.6,
@@ -551,23 +667,57 @@ export class MemoryService {
     return rows.length;
   }
 
-  /** Invalidate many nodes at one instant, in a single commit. */
-  bulkInvalidate(entries: { id: string; at: string }[]): number {
+  /**
+   * Close facts, in one commit.
+   *
+   * Two independent effects, and the default is BOTH:
+   *
+   *   validity closes      the fact stopped being true at `at` (the world moved)
+   *   record closes        this version is no longer our current record (we moved on)
+   *
+   * A supersession does both, and that is what a caller means when they say "this fact is
+   * done". `invalidate: false` closes only the valid clock, which is the expiry case: a
+   * policy that lapsed on Friday and was never replaced.
+   *
+   * Getting the default wrong is not cosmetic. Closing only the valid clock leaves
+   * `invalidated_at` null, and every consumer that consults the transaction clock alone --
+   * including the fair BM25 baseline, and v1-era rows -- keeps treating the row as live. That
+   * mistake produced a 32% stale-leak reading on a system whose whole point is that it cannot
+   * leak, so the default is the one that closes both.
+   */
+  bulkInvalidate(entries: { id: string; at: string; invalidate?: boolean }[]): number {
     this.store.db.transaction(() => {
       const commit = this.store.beginCommit(`invalidate ${entries.length} memories`);
+      const recordedAt = new Date().toISOString();
+      let changed = 0;
       for (const entry of entries) {
         const before = this.store.getNode(entry.id);
-        if (!before || before.invalidated_at !== null) continue;
-        this.store.invalidateNode(entry.id, entry.at);
+        if (!before) continue;
+
+        const validTo = canonicalInstant(entry.at);
+        const closeValidity = before.valid_to === null;
+        const closeRecord = entry.invalidate !== false && before.invalidated_at === null;
+        if (!closeValidity && !closeRecord) continue;
+
+        const after = {
+          ...before,
+          valid_to: closeValidity ? validTo : before.valid_to,
+          invalidated_at: closeRecord ? recordedAt : before.invalidated_at,
+        };
+        if (closeValidity) this.store.expireNode(entry.id, validTo);
+        if (closeRecord) this.store.invalidateNode(entry.id, recordedAt);
+
         commit.record({
           seq: 0,
           op: "invalidate",
           target_kind: "node",
           target_id: entry.id,
           before_json: JSON.stringify(before),
-          after_json: JSON.stringify({ ...before, invalidated_at: entry.at }),
+          after_json: JSON.stringify(after),
         });
+        changed++;
       }
+      return changed;
     }).immediate();
 
     this.corpus = undefined;
@@ -581,12 +731,26 @@ export class MemoryService {
       let count = 0;
       for (const link of links) {
         if (!this.store.getNode(link.from) || !this.store.getNode(link.to)) continue;
+        if (link.kind === "REPLACED_BY") {
+          const cycle = this.redirects.findCycle(link.from, link.to);
+          if (cycle) throw new Error(`Refusing a replacement that would close a cycle: ${cycle.join(" -> ")}`);
+        }
         const { created } = this.store.recordEdgeInsert(commit, {
           from_id: link.from,
           to_id: link.to,
           kind: link.kind,
         });
-        if (created) count++;
+        if (!created) continue;
+        count++;
+        if (link.kind === "REPLACED_BY") {
+          const target = this.store.getNode(link.to)!;
+          this.redirects.add({
+            from_id: link.from,
+            to_id: link.to,
+            effective_at: String(target.valid_from),
+            recorded_at: String(target.recorded_at ?? target.valid_from),
+          });
+        }
       }
       return count;
     }).immediate();
@@ -656,19 +820,161 @@ export class MemoryService {
     };
   }
 
-  timeline(): { id: string; content: string; valid_from: string; invalidated_at: string | null; topic: string; is_guardrail: boolean; activity: number }[] {
-    return (this.store.allNodes() as unknown as NodeRow[])
-      .map(rowToNode)
+  // ---------------------------------------------------------------- temporal reads
+
+  /** The engine clock. Fixed for benchmarks and tests, wall clock otherwise. */
+  clock(now?: number): number {
+    return now ?? this.fixedNow ?? Date.now();
+  }
+
+  private allNodesAsNodes(): MemoryNode[] {
+    return (this.store.allNodes() as unknown as NodeRow[]).map(rowToNode);
+  }
+
+  /**
+   * Every version the database believed at `transactionTime` that described `validTime`.
+   *
+   * This is the query v1 could not answer, and the reason both clocks are needed:
+   * "what did we know on Tuesday about last November" has no single instant to filter on.
+   * Passing `transactionTime: null` asks for CURRENT belief, which is the ordinary case.
+   */
+  asOf(coordinate: {
+    validTime: number | string;
+    transactionTime?: number | string | null;
+    topic?: string;
+  }): { node: MemoryNode; verdict: string }[] {
+    const validTime = typeof coordinate.validTime === "number"
+      ? coordinate.validTime
+      : canonicalMillis(coordinate.validTime);
+    const transactionTime = coordinate.transactionTime === null || coordinate.transactionTime === undefined
+      ? null
+      : typeof coordinate.transactionTime === "number"
+        ? coordinate.transactionTime
+        : canonicalMillis(coordinate.transactionTime);
+
+    const nodes = this.allNodesAsNodes();
+    const results: { node: MemoryNode; verdict: string }[] = [];
+
+    for (const node of nodes) {
+      if (coordinate.topic !== undefined && node.topic !== coordinate.topic) continue;
+      if (!isAnswerableAt(node, { validTime, transactionTime })) continue;
+      results.push({
+        node,
+        verdict: node.invalidated_at === null
+          ? "current record"
+          : `superseded at ${node.invalidated_at}`,
+      });
+    }
+
+    return results.sort((a, b) => {
+      const delta = Date.parse(a.node.valid_from) - Date.parse(b.node.valid_from);
+      if (delta !== 0) return delta;
+      return a.node.id.localeCompare(b.node.id);
+    });
+  }
+
+  /**
+   * Versions of one fact, oldest valid time first, with both clocks and durations.
+   *
+   * `graph.includesSuccesors` follows REPLACED_BY so a caller can show the whole evolution
+   * ("we said 30s, then 90s, then 5m") instead of a single row.
+   */
+  history(id: string, options: { now?: number; followReplacements?: boolean } = {}): {
+    versions: TimelineEntry[];
+    replacements: string[];
+    conflicts: ConflictPair[];
+  } {
+    const reference = this.clock(options.now);
+    const ids = new Set<string>([id]);
+
+    if (options.followReplacements !== false) {
+      let frontier = [id];
+      const seen = new Set<string>([id]);
+      while (frontier.length > 0 && seen.size < 4096) {
+        const next: string[] = [];
+        for (const current of frontier) {
+          for (const edge of this.indexed.outEdges.get(current) ?? []) {
+            if (edge.kind !== "REPLACED_BY") continue;
+            if (seen.has(edge.to_id)) continue;
+            seen.add(edge.to_id);
+            ids.add(edge.to_id);
+            next.push(edge.to_id);
+          }
+        }
+        frontier = next;
+      }
+    }
+
+    const nodes = this.allNodesAsNodes().filter((node) => ids.has(node.id));
+    return {
+      versions: buildTimeline(nodes, reference),
+      replacements: [...ids].filter((entry) => entry !== id).sort(),
+      conflicts: detectConflicts(nodes, reference),
+    };
+  }
+
+  /**
+   * Facts whose valid time is still open while a LATER version of the same topic exists.
+   *
+   * A supersession that closed only the transaction clock leaves both versions true at once.
+   * That is not a cosmetic issue: `asOf` would return two answers for one question, and which
+   * one retrieval surfaced would depend on ranking rather than on truth.
+   */
+  conflicts(options: { now?: number; topic?: string } = {}): ConflictPair[] {
+    const reference = this.clock(options.now);
+    const nodes = this.allNodesAsNodes()
+      .filter((node) => options.topic === undefined || node.topic === options.topic);
+    return detectConflicts(nodes, reference);
+  }
+
+  /** Activity weight per node at the engine clock, including rows with closed validity. */
+  timeline(): {
+    id: string;
+    content: string;
+    valid_from: string;
+    valid_to: string | null;
+    recorded_at: string;
+    invalidated_at: string | null;
+    topic: string;
+    is_guardrail: boolean;
+    activity: number;
+    current: boolean;
+    future: boolean;
+  }[] {
+    const reference = this.clock();
+    return this.allNodesAsNodes()
       .map((node) => ({
         id: node.id,
         content: node.content,
         valid_from: node.valid_from,
+        valid_to: node.valid_to,
+        recorded_at: node.recorded_at,
         invalidated_at: node.invalidated_at,
         topic: node.topic,
         is_guardrail: node.is_guardrail,
-        activity: activityWeight(node, { ...this.config, now: this.fixedNow ?? Date.now() }),
+        activity: activityWeight({ ...node, valid_to: node.valid_to }, { ...this.config, now: reference }),
+        current: isCurrentlyTrue(node, reference),
+        future: (toMillis(node.valid_from) ?? 0) > reference,
       }))
       .sort((a, b) => Date.parse(b.valid_from) - Date.parse(a.valid_from));
+  }
+
+  /** Versions grouped by topic, for the timeline panel. */
+  topicTimelines(options: { now?: number; topic?: string } = {}): Record<string, TimelineEntry[]> {
+    const reference = this.clock(options.now);
+    const nodes = this.allNodesAsNodes()
+      .filter((node) => options.topic === undefined || node.topic === options.topic);
+    const byTopic = new Map<string, MemoryNode[]>();
+    for (const node of nodes) {
+      const list = byTopic.get(node.topic) ?? [];
+      list.push(node);
+      byTopic.set(node.topic, list);
+    }
+    const result: Record<string, TimelineEntry[]> = {};
+    for (const [topic, list] of [...byTopic.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      result[topic] = buildTimeline(list, reference);
+    }
+    return result;
   }
 
   log(limit = 50) {
@@ -702,6 +1008,9 @@ export class MemoryService {
   rollback(commitId: number) {
     const result = this.store.rollback(commitId);
     this.corpus = undefined;
+    // `memory_redirects` rows cascade away with their nodes, so the table self-heals; the
+    // in-memory snapshot does not, and a stale one answers `current()` with a deleted node.
+    this.redirects.reset();
     return result;
   }
 

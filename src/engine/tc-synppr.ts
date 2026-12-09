@@ -40,6 +40,7 @@ import {
   type SynPPRConfig,
 } from "./types.js";
 import { fuseGuardrails, reciprocalRankFusion, type RankedItem } from "./rrf.js";
+import { toMillis } from "./temporal.js";
 import {
   buildTermCounts,
   cosine,
@@ -52,27 +53,53 @@ import {
 /**
  * Instantaneous activity weight for one node.
  *
- *   w_i = 1[never invalidated] * alpha_i * (0.15 + 0.85 * exp(-dt / (tau0 * (1 + gamma*ln(1+c)))))
+ *   w_i = 1[true now] * alpha_i * (0.15 + 0.85 * exp(-dt / (tau0 * (1 + gamma*ln(1+c)))))
+ *
+ * "true now" is answered by VALID TIME, not by the invalidation flag:
+ *
+ *   - a fact whose valid window has not started yet is dated in the future and must not rank,
+ *     even though nothing has invalidated it;
+ *   - a fact whose valid window closed because the world moved on must not rank, even when
+ *     the record was never explicitly invalidated (an expiry with no successor is a legitimate
+ *     state, and v1 had no way to express it).
  *
  * The 0.15 floor matters: an old fact decays toward 15% of its authority, not to zero.
  * A decay that reaches zero means a fact that is merely old becomes unreachable, and
  * "old" is not the same as "wrong".
  *
- * This function returns 0 for an invalidated node, which is the correct weight for
- * RANKING: a superseded fact must never be returned. It is the WRONG weight for SEEDING,
- * which is what seedWeight below exists for.
+ * This function returns 0 for a fact that is not true now, which is the correct weight for
+ * RANKING. It is the WRONG weight for SEEDING, which is what seedWeight below exists for.
  */
 export function activityWeight(
   node: MemoryNode,
   config: SynPPRConfig = DEFAULT_CONFIG
 ): number {
-  if (node.invalidated_at !== null) {
-    // A superseded fact scores zero in the output ranking. Keeping a residual amount here
-    // would reintroduce exactly the stale-leakage this algorithm exists to remove.
-    return 0;
-  }
-
+  if (!isTrueAt(node, config.now)) return 0;
   return decayWeight(node, config);
+}
+
+/**
+ * Is this node an answer at the solver's clock?
+ *
+ * Three separate conditions, and all of them matter:
+ *   valid_from <= now          (a future-dated fact is not yet true)
+ *   valid_to   >  now          (a closed window is no longer true)
+ *   invalidated_at is null     (this is still our current record)
+ *
+ * The third condition is deliberately kept even though the first two could express it: a
+ * caller that writes both bounds correctly still expects `invalidated_at` to be consulted,
+ * and v1 data migrated forward depends on it.
+ */
+export function isTrueAt(
+  node: Pick<MemoryNode, "valid_from" | "valid_to" | "invalidated_at">,
+  now: number
+): boolean {
+  if (node.invalidated_at !== null) return false;
+  const start = toMillis(node.valid_from);
+  if (start !== null && start > now) return false;
+  const end = node.valid_to === null ? null : toMillis(node.valid_to);
+  if (end !== null && end <= now) return false;
+  return true;
 }
 
 /**
@@ -590,13 +617,20 @@ export interface TransitionPlan {
 function resolveReplacements(corpus: IndexedCorpus): Map<string, string> {
   const successors = new Map<string, string>();
   for (const [id, node] of corpus.nodes) {
-    if (node.invalidated_at === null) continue;
+    // "No longer the current record" is the transaction clock; "no longer true" is the valid
+    // clock. The redirect exists so a query using OLD vocabulary can still reach the fact
+    // that replaced this one, and either clock closing justifies it: an expiry with no
+    // successor simply has no successor to find.
+    const dead = node.invalidated_at !== null || node.valid_to !== null;
+    if (!dead) continue;
     let best: MemoryNode | undefined;
     let latest = -Infinity;
     for (const edge of corpus.outEdges.get(id) ?? []) {
       if (edge.kind !== "REPLACED_BY" || edge.to_id === id) continue;
       const target = corpus.nodes.get(edge.to_id);
       if (!target) continue;
+      // Prefer the successor that became true most recently but still not after us: a chain
+      // written with backdated corrections must not redirect forward past the live version.
       const at = Date.parse(target.valid_from);
       const time = Number.isFinite(at) ? at : -Infinity;
       if (!best || time > latest || (time === latest && target.id < best.id)) {
@@ -617,7 +651,9 @@ function resolveReplacements(corpus: IndexedCorpus): Map<string, string> {
         destination = resolved.get(current) ?? null;
         break;
       }
-      if (corpus.nodes.get(current)?.invalidated_at === null) {
+      const candidate = corpus.nodes.get(current);
+      // The end of a chain is the first node that is still our current record AND still true.
+      if (candidate && candidate.invalidated_at === null && candidate.valid_to === null) {
         destination = current;
         break;
       }
@@ -955,7 +991,7 @@ export function retrieve(
     // An invalidated node is suppressed at the final ranking step as well. It is not
     // enough to give it zero seed: the power iteration can still route mass into it via a
     // causal edge, and a corpse floating to the top on borrowed mass is still leakage.
-    if (node.invalidated_at !== null) continue;
+    if (!isTrueAt(node, config.now)) continue;
 
     // Guardrail boost. Applied AFTER the iteration, so it changes what the caller sees
     // without distorting the graph dynamics of the next query.
@@ -1021,7 +1057,7 @@ export function retrieve(
 
     for (const node of corpus.nodes.values()) {
       if (!node.is_guardrail) continue;
-      if (node.invalidated_at !== null) continue;
+      if (!isTrueAt(node, config.now)) continue;
 
       const ruleTokens = tokenSet(node.content);
 

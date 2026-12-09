@@ -1,3 +1,4 @@
+import { nodeFromRow } from "../src/engine/node.js";
 /**
  * Does the RRF guardrail fusion actually contribute, now that the seed path has changed?
  *
@@ -74,21 +75,7 @@ const { indexCorpus, retrieve } = await import("../src/engine/tc-synppr.js");
 const { DEFAULT_CONFIG } = await import("../src/engine/types.js");
 const { embeddingKey } = await import("../src/engine/embedder.js");
 
-const nodes = (service.store.allNodes(true) as Record<string, unknown>[]).map((row) => ({
-  id: String(row.id),
-  content: String(row.content),
-  valid_from: String(row.valid_from),
-  invalidated_at: row.invalidated_at === null ? null : String(row.invalidated_at),
-  source_authority: String(row.source_authority) as never,
-  alpha: Number(row.alpha),
-  last_activated_at: String(row.last_activated_at),
-  activation_count: Number(row.activation_count),
-  is_guardrail: Number(row.is_guardrail) === 1,
-  session_id: String(row.session_id),
-  topic: String(row.topic),
-  validation_count: Number(row.validation_count),
-  created_commit: Number(row.created_commit),
-}));
+const nodes = (service.store.allNodes(true) as Record<string, unknown>[]).map(nodeFromRow);
 
 const edges = (service.store.allEdges() as Record<string, unknown>[]).map((row) => ({
   id: Number(row.id),

@@ -37,10 +37,26 @@ export interface MemoryNode {
   id: string;
   /** The fact itself. Free text. */
   content: string;
-  /** ISO timestamp from which this fact is considered true. */
+  /** VALID TIME start: ISO timestamp from which this fact is true in the world. */
   valid_from: string;
   /**
-   * ISO timestamp at which this fact stopped being true, or null while it is current.
+   * VALID TIME end, exclusive, or null while the fact is still true.
+   *
+   * This is the clock of the WORLD. It is set when a later fact supersedes this one -- to the
+   * instant the successor became true, which may be before the database heard about it.
+   */
+  valid_to: string | null;
+  /**
+   * TRANSACTION TIME start: when this version was recorded here.
+   *
+   * Distinct from valid_from on purpose. A correction entered today about last month has a
+   * recorded_at of today and a valid_from of last month; without this field the system can
+   * only either rewrite history or refuse the correction.
+   */
+  recorded_at: string;
+  /**
+   * TRANSACTION TIME end: when this version stopped being the current record, or null.
+   *
    * A non-null value does NOT mean the row is deleted -- it remains available for
    * "what did we believe on date X" queries and for causal history.
    */

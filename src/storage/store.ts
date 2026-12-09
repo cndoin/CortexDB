@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS memory_nodes (
   id                TEXT PRIMARY KEY,
   content           TEXT NOT NULL,
   valid_from        TEXT NOT NULL,
+  valid_to          TEXT,
+  recorded_at       TEXT NOT NULL DEFAULT '',
   invalidated_at    TEXT,
   source_authority  TEXT NOT NULL DEFAULT 'AI_INFERRED',
   alpha             REAL NOT NULL DEFAULT 0.6,
@@ -142,7 +144,7 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
 );
 `;
 
-export const STORAGE_SCHEMA_VERSION = 1;
+export const STORAGE_SCHEMA_VERSION = 2;
 
 const MIGRATE_V1 = `
   CREATE TABLE memory_ids (id TEXT PRIMARY KEY);
@@ -160,6 +162,57 @@ const MIGRATE_V1 = `
     commit_id INTEGER NOT NULL REFERENCES memory_commits(id),
     result_json TEXT NOT NULL
   );
+`;
+
+/**
+ * v1 -> v2: split one clock into two.
+ *
+ * WHAT V1 ACTUALLY STORED. `invalidated_at` carried both meanings at once: "the fact stopped
+ * being true" and "our record of it was superseded". That is exactly the conflation the
+ * bi-temporal split removes, and a migration cannot recover a distinction the old schema never
+ * wrote down -- so this one does not pretend to. It maps each old column to the role it
+ * actually played, then says so:
+ *
+ *   valid_to    = invalidated_at   (when the fact stopped being true -- what the old
+ *                                   retrieval filter consulted, so behaviour is unchanged)
+ *   recorded_at = the creating commit's created_at, or valid_from when that commit is gone
+ *
+ * The distinction that v1 COULD represent is preserved exactly: rows stay live/dead as they
+ * were. The distinction it could not represent -- a correction recorded later than the valid
+ * time it describes -- begins to exist with this migration, and old rows cannot be retrofitted
+ * with a transaction time they never had. They get the commit time, which is the closest
+ * honest answer available.
+ *
+ * Each statement is conditional on the column actually being absent, so this runs safely both
+ * on a v1 database (where the columns do not exist) and on a fresh one (where SCHEMA already
+ * created them).
+ */
+const MIGRATE_V2_COLUMNS = `
+  ALTER TABLE memory_nodes ADD COLUMN valid_to TEXT;
+`;
+
+const MIGRATE_V2_BACKFILL = `
+  UPDATE memory_nodes SET valid_to = invalidated_at
+   WHERE valid_to IS NULL AND invalidated_at IS NOT NULL;
+
+  UPDATE memory_nodes
+     SET recorded_at = COALESCE(
+       (SELECT c.created_at FROM memory_commits c WHERE c.id = memory_nodes.created_commit),
+       valid_from
+     )
+   WHERE recorded_at IS NULL OR recorded_at = '';
+`;
+
+/**
+ * Both clocks get an index, created after the columns exist.
+ *
+ * They live here rather than in SCHEMA because `CREATE INDEX IF NOT EXISTS` is not tolerant of a
+ * missing column: on a v1 file it raises "no such column: valid_to" and aborts the whole
+ * migration transaction, which is exactly the failure the test caught.
+ */
+const MIGRATE_V2_INDEXES = `
+  CREATE INDEX IF NOT EXISTS idx_nodes_valid ON memory_nodes(valid_from, valid_to);
+  CREATE INDEX IF NOT EXISTS idx_nodes_recorded ON memory_nodes(recorded_at);
 `;
 
 /**
@@ -211,7 +264,26 @@ export class Store {
             `);
             this.reindex();
           }
-          this.db.exec(MIGRATE_V1);
+          const nodeColumns = (this.db.pragma("table_info(memory_nodes)") as { name: string }[])
+            .map((column) => column.name);
+          // v1's ID ledger is a separate concern from the two clocks, so it is keyed on the
+          // table actually being absent rather than on the schema version. Keying it on the
+          // version made a half-migrated file -- columns dropped but ledger present -- fail
+          // with "table memory_ids already exists" instead of converging.
+          const hasIdLedger = this.db
+            .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_ids'")
+            .get() !== undefined;
+          if (!hasIdLedger) this.db.exec(MIGRATE_V1);
+          // Two separate conditionals, because a fresh database already has both columns from
+          // SCHEMA and only a v1 file needs them added. Adding the index before the column
+          // exists is also why the indexes are created here rather than in SCHEMA: an
+          // `IF NOT EXISTS` index over a missing column still fails.
+          if (!nodeColumns.includes("valid_to")) this.db.exec("ALTER TABLE memory_nodes ADD COLUMN valid_to TEXT");
+          if (!nodeColumns.includes("recorded_at")) {
+            this.db.exec("ALTER TABLE memory_nodes ADD COLUMN recorded_at TEXT NOT NULL DEFAULT ''");
+          }
+          this.db.exec(MIGRATE_V2_BACKFILL);
+          this.db.exec(MIGRATE_V2_INDEXES);
           this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
         }).immediate();
         this.db.pragma("journal_mode = WAL");
@@ -262,14 +334,16 @@ export class Store {
   upsertNode(node: Record<string, unknown>, previous = this.getNode(String(node.id))): void {
     this.nodeUpsert ??= this.db.prepare(
       `INSERT INTO memory_nodes
-         (id, content, valid_from, invalidated_at, source_authority, alpha,
+         (id, content, valid_from, valid_to, recorded_at, invalidated_at, source_authority, alpha,
           validation_count, last_activated_at, is_guardrail, session_id, topic, created_commit)
        VALUES
-         (@id, @content, @valid_from, @invalidated_at, @source_authority, @alpha,
+         (@id, @content, @valid_from, @valid_to, @recorded_at, @invalidated_at, @source_authority, @alpha,
           @validation_count, @last_activated_at, @is_guardrail, @session_id, @topic, @created_commit)
        ON CONFLICT(id) DO UPDATE SET
          content = excluded.content,
          valid_from = excluded.valid_from,
+         valid_to = excluded.valid_to,
+         recorded_at = excluded.recorded_at,
          invalidated_at = excluded.invalidated_at,
          source_authority = excluded.source_authority,
          alpha = excluded.alpha,
@@ -289,6 +363,19 @@ export class Store {
     }
     this.ftsInsert ??= this.db.prepare("INSERT INTO memory_fts (id, content) VALUES (?, ?)");
     this.ftsInsert.run(node.id, ftsContent(String(node.content)));
+  }
+
+  /**
+   * Close a fact's VALID time.
+   *
+   * Separate from `invalidateNode` because they are different clocks. This says "the world
+   * changed at this instant"; invalidateNode says "we stopped holding this as our current
+   * record". A supersession sets both, but at different instants whenever a correction is
+   * backdated, and a plain expiry (`valid_to` only) is a legitimate state: the fact was true
+   * until Friday and we never learned anything to replace it.
+   */
+  expireNode(id: string, validTo: string): void {
+    this.db.prepare("UPDATE memory_nodes SET valid_to = ? WHERE id = ?").run(validTo, id);
   }
 
   invalidateNode(id: string, invalidatedAt: string): void {

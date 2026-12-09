@@ -1,20 +1,8 @@
 import { compile, similarity, estimateTokens } from "../src/engine/compiler.js";
+import { makeNode } from "../src/engine/node.js";
 
 const mk = (id: string, content: string) => ({
-  node: {
-    id,
-    content,
-    valid_from: "2026-01-01T00:00:00Z",
-    invalidated_at: null,
-    source_authority: "AI_INFERRED" as const,
-    alpha: 0.6,
-    validation_count: 0,
-    last_activated_at: "2026-01-01T00:00:00Z",
-    is_guardrail: false,
-    session_id: "",
-    topic: "",
-    created_commit: 0,
-  },
+  node: makeNode({ id, content }),
   score: 1,
   rawScore: 1,
   seedScore: 0,

@@ -1,20 +1,8 @@
 import { indexCorpus, buildTransitions, solve } from "../src/engine/tc-synppr.js";
 import { DEFAULT_CONFIG } from "../src/engine/types.js";
+import { makeNode } from "../src/engine/node.js";
 
-const n = (id: string) => ({
-  id,
-  content: "",
-  valid_from: "2026-01-01T00:00:00Z",
-  invalidated_at: null,
-  source_authority: "AI_INFERRED" as const,
-  alpha: 0.6,
-  validation_count: 0,
-  last_activated_at: "2026-01-01T00:00:00Z",
-  is_guardrail: false,
-  session_id: "",
-  topic: "",
-  created_commit: 0,
-});
+const n = (id: string) => makeNode({ id });
 
 function run(label: string, nodeIds: string[], edges: { from: string; to: string; kind: "CAUSED_BY" | "SUPPORTS" }[]) {
   const byId = new Map(nodeIds.map((id) => [id, n(id)]));

@@ -45,6 +45,7 @@ import {
   type IndexedCorpus,
 } from "../engine/tc-synppr.js";
 import { DEFAULT_CONFIG, type MemoryNode, type SynPPRConfig } from "../engine/types.js";
+import { nodeFromRow } from "../engine/node.js";
 import type { Embedder } from "../engine/embedder.js";
 
 /** Dot product of two L2-normalised vectors, i.e. their cosine similarity. */
@@ -75,21 +76,26 @@ export interface RetrieverInterface {
   search(query: string, limit: number): RankedHit[];
 }
 
+/**
+ * Tier A baselines ask one question: "has this fact stopped being true?"
+ *
+ * Either clock closing answers yes:
+ *   valid_to       the world moved past this fact
+ *   invalidated_at we no longer hold it as our current record
+ *
+ * The engine applies the same pair of conditions (`isTrueAt` in tc-synppr.ts), so the
+ * comparison stays like-for-like: the baselines are denied the graph machinery, not the
+ * knowledge that a fact expired.
+ *
+ * Concatenating the two clocks here is what surfaced a real defect rather than hiding it. The
+ * first version of the two-clock split closed only the VALID clock on a bulk expiry, and this
+ * baseline -- which reads `invalidated_at` -- promptly reported 32% stale leakage on a system
+ * whose whole point is that it cannot leak. The reader was right and the writer was wrong.
+ */
 function toNode(row: Record<string, unknown>): MemoryNode {
-  return {
-    id: String(row.id),
-    content: String(row.content),
-    valid_from: String(row.valid_from),
-    invalidated_at: row.invalidated_at === null ? null : String(row.invalidated_at),
-    source_authority: String(row.source_authority) as MemoryNode["source_authority"],
-    alpha: Number(row.alpha),
-    validation_count: Number(row.validation_count),
-    last_activated_at: String(row.last_activated_at),
-    is_guardrail: Number(row.is_guardrail) === 1,
-    session_id: String(row.session_id),
-    topic: String(row.topic),
-    created_commit: Number(row.created_commit),
-  };
+  const node = nodeFromRow(row);
+  if (node.valid_to === null || node.invalidated_at !== null) return node;
+  return { ...node, invalidated_at: node.valid_to };
 }
 
 /**

@@ -23,22 +23,10 @@ import {
 } from "../src/engine/tc-synppr.js";
 import { DEFAULT_CONFIG, type MemoryEdge, type MemoryNode } from "../src/engine/types.js";
 import { compile, estimateTokens, similarity } from "../src/engine/compiler.js";
+import { makeNode } from "../src/engine/node.js";
 
 function node(overrides: Partial<MemoryNode> & { id: string }): MemoryNode {
-  return {
-    content: "",
-    valid_from: "2026-01-01T00:00:00Z",
-    invalidated_at: null,
-    source_authority: "AI_INFERRED",
-    alpha: 0.6,
-    validation_count: 0,
-    last_activated_at: "2026-01-01T00:00:00Z",
-    is_guardrail: false,
-    session_id: "",
-    topic: "",
-    created_commit: 0,
-    ...overrides,
-  };
+  return makeNode(overrides);
 }
 
 function edge(from: string, to: string, kind: MemoryEdge["kind"], weight = 1): MemoryEdge {
