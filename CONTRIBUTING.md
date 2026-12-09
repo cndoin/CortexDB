@@ -29,6 +29,7 @@ Node 22 or newer. On a machine without a C toolchain, `npm ci --ignore-scripts` 
 npm run benchmark -- --suffix .mine   # the 510-query regression
 npx tsx scripts/ablation.ts           # the transition-matrix study
 npm run build && npm run e2e          # the browser suite (owns its own server)
+npm run coverage                      # line/branch/function coverage, no new dependency
 ```
 
 ## What a pull request needs
