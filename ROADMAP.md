@@ -56,11 +56,11 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 06 查询路由 | 完成 | 确定性分类、成本上限、可观测决策、guardrail 无条件注入、`force` 强制单路径 |
 | 07 Embedding | **BLOCKED** | 仓库内仅一份英文量化 ONNX；多语言、量化校验、GPU 路径无对照权重可验证 |
 | 08 向量与图索引 | **BLOCKED** | 精确检索参考实现已存在；过滤式 ANN、量化、增量倒排需真实规模数据验证失效与重建 |
-| 09 记忆类型 | 完成 | 六种生命周期、独立衰减、带类型的 supersession 强制；schema v3 |
+| 09 记忆类型 | 完成 | 六种生命周期、带类型的 supersession 强制；schema v3。**独立衰减此前是未接线的表**——`decayWeight` 从不读 `memory_type`，六类实测同一曲线；已修复并接入（CONSTRAINT 不衰减、PROCEDURAL > SEMANTIC > EPISODIC > WORKING） |
 | 10 自动捕获 | 部分完成 | 确定性抽取、候选区、置信度与来源已实现；**增量文件监听、Git 导入、敏感信息过滤**未实现 |
 | 11 可验证经验 | 部分完成 | 证据类型封闭集、可查证引用、过期证据拒绝、晋升后置信度上限已实现；**周期性整合、跨 Agent 共享**未实现 |
 | 12 事实与冲突 | 完成 | 主体/属性/值抽取、否定与数值比对、并存冲突、建议而非自动合并 |
-| 13 上下文编译 | 完成 | 全响应体预算、证据链、真实 tokenizer 注入、按序降级、INFEASIBLE 与 deficit |
+| 13 上下文编译 | 完成 | 全响应体预算、证据链、真实 tokenizer 注入、按序降级、INFEASIBLE 与 deficit、**省略内容分页取回**（`omitted_offset`/`omitted_limit`/`omitted_page`，`next_offset` 终止于 null）。**任务效果验证未做**（无对照实验） |
 | 14 策略与权限 | 部分完成 | 四类裁决、作用域、绑定动作的确认令牌、**注入防御（约束块强制隔离）**已完成；进程与项目级权限、变更审计未完成 |
 | 15 多 Agent 接入 | 部分完成 | 配置写入器已实现并测试（87.79% 行 / 89.90% 分支）：JSON 与 TOML 两类客户端、备份、原子写入、幂等、无法解析时拒绝覆盖；**未在真实平台实测握手与工具调用**，Hook 集成未实现 |
 | 16 MCP/REST/SDK | 部分完成 | 8 个核心能力 + 15 个转发别名、表派发、stdio、**Streamable HTTP**、**TypeScript SDK**（含类型声明与 exports）已测；**REST 数据 API、Python SDK** 未完成 |
