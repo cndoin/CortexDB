@@ -14,7 +14,7 @@
     "mcp": "tsx src/mcp/server.ts",
     "typecheck": "tsc --noEmit",
     "measure:scan": "tsx scripts/measure-exact-scan.ts",
-    "test:python": "python sdk/python/test_client.py",
+    "test:python": "python sdk/python/test_client.py && python sdk/python/test_rate_limit.py",
     "measure:budget": "tsx scripts/measure-budget.ts",
     "coverage": "tsx --test --experimental-test-coverage --test-coverage-include=\"src/engine/*.ts\" --test-coverage-include=\"src/storage/*.ts\" --test-coverage-include=\"src/mcp/*.ts\" --test-coverage-include=\"src/sdk/*.ts\" tests/*.test.ts",
     "dev": "next dev --webpack -p 3100",

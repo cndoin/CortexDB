@@ -55,6 +55,39 @@ store fragile.
 keeps its history on purpose — that is what makes "what did we believe last week" answerable. A user who asked for
 deletion did not ask for a version trail, so erasure is separate and irreversible.
 
+## A 429 is a wait, not a failure
+
+The server rate-limits. A client that treats that as an error is worse than no client: an agent that gives up on the
+first refusal disables the protection it was given, and an agent that retries immediately turns one refusal into a
+flood.
+
+```python
+from cortexdb import Client, RateLimited
+
+with Client(token=os.environ["CORTEXDB_TOKEN"]) as memory:
+    for attempt in range(5):
+        try:
+            memory.write("the staging database is on db-3", topic="ops")
+            break
+        except RateLimited as limited:
+            # The request was NOT executed, so retrying is safe. The interval is the server's own number.
+            time.sleep(limited.retry_after_ms / 1000)
+        else:
+            raise
+```
+
+**`RateLimited` is a subclass of `CortexDBError`**, so an existing `except CortexDBError` keeps working. It is a
+distinct type because the correct response is different: every other status means *change the request*, and a 429
+means *the request was fine — wait*. A caller that cannot tell them apart will retry a bad field forever, or abandon a
+request that would have succeeded.
+
+`retry_after_ms` is read from the JSON body's `retry_after_ms` **or** the `Retry-After` header, whichever is present,
+so a proxy that strips headers or a caller that only reads one still backs off correctly. The message states that the
+request was not executed — a refused write must not be a maybe.
+
+**This gap was found by testing, not by review.** The rate limiter shipped a round before the SDK learned about it, and
+the SDK tests only exercised a server with no limit configured, so nothing caught it. `test_rate_limit.py` now starts a
+real `cortexdb serve` with `CORTEXDB_HTTP_RATE_LIMIT=2` and asserts the client sees the refusal with a usable interval.
 ## Errors
 
 `CortexDBError` carries `status` and `message`:
@@ -65,6 +98,7 @@ deletion did not ask for a version trail, so erasure is separate and irreversibl
 | 401 | A token is required and was missing or wrong | Set `token=` |
 | 404 / 405 | No such route / wrong method for an existing route | Fix the path |
 | 413 | Body over the 1 MB ceiling | Send less |
+| 429 | Over the server's request allowance | Catch `RateLimited`, wait `retry_after_ms`, retry |
 | 503 | The per-request deadline expired | Retry, or raise `timeout=` |
 | 0 | The server was unreachable; the message names the URL | Check the port |
 

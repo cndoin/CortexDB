@@ -36,6 +36,25 @@ class CortexDBError(Exception):
         self.message = message
 
 
+class RateLimited(CortexDBError):
+    """The server refused this request because the client is over its allowance.
+
+    THIS IS A SUBCLASS ON PURPOSE, so an existing `except CortexDBError` keeps working and neither old code nor old
+    documentation becomes wrong. But it is a DISTINCT TYPE because the correct response is different: every other status
+    means "change the request", and a 429 means "the request was fine, wait". A caller that cannot tell them apart will
+    retry a bad field forever, or give up on a request that would have succeeded.
+
+    The attributes are the ones a caller needs to back off correctly: `retry_after_ms` rather than a bare refusal,
+    `limit` so the client knows what it exceeded, and the guarantee (stated in the message) that the request was not
+    executed -- a refused write is not a maybe.
+    """
+
+    def __init__(self, status: int, message: str, retry_after_ms: int = 0, limit: int = 0) -> None:
+        super().__init__(status, message)
+        self.retry_after_ms = retry_after_ms
+        self.limit = limit
+
+
 class Client:
     """A client bound to one running `cortexdb serve` process.
 
@@ -74,9 +93,45 @@ class Client:
             # The server's own message is the useful part; it names the field that was wrong.
             raw = error.read().decode("utf-8", errors="replace")
             try:
-                message = json.loads(raw).get("error", raw)
+                parsed = json.loads(raw)
             except json.JSONDecodeError:
-                message = raw
+                parsed = None
+            message = parsed.get("error", raw) if isinstance(parsed, dict) else raw
+
+            if error.code == 429:
+                # TWO SOURCES FOR THE SAME NUMBER, either sufficient. The body carries `retry_after_ms` for a caller
+                # that reads bodies; the header carries `Retry-After` in whole seconds for one that does not. Taking
+                # whichever is present means a proxy that strips headers, or a body a caller does not parse, still
+                # leaves the client able to back off.
+                retry_after_ms = 0
+                limit = 0
+                if isinstance(parsed, dict):
+                    candidate = parsed.get("retry_after_ms")
+                    if isinstance(candidate, (int, float)) and candidate > 0:
+                        retry_after_ms = int(candidate)
+                    limit_value = parsed.get("limit")
+                    if isinstance(limit_value, (int, float)) and limit_value > 0:
+                        limit = int(limit_value)
+                if retry_after_ms == 0:
+                    header = error.headers.get("retry-after") if error.headers is not None else None
+                    if header is not None:
+                        try:
+                            retry_after_ms = int(float(header) * 1000)
+                        except (TypeError, ValueError):
+                            retry_after_ms = 0
+                if limit == 0:
+                    header_limit = error.headers.get("x-ratelimit-limit") if error.headers is not None else None
+                    if header_limit is not None:
+                        try:
+                            limit = int(header_limit)
+                        except (TypeError, ValueError):
+                            limit = 0
+
+                # The "not executed" statement is added here rather than relying only on the server's wording, because
+                # a refused WRITE must not be ambiguous: the caller has to know it can safely retry.
+                detail = f"{message}. The request was not executed; retry after {retry_after_ms} ms."
+                raise RateLimited(error.code, detail, retry_after_ms=retry_after_ms, limit=limit) from None
+
             raise CortexDBError(error.code, str(message)) from None
         except urllib.error.URLError as error:
             raise CortexDBError(0, f"could not reach {self.base_url}: {error.reason}") from None
