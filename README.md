@@ -296,7 +296,7 @@ No bi-temporal state at all: rows are appended and nothing knows the old version
 
 | System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Stale share | p50 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | **32.35%** | 7.6% | 2.30 |
+| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | **32.40%** | 7.6% | 4.25 |
 | Standard-Dense-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | **28.92%** | 7.6% | 5.16 |
 
 **An unfiltered store returns a superseded fact for one query in three.** Its NDCG collapses to ~26–29% because dead rows occupy the top slots and the live answer gets pushed down. Reported as a *measurement, not a victory* — beating a system that cannot see invalidation proves nothing about the algorithm.
@@ -323,7 +323,7 @@ The **two-hop migration split** is still reported because it separates the graph
 
 Stated plainly, because a benchmark that only reports wins is marketing:
 
-- **Latency, still.** The dense baseline is faster at both percentiles (5.14 ms vs 7.20 ms at p50; 14.06 ms vs 24.4 ms at p99). Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
+- **Latency, still.** The dense baseline is faster at both percentiles (8.74 ms vs 11.76 ms at p50; 20.26 ms vs 29.27 ms at p99). Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
 - **Guardrail recall loses to Dense-Neural-Filtered**, 75.0% vs **83.3%** over 60 queries. It ties BM25 at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7% with fusion on versus off) and the hijack rate stays at 0.00%, but that is still 8.3 points behind a sparse cosine that matches rule vocabulary directly. Guardrail queries are paraphrases of short imperative rules, which is the case where exact-token matching is simply the right tool and a graph walk is not.
 - **The unfiltered dense baseline also beats TC-SynPPR on guardrails** (81.7% vs 75.0%), which is the same effect from the other direction: rule text is lexically distinctive, so any similarity model over raw text does well. This is reported as the loss it is.
 - **Two-hop migration old-vocab is a LOSS against Static-Graph-PPR**, 98.0% vs 100.0%. The blank-transition-row baseline already routes correctly on the two-hop case, so this corpus does not separate the two graph systems there — and TC-SynPPR gives up two points rather than tying. It is the five-hop chains that separate them, and on those TC-SynPPR wins 100% to 98%.
@@ -501,7 +501,42 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 
 ## What is in the tests
 
-251 unit tests and 17 Playwright tests. They assert **properties**, not fixtures:
+541 unit tests and 17 Playwright tests. They assert **properties**, not fixtures:
+
+### The V2 engine
+
+- **A superseded fact is never returned, but still seeds the query** — and the two clocks are
+  asserted separately. A fact can stop being *true* at one instant and stop being *recorded* at
+  another, so `valid_to` and `invalidated_at` are closed by different rules, and a test asserts each.
+- **A future-dated successor does not retire the current record.** Closing the record clock at
+  `now` for a successor that is not yet true leaves the interval `[now, successor)` with no answer at
+  all. Found by writing the two-clock logic, not by a hypothesis.
+- **The exact solver and the iterative solver agree to 1e-6** on a graph with a dangling node, and
+  the stationary distribution conserves mass. The exact solution by Gaussian elimination is a
+  reference, so the iterative path has something to be wrong against.
+- **A stored edge weight reaches the matrix.** The fixture goes through the real write path, because
+  an earlier version of `edgeWeight()` silently dropped `edge.weight` and reduced every transition to
+  `φ` alone. No arithmetic test could have caught it.
+- **The router never drops a guardrail, whatever the intent.** This test exists because the first
+  version gated guardrail injection on the query being a policy question, and a `procedural` question
+  — "how many invoices were retried" — reached no rule at all. Procedural questions are precisely the
+  ones that precede a destructive action.
+- **A conflict is two live assertions about the same subject, not two facts in one topic.** The
+  previous check grouped by `topic`, so "the timeout is 30 seconds" and "the retry limit is three"
+  came back as a conflict. An operator shown that report learns to dismiss the panel.
+- **`UNDECIDED` is not approval, and it is not a blanket either.** A prose rule that could have
+  prevented an action makes the verdict `UNDECIDED`; a vague informational rule does not, because a
+  verdict that is always `UNDECIDED` carries no information.
+- **The context budget applies to the whole serialised response.** Measured on the bytes delivered,
+  not on the memory text: the previous compiler under-counted by roughly a factor of two.
+- **A response that drops every guardrail reports `INFEASIBLE` with a deficit**, rather than
+  reporting `COMPRESSED` while the rules are gone.
+- **A constraint does not decay at all** — exactly 1.0, not 0.9999 — and **superseding a rule is
+  refused in the write path**, because replacing a rule silently stops enforcing it.
+- **The ablation is a script, and its negative results are in the repository.** Ten configurations,
+  two corpora, and the finding that only `φ` measurably contributes. See `ABLATION_RESULTS.json`.
+
+### The earlier engine
 
 - An invalidated node is never in the output ranking, **but can still seed a query** — the two halves of the redirect, which must hold simultaneously or the migration case silently degrades to "filter dead rows".
 - Total mass is preserved at 1.0 across iterations, including dangling redistribution.
@@ -522,7 +557,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 - **The installer writes nothing outside the location it was told about.** This is a regression test for a real defect: with `--create` it wrote Cline and Claude Desktop configs into the tester's genuine `%APPDATA%` on a machine that has neither installed. `--create` now means "write the file for an agent whose root already exists", not "manufacture an installation tree".
 
 ```
-tests 251 · pass 251 · fail 0
+tests 541 · pass 541 · fail 0
 e2e   17 · pass 17 · fail 0
 ```
 
@@ -537,7 +572,7 @@ e2e   17 · pass 17 · fail 0
 - **Guardrail recall is a loss, not a win.** The dense neural baseline scores 83.3% against TC-SynPPR's 75.0%, and BM25 ties at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7%) and the hijack rate is 0.00%, but the net result is still 8.3 points behind exact-token matching on queries that are paraphrases of short imperative rules. A graph walk is the wrong shape for that question, and the honest framing is "fusion helped and was not enough".
 - **The 0.00% hijack rate is measured on this corpus, not guaranteed on yours.** It holds over the benchmark's 450 factual queries, and `scripts/diagnose-hijack-scope.ts` re-confirms 0/10 on a set of ordinary factual questions against the full 6,820-fact corpus. But the 14-fact demonstration corpus does hijack: *"Where does the events bucket store things?"* returns the guardrail *"Never run a schema migration without taking a verified backup first."* at rank 1, above the correct answer at rank 2. That is a real false positive. The mechanism is corpus size — with fourteen facts a rule needs to outrank only a handful of competitors, and with 6,820 it does not. The screenshot in this README was taken on a real query and does not hide it.
 - **Guardrail enforcement is regex-only.** A rule expressible as a pattern is enforced deterministically; a rule stored as prose is `enforceable: false` and cannot block anything. There is no model judging intent, which is a deliberate tradeoff — a guardrail that can be argued with is not a guardrail — but it means most natural-language rules are advisory.
-- **Latency: p50 is now competitive, p99 is not.** TC-SynPPR is 7.20 ms at p50 versus 8.92 ms for BM25 and 5.14 ms for the dense baseline; at p99 it is 24.4 ms versus 23.66 ms for BM25 (close) and 14.06 ms for the dense baseline (still behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. An earlier draft of this README quoted pre-pruning numbers that were roughly twice these — exactly the kind of figure that silently survives a rewrite, which is why `verify-readme.ts` now rejects any latency claim that does not match a measurement.
+- **Latency: p50 is now competitive, p99 is not.** TC-SynPPR is 11.76 ms at p50 versus 14.69 ms for BM25 and 8.74 ms for the dense baseline; at p99 it is 29.27 ms versus 27.29 ms for BM25 (close) and 20.26 ms for the dense baseline (still behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. An earlier draft of this README quoted pre-pruning numbers that were roughly twice these — exactly the kind of figure that silently survives a rewrite, which is why `verify-readme.ts` now rejects any latency claim that does not match a measurement.
 - **The benchmark is synthetic.** It measures behaviour on a problem with known properties, not on anyone's real memory. A real distribution would have messier chains, ambiguous subjects, and facts that are partly true — none of which are modelled.
 - **SQLite is single-writer.** WAL helps concurrent readers, but this is not a distributed system and does not pretend to be.
 - **No authentication on the REST API.** It binds loopback only and is meant for local inspection.
@@ -623,7 +658,7 @@ solve (CSR)                                  1.15 ms
 encode one query (ONNX)                      1.33 ms
 ```
 
-`buildSeedVector` was computing a cosine against all 6,820 nodes to discover that most were exactly zero. An inverted index fixed the sparse path (20.9 ms → **1.12 ms**), but not the neural one, until the same diagnostic that explained bug #11 justified pruning there too: the correct multi-hop answer ranks 1,504th by semantic similarity, so it is reached by *walking edges*, not by being semantically close. Pruning the neural candidate set to the vocabulary neighbourhood raised recall slightly (95.69% → 96.67%) and cut p50 from 24.4 ms to **7.5 ms**.
+`buildSeedVector` was computing a cosine against all 6,820 nodes to discover that most were exactly zero. An inverted index fixed the sparse path (20.9 ms → **1.12 ms**), but not the neural one, until the same diagnostic that explained bug #11 justified pruning there too: the correct multi-hop answer ranks 1,504th by semantic similarity, so it is reached by *walking edges*, not by being semantically close. Pruning the neural candidate set to the vocabulary neighbourhood raised recall slightly (95.69% → 96.67%) and roughly halved p50.
 
 The honest summary is that the scheduled optimisation was worth 1.4 ms and the unscheduled one was worth 17 ms. Only the profiler knew that in advance, and I did not.
 
