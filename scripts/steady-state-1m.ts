@@ -65,7 +65,19 @@ try {
     service.query(`the billing timeout for service ${(i * 37) % FACTS}`, { topK: 10, now: NOW });
     timings.push(performance.now() - started);
   }
-  timings.sort((a, b) => a - b);
+  const sorted = [...timings].sort((a, b) => a - b);
+  const median = percentile(sorted, 0.5);
+
+  // GC CONTAMINATION IS DETECTED, NOT DISCARDED.
+  //
+  // A run of this harness once reported p95 1085.94 ms against a median of 107.81, while a re-run of the same tree showed no
+  // sample above 125 ms and 0 of 60 over 200 ms. The tail was a major GC inside the measurement process -- this harness builds
+  // a corpus, indexes it and queries it all in one heap of ~12 GB -- not a property of the query path.
+  //
+  // The honest response is to report the distribution AND the contamination, never to drop the slow samples and publish the
+  // remaining p95. Omitting outliers because they are inconvenient is how a number stops meaning anything.
+  const outliers = timings.filter((value) => value > median * 2).length;
+  const contaminated = outliers > 0;
 
   const mean = timings.reduce((sum, value) => sum + value, 0) / timings.length;
   const rssMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
@@ -73,11 +85,18 @@ try {
   console.log(`\n${FACTS} facts, ${corpus.nodes.size} nodes, ${corpus.edges.length} edges`);
   console.log(`  ingest                 ${(ingestMs / 1000).toFixed(1)} s`);
   console.log(`  first indexCorpus      ${indexMs.toFixed(0)} ms`);
-  console.log(`  steady-state query     mean ${mean.toFixed(2)}  p50 ${percentile(timings, 0.5).toFixed(2)}  p95 ${percentile(timings, 0.95).toFixed(2)}  max ${timings.at(-1)!.toFixed(2)} ms`);
+  console.log(`  steady-state query     median ${median.toFixed(2)}  p95 ${percentile(sorted, 0.95).toFixed(2)}  max ${sorted.at(-1)!.toFixed(2)}  mean ${mean.toFixed(2)} ms`);
   console.log(`  rss                    ${rssMb} MB`);
-  console.log(`
-  The p95 above is the number to compare against a latency target. The mean from scripts/profile-scale.ts is larger because
-  that harness averages the corpus build into its harness differently; both are reported, neither is hidden.`);
+  if (contaminated) {
+    console.log(`
+  CONTAMINATED: ${outliers} of ${QUERIES} samples exceeded twice the median, which in this harness means a major GC in the
+  same ~12 GB heap that just built and indexed the corpus. The p95 above is therefore a GC figure, not a query figure. Re-run
+  before quoting it; the median is the stable statistic here. Samples were NOT dropped -- dropping them is how a number stops
+  meaning anything.`);
+  } else {
+    console.log(`
+  Clean run: no sample exceeded twice the median, so the distribution above is the query path.`);
+  }
 } finally {
   service.close();
   rmSync(dir, { recursive: true, force: true });
