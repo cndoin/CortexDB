@@ -632,6 +632,7 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
 
   const { MemoryService } = await import("../storage/service.js");
   const { startRestServer, openApiDocument } = await import("../mcp/rest.js");
+  const { rateLimitFromEnv } = await import("../mcp/rate-limit.js");
 
   // `--openapi` prints the document and exits, so a client generator can run without starting a server. Writing the
   // spec to stdout rather than to a file keeps the command usable in a pipeline.
@@ -644,6 +645,17 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
   const now = Date.now();
   service.refresh(now);
 
+  // Parse the limiter settings BEFORE binding, so a typo is a startup error naming the variable rather than a server
+  // that starts and silently ignores the configuration.
+  let rateLimit;
+  try {
+    rateLimit = rateLimitFromEnv();
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+    service.close();
+    return;
+  }
+
   let rest;
   try {
     rest = await startRestServer({
@@ -652,6 +664,7 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
       ...(token === undefined ? {} : { token }),
       context: { service, now },
       version: "0.1.0",
+      ...(rateLimit === undefined ? {} : { rateLimit }),
     });
   } catch (error) {
     // The refusal for a non-loopback bind without a token is the important one to surface verbatim: it explains the
@@ -667,6 +680,18 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
     line(dim(`  auth:     none (loopback bind). Set CORTEXDB_HTTP_TOKEN to require a bearer token.`));
   } else {
     line(dim(`  auth:     bearer token required`));
+  }
+  if (rateLimit?.requestsPerWindow !== undefined && rateLimit.requestsPerWindow > 0) {
+    // The key is stated because it is the surprising part: on loopback every client shares one address, so the limit is
+    // keyed on the credential. An operator who assumed per-address limiting would size it wrongly.
+    line(
+      dim(
+        `  limit:    ${rateLimit.requestsPerWindow} requests per ${rateLimit.windowMs ?? 60_000} ms, ` +
+          "keyed on the bearer token so one agent cannot starve the others",
+      ),
+    );
+  } else {
+    line(dim("  limit:    none (set CORTEXDB_HTTP_RATE_LIMIT to throttle)"));
   }
   line(dim(`  ctrl-c to stop`));
 
@@ -1008,6 +1033,7 @@ function helpCommand(): void {
   line(`  ui           Open the web inspector against your global memory database`);
   line(`  mcp          Run the MCP server on stdio (used by agents, not by you)`);
   line(`  serve        Run the REST API (--port, --host, --token, --openapi)`);
+  line(`               rate limiting: CORTEXDB_HTTP_RATE_LIMIT and CORTEXDB_HTTP_RATE_WINDOW_MS`);
   line(`  doctor       Check that the server, database and agent configs are in place`);
   line(`  db-check     Inspect database and audit log integrity`);
   line(`  db-checkpoint  Run a passive WAL checkpoint`);

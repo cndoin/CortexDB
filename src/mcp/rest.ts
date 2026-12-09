@@ -32,6 +32,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { timingSafeEqual } from "node:crypto";
 
 import { HANDLERS } from "./handlers.js";
+import { RateLimiter, type RateLimitOptions } from "./rate-limit.js";
+import { createHash } from "node:crypto";
 import { normaliseInput } from "./handlers.js";
 
 /** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
@@ -110,6 +112,12 @@ export interface RestServerOptions {
   context: Parameters<(typeof HANDLERS)[keyof typeof HANDLERS]>[1];
   /** Reported by /health so a client can tell which build it reached. */
   version?: string;
+  /**
+   * Request rate limiting. ABSENT MEANS NO LIMIT, because a local single-agent setup should not be throttled by
+   * default and a limit nobody configured is a surprise. The key is the bearer token when one is set, since on
+   * loopback every client shares one address.
+   */
+  rateLimit?: RateLimitOptions;
 }
 
 export interface RunningRestServer {
@@ -202,6 +210,8 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 }
 
 export async function startRestServer(options: RestServerOptions): Promise<RunningRestServer> {
+  // ONE LIMITER PER SERVER, keyed per client identity, sharing the injected clock the handlers use.
+  const limiter = new RateLimiter(options.rateLimit);
   const host = options.host ?? "127.0.0.1";
   const maxBody = options.maxBodyBytes ?? 1024 * 1024;
   const timeoutMs = options.requestTimeoutMs ?? 30_000;
@@ -277,6 +287,49 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     if (!authenticated) {
       res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="cortexdb"' }).end();
       return;
+    }
+
+    // Rate limiting, keyed on the credential so one agent cannot starve the others (see src/mcp/rate-limit.ts).
+    //
+    // 429, not 503: the request was well formed and the server is healthy -- the CLIENT is over its allowance. A 503
+    // would tell a caller to treat this as a server fault, and a supervisor reading status codes would page someone.
+    if (limiter.enabled) {
+      // Trim the bucket map before deciding, so a long-running server cannot accumulate one bucket per token ever
+      // presented. Pruning on the same clock keeps it free of a background timer.
+      // WALL CLOCK, deliberately, not the handlers' injected clock. The injected clock is the STORE's notion of time --
+      // a pinned instant used to make a test's temporal queries reproducible. Rate limiting is about real elapsed time
+      // between requests, and pinning it would mean a test could never exhaust a bucket, so the branch would be
+      // untestable in the way that matters.
+      const nowMs = Date.now();
+      limiter.prune(nowMs);
+      const key = options.token === undefined ? "anonymous" : createHash("sha256").update(options.token).digest("hex");
+      const decision = limiter.take(key, nowMs);
+      if (!decision.allowed) {
+        // Retry-After is required by the usual conventions and is the difference between a client that backs off and
+        // one that hammers; the JSON body carries the same number for a caller that reads bodies rather than headers.
+        res
+          .writeHead(429, {
+            "content-type": "application/json; charset=utf-8",
+            "retry-after": String(Math.ceil(decision.retryAfterMs / 1000)),
+            "x-ratelimit-limit": String(decision.limit),
+            "x-ratelimit-remaining": "0",
+          })
+          .end(
+            JSON.stringify({
+              error: "rate limited",
+              limit: decision.limit,
+              retry_after_ms: decision.retryAfterMs,
+              interpretation:
+                "You have exceeded this server's request allowance. The request was not executed. Retry after the " +
+                "given interval; the allowance refills continuously rather than resetting on a fixed boundary.",
+            }),
+          );
+        return;
+      }
+      // Surface the remaining budget on the way through, so a client can slow down before it is refused rather than
+      // only after.
+      res.setHeader("x-ratelimit-limit", String(decision.limit));
+      res.setHeader("x-ratelimit-remaining", String(decision.remaining));
     }
 
     const match = REST_ROUTES.find((entry) => entry.path === url.pathname && entry.method === req.method);

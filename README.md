@@ -627,6 +627,42 @@ secret, not an identity — there is no per-user attribution, so this is a local
 transport rather than a multi-tenant service.
 
 ---
+## Rate limiting is keyed on the credential, not the address
+
+```bash
+CORTEXDB_HTTP_RATE_LIMIT=60 CORTEXDB_HTTP_RATE_WINDOW_MS=60000 cortexdb serve --port 7399 --token "$TOKEN"
+```
+
+60 requests per minute, 429 with `Retry-After` past that, and `X-RateLimit-Remaining` on the way through so a client can
+slow down before it is refused.
+
+**Why the key is the token.** A public API limits per IP address. This server usually runs on loopback, where *every*
+agent on the machine is `127.0.0.1` — a per-IP limit would let one runaway agent starve all the others. The bearer
+token is the only per-client identity this surface has, so that is what the bucket is keyed on. With no token there is no
+identity to key on and the limit applies to the whole surface, which is the honest reading: an unauthenticated loopback
+server cannot tell its callers apart.
+
+**Why a token bucket rather than a fixed window.** A fixed window lets a client spend its whole allowance in the last
+millisecond of one window and again in the first of the next, doubling the effective peak. A bucket refills continuously,
+so the configured rate is the actual rate.
+
+Four properties are asserted rather than assumed, because each is the difference between a limit and a lockout:
+
+| Property | What it prevents |
+|---|---|
+| A refused request does not consume | a client retrying at the advertised interval would be starved forever |
+| The bucket does not bank while idle | a long-idle client spending many windows at once |
+| Idle buckets are pruned | one map entry per token ever seen — the limiter itself becoming the exhaustion vector |
+| `/health` is never throttled | a busy server being marked dead and restarted under load |
+
+The check runs **after authentication and before routing**: after auth because the key is the credential, before routing
+because a 404 also costs. So a request with a wrong token is `401` even when the allowance is spent — an auth failure is
+not something the limiter can attribute to a client — while a tokened client's 404s do consume the allowance and bound
+enumeration.
+
+`CORTEXDB_HTTP_RATE_LIMIT=""` is a startup error, not "disabled". `Number("")` is `0`, and here `0` means *no limit*, so a
+typo would have removed the protection while looking like a successful configuration. `0` stays expressible for an
+operator who wants to switch it off in a file without deleting the line.
 ## Credentials are redacted before they are stored
 
 A memory engine is where an agent writes down what it learned, and what it learned sometimes includes a key someone
