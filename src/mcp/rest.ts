@@ -74,8 +74,34 @@ export function openApiDocument(options: { version?: string } = {}): Record<stri
                 description: `Result of the ${route.tool} handler, wrapped as {result}`,
                 content: { "application/json": { schema: { type: "object" } } },
               },
+              // MEASURED DEFECT this replaces: the document declared 400 and 401 only, while the router had been
+              // returning 404, 405, 413, 429 and 503 for rounds. A client generated from this spec would have no branch
+              // for any of them -- it would treat a rate limit as an unknown error, and a refused body as a crash.
+              //
+              // The list below is every status `clientErrorStatus` can produce plus the two the request path emits
+              // directly, which is why it is written beside the router rather than in a separate spec file: the whole
+              // point of generating the document from the route table is that the two cannot disagree.
               "400": { description: "The request body or its fields were invalid" },
               "401": { description: "A bearer token is required and was missing or wrong" },
+              "404": { description: "No route matches this path and method combination" },
+              "405": { description: "The path exists but not for this method" },
+              "413": { description: "The request body exceeded maxBodyBytes" },
+              "429": {
+                description:
+                  "The client is over its request allowance. The request was NOT executed; retry after retry_after_ms. " +
+                  "Headers: Retry-After (seconds), X-RateLimit-Limit, X-RateLimit-Remaining.",
+                headers: {
+                  "retry-after": {
+                    description: "Whole seconds until at least one request is available",
+                    schema: { type: "integer" },
+                  },
+                  "x-ratelimit-limit": {
+                    description: "The request allowance this client is held to",
+                    schema: { type: "integer" },
+                  },
+                },
+              },
+              "503": { description: "The per-request deadline expired before the handler returned" },
             },
           }),
     };
