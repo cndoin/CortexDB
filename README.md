@@ -962,6 +962,10 @@ because a specific bug shipped once — read those tests before changing the cod
 
 [SECURITY.md](SECURITY.md) covers reporting a vulnerability privately.
 
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) sets the community standard, and states the two rules this project enforces
+as conduct rather than as style: **do not claim a measurement you have not run**, and **report the result that did not
+work**. Both are enforceable in review, which is what distinguishes them from a values statement.
+
 If you are proposing an algorithm, the issue template asks for a reference implementation, an ablation, and
 **the result that would make you abandon the idea**. That last one is not a formality: two rounds were spent
 on an experiment that could not fail before anyone noticed the corpus could not discriminate.

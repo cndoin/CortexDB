@@ -3,6 +3,10 @@
 Two rules shape everything else here, and both come from the same place: this project makes claims, and a
 claim that has not been measured is a liability rather than an asset.
 
+Participation is covered by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), which states these same two rules as conduct
+rather than as review policy -- because that is what they are here, and because a contributor deserves to know the
+standard before writing the pull request rather than after it is closed.
+
 **Do not fake a measurement.** No test, benchmark, coverage or performance number may be invented,
 approximated, or carried over from a different commit. If you cannot measure something, say so and mark it
 `BLOCKED` — that is a valued contribution, not an admission.
