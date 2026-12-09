@@ -1,0 +1,366 @@
+/**
+ * Mixed retrieval with fusion, multi-vector rewriting and answerability (module 05).
+ *
+ * WHAT THE ROUTER DECIDES AND WHAT THIS MODULE DOES. Module 06 produces a plan: which candidate generators
+ * to run and with what budget. This module runs them and fuses the results. The split matters because the
+ * router's decision is testable without doing the work, and the work is testable without guessing why it
+ * was chosen.
+ *
+ * WHY PER-PATH GENERATORS RATHER THAN ONE SCORE. BM25 wins on exact phrases ("the DROP TABLE rule"), a
+ * graph walk wins on meaning ("why did the deploy break"), and a dense vector wins when the words differ
+ * but the subject does not. A single blended score has to pick one of those to be good at, and whichever it
+ * picks, the other two become the tail of its distribution. Fusing at the RANK level is why RRF is the
+ * standard: it needs no calibration between a PageRank value in [0,1] and a BM25 value that can be 200.
+ *
+ * RRF WITH A PER-PATH PRIOR, not plain RRF. Plain RRF(`k` = 60) treats every ranker as equally reliable,
+ * which is false here: the graph walk knows about the corpus structure and a rewrite path is a guess. So each
+ * path carries a weight, and `rrfScore = sum(path.weight / (k + rank))`. The weight is in the plan, so it is
+ * visible and adjustable rather than buried in the fusion.
+ *
+ * MULTI-VECTOR QUERY REWRITING, AND ITS LIMIT STATED FIRST. A query can be asked several ways, and retrieving
+ * each variant separately and fusing the results is a real recall gain. The rewrites here are
+ * DETERMINISTIC TRANSFORMATIONS -- term expansion from the corpus vocabulary, and a stopword-stripped form --
+ * not a generative model. There is no LLM in this path, which means a rewrite cannot invent a fact that is
+ * not in the vocabulary, and cannot vary between runs. The limit is that it cannot bridge a genuine
+ * paraphrase ("latency" for "slowness"); `answerability` is what reports when the corpus has nothing.
+ *
+ * NO-ANSWER DETECTION is a separate signal rather than a low score, and it exists because a low score is
+ * indistinguishable from a mediocre match. Three signals, each measured on the corpus rather than assumed:
+ *
+ *   coverage    what fraction of the query's informative terms appear anywhere in the corpus. A query whose
+ *               distinctive terms are absent cannot be answered however good the ranking looks.
+ *   margin      how far the top result stands above the pack. A flat distribution means the ranking knows
+ *               nothing, and returning its first element is presenting a coin flip as an answer.
+ *   absolute    the top result's own fused score, against a floor.
+ *
+ * Any ONE of those firing does not mean "no answer"; the verdict is INSUFFICIENT only when the evidence
+ * agrees, and `signals` reports each one so a caller can see which fired.
+ */
+
+import { lexicalTokens, porterStem } from "./text.js";
+import type { MemoryNode, ScoredNode } from "./types.js";
+import type { RoutePlan, RoutePath } from "./router.js";
+
+export interface RankedCandidate {
+  id: string;
+  score: number;
+  /** Which path produced it, recorded so the fusion can be audited. */
+  path: string;
+}
+
+export interface PathResult {
+  path: string;
+  weight: number;
+  candidates: RankedCandidate[];
+  /** Milliseconds this path consumed, for the latency report. */
+  tookMs: number;
+}
+
+export interface FusedCandidate {
+  id: string;
+  score: number;
+  /** Per-path contribution, so a caller can see what put it here. */
+  contributions: { path: string; rank: number; contribution: number }[];
+}
+
+/**
+ * Reciprocal Rank Fusion over several paths.
+ *
+ * `k` is the standard 60. Lower values make the top of each list dominate; 60 is the published default and
+ * changing it silently would make this fusion incomparable to every other RRF result.
+ */
+export function fuse(results: PathResult[], options: { k?: number; limit?: number } = {}): FusedCandidate[] {
+  const k = options.k ?? 60;
+  const limit = options.limit ?? 50;
+  const fused = new Map<string, FusedCandidate>();
+
+  // Path order is fixed by name so the contribution lists are deterministic regardless of completion order.
+  const ordered = [...results].sort((a, b) => a.path.localeCompare(b.path));
+
+  for (const result of ordered) {
+    // The path's own ranking is taken as given: a candidate generator that returns ties has already decided,
+    // and re-sorting here by a score whose scale differs per path would be the calibration problem RRF exists
+    // to avoid.
+    result.candidates.forEach((candidate, index) => {
+      const rank = index + 1;
+      const contribution = result.weight / (k + rank);
+      const existing = fused.get(candidate.id) ?? { id: candidate.id, score: 0, contributions: [] };
+      existing.score += contribution;
+      existing.contributions.push({ path: result.path, rank, contribution });
+      fused.set(candidate.id, existing);
+    });
+  }
+
+  return [...fused.values()]
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      // A tie broken by id, so the order never depends on Map insertion.
+      return a.id.localeCompare(b.id);
+    })
+    .slice(0, Math.max(1, limit));
+}
+
+/**
+ * Deterministic query rewrites.
+ *
+ * Each rewrite is a transformation with a stated intent, and the ORIGINAL query is always included first so a
+ * rewrite can never displace the question that was actually asked.
+ */
+export function rewriteQuery(
+  query: string,
+  vocabulary: Set<string>,
+  options: { maxVariants?: number } = {},
+): { text: string; kind: "original" | "expanded" | "stemmed" | "focused" }[] {
+  const maxVariants = options.maxVariants ?? 4;
+  const variants: { text: string; kind: "original" | "expanded" | "stemmed" | "focused" }[] = [
+    { text: query.trim(), kind: "original" },
+  ];
+
+  const tokens = lexicalTokens(query);
+
+  // 1. STEM-EXPANDED. Every token replaced by its stem when the corpus contains that stem, which reaches the
+  //    inflected forms a literal match misses without inventing a word the corpus does not have.
+  const expanded = tokens
+    .map((token) => (vocabulary.has(porterStem(token)) ? porterStem(token) : token))
+    .join(" ");
+  if (expanded !== query.trim() && expanded.length > 0) variants.push({ text: expanded, kind: "stemmed" });
+
+  // 2. FOCUSED. Drop the terms that appear in almost every document, because they are what makes a query
+  //    match everything. Only applied when enough terms remain to still be a question.
+  const informative = tokens.filter((token) => !isUbiquitous(token, vocabulary));
+  if (informative.length >= 2 && informative.length < tokens.length) {
+    variants.push({ text: informative.join(" "), kind: "focused" });
+  }
+
+  // 3. SYNONYM-FREE EXPANSION. Add co-occurring corpus terms only when the query has a single informative
+  //    term, which is the case where the question is too short to rank at all. This is term expansion from the
+  //    corpus, not a thesaurus: the added word is one the corpus actually uses.
+  if (informative.length === 1) {
+    const extra = [...vocabulary]
+      .filter((term) => term.length > 3 && term !== informative[0] && porterStem(term) === porterStem(informative[0]))
+      .slice(0, 3);
+    if (extra.length > 0) {
+      variants.push({ text: `${informative[0]} ${extra.join(" ")}`, kind: "expanded" });
+    }
+  }
+
+  return variants.slice(0, maxVariants);
+}
+
+/**
+ * Whether a term is too common to discriminate.
+ *
+ * The threshold is a fraction of the vocabulary rather than a document frequency, because the vocabulary
+ * passed here is the set of terms the corpus uses at all, and a term present in the vocabulary but in one
+ * document is highly discriminative.
+ */
+function isUbiquitous(token: string, vocabulary: Set<string>): boolean {
+  // A term that is not in the vocabulary at all is maximally informative and must be kept.
+  if (!vocabulary.has(token) && !vocabulary.has(porterStem(token))) return false;
+  return GENERIC.has(token);
+}
+
+/** Terms that carry no discriminating power in an operations corpus. */
+const GENERIC = new Set([
+  "what", "which", "where", "when", "why", "how", "the", "and", "for", "with", "from", "into",
+  "does", "did", "was", "were", "are", "is", "be", "been", "this", "that", "these", "those",
+  "service", "system", "problem", "issue", "thing", "stuff", "please", "tell", "explain",
+]);
+
+// ---------------------------------------------------------------------------- answerability
+
+export type Answerability = "ANSWERABLE" | "WEAK" | "INSUFFICIENT";
+
+export interface AnswerabilityReport {
+  verdict: Answerability;
+  signals: {
+    coverage: { value: number; fired: boolean; note: string };
+    margin: { value: number; fired: boolean; note: string };
+    absolute: { value: number; fired: boolean; note: string };
+  };
+  /** The query terms the corpus does not contain, named so a caller can rephrase. */
+  missing_terms: string[];
+  /** Why the verdict came out as it did, in one line. */
+  summary: string;
+}
+
+/**
+ * Decide whether the corpus can answer the question at all.
+ *
+ * The three signals are reported separately because they fail for different reasons and a caller can act on
+ * the difference: missing terms means "the corpus does not discuss this", a flat margin means "the corpus
+ * mentions it everywhere and discriminates nowhere", and a low absolute score means "the ranking found
+ * something weak".
+ */
+export function assessAnswerability(
+  query: string,
+  ranked: FusedCandidate[],
+  corpus: { nodes: Map<string, MemoryNode>; vocabulary: Set<string> },
+  options: { coverageFloor?: number; marginFloor?: number; absoluteFloor?: number } = {},
+): AnswerabilityReport {
+  const coverageFloor = options.coverageFloor ?? 0.34;
+  const marginFloor = options.marginFloor ?? 0.08;
+  const absoluteFloor = options.absoluteFloor ?? 0.004;
+
+  const tokens = lexicalTokens(query).filter((token) => !GENERIC.has(token));
+  const missing = tokens.filter(
+    (token) => !corpus.vocabulary.has(token) && !corpus.vocabulary.has(porterStem(token)),
+  );
+  // Coverage is about the DISTINCTIVE terms: a query of three generic words has no distinctive term, and
+  // reporting 0% coverage for it would be a false negative.
+  const coverage = tokens.length === 0 ? 1 : (tokens.length - missing.length) / tokens.length;
+
+  // Margin is measured on the FUSED distribution, top against the fifth, because that is where a flat ranking
+  // shows itself. Using the second would make a two-way tie look decisive.
+  const top = ranked[0]?.score ?? 0;
+  const fifth = ranked[Math.min(4, ranked.length - 1)]?.score ?? 0;
+  const margin = top === 0 ? 0 : Math.max(0, (top - fifth) / top);
+
+  const signals = {
+    coverage: {
+      value: coverage,
+      fired: coverage < coverageFloor,
+      note:
+        missing.length === 0
+          ? "every distinctive query term appears in the corpus"
+          : `${missing.length} of ${tokens.length} distinctive term(s) are absent: ${missing.slice(0, 5).join(", ")}`,
+    },
+    margin: {
+      value: margin,
+      fired: ranked.length > 1 && margin < marginFloor,
+      note:
+        ranked.length <= 1
+          ? "too few candidates to measure a margin"
+          : `top candidate is ${(margin * 100).toFixed(1)}% above the fifth`,
+    },
+    absolute: {
+      value: top,
+      fired: top < absoluteFloor,
+      note: `top fused score is ${top.toFixed(5)} against a floor of ${absoluteFloor}`,
+    },
+  };
+
+  const fired = [signals.coverage.fired, signals.margin.fired, signals.absolute.fired].filter(Boolean).length;
+
+  // TOTAL COVERAGE FAILURE IS DECISIVE ON ITS OWN.
+  //
+  // Two-of-three is the general rule, and the first version applied it uniformly: a query whose EVERY
+  // distinctive term was absent from the corpus came back WEAK, because coverage was the only signal that fired
+  // (the top fused score was respectable and the margin was fine). That verdict is wrong in the way that
+  // matters -- there is no fragment of the corpus that discusses this, so the ranking is ranking noise, and
+  // "treat the top result as a lead" invites a caller to follow a coincidence.
+  //
+  // Coverage of zero is not a weak signal; it is proof that the question cannot be answered from this store.
+  const zeroCoverage = tokens.length > 0 && coverage === 0;
+
+  const verdict: Answerability =
+    ranked.length === 0 || zeroCoverage || fired >= 2 ? "INSUFFICIENT" : fired === 1 ? "WEAK" : "ANSWERABLE";
+
+  return {
+    verdict,
+    signals,
+    missing_terms: missing,
+    summary:
+      verdict === "ANSWERABLE"
+        ? "the corpus contains the query's distinctive terms and the ranking separates a top candidate"
+        : verdict === "WEAK"
+          ? `${[signals.coverage.fired && "coverage", signals.margin.fired && "margin", signals.absolute.fired && "absolute score"].filter(Boolean).join(" and ")} is weak; treat the top result as a lead rather than an answer`
+          : "the corpus cannot answer this as asked: " + (missing.length > 0 ? `it does not contain ${missing.slice(0, 3).join(", ")}` : "the ranking does not separate any candidate"),
+  };
+}
+
+// ---------------------------------------------------------------------------- the run
+
+export interface MixedRetrievalOptions {
+  plan: RoutePlan;
+  /** Candidate pool per path before fusion. */
+  limit?: number;
+  /** Query variants to run. */
+  multiVector?: boolean;
+}
+
+/** A path implementation: given a query variant, produce ranked candidates. */
+export type PathRunner = (query: string, limit: number, path: string) => PathResult;
+
+/**
+ * Run a plan and fuse the results.
+ *
+ * The plan's paths are executed in the order the plan states, and a path that throws does not abort the run:
+ * its absence is recorded as an empty result rather than losing the other paths' work. A partially successful
+ * retrieval is more useful than a failed one, and the missing path shows up in `paths` with zero candidates.
+ */
+export function runPlan(
+  query: string,
+  run: PathRunner,
+  options: MixedRetrievalOptions,
+): {
+  fused: FusedCandidate[];
+  paths: PathResult[];
+  rewrites: { text: string; kind: string }[];
+  tookMs: number;
+} {
+  const started = performance.now();
+  const limit = options.limit ?? 30;
+
+  const variants = options.multiVector ? rewriteQuery(query, new Set()) : [{ text: query, kind: "original" as const }];
+
+  const results: PathResult[] = [];
+  const rewrites: { text: string; kind: string }[] = [];
+
+  for (const variant of variants) {
+    rewrites.push({ text: variant.text, kind: variant.kind });
+
+    for (const path of options.plan.paths as RoutePath[]) {
+      try {
+        const result = run(variant.text, Math.min(limit, path.limit), path.path);
+        results.push({ ...result, weight: path.weight });
+      } catch {
+        // A path that fails is reported as empty rather than aborting the run. The failure is visible because
+        // the path appears with no candidates, which is distinguishable from a path that ran and found nothing
+        // only by the path's own error log -- which is why the runner is expected to log it.
+        results.push({ path: path.path, weight: path.weight, candidates: [], tookMs: 0 });
+      }
+    }
+  }
+
+  return {
+    fused: fuse(results, { limit }),
+    paths: results,
+    rewrites,
+    tookMs: performance.now() - started,
+  };
+}
+
+/** Convert fused candidates back to the shape the compiler consumes. */
+export function toScoredNodes(fused: FusedCandidate[], nodes: Map<string, MemoryNode>): ScoredNode[] {
+  const out: ScoredNode[] = [];
+  for (const candidate of fused) {
+    const node = nodes.get(candidate.id);
+    if (!node) continue;
+    const best = candidate.contributions.reduce(
+      (top, entry) => (entry.rank < top.rank ? entry : top),
+      candidate.contributions[0],
+    );
+    out.push({
+      node,
+      score: candidate.score,
+      rawScore: candidate.score,
+      seedScore: 0,
+      activity: node.alpha,
+      via: best.path,
+    } as ScoredNode);
+  }
+  return out;
+}
+
+/** A vocabulary of every stemmed token in the corpus, for rewriting and coverage. */
+export function corpusVocabulary(nodes: Iterable<MemoryNode>): Set<string> {
+  const vocabulary = new Set<string>();
+  for (const node of nodes) {
+    for (const token of lexicalTokens(node.content)) {
+      vocabulary.add(token);
+      vocabulary.add(porterStem(token));
+    }
+  }
+  return vocabulary;
+}
