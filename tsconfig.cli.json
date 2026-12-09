@@ -8,14 +8,14 @@
     "moduleResolution": "nodenext",
     "target": "ES2022",
     "jsx": "react-jsx",
-    "declaration": false,
+    "declaration": true,
     "sourceMap": true,
     "incremental": false,
     "allowJs": false,
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["src/cli-entry.ts", "src/cli/**/*.ts", "src/engine/**/*.ts", "src/storage/**/*.ts", "src/mcp/**/*.ts"],
+  "include": ["src/cli-entry.ts", "src/cli/**/*.ts", "src/engine/**/*.ts", "src/storage/**/*.ts", "src/mcp/**/*.ts", "src/sdk/**/*.ts"],
   "exclude": [
     "node_modules",
     "src/benchmark/**",

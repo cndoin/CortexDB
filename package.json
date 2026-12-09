@@ -54,6 +54,16 @@
   "bin": {
     "cortexdb": "dist/cli.js"
   },
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/client.d.ts",
+      "default": "./dist/sdk/client.js"
+    },
+    "./sdk": {
+      "types": "./dist/sdk/client.d.ts",
+      "default": "./dist/sdk/client.js"
+    }
+  },
   "files": [
     "dist",
     "src",

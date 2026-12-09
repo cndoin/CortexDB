@@ -476,6 +476,58 @@ A rule that is only prose is reported as `enforceable: false` rather than silent
 
 ---
 
+## Using it from code
+
+Two ways in. An agent uses the MCP tools; a program uses the SDK.
+
+**The SDK** is a typed client for the same eight capabilities, so nothing is reimplemented for
+it — it speaks MCP over HTTP to a server you start.
+
+```bash
+# stdio is the default; setting a port switches to the HTTP transport.
+CORTEXDB_HTTP_PORT=7777 CORTEXDB_HTTP_TOKEN=secret npx cortexdb mcp
+```
+
+```ts
+import { CortexClient, ToolError } from "cortexdb";
+
+const cortex = new CortexClient({ url: "http://127.0.0.1:7777/mcp", token: "secret" });
+
+// Write a fact. `replaces` closes the predecessor's validity instead of deleting it.
+const fact = await cortex.write({
+  content: "the billing timeout is ninety seconds",
+  topic: "billing",
+  source: "USER_STATED",
+});
+
+// Search says what the store knows; context fits it into a budget. Separate calls on purpose.
+const hits = await cortex.search("billing timeout", { topK: 10 });
+const packed = await cortex.context("billing timeout", { maxTokens: 800 });
+
+// Check before acting.
+const check = await cortex.verify("git push --force origin main");
+if (check.verdict === "DENY") throw new Error(check.interpretation);
+
+// Errors are typed, because a refused write and a dead socket need different handling.
+try {
+  await cortex.write({ content: "" });
+} catch (error) {
+  if (error instanceof ToolError) console.error("refused:", error.message);
+}
+```
+
+`ToolError` means the server refused and retrying is pointless. `TransportError` means the
+request never arrived. `ProtocolError` means the response was not a valid JSON-RPC answer — a
+version mismatch, not a transient failure.
+
+**The HTTP transport** is opt-in and stdio remains the default, because a desktop agent spawns
+its server and one process per store is what it expects. HTTP exists for the case stdio cannot
+serve: several agents on one machine sharing one memory. It refuses a non-loopback bind without
+a token, compares the token in constant time, and caps the request body. The token is one shared
+secret, not an identity — there is no per-user attribution, so this is a local or single-team
+transport rather than a multi-tenant service.
+
+---
 ## The Inspector
 
 Six panels, each reading real engine state — nothing is fabricated at render time.
