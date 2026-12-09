@@ -146,11 +146,18 @@ for (const row of rows) {
   );
 }
 
-console.log("\nmeasured conclusion:
-  NOTE ON rss: the figures above come from sizes run in ONE process, and Node does not return freed pages
-  promptly, so each row's rss is the peak of everything measured before it plus this size. Measured 1,939 MB at
-  100k when three sizes ran in sequence, against 602 MB when 100k ran alone -- a 3x overstatement of the loaded
-  footprint. Use scripts/measure-resources.ts for a per-size figure that means something.");
+console.log("\nmeasured conclusion:");
+// NOTE ON rss, added after the figure it corrects was found to be a measurement artefact.
+//
+// The rows above come from sizes run in ONE process, and Node does not return freed pages promptly, so each row's rss is
+// the peak of everything measured before it PLUS this size. Measuring 10k, 50k and 100k in sequence reported 1,939 MB for
+// 100k; measured alone in its own process, 100k is 602 MB. That is a 3x overstatement of the loaded footprint and it is not
+// a code change. Use scripts/measure-resources.ts for a per-size figure that means something.
+console.log(
+  "  NOTE ON rss: this script runs every size in ONE process, so each row's rss accumulates the peaks before it --\n" +
+    "  1,939 MB was reported for 100k in sequence against 602 MB measured alone. Use scripts/measure-resources.ts for a\n" +
+    "  per-size figure that means something.",
+);
 const slowest = [...rows].sort((a, b) => b.queryMs - a.queryMs)[0];
 console.log(
   `  the largest corpus (${slowest.facts} facts) costs ${slowest.queryMs.toFixed(2)} ms mean, ` +
