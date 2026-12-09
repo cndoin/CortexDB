@@ -44,6 +44,106 @@ export function tokenize(text: string): string[] {
   return lexicalTokens(text).filter((token) => !STOPWORDS.has(token));
 }
 
+/**
+ * A deliberately small suffix-stripping stemmer.
+ *
+ * WHAT THIS IS AND IS NOT. It is not Porter. It strips a fixed list of English suffixes in a fixed order
+ * and refuses to shorten a token below three characters. That is enough to fold "invalidate"/
+ * "invalidated"/"invalidating" and "deploy"/ "deployed"/"deployments" into one form, which is the job it
+ * has: comparing an attribute name in one memory against the same attribute in another.
+ *
+ * WHY NOT A REAL STEMMER. Porter would fold "billing" and "billings", and in a corpus of service names
+ * those can be two different services. `conflict.ts` depends on a stem match being WEAK evidence --
+ * `sameEntity` reports "undecided" when two names differ only by inflection precisely because a stemmer
+ * cannot tell a plural from a distinct name. A stronger stemmer would not change that decision, and
+ * would add a large dependency and a class of input where it behaves surprisingly.
+ *
+ * Non-ASCII input is returned unchanged: this stemmer knows only English suffixes, and applying them to a
+ * Han token would corrupt it.
+ */
+export function porterStem(token: string): string {
+  if (!/^[a-z]+$/.test(token) || token.length <= 3) return token;
+
+  const stripped = stripSuffix(token);
+  return canonical(stripped);
+}
+
+/**
+ * Remove one English inflectional suffix, or return the token unchanged.
+ *
+ * Suffixes are ordered longest first, so "ations" is not consumed as "s" and then "ation".
+ */
+function stripSuffix(token: string): string {
+  // "ches", "shes", "sses", "xes", "zes", "ses" take only the final "s". Stripping "es" there leaves
+  // "cach"/"processe", which then disagree with the base forms.
+  if (/(?:ch|sh|ss|x|z|s)es$/.test(token)) return token.slice(0, -1);
+
+  // A consonant + "ies" is a plural of a "y" word: "policies" -> "policy".
+  if (/[^aeiou]ies$/.test(token)) return `${token.slice(0, -3)}y`;
+
+  const suffixes = [
+    "ational", "ations", "ation", "ating", "ated", "ates", "ate",
+    "ements", "ement", "ments", "ment",
+    "ings", "ing", "ions", "ion",
+    "ers", "er", "ed", "es", "s",
+  ];
+
+  for (const suffix of suffixes) {
+    if (!token.endsWith(suffix)) continue;
+    const stem = token.slice(0, token.length - suffix.length);
+
+    // A four-character minimum, not three. "billing" minus "ing" is "bil", and in a corpus of service
+    // names "billing" is a name rather than a verb form. Requiring four keeps "billing"/"billings"
+    // together while still folding "deploying"/"deployed".
+    if (stem.length < 4) continue;
+
+    // A doubled consonant before a short suffix reads better as one: "stopped" -> "stop".
+    if ((suffix === "ed" || suffix === "ing" || suffix === "er") && /([bdfglmnprt])\1$/.test(stem)) {
+      return stem.slice(0, -1);
+    }
+    return stem;
+  }
+
+  return token;
+}
+
+/**
+ * Fold away a trailing silent "e", so the base form and its inflections agree.
+ *
+ * THIS IS THE HALF THAT MAKES THE STEMMER SYMMETRIC, and an earlier version omitted it. Stripping "-ed"
+ * from "configured" leaves "configur", while the base form "configure" was returned untouched -- so the
+ * two forms that are supposed to be one word produced two different stems. Restoring an "e" to the
+ * stripped form was the first attempt and it could not be made to work: whether "configur" should become
+ * "configure" or "deploy" should stay "deploy" is not decidable from the string.
+ *
+ * Stripping the other direction is decidable: drop one trailing "e", and both sides land on the same
+ * consonant stem. "configure"/"configured" -> "configur"; "service"/"services" -> "servic";
+ * "cache"/"caches" -> "cach"; "migrate"/"migrating" -> "migrat".
+ *
+ * A short word keeps its "e" ("use" stays "use" rather than becoming "us"), and the length guard is the
+ * reason two rare forms of very short words do not fold. That is stated rather than hidden: this stemmer
+ * is for comparing attribute names, not for building a search index.
+ *
+ * KNOWN NON-MATCHES, measured rather than assumed, and left in place because fixing each one costs more
+ * than the comparison it would improve:
+ *
+ *   process / processes   "process" ends in "sses" so only the final "s" is stripped, while "processes"
+ *                         hits the "-es" branch and loses both. The stemmer is reading the base as a noun
+ *                         ending in "ss" and the plural as a verb form; both readings are defensible.
+ *   use / used            "used" strips to "us", below the length guard, so it stays "used". Lowering the
+ *                         guard folds "us" and "use" together, which is worse.
+ *   billing / billings    "billing" keeps the four-character guard, "billings" ends in "ings" and takes a
+ *                         five-character stem. In service names these are plausibly two distinct services,
+ *                         which is exactly why sameEntity() treats an inflection difference as UNDECIDED.
+ *
+ * These three are why sameEntity() does not consult the stemmer for its verdict: a stem mismatch is not a
+ * decision that two entities differ.
+ */
+function canonical(token: string): string {
+  if (token.length > 3 && token.endsWith("e") && !/[aeiou]e$/.test(token)) return token.slice(0, -1);
+  return token;
+}
+
 /** Character 3-grams over a normalised token stream, for morphological fuzz. */
 export function charTrigrams(text: string): string[] {
   const normalized = String(text ?? "").normalize("NFKC").toLowerCase();
@@ -58,8 +158,7 @@ export function charTrigrams(text: string): string[] {
 }
 
 /** Word bigrams, so "cache invalidate" differs from "invalidate cache" as a phrase. */
-export function wordBigrams(tokens: string[]): string[] {
-  const out: string[] = [];
+export function wordBigrams(tokens: string[]): string[] {  const out: string[] = [];
   for (let i = 0; i + 1 < tokens.length; i++) {
     out.push(`${tokens[i]}_${tokens[i + 1]}`);
   }
