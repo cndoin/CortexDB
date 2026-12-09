@@ -146,6 +146,40 @@ describe("planImport reports collisions before anything is written", () => {
   });
 
   it("reports every id as insertable against an empty store", () => {
+
+  it("counts a partial overlap correctly", () => {
+    // The middle case, and the one an operator actually hits: a backup from an earlier state, where some ids exist and
+    // some do not. `toInsert` must be the difference rather than either bound, and every collision must be NAMED so the
+    // caller knows which rows would be skipped instead of discovering it from a count.
+    const two = document();
+    two.nodes.push({ ...two.nodes[0], id: "mem_b", content: "the region moved to Tokyo" });
+    two.counts = { nodes: 2, edges: 0 };
+
+    const plan = planImport(two, new Set(["mem_a"]));
+    assert.equal(plan.toInsert, 1, "one of the two is new");
+    assert.deepEqual(plan.collisions, ["mem_a"], "and the collision names the id that already exists");
+  });
+
+  it("reports a full overlap as zero insertable", () => {
+    // The third bound: importing the same export twice must plan nothing. A version that returned a positive count here
+    // would let a caller loop forever re-importing its own output.
+    const plan = planImport(document(), new Set(["mem_a"]));
+    assert.equal(plan.toInsert, 0);
+    assert.equal(plan.collisions.length, 1);
+  });
+
+  it("counts edges independently of node collisions", () => {
+    // Edges are counted, not planned for collision, because an edge is identified by its endpoints and kind. A caller
+    // reading `edges` to size a batch needs the number even when every node collides.
+    const withEdge = document();
+    withEdge.nodes.push({ ...withEdge.nodes[0], id: "mem_b", content: "another fact" });
+    withEdge.edges = [{ from: "mem_a", to: "mem_b", kind: "CAUSED_BY", weight: 1, coactivation_count: 0 }];
+    withEdge.counts = { nodes: 2, edges: 1 };
+
+    const plan = planImport(withEdge, new Set(["mem_a", "mem_b"]));
+    assert.equal(plan.toInsert, 0);
+    assert.equal(plan.edges, 1, "the edge count is independent of the collision count");
+  });
     const plan = planImport(document(), new Set());
     assert.equal(plan.toInsert, 1);
     assert.deepEqual(plan.collisions, []);
