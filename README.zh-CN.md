@@ -212,7 +212,7 @@ npm ci
 npm test              # 806 项
 npm run typecheck     # tsc --noEmit
 npm run e2e           # 20 项浏览器 E2E
-npm run coverage      # 覆盖率（核心模块分支 89.34%）
+npm run coverage      # 覆盖率（核心模块分支 89.50%）
 npm run benchmark     # 510 条查询 + 公平基线
 ```
 
