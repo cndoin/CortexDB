@@ -36,11 +36,11 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 10 自动捕获 | P1 | 对话、Git、日志、测试和文档输入，提取、脱敏、去重和变更，候选区、审批与可选 LLM | 09、12、14、18 |
 | 11 可验证经验 | P1 | 正负经验、可核验的证据及适用范围、去重、有界强化、失效、回滚、跨 Agent 复用和独立评测 | 09、10、12、14 |
 | 13 上下文编译 | P1 | 真实 tokenizer、完整响应预算、来源引用、保留数值，摘要和省略分页，以及任务效果验证 | 05、09、14 |
-| 16 MCP/SDK/服务 | 大幅完成 | 8 个 MCP 工具、stdio + Streamable HTTP、TypeScript/Python SDK、REST + OpenAPI（由路由表生成）、请求超时、**限流**（按凭据分桶、连续补充、空闲修剪、健康检查不受限）已完成；**未做**：多租户命名空间、Webhook、API 版本协商、共享服务进程 |
+| 16 MCP、SDK 与服务 | 部分完成 | 8 个规范 MCP 工具 + 15 个兼容别名、stdio 与 Streamable HTTP、TS/Python SDK、9 条 REST 路由与自生成 OpenAPI、限流、超时。**API 版本协商已实现**：`X-API-Version` 与 `/vN/` 路径前缀协商，请求本构建不服务的版本返回 **400 并列出已支持的版本**，而非静默降级（否则固定版本的调用方会拿到字段名不同的响应）；版本在鉴权前检查、在每个响应头回显、在生成的 OpenAPI 中声明为 enum 参数（12 项测试，静默降级与缺失回显两种破坏均已验证会被抓到）。**未做**：Webhook 事件通知、库内多租户/命名空间隔离（现仅启动时按 `CORTEXDB_NAMESPACE` 选库文件）、共享服务进程、2026-07 MCP 规范正式兼容性评估 |
 | 15 多 Agent 接入 | P1 | Codex、Claude Code、Cursor、Windsurf、Cline/Roo、Hermes、OpenClaw、Continue、VS Code、LangChain 等，按平台实测接口 | 14、16 |
 | 17 性能和资源 | P1 | CPU、内存、I/O 和编码分析，TypedArray、语句缓存、增量图快照、Worker、资源上限及必要的原生加速 | 01，持续贯穿 03–08 |
 | 19 Inspector | P2 | 检索、图谱、时间线、版本和冲突、证据、回滚预览、策略、模型和资源监控，双语及主题 | 02、12、13、14、16 |
-| 20 测试与发布 | 部分完成 | **1247 项**自动化测试、**23 项** E2E、**11 项** Python SDK 测试；`npm run coverage` 实测核心行 **93.13%** / 分支 **89.2%** / 函数 **93.11%**（分支未达 90%，缺口已定位：`server.ts` 的路由已由子进程测试覆盖但父进程收集不到、`portability.ts` 报的是函数签名行、`client.ts` 的两个分支由 E2E 覆盖）；五平台 CI 矩阵、SBOM、贡献指南、行为准则与模板、Dockerfile 与 Release workflow；**12 份架构决策记录**（`docs/decisions/`，每条含被否决方案与守护它的测试，`tests/decisions.test.ts` 保证引用不失效）；npm 包**实测可安装可导入**；**CI/Release 未在真实 runner 跑过，镜像未构建过** |
+| 20 测试与发布 | 部分完成 | **1259 项**自动化测试、**23 项** E2E、**11 项** Python SDK 测试；`npm run coverage` 实测核心行 **93.13%** / 分支 **89.2%** / 函数 **93.11%**（分支未达 90%，缺口已定位：`server.ts` 的路由已由子进程测试覆盖但父进程收集不到、`portability.ts` 报的是函数签名行、`client.ts` 的两个分支由 E2E 覆盖）；五平台 CI 矩阵、SBOM、贡献指南、行为准则与模板、Dockerfile 与 Release workflow；**12 份架构决策记录**（`docs/decisions/`，每条含被否决方案与守护它的测试，`tests/decisions.test.ts` 保证引用不失效）；npm 包**实测可安装可导入**；**CI/Release 未在真实 runner 跑过，镜像未构建过** |
 
 ## 模块交付状态
 

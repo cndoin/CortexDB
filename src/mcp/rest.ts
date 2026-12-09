@@ -117,13 +117,81 @@ export function openApiDocument(options: { version?: string } = {}): Record<stri
         "Local-first temporal memory for AI agents. Every route dispatches into the same handler the MCP tools use, " +
         "so this surface cannot diverge from the tool surface in behaviour.",
     },
+    // The version contract, declared in the document rather than only in the router. A client generated from this spec
+    // learns the parameter exists and what its values are; a spec that omitted it would produce a client that can never
+    // pin a version and would break silently the day a v2 appears.
+    servers: [{ url: "/", description: `API version ${API_VERSION}` }],
     paths,
     components: {
       securitySchemes: {
         bearer: { type: "http", scheme: "bearer" },
       },
+      parameters: {
+        apiVersion: {
+          name: "X-API-Version",
+          in: "header",
+          required: false,
+          description:
+            `The API version the caller expects. Supported: ${SUPPORTED_API_VERSIONS.join(", ")}. A value this build does ` +
+            "not serve is refused with 400 rather than silently downgraded, because a caller pinning a version depends on " +
+            "that version's field names.",
+          schema: { type: "string", enum: [...SUPPORTED_API_VERSIONS] },
+        },
+      },
     },
   };
+}
+
+/**
+ * The API version this build serves.
+ *
+ * WHY A CONSTANT AND NOT A CONFIGURATION. A version number that an operator can change is a version number a client cannot
+ * rely on: two deployments of the same build would answer differently, and a caller could not tell which contract it is
+ * talking to. The version describes the shape of this build's routes and bodies, so it moves only when they do.
+ */
+export const API_VERSION = "1";
+
+/**
+ * Every API version this build can serve, newest last.
+ *
+ * One entry today. The list exists so the negotiation below has a place to grow rather than needing to be rewritten the
+ * first time a v2 appears, and so `supported` in the refusal message is generated rather than remembered.
+ */
+export const SUPPORTED_API_VERSIONS: readonly string[] = [API_VERSION];
+
+/**
+ * Work out which version a request is asking for, from the header and the path.
+ *
+ * THE RULE THAT MATTERS, and the reason this is explicit rather than "just use the latest": **a client that asks for a
+ * version this build does not serve must be refused, not silently downgraded.** A caller pinning `X-API-Version: 2` believes
+ * it is talking to a v2 contract whose fields it depends on; answering with v1 removes or renames those fields and the
+ * caller finds out through a parse error in production, or worse, through a silently wrong value. A 400 that names the
+ * supported versions is the only answer that tells the truth.
+ *
+ * Three inputs are consulted, in this order:
+ *
+ *   1. `X-API-Version`, when present. Explicit intent beats a path convention.
+ *   2. The path prefix, `/v1/...`. The routes are already versioned there, so a client sending no header is asking for
+ *      exactly what its URL says.
+ *   3. Neither present: the current version. `/health` carries no prefix and no header, and refusing it would make the
+ *      liveness probe unusable.
+ *
+ * A malformed header is treated as a request for a version that is not served, which is the same refusal -- a client that
+ * sends `X-API-Version: v1` (with a `v`) has a spelling bug, and silently accepting it would teach them that the header
+ * value is free-form.
+ */
+export function negotiateApiVersion(
+  headerValue: string | undefined,
+  pathname: string
+): { ok: true; version: string } | { ok: false; requested: string; supported: readonly string[] } {
+  const fromHeader = headerValue?.trim();
+  const fromPath = /^\/v(\d+)(?:\/|$)/.exec(pathname)?.[1];
+  const requested = fromHeader !== undefined && fromHeader.length > 0 ? fromHeader : fromPath;
+
+  if (requested === undefined) return { ok: true, version: API_VERSION };
+  if (SUPPORTED_API_VERSIONS.includes(requested)) return { ok: true, version: requested };
+
+  return { ok: false, requested, supported: SUPPORTED_API_VERSIONS };
 }
 
 export interface RestServerOptions {
@@ -280,6 +348,29 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+
+    // ------------------------------------------------------------------ version negotiation
+    //
+    // Runs before authentication, deliberately. A caller asking for a version this build does not serve is told so even
+    // without a token: the answer reveals nothing about the store, and withholding it would send the caller to look for a
+    // credential problem when the real problem is that it is talking to the wrong release. The refusal names the supported
+    // versions for the same reason.
+    const versionHeader = req.headers["x-api-version"];
+    const negotiated = negotiateApiVersion(
+      Array.isArray(versionHeader) ? versionHeader[0] : versionHeader,
+      url.pathname,
+    );
+    if (!negotiated.ok) {
+      send(res, 400, {
+        error: `API version ${negotiated.requested} is not served by this build`,
+        requested: negotiated.requested,
+        supported: negotiated.supported,
+      });
+      return;
+    }
+    // Echoed on every response that gets this far, including the ones that fail later. A caller can then confirm what it
+    // was actually served rather than inferring it from the shape of the body.
+    res.setHeader("x-api-version", negotiated.version);
 
     const authenticated = (() => {
       if (expected === undefined) return true;
