@@ -36,6 +36,7 @@ Statuses: `accepted`, `superseded by ADR-NNNN`, `deprecated`, `experimental`.
 | [0011](0011-write-time-redaction.md) | Redaction at write time, not read time | accepted |
 | [0012](0012-activation-count-not-access-log.md) | An activation count, not an access log | accepted |
 | [0013](0013-exact-sparse-index-over-approximate-dense.md) | An exact sparse index, not an approximate dense one | accepted |
+| [0014](0014-reproducible-latency-figures.md) | A published latency figure must be reproducible | accepted |
 
 ## Adding a record
 
