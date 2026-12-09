@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -17,9 +17,22 @@ import {
   ShieldCheck,
   ShieldX,
   Play,
+  GitCompareArrows,
 } from "lucide-react";
 
-type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify";
+/** Short local time for a timeline label: date plus minute, no seconds. */
+function shortTime(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  return at.toLocaleString(undefined, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff";
 
 interface MemoryNode {
   id: string;
@@ -175,6 +188,60 @@ export default function Inspector() {
     }[]
   >([]);
   const [verifyBusy, setVerifyBusy] = useState(false);
+
+  // Version diff state (module 19). Both bounds start empty so the route applies its own defaults; a hardcoded
+  // range here would silently disagree with the server about what "last week" means.
+  interface DiffSummary {
+    id: string;
+    content: string;
+    topic: string;
+    is_guardrail: boolean;
+    valid_from: string;
+    valid_to: string | null;
+  }
+  interface DiffResult {
+    before: string;
+    after: string;
+    counts: {
+      before: number;
+      after: number;
+      added: number;
+      removed: number;
+      changed: number;
+      unchanged: number;
+    };
+    added: DiffSummary[];
+    removed: DiffSummary[];
+    changed: { from: DiffSummary; to: DiffSummary; topic: string; content_changed: boolean }[];
+    unchanged: DiffSummary[];
+  }
+  const [diffBefore, setDiffBefore] = useState("");
+  const [diffAfter, setDiffAfter] = useState("");
+  const [diffBusy, setDiffBusy] = useState(false);
+  const [diffResult, setDiffResult] = useState<DiffResult | null>(null);
+
+  const runDiff = useCallback(async () => {
+    setDiffBusy(true);
+    try {
+      const params = new URLSearchParams();
+      // A datetime-local input yields "2026-06-01T12:00" with no zone. `new Date()` parses that as LOCAL time,
+      // which is what the user picked, so converting through Date is the correct reading rather than an accident.
+      if (diffBefore !== "") params.set("before", new Date(diffBefore).toISOString());
+      if (diffAfter !== "") params.set("after", new Date(diffAfter).toISOString());
+      const response = await fetch(`/api/diff?${params.toString()}`, { cache: "no-store" });
+      const body = (await response.json()) as DiffResult & { error?: string };
+      if (body.error) {
+        setError(body.error);
+        setDiffResult(null);
+      } else {
+        setDiffResult(body);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDiffBusy(false);
+    }
+  }, [diffBefore, diffAfter]);
 
   const runVerify = useCallback(async () => {
     setVerifyBusy(true);
@@ -378,6 +445,7 @@ export default function Inspector() {
             ["conflicts", "Conflicts", AlertTriangle],
             ["benchmark", "Benchmark", BarChart3],
             ["verify", "Guardrail verifier", ShieldCheck],
+            ["diff", "Version diff", GitCompareArrows],
           ] as [Tab, string, typeof Network][]
         ).map(([key, label, Icon]) => (
           <button
@@ -1197,7 +1265,124 @@ export default function Inspector() {
               </section>
             ) : null}
           </div>
-        ) : null}        {tab === "verify" ? (
+        ) : null}
+        {tab === "diff" ? (
+          <div className="mx-auto max-w-4xl space-y-4" data-testid="diff-panel">
+            <section className="rounded border border-line bg-panel/60 p-3">
+              <div className="mb-2 flex items-center gap-2">
+                <GitCompareArrows size={12} className="text-blue-400" />
+                <h2 className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Two points in time
+                </h2>
+              </div>
+              <p className="mb-2 text-[11px] leading-relaxed text-slate-500">
+                What was true then, what is true now, and which single fact replaced which. A
+                supersession shows up as one removal and one addition — pairing them requires the
+                recorded <code className="text-slate-400">REPLACED_BY</code> edge, not a guess that
+                two sentences look alike.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[10px] uppercase tracking-wide text-slate-600">before</label>
+                <input
+                  data-testid="diff-before"
+                  type="datetime-local"
+                  value={diffBefore}
+                  onChange={(event) => setDiffBefore(event.target.value)}
+                  className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-slate-200 outline-none focus:border-blue-600"
+                />
+                <label className="text-[10px] uppercase tracking-wide text-slate-600">after</label>
+                <input
+                  data-testid="diff-after"
+                  type="datetime-local"
+                  value={diffAfter}
+                  onChange={(event) => setDiffAfter(event.target.value)}
+                  className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-slate-200 outline-none focus:border-blue-600"
+                />
+                <button
+                  data-testid="diff-run"
+                  onClick={() => void runDiff()}
+                  disabled={diffBusy}
+                  className="flex items-center gap-1.5 rounded border border-blue-800 bg-blue-950/40 px-3 py-1.5 text-[11px] text-blue-300 hover:bg-blue-950/70 disabled:opacity-40"
+                >
+                  <Play size={10} />
+                  {diffBusy ? "comparing" : "Compare"}
+                </button>
+              </div>
+
+              {diffResult ? (
+                <div className="mt-3 space-y-3" data-testid="diff-result">
+                  <div className="flex flex-wrap gap-1.5 text-[10px]">
+                    <span className="rounded bg-emerald-950/40 px-1.5 py-0.5 text-emerald-400">
+                      +{diffResult.counts.added} added
+                    </span>
+                    <span className="rounded bg-rose-950/40 px-1.5 py-0.5 text-rose-400">
+                      −{diffResult.counts.removed} removed
+                    </span>
+                    <span className="rounded bg-amber-950/40 px-1.5 py-0.5 text-amber-400">
+                      ~{diffResult.counts.changed} changed
+                    </span>
+                    <span className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-500">
+                      {diffResult.counts.unchanged} unchanged
+                    </span>
+                  </div>
+
+                  {diffResult.changed.length > 0 ? (
+                    <div>
+                      <div className="mb-1 text-[10px] uppercase tracking-wide text-slate-600">
+                        Replaced
+                      </div>
+                      <div className="space-y-1.5">
+                        {diffResult.changed.map((pair) => (
+                          <div
+                            key={pair.to.id}
+                            className="rounded border border-line bg-ink/60 p-2 font-mono text-[10.5px]"
+                          >
+                            <div className="text-rose-400/80 line-through decoration-rose-800">
+                              {pair.from.content}
+                            </div>
+                            <div className="mt-0.5 text-emerald-400">{pair.to.content}</div>
+                            <div className="mt-1 text-[9.5px] text-slate-600">
+                              {pair.topic || "untopiced"} · from {shortTime(pair.from.valid_from)} to{" "}
+                              {shortTime(pair.to.valid_from)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {diffResult.added.length > 0 ? (
+                    <div>
+                      <div className="mb-1 text-[10px] uppercase tracking-wide text-slate-600">
+                        Newly true
+                      </div>
+                      <ul className="space-y-0.5 font-mono text-[10.5px] text-emerald-400/90">
+                        {diffResult.added.map((node) => (
+                          <li key={node.id}>+ {node.content}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  {diffResult.removed.length > 0 ? (
+                    <div>
+                      <div className="mb-1 text-[10px] uppercase tracking-wide text-slate-600">
+                        No longer true
+                      </div>
+                      <ul className="space-y-0.5 font-mono text-[10.5px] text-rose-400/80">
+                        {diffResult.removed.map((node) => (
+                          <li key={node.id}>− {node.content}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          </div>
+        ) : null}
+        {tab === "verify" ? (
           <div className="mx-auto max-w-4xl space-y-4">
             <section className="rounded border border-line bg-panel/60 p-3">
               <div className="mb-2 flex items-center gap-2">

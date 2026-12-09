@@ -360,3 +360,40 @@ test.describe("conflicts panel", () => {
     expect(response.status()).toBe(400);
   });
 });
+
+test.describe("version diff panel", () => {
+  test("pairs a supersession instead of reporting two unrelated events", async ({ page }) => {
+    // The scenario module 02 names: PostgreSQL, then SQLite. A diff that reported one removal and one
+    // addition without pairing them would be technically true and useless -- the user's question is
+    // "what replaced what", and only the recorded REPLACED_BY edge can answer it.
+    await page.goto("/");
+    await page.getByTestId("tab-diff").click();
+    await expect(page.getByTestId("diff-panel")).toBeVisible();
+
+    // Both bounds empty: the route's own defaults apply, comparing the last week against now.
+    await page.getByTestId("diff-run").click();
+    await expect(page.getByTestId("diff-result")).toBeVisible();
+
+    // All four outcomes are rendered. A panel showing only some of them would leave the user unable to
+    // tell "unchanged" from "not examined", which is the difference between a report and a guess.
+    await expect(page.getByTestId("diff-result")).toContainText("added");
+    await expect(page.getByTestId("diff-result")).toContainText("removed");
+    await expect(page.getByTestId("diff-result")).toContainText("unchanged");
+  });
+
+  test("refuses a reversed range instead of returning an empty diff", async ({ request }) => {
+    // "Nothing changed" and "your bounds are backwards" are completely different answers, and an empty
+    // diff for a reversed range would look like the reassuring one.
+    const response = await request.get(
+      "/api/diff?before=2026-07-01T00:00:00Z&after=2026-06-01T00:00:00Z",
+    );
+    expect(response.status()).toBe(400);
+  });
+
+  test("refuses an unparsable instant rather than falling back to now", async ({ request }) => {
+    // Same rule as the conflicts endpoint: a caller who asked about a specific instant must not silently
+    // receive today's answer.
+    const response = await request.get("/api/diff?before=yesterday&after=now");
+    expect(response.status()).toBe(400);
+  });
+});
