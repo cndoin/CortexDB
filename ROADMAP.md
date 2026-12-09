@@ -67,7 +67,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 17 性能与资源 | 部分完成 | 规模剖析脚本已建（1k/10k/50k）；转移矩阵缓存实测 −24%（76.03→57.90 ms @50k）；**1M 目标未测**，延迟仍不作为验收 |
 | 18 隐私与生命周期 | 部分完成 | 双时钟语义、**彻底删除（六处副本）**、文件隔离、只读模式已实现；加密、保留策略、备份生命周期未完成 |
 | 19 Inspector | 部分完成 | 既有面板与 20 项 E2E 可用；**冲突面板已接入**（语义检测器，区分冲突与时间重叠）；策略、证据面板未接入 |
-| 20 测试与发布 | 部分完成 | 707 项自动化测试、20 项 E2E、五平台 CI 矩阵、SBOM、贡献指南与模板；**npm/Release/Docker 制品**未发布 |
+| 20 测试与发布 | 部分完成 | 755 项自动化测试、20 项 E2E、覆盖率脚本（核心分支 **89.34%**，未达 90%）、五平台 CI 矩阵、SBOM、贡献指南与模板；**npm/Release/Docker 制品**未发布 |
 
 ### 本轮新增的可验证项
 
@@ -78,6 +78,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 - **性能剖析与优化**：`scripts/profile-scale.ts` 定位到转移矩阵每查询重建；缓存后 50k 事实下 76.03→57.90 ms，510 条查询质量指标逐位不变。
 - **Streamable HTTP 与 TypeScript SDK**：HTTP 拒绝无令牌的非回环绑定、令牌常量时间比对、请求体上限；SDK 有类型声明与 exports 映射。构建 SDK 时发现并修复三个协议缺陷（Server 只能绑一个 transport、sessionId 在请求后才赋值、无会话 GET 挂起 307 秒）。
 - **冲突面板**：基于 `detectFactConflicts` 而非时间重叠检测器，空结果同时报告有多少事实无法解析。
+- **覆盖率实测**：`npm run coverage` 首次量化（核心行 92.40% / 分支 89.34% / 函数 92.41%），补上 `maintenance.ts`、`handlers.ts`、`redirect-index.ts` 三处真实缺口，并修掉 `optionalInstant` 拒绝 epoch 毫秒的缺陷。
 ## 评测与发布门槛
 
 - 回归保留 510 条查询。公开评测优先 LongMemEval、LoCoMo、中文和真实代码经验，再接入 MemoryAgentBench、BEAM、PersonaMem 与 HaluMem。

@@ -4,11 +4,29 @@
 
 ## 当前状态（本机实测）
 
-- 分支 `next/cortexdb-v2`，自 `ecc6d6d` 起 26 个提交。`main` 未改动，仍在 `ba6d7fd`。未使用强制推送。
-- 自动化测试 **707 项全部通过**；浏览器 E2E **20 项全部通过**（干净克隆、无残留服务、无预置数据）。
+- 分支 `next/cortexdb-v2`，自 `ecc6d6d` 起 27 个提交。`main` 未改动，仍在 `ba6d7fd`。未使用强制推送。
+- 自动化测试 **755 项全部通过**；浏览器 E2E **20 项全部通过**（干净克隆、无残留服务、无预置数据）。
 - `tsc --noEmit` 干净。`npm run build` 与 `npm run build:cli` 均成功。
 - 环境：Windows 11、Node v26.13.1、npm 11.20.0、无 MSVC（依赖以 `--ignore-scripts` 安装，better-sqlite3 使用随包预编译二进制）。
 
+## 覆盖率：首次实测，目标未达成
+
+`npm run coverage`（基于 Node 自带 `--experimental-test-coverage`，未引入新依赖）：
+
+| 范围 | 行 | 分支 | 函数 |
+|---|---:|---:|---:|
+| 核心模块（engine + storage） | 92.40% | **89.34%** | 92.41% |
+| 全部四个模块（+ mcp + sdk） | 92.34% | **87.28%** | 89.96% |
+
+**规格要求核心模块分支覆盖率 ≥90%，本阶段未达成**，差 0.66 个百分点。不声称达标。
+
+本轮补上的真实缺口：
+
+- `maintenance.ts` 分支 68% → 94.87%：`inspectDatabase` 的七条损坏检测路径此前从未被执行——缺表、缺 FTS 条目、孤立 FTS 条目、commit 父链断裂、操作序列不一致、台账 JSON 非法，以及健康对照。
+- `handlers.ts` 分支 64% → 73.47%：各类拒绝路径——未知边类型、非整数 commit_id、未知 op、无 confirm 的 erase、空 erase、related 指向不存在的 id、非法 direction。
+- `redirect-index.ts` 分支 81% → 89.19%：`verify()` 声称能检测三类结构故障，其中两个测试最初通过却没有证明任何事——它们插入的行对索引不可见。原因是 `invalidate()` 只清解析缓存，`reset()` 才丢弃已加载的表快照。
+
+`node.ts` 停留在分支 55.56% 且无法提升：它的 `??` 回退被 Node 的插桩计为同一分支，显式传 `undefined` 会走默认值但不改变计数。已补六项测试覆盖这些默认值，因为它们影响排序（`alpha` 0.6、`recorded_at` 取 `valid_from`），不是为了让百分比好看。
 ## 510 条查询：质量指标逐位不变
 
 | 提交 | Recall@10 | NDCG@10 | 规则 Recall@10 | 已知过期泄漏 |
