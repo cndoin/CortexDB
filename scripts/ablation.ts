@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Ablation study for the five-factor propagation matrix (module 03).
  *
  * WHY THIS IS A SCRIPT AND NOT A CLAIM. Adding four factors to a transition matrix and reporting a
@@ -506,10 +506,23 @@ async function main() {
     ],
   };
 
-  const jsonPath = resolve(`ABLATION_RESULTS${suffix}.json`);
-  writeFileSync(jsonPath, JSON.stringify(report, null, 2), "utf8");
+  // TWO FILES, because one of them is not a document.
+  //
+  // The summary carries the per-configuration numbers and the findings, and it is what a reader wants. The RAW
+  // per-query dump is 100,799 lines -- every configuration times every query times every returned id -- and
+  // committing it made the repository diff 111,000 lines for what is one page of results. It is written beside
+  // the summary for reproducibility and ignored by git, which is the same arrangement BENCHMARK_RESULTS uses
+  // for its own per-query detail.
+  const summaryPath = resolve(`ABLATION_RESULTS${suffix}.json`);
+  const rawPath = resolve(`ABLATION_RAW${suffix}.json`);
+
+  const { raw, ...summary } = report;
+  writeFileSync(summaryPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
+  writeFileSync(rawPath, `${JSON.stringify(raw, null, 2)}\n`, "utf8");
+
   console.log("");
-  console.log(`wrote ${jsonPath}`);
+  console.log(`wrote ${summaryPath}`);
+  console.log(`wrote ${rawPath} (per-query detail, ignored by git)`);
 
   service.close();
 }

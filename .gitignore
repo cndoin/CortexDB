@@ -37,3 +37,6 @@ px cortexdb from a fresh
 # 
 pm run build:cli as an explicit step rather than pretending it is optional.
 dist/
+
+# Ablation per-query detail. The summary is tracked; this is the raw dump it was computed from.
+ABLATION_RAW*.json
