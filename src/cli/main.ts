@@ -47,6 +47,8 @@ import {
   type RulesResult,
 } from "./rules.js";
 
+import { databasePath, globalDatabasePath } from "../storage/location.js";
+
 const SERVER_NAME = "cortexdb";
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -178,13 +180,14 @@ export function isRunningFromNpxCache(packageRoot = PACKAGE_ROOT): boolean {
 
 /** Default database location, kept outside any project so memories persist across repos. */
 export function defaultDatabasePath(): string {
-  return join(homedir(), ".cortexdb", "memory.db");
+  return globalDatabasePath();
 }
 
 function resolvedDbPath(flags: Map<string, string | true>): string {
   const override = flagString(flags, "db");
+  if (flags.has("db") && !override?.trim()) fail("--db requires a path");
   if (override !== undefined) return resolve(override.replace(/^~(?=$|[\\/])/, homedir()));
-  return defaultDatabasePath();
+  return databasePath(defaultDatabasePath());
 }
 
 /**
@@ -594,15 +597,7 @@ function doctorCommand(args: ParsedArgs): void {
 // ---------------------------------------------------------------------------- mcp
 
 async function mcpCommand(args: ParsedArgs): Promise<void> {
-  // Allow `cortexdb mcp --db <path>` to override, since agents call this through config.
-  const dbFlag = flagString(args.flags, "db");
-  if (dbFlag !== undefined) {
-    process.env.CORTEXDB_PATH = resolve(dbFlag);
-  } else if (process.env.CORTEXDB_PATH === undefined) {
-    const fallback = defaultDatabasePath();
-    ensureParentDirectory(fallback);
-    process.env.CORTEXDB_PATH = fallback;
-  }
+  process.env.CORTEXDB_PATH = resolvedDbPath(args.flags);
 
   // Lazy: `install` must work before dependencies are installed, and importing the server
   // pulls in better-sqlite3 (a native module) and the MCP SDK.
@@ -674,14 +669,16 @@ export function resolveUiOptions(
     return { ok: false, problem: `invalid --port "${portFlag}". Expected an integer from 1 to 65535.` };
   }
 
-  // The database is the point of the command, so it is resolved the same way `mcp` does:
-  // explicit --db, then an inherited CORTEXDB_PATH, then the global default.
   const dbFlag = flagString(flags, "db");
-  const fromFlag = dbFlag === undefined ? undefined : dbFlag.replace(/^~(?=$|[\\/])/, homedir());
-  const dbPath =
-    fromFlag !== undefined ? resolve(fromFlag) : (env.CORTEXDB_PATH ?? defaultDatabasePath());
+  if (flags.has("db") && !dbFlag?.trim()) return { ok: false, problem: "--db requires a path" };
+  try {
+    const dbPath = dbFlag === undefined ? databasePath(defaultDatabasePath(), env) :
+      resolve(dbFlag.replace(/^~(?=$|[\\/])/, homedir()));
+    return { ok: true, port, dbPath };
+  } catch (error) {
+    return { ok: false, problem: (error as Error).message };
+  }
 
-  return { ok: true, port, dbPath };
 }
 
 async function uiCommand(args: ParsedArgs): Promise<void> {
@@ -763,6 +760,36 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
   }
 }
 
+async function databaseCommand(args: ParsedArgs): Promise<void> {
+  const { inspectDatabase, checkpointDatabase, copyDatabase } = await import("../storage/maintenance.js");
+  const override = flagString(args.flags, "db");
+  if (args.flags.has("db") && !override?.trim()) fail("--db requires a path");
+  const database = resolvedDbPath(args.flags);
+
+  if (args.command === "db-check") {
+    if (args.positionals.length) fail("usage: cortexdb db-check [--db <path>]");
+    const result = inspectDatabase(database);
+    line(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (args.command === "db-checkpoint") {
+    if (args.positionals.length) fail("usage: cortexdb db-checkpoint [--db <path>]");
+    line(JSON.stringify(checkpointDatabase(database), null, 2));
+    return;
+  }
+
+  const [file] = args.positionals;
+  if (!file || args.positionals.length !== 1) {
+    fail(`usage: cortexdb ${args.command} <snapshot-path> [--db <path>]`);
+  }
+  const snapshot = resolve(file.replace(/^~(?=$|[\\/])/, homedir()));
+  const restore = args.command === "db-restore";
+  await copyDatabase(restore ? snapshot : database, restore ? database : snapshot);
+  line(restore ? resolve(database) : snapshot);
+}
+
 // ---------------------------------------------------------------------------- help
 
 function helpCommand(): void {
@@ -778,6 +805,10 @@ function helpCommand(): void {
   line(`  ui           Open the web inspector against your global memory database`);
   line(`  mcp          Run the MCP server on stdio (used by agents, not by you)`);
   line(`  doctor       Check that the server, database and agent configs are in place`);
+  line(`  db-check     Inspect database and audit log integrity`);
+  line(`  db-checkpoint  Run a passive WAL checkpoint`);
+  line(`  db-backup    Copy a live database to a new snapshot file`);
+  line(`  db-restore   Restore a snapshot to a new database file`);
   line();
   line(bold("INSTALL OPTIONS"));
   line(`  --target <name>   all (default), ${agentDefinitions().map((a) => a.id).join(", ")}`);
@@ -821,6 +852,12 @@ export async function run(argv: string[]): Promise<void> {
       return;
     case "mcp":
       await mcpCommand(args);
+      return;
+    case "db-check":
+    case "db-checkpoint":
+    case "db-backup":
+    case "db-restore":
+      await databaseCommand(args);
       return;
     case "help":
     case "--help":

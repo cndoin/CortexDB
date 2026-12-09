@@ -20,22 +20,25 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 
+import { databasePath } from "../storage/location.js";
 import { MemoryService } from "../storage/service.js";
 import { loadNeuralEmbedder } from "../engine/embedder.js";
 import { EDGE_KINDS } from "../engine/types.js";
 import { BUILTIN_GUARDRAILS, verifyAction, type GuardrailRule } from "../engine/guardrails.js";
 
-const DB_PATH = process.env.CORTEXDB_PATH ?? "./data/cortexdb.db";
+const DB_PATH = databasePath("./data/cortexdb.db");
 
+const readOnly = process.env.CORTEXDB_READ_ONLY === "1";
 const service = new MemoryService({
   dbPath: DB_PATH,
+  readonly: readOnly,
   config: { seedMode: process.env.CORTEXDB_HYBRID === "1" ? "hybrid" : "blended" },
 });
 
 let modelReady: Promise<unknown> | undefined;
 
 function prepareModel(): Promise<unknown> | undefined {
-  if (process.env.CORTEXDB_NEURAL !== "1") return undefined;
+  if (readOnly || process.env.CORTEXDB_NEURAL !== "1") return undefined;
   modelReady ??= loadNeuralEmbedder({
     cacheDir: process.env.CORTEXDB_MODEL_DIR,
     allowRemote: false,
@@ -81,17 +84,17 @@ const TOOLS = [
       "Store a fact. Pass `replaces` with the ids of facts this one supersedes: they are " +
       "invalidated (kept, never deleted) and a REPLACED_BY edge is created so later queries " +
       "using the OLD vocabulary still resolve to this new fact. " +
-      "IMPORTANT: nothing verifies the content is true. `source: USER_STATED` should only be " +
-      "used for something the user actually said in this conversation.",
+      "Agent writes are recorded as AI_INFERRED. Confirm trusted facts at a user-controlled entry point.",
     inputSchema: {
       type: "object" as const,
       properties: {
         content: { type: "string", description: "The fact, as a single clear sentence." },
+        request_id: { type: "string", description: "Reuse the same key when retrying this write." },
         source: {
           type: "string",
           enum: ["USER_STATED", "AI_INFERRED"],
           description:
-            "USER_STATED = 1.0 authority, decays slower. AI_INFERRED = 0.6. Default AI_INFERRED.",
+            "Legacy field kept for client compatibility. Agent writes use AI_INFERRED.",
         },
         is_guardrail: {
           type: "boolean",
@@ -247,7 +250,13 @@ const TOOLS = [
   },
 ];
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+const writeTools = new Set([
+  "memory_upsert", "memory_record_causal", "memory_reinforce", "memory_rollback",
+]);
+
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: readOnly ? TOOLS.filter((tool) => !writeTools.has(tool.name)) : TOOLS,
+}));
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args } = request.params;
@@ -263,11 +272,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   });
 
   try {
+    if (readOnly && writeTools.has(name)) return fail("This CortexDB connection is read-only");
     switch (name) {
       case "memory_upsert": {
         const result = service.upsert({
           content: String(input.content ?? ""),
-          source: input.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED",
+          request_id: input.request_id === undefined ? undefined : String(input.request_id),
+          source: "AI_INFERRED",
           is_guardrail: Boolean(input.is_guardrail),
           replaces: Array.isArray(input.replaces) ? input.replaces.map(String) : [],
           links: Array.isArray(input.links)
@@ -284,6 +295,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           id: result.node.id,
           content: result.node.content,
           superseded: result.superseded,
+          source: result.node.source_authority,
           commit: result.commit,
         });
       }

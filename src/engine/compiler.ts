@@ -237,8 +237,10 @@ export function compile(
         dedupeThreshold
     );
 
-  const guardrails = ranked.filter((entry) => entry.node.is_guardrail);
-  const facts = ranked.filter((entry) => !entry.node.is_guardrail);
+  const isTrustedConstraint = ({ node }: ScoredNode) =>
+    node.is_guardrail && node.source_authority === "USER_STATED";
+  const guardrails = ranked.filter(isTrustedConstraint);
+  const facts = ranked.filter((entry) => !isTrustedConstraint(entry));
 
   const guardrailBlock: CompiledBlock = {
     kind: "CRITICAL_CONSTRAINTS",
@@ -329,7 +331,7 @@ export function compile(
     // Guardrails get their own block even when they land here; everything else goes to
     // ACTIVE_FACTS unless the graph reached it through a redirect, which is a causal hop.
     const target =
-      entry.node.is_guardrail
+      isTrustedConstraint(entry)
         ? guardrailBlock
         : entry.via === "redirect" || entry.via === "graph"
           ? chainBlock

@@ -7,6 +7,7 @@
  */
 
 import { resolve } from "node:path";
+import { databasePath } from "@/src/storage/location";
 import { MemoryService } from "@/src/storage/service";
 
 const globalForDb = globalThis as unknown as {
@@ -15,14 +16,15 @@ const globalForDb = globalThis as unknown as {
 
 export function getService(): MemoryService {
   if (!globalForDb.__cortexService) {
-    const demo = process.env.CORTEXDB_DEMO === "1";
-    const path = process.env.CORTEXDB_PATH ??
-      resolve(process.cwd(), "data", demo ? "demo.db" : "cortexdb.db");
+    const demo = process.env.CORTEXDB_DEMO === "1" &&
+      !process.env.CORTEXDB_PATH && process.env.CORTEXDB_NAMESPACE === undefined;
+    const path = databasePath(resolve(process.cwd(), "data", demo ? "demo.db" : "cortexdb.db"));
     const service = new MemoryService({ dbPath: path });
 
-    if (demo && !process.env.CORTEXDB_PATH) {
+    if (demo) {
       service.store.db.transaction(() => {
-        if (service.stats().nodes === 0) seedDemo(service);
+        const { nodes, commits } = service.stats();
+        if (nodes === 0 && commits === 0) seedDemo(service);
       }).immediate();
     }
 

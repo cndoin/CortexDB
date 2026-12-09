@@ -245,3 +245,41 @@ it("loads advisory rules without a context query over the MCP stdio transport", 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("keeps unverified writes inferred and hides writes on a read-only MCP connection", async () => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const { fileURLToPath } = await import("node:url");
+  const dir = mkdtempSync(join(tmpdir(), "cortexdb-mcp-policy-"));
+  const dbPath = join(dir, "test.db");
+  const server = fileURLToPath(new URL("../src/mcp/server.ts", import.meta.url));
+  const writer = new Client({ name: "writer-test", version: "1" });
+  const reader = new Client({ name: "reader-test", version: "1" });
+  const transport = (readOnly: boolean) => new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", server],
+    env: { CORTEXDB_PATH: dbPath, CORTEXDB_READ_ONLY: readOnly ? "1" : "0" },
+    stderr: "ignore",
+  });
+
+  try {
+    await writer.connect(transport(false));
+    const stored = await writer.callTool({
+      name: "memory_upsert",
+      arguments: { content: "unverified statement", source: "USER_STATED", request_id: "once" },
+    });
+    assert.notEqual(stored.isError, true);
+    assert.match(JSON.stringify(stored.content), /AI_INFERRED/);
+    await reader.connect(transport(true));
+    const listed = await reader.listTools();
+    assert.ok(listed.tools.some((tool) => tool.name === "memory_log"));
+    assert.ok(!listed.tools.some((tool) => tool.name === "memory_upsert"));
+    assert.equal((await reader.callTool({
+      name: "memory_upsert", arguments: { content: "disallowed write" },
+    })).isError, true);
+  } finally {
+    await writer.close();
+    await reader.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

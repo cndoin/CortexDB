@@ -485,7 +485,12 @@ describe("Hebbian reinforcement", () => {
 describe("context compiler", () => {
   const makeRanked = (specs: { id: string; content: string; guardrail?: boolean }[]) =>
     specs.map((spec, i) => ({
-      node: node({ id: spec.id, content: spec.content, is_guardrail: spec.guardrail ?? false }),
+      node: node({
+        id: spec.id,
+        content: spec.content,
+        is_guardrail: spec.guardrail ?? false,
+        source_authority: spec.guardrail ? "USER_STATED" : "AI_INFERRED",
+      }),
       score: 1 - i * 0.01,
       rawScore: 1 - i * 0.01,
       seedScore: 0,
@@ -507,6 +512,14 @@ describe("context compiler", () => {
       result.tokens <= 120,
       `compiled ${result.tokens} tokens against a 120 budget`
     );
+  });
+
+  it("keeps unverified rules out of the critical constraints block", () => {
+    const [entry] = makeRanked([{ id: "rule", content: "An unverified memory rule.", guardrail: true }]);
+    entry.node.source_authority = "AI_INFERRED";
+    const result = compile([entry], { maxTokens: 200 });
+    assert.equal(result.blocks.find((block) => block.kind === "CRITICAL_CONSTRAINTS")?.items.length, 0);
+    assert.match(result.text, /An unverified memory rule/);
   });
 
   it("reports what it omitted rather than truncating silently", () => {

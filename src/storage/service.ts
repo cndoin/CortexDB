@@ -7,6 +7,7 @@
  * the behaviour to be wrong.
  */
 
+import { createHash, randomUUID } from "node:crypto";
 import { Store } from "../storage/store.js";
 import {
   embeddingKey,
@@ -38,10 +39,13 @@ import {
 
 export interface ServiceOptions {
   dbPath: string;
+  readonly?: boolean;
   config?: Partial<SynPPRConfig>;
 }
 
 export interface UpsertInput {
+  /** Stable key for retrying this write on the same database. */
+  request_id?: string;
   id?: string;
   content: string;
   source?: SourceAuthority;
@@ -106,11 +110,6 @@ function rowToEdge(row: Record<string, unknown>): MemoryEdge {
   };
 }
 
-/** Sortable, human-readable ids. */
-function makeId(sequence: number): string {
-  return `mem_${sequence.toString().padStart(6, "0")}`;
-}
-
 interface CorpusRows {
   nodes: NodeRow[];
   edges: Record<string, unknown>[];
@@ -135,7 +134,7 @@ export class MemoryService {
   };
 
   constructor(options: ServiceOptions) {
-    this.store = new Store({ path: options.dbPath });
+    this.store = new Store({ path: options.dbPath, readonly: options.readonly });
     this.config = { ...DEFAULT_CONFIG, now: Date.now(), ...options.config };
     this.fixedNow = options.config?.now;
     this.readCorpusRows = this.store.db.transaction(() => ({
@@ -277,25 +276,41 @@ export class MemoryService {
   // ---------------------------------------------------------------- writes
 
   upsert(input: UpsertInput): UpsertResult {
-    const result = this.store.db.transaction(() => {
+    const result = this.store.db.transaction((): UpsertResult => {
       const content = String(input.content ?? "").trim();
       if (!content) throw new Error("content is required");
 
       const now = new Date().toISOString();
       const source: SourceAuthority =
         input.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
-
-      let id = input.id?.trim();
-      if (!id) {
-        const { n } = this.store.db.prepare("SELECT COUNT(*) AS n FROM memory_nodes").get() as { n: number };
-        let sequence = n + 1;
-        do {
-          id = makeId(sequence++);
-        } while (this.store.getNode(id));
+      const requestedId = input.id?.trim() || undefined;
+      const requestId = input.request_id;
+      let fingerprint: string | undefined;
+      if (requestId !== undefined) {
+        if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId)) throw new Error("Invalid request_id");
+        fingerprint = createHash("sha256").update(JSON.stringify([
+          requestedId, content, source, Boolean(input.is_guardrail), input.valid_from,
+          String(input.session_id ?? ""), String(input.topic ?? ""), input.replaces ?? [],
+          (input.links ?? []).map(({ to, kind }) => [to, kind]),
+        ])).digest("hex");
+        const previous = this.store.writeRequest(requestId);
+        if (previous) {
+          if (previous.fingerprint !== fingerprint) throw new Error("request_id already used with different input");
+          if (previous.reverted) throw new Error("request_id belongs to a rolled-back write");
+          const [recorded] = this.store.commitOps(previous.commit_id);
+          if (!recorded?.after_json) throw new Error("Incomplete idempotent write history");
+          return {
+            ...JSON.parse(previous.result_json) as Pick<UpsertResult, "superseded" | "edges">,
+            node: JSON.parse(recorded.after_json) as MemoryNode,
+            commit: { id: previous.commit_id, hash: previous.hash },
+          };
+        }
       }
-      if (input.replaces?.includes(id)) throw new Error("a memory cannot replace itself");
 
+      const id = requestedId ?? `mem_${randomUUID()}`;
+      if (input.replaces?.includes(id)) throw new Error("a memory cannot replace itself");
       const existing = this.store.getNode(id) as NodeRow | undefined;
+      if (!existing && this.store.hasAllocatedId(id)) throw new Error(`Memory ID was already allocated: ${id}`);
 
       const node: MemoryNode = {
         id,
@@ -371,6 +386,11 @@ export class MemoryService {
         edgeCount++;
       }
 
+      if (requestId !== undefined && fingerprint !== undefined) {
+        this.store.saveWriteRequest(requestId, fingerprint, commit.commitId, JSON.stringify({
+          superseded, edges: edgeCount,
+        }));
+      }
       return {
         node,
         superseded,
@@ -495,6 +515,9 @@ export class MemoryService {
       const now = new Date().toISOString();
       for (const row of rows) {
         const before = this.store.getNode(row.id);
+        if (!before && this.store.hasAllocatedId(row.id)) {
+          throw new Error(`Memory ID was already allocated: ${row.id}`);
+        }
         const source = row.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
         const at = row.valid_from ?? now;
         const after = {

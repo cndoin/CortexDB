@@ -18,7 +18,7 @@
  */
 
 import Database from "better-sqlite3";
-import { existsSync, mkdirSync } from "node:fs";
+import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { lexicalTokens } from "../engine/text.js";
 
@@ -33,6 +33,8 @@ export interface StorageOptions {
   path: string;
   /** Create the schema if missing. Off only for schema-migration tooling. */
   migrate?: boolean;
+  /** Inspect an existing database without migrating it. */
+  readonly?: boolean;
 }
 
 export interface CommitRow {
@@ -140,6 +142,26 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
 );
 `;
 
+export const STORAGE_SCHEMA_VERSION = 1;
+
+const MIGRATE_V1 = `
+  CREATE TABLE memory_ids (id TEXT PRIMARY KEY);
+  INSERT INTO memory_ids SELECT id FROM memory_nodes;
+  INSERT OR IGNORE INTO memory_ids
+    SELECT target_id FROM commit_ops
+    WHERE target_kind = 'node'
+      AND NOT (target_id LIKE 'bulk:%' AND before_json IS NULL AND after_json IS NULL);
+  CREATE TRIGGER reserve_memory_id AFTER INSERT ON memory_nodes
+    BEGIN INSERT OR IGNORE INTO memory_ids(id) VALUES (NEW.id); END;
+
+  CREATE TABLE memory_write_requests (
+    request_id TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    commit_id INTEGER NOT NULL REFERENCES memory_commits(id),
+    result_json TEXT NOT NULL
+  );
+`;
+
 /**
  * Why the FTS index is populated by hand rather than by triggers.
  *
@@ -150,36 +172,80 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
 export class Store {
   readonly db: Database.Database;
 
-
   constructor(options: StorageOptions) {
-    if (options.path !== ":memory:") {
+    if (options.readonly) {
+      this.db = new Database(resolve(options.path), { readonly: true, fileMustExist: true });
+    } else if (options.path !== ":memory:") {
       const resolved = resolve(options.path);
       const dir = dirname(resolved);
-      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-      this.db = new Database(resolved);
+      if (options.migrate !== false) {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        try {
+          closeSync(openSync(resolved, "wx", 0o600));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+      }
+      this.db = new Database(resolved, { fileMustExist: options.migrate === false });
     } else {
       this.db = new Database(":memory:");
     }
 
-    if (options.migrate !== false) {
-      this.db.pragma("journal_mode = WAL");
-      this.db.pragma("synchronous = NORMAL");
+    try {
+      this.db.pragma("foreign_keys = ON");
+      if (!options.readonly && options.migrate !== false) {
+        this.db.transaction(() => {
+          const version = this.db.pragma("user_version", { simple: true }) as number;
+          if (version > STORAGE_SCHEMA_VERSION) {
+            throw new Error(`Database schema ${version} is newer than this CortexDB (supports ${STORAGE_SCHEMA_VERSION})`);
+          }
+          if (version === STORAGE_SCHEMA_VERSION) return;
+
+          this.db.exec(SCHEMA);
+          const columns = this.db.pragma("table_info(memory_commits)") as { name: string }[];
+          if (!columns.some((column) => column.name === "reverted")) {
+            this.db.exec(`
+              ALTER TABLE memory_commits ADD COLUMN reverted INTEGER NOT NULL DEFAULT 0;
+              ALTER TABLE memory_commits ADD COLUMN rollback_format INTEGER NOT NULL DEFAULT 1;
+              UPDATE memory_commits SET reverted = 1 WHERE message LIKE '% [reverted]';
+            `);
+            this.reindex();
+          }
+          this.db.exec(MIGRATE_V1);
+          this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
+        }).immediate();
+        this.db.pragma("journal_mode = WAL");
+        this.db.pragma("synchronous = FULL");
+      }
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
-    this.db.pragma("foreign_keys = ON");
-    if (options.migrate !== false) {
-      this.db.transaction(() => {
-        this.db.exec(SCHEMA);
-        const columns = this.db.pragma("table_info(memory_commits)") as { name: string }[];
-        if (!columns.some((column) => column.name === "reverted")) {
-          this.db.exec(`
-            ALTER TABLE memory_commits ADD COLUMN reverted INTEGER NOT NULL DEFAULT 0;
-            ALTER TABLE memory_commits ADD COLUMN rollback_format INTEGER NOT NULL DEFAULT 1;
-            UPDATE memory_commits SET reverted = 1 WHERE message LIKE '% [reverted]';
-          `);
-          this.reindex();
-        }
-      }).immediate();
-    }
+  }
+
+  /** A previously allocated ID stays reserved even if its creation was rolled back. */
+  private idSelect?: Database.Statement;
+
+  hasAllocatedId(id: string): boolean {
+    this.idSelect ??= this.db.prepare("SELECT 1 FROM memory_ids WHERE id = ?");
+    return this.idSelect.get(id) !== undefined;
+  }
+
+  writeRequest(requestId: string): {
+    fingerprint: string; commit_id: number; hash: string; reverted: number; result_json: string;
+  } | undefined {
+    return this.db.prepare(`
+      SELECT r.fingerprint, r.commit_id, c.hash, c.reverted, r.result_json
+      FROM memory_write_requests r JOIN memory_commits c ON c.id = r.commit_id
+      WHERE r.request_id = ?
+    `).get(requestId) as ReturnType<Store["writeRequest"]>;
+  }
+
+  saveWriteRequest(requestId: string, fingerprint: string, commitId: number, resultJson: string): void {
+    this.db.prepare(`
+      INSERT INTO memory_write_requests (request_id, fingerprint, commit_id, result_json)
+      VALUES (?, ?, ?, ?)
+    `).run(requestId, fingerprint, commitId, resultJson);
   }
 
   close(): void {

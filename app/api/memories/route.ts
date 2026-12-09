@@ -42,6 +42,7 @@ export async function POST(req: Request) {
 
     const result = service.upsert({
       content: String(body.content ?? ""),
+      request_id: req.headers.get("Idempotency-Key") ?? undefined,
       source: body.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED",
       is_guardrail: Boolean(body.is_guardrail),
       replaces: Array.isArray(body.replaces) ? body.replaces.map(String) : [],
