@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+﻿import { test, expect } from "@playwright/test";
 
 /**
  * End-to-end tests for the inspector.
@@ -296,5 +296,67 @@ test.describe("inspector", () => {
 
     const missing = await request.post("/api/verify", { data: {} });
     expect(missing.status()).toBe(400);
+  });
+});
+
+test.describe("conflicts panel", () => {
+  test("opens from the tab bar and reports what it examined", async ({ page }) => {
+    await page.goto("/");
+
+    await page.getByTestId("tab-conflicts").click();
+
+    // The panel must say WHAT IT LOOKED AT, not merely that there are no problems. An empty panel
+    // with no examined count is indistinguishable from a detector that silently did nothing, which
+    // is the failure mode that makes a security view worthless.
+    const empty = page.getByTestId("conflicts-empty");
+    const list = page.getByTestId("conflicts-list");
+    await expect(empty.or(list)).toBeVisible();
+
+    if (await empty.isVisible()) {
+      // The measured shape, not a guess: "No conflicts across 14 examined facts." My first version
+      // asserted /examined \d+ fact/ and failed against this wording, which is the test being wrong
+      // rather than the panel.
+      await expect(empty).toContainText(/\d+ examined facts?/);
+    }
+  });
+
+  test("the API distinguishes a conflict from an overlap", async ({ request }) => {
+    // The distinction the panel exists for. `service.conflicts()` reports temporal overlap, which is a
+    // legal state (a fact and its exception both hold); `detectFactConflicts` reports incompatible
+    // VALUES for the same subject. Reporting the first as a conflict trains an operator to ignore
+    // the view, so this asserts the response shape carries the semantic detector's fields.
+    const response = await request.get("/api/conflicts");
+    expect(response.ok()).toBeTruthy();
+
+    const data = await response.json();
+    expect(typeof data.examined).toBe("number");
+    expect(Array.isArray(data.conflicts)).toBe(true);
+    expect(Array.isArray(data.undecided)).toBe(true);
+    expect(Array.isArray(data.unparsed)).toBe(true);
+    expect(data.counts).toMatchObject({
+      critical: expect.any(Number),
+      warning: expect.any(Number),
+      info: expect.any(Number),
+    });
+
+    for (const conflict of data.conflicts) {
+      // A conflict without a rationale is not actionable, and a suggestion without a confidence
+      // cannot be triaged.
+      expect(typeof conflict.because).toBe("string");
+      expect(conflict.because.length).toBeGreaterThan(0);
+      expect(typeof conflict.suggestion.rationale).toBe("string");
+      expect(typeof conflict.suggestion.confidence).toBe("number");
+      // Never applied. The field is an action, not a record of one.
+      expect(["keep-left", "keep-right", "keep-both-annotated", "ask-user"]).toContain(
+        conflict.suggestion.action,
+      );
+    }
+  });
+
+  test("a malformed instant is refused rather than silently ignored", async ({ request }) => {
+    // An unparsable `at` must not fall back to "now": a caller who asked about a specific instant and
+    // got today's answer would have no way to notice.
+    const response = await request.get("/api/conflicts?at=not-a-date");
+    expect(response.status()).toBe(400);
   });
 });

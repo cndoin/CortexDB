@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -19,7 +19,7 @@ import {
   Play,
 } from "lucide-react";
 
-type Tab = "graph" | "timeline" | "commits" | "context" | "benchmark" | "verify";
+type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify";
 
 interface MemoryNode {
   id: string;
@@ -194,6 +194,36 @@ export default function Inspector() {
     }
   }, [verifyAction_]);
 
+  const [conflicts, setConflicts] = useState<{
+    conflicts: {
+      kind: string;
+      severity: "critical" | "warning" | "info";
+      subject: string;
+      because: string;
+      overlap_start: string;
+      overlap_end: string | null;
+      left: { nodeId: string; attribute: string; value: string; negated: boolean; authority: string };
+      right: { nodeId: string; attribute: string; value: string; negated: boolean; authority: string };
+      suggestion: { action: string; keep?: string; rationale: string; confidence: number };
+    }[];
+    undecided: { left: string; right: string; subject: string | null; reason: string }[];
+    unparsed: string[];
+    counts: { critical: number; warning: number; info: number };
+    examined: number;
+    note?: string;
+  } | null>(null);
+  const [conflictsBusy, setConflictsBusy] = useState(false);
+
+  const loadConflicts = useCallback(async () => {
+    setConflictsBusy(true);
+    try {
+      const response = await fetch("/api/conflicts");
+      const data = await response.json();
+      if (response.ok) setConflicts(data);
+    } finally {
+      setConflictsBusy(false);
+    }
+  }, []);
   const [tab, setTab] = useState<Tab>("graph");
   const [nodes, setNodes] = useState<MemoryNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
@@ -227,6 +257,12 @@ export default function Inspector() {
     const data = await response.json();
     setCommits(data.commits ?? []);
   }, []);
+
+  useEffect(() => {
+    // Loaded on first open rather than on mount: the detector parses every live node, and a
+    // visitor who never opens this panel should not pay for it.
+    if (tab === "conflicts" && conflicts === null && !conflictsBusy) loadConflicts();
+  }, [tab, conflicts, conflictsBusy, loadConflicts]);
 
   useEffect(() => {
     loadMemories();
@@ -339,6 +375,7 @@ export default function Inspector() {
             ["context", "Context compiler", Package],
             ["timeline", "Bi-temporal", CircleDot],
             ["commits", "Commits", GitCommitVertical],
+            ["conflicts", "Conflicts", AlertTriangle],
             ["benchmark", "Benchmark", BarChart3],
             ["verify", "Guardrail verifier", ShieldCheck],
           ] as [Tab, string, typeof Network][]
@@ -1043,7 +1080,124 @@ export default function Inspector() {
             )}
           </div>
         ) : null}
-        {tab === "verify" ? (
+        {tab === "conflicts" ? (
+          <div className="mx-auto max-w-4xl space-y-3">
+            <section className="rounded border border-line bg-panel/60 p-3">
+              <div className="mb-2 flex items-center gap-2">
+                <AlertTriangle size={12} className="text-amber-400" />
+                <h2 className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Fact conflicts
+                </h2>
+                <button
+                  data-testid="conflicts-refresh"
+                  onClick={loadConflicts}
+                  disabled={conflictsBusy}
+                  className="ml-auto rounded border border-line px-2 py-0.5 text-[10px] text-slate-300 hover:bg-line/40 disabled:opacity-50"
+                >
+                  {conflictsBusy ? "scanning…" : "Rescan"}
+                </button>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-500">
+                Two facts conflict when they assert <em>incompatible values</em> for the same
+                subject and attribute while both are live. Temporal overlap alone is not a
+                conflict — a fact and its exception can both hold — and a supersession is a
+                replacement, not a conflict. Every suggestion below is a proposal; none is applied.
+              </p>
+            </section>
+
+            {conflicts === null ? (
+              <p className="px-3 text-[11px] text-slate-500">
+                {conflictsBusy ? "Scanning every live fact…" : "Not scanned yet."}
+              </p>
+            ) : conflicts.conflicts.length === 0 ? (
+              <p data-testid="conflicts-empty" className="px-3 text-[11px] text-slate-500">
+                No conflicts across {conflicts.examined} examined fact
+                {conflicts.examined === 1 ? "" : "s"}.{" "}
+                {conflicts.unparsed.length > 0
+                  ? `${conflicts.unparsed.length} yielded no parsable assertion, so this is not a clean bill of health for those.`
+                  : ""}
+              </p>
+            ) : (
+              <ul data-testid="conflicts-list" className="space-y-2">
+                {conflicts.conflicts.map((conflict) => (
+                  <li
+                    key={`${conflict.left.nodeId}-${conflict.right.nodeId}-${conflict.kind}`}
+                    className={`rounded border p-3 ${
+                      conflict.severity === "critical"
+                        ? "border-rose-500/40 bg-rose-500/5"
+                        : conflict.severity === "warning"
+                          ? "border-amber-500/40 bg-amber-500/5"
+                          : "border-line bg-panel/40"
+                    }`}
+                  >
+                    <div className="mb-1 flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-wide">
+                      <span
+                        className={
+                          conflict.severity === "critical"
+                            ? "text-rose-400"
+                            : conflict.severity === "warning"
+                              ? "text-amber-400"
+                              : "text-slate-400"
+                        }
+                      >
+                        {conflict.severity}
+                      </span>
+                      <span className="text-slate-500">{conflict.kind}</span>
+                      <span className="font-mono normal-case text-slate-300">
+                        {conflict.subject}
+                      </span>
+                    </div>
+
+                    <p className="mb-2 text-[11px] text-slate-400">{conflict.because}</p>
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {[conflict.left, conflict.right].map((side) => (
+                        <div key={side.nodeId} className="rounded border border-line/60 bg-ink/40 p-2">
+                          <div className="font-mono text-[10px] text-slate-500">{side.nodeId}</div>
+                          <div className="text-[11px] text-slate-300">
+                            {side.attribute} = {side.negated ? "not " : ""}
+                            {side.value}
+                          </div>
+                          <div className="text-[10px] text-slate-500">{side.authority}</div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-2 border-t border-line/60 pt-2 text-[11px]">
+                      <span className="text-slate-500">suggested: </span>
+                      <span className="font-mono text-slate-300">{conflict.suggestion.action}</span>
+                      <span className="text-slate-500">
+                        {" "}
+                        · confidence {conflict.suggestion.confidence.toFixed(2)}
+                      </span>
+                      <p className="mt-1 text-slate-400">{conflict.suggestion.rationale}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {conflicts !== null && conflicts.undecided.length > 0 ? (
+              <section className="rounded border border-line bg-panel/40 p-3">
+                <h3 className="mb-1 text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                  Overlapping but not shown to contradict
+                </h3>
+                <p className="mb-1 text-[11px] text-slate-500">
+                  Reported, not escalated. Two live facts about the same subject can legitimately
+                  overlap, and calling that a conflict would teach an operator to ignore this panel.
+                </p>
+                <ul className="space-y-1">
+                  {conflicts.undecided.map((pair) => (
+                    <li key={`${pair.left}-${pair.right}`} className="text-[10px] text-slate-500">
+                      <span className="font-mono text-slate-400">{pair.left}</span> ·{" "}
+                      <span className="font-mono text-slate-400">{pair.right}</span> — {pair.reason}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+          </div>
+        ) : null}        {tab === "verify" ? (
           <div className="mx-auto max-w-4xl space-y-4">
             <section className="rounded border border-line bg-panel/60 p-3">
               <div className="mb-2 flex items-center gap-2">
