@@ -5,16 +5,23 @@
  * node; inclusive time is every sample whose stack contains it. Both are reported in milliseconds
  * of sampled CPU, so the numbers describe where the CPU actually was, not where I guessed.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const dir = process.argv[2] ?? "prof";
-const file = readdirSync(dir).find((f) => f.endsWith(".cpuprofile"));
-if (!file) {
-  console.log("no .cpuprofile found");
-  process.exit(1);
-}
-const profile = JSON.parse(readFileSync(join(dir, file), "utf8"));
+// Accepts either a directory (the form `--cpu-prof --cpu-prof-dir=X` produces) or a single .cpuprofile file (the form
+// scripts/profile-queries.ts writes). Refusing the file form meant a profiling run completed and its output was unreadable.
+const target = process.argv[2] ?? "prof";
+const path = statSync(target).isDirectory()
+  ? (() => {
+      const found = readdirSync(target).find((f) => f.endsWith(".cpuprofile"));
+      if (!found) {
+        console.log("no .cpuprofile found");
+        process.exit(1);
+      }
+      return join(target, found);
+    })()
+  : target;
+const profile = JSON.parse(readFileSync(path, "utf8"));
 
 const byId = new Map();
 for (const node of profile.nodes) byId.set(node.id, node);
