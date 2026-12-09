@@ -29,7 +29,7 @@ import { BUILTIN_GUARDRAILS, verifyAction, type GuardrailRule } from "../engine/
 import { detectFactConflicts } from "../engine/conflict.js";
 import { evaluatePolicy, rulesFromMemories } from "../engine/policy.js";
 import { ALL_TOOLS, LEGACY_OP, resolveTool } from "./tools.js";
-import { HANDLERS } from "./handlers.js";
+import { HANDLERS, normaliseInput } from "./handlers.js";
 
 const DB_PATH = databasePath("./data/cortexdb.db");
 
@@ -349,7 +349,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const now = Date.now();
     service.refresh(now);
 
-    const result = await handler(input, { service, now, countTokens: countTokens ?? undefined });
+    // Normalised before dispatch, so a null or array payload becomes a message about the request rather
+    // than a TypeError naming a JavaScript property.
+    const result = await handler(normaliseInput(input), {
+      service,
+      now,
+      countTokens: countTokens ?? undefined,
+    });
     return ok(result);
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));

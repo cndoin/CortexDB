@@ -1,4 +1,4 @@
-/**
+﻿/**
  * The eight core tool handlers (module 16).
  *
  * WHY THE BODIES LIVE HERE RATHER THAN IN THE TRANSPORT FILE. `server.ts` owns the SDK transport, the
@@ -35,6 +35,30 @@ export type ToolHandler = (
   input: Record<string, unknown>,
   context: HandlerContext,
 ) => Promise<Record<string, unknown>>;
+
+/**
+ * Normalise a tool payload before any handler sees it.
+ *
+ * WHY THIS EXISTS AT THE BOUNDARY RATHER THAN IN EACH HANDLER. Every handler reads `input.query`,
+ * `input.id` and so on, so `null` and `undefined` produced `Cannot read properties of null` -- a TypeError
+ * from the runtime rather than a message about the request. Measured: an MCP client sending `null` as
+ * `arguments` got a stack-shaped error naming a JavaScript property, which tells it nothing about what to fix.
+ *
+ * A non-object payload is REFUSED rather than coerced to `{}`. Coercing would turn "you sent the wrong shape"
+ * into "query is required", which is a different and misleading complaint -- the caller would add a query to a
+ * payload that still had the wrong shape.
+ */
+export function normaliseInput(raw: unknown): Record<string, unknown> {
+  if (raw === undefined || raw === null) {
+    throw new Error("arguments must be an object; received " + (raw === null ? "null" : "undefined"));
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`arguments must be an object; received ${Array.isArray(raw) ? "an array" : typeof raw}`);
+  }
+  // A prototype-polluted payload is not something to sanitise quietly: the handlers read named fields, and an
+  // inherited `query` would let a caller supply one through the prototype chain.
+  return { ...(raw as Record<string, unknown>) };
+}
 
 const requires = (input: Record<string, unknown>, field: string): string => {
   const value = String(input[field] ?? "").trim();
