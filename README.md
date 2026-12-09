@@ -998,3 +998,28 @@ claims over asserted ones.
 ## License
 
 MIT
+
+## Encryption at rest
+
+**What is encrypted:** the text of every memory, and the text in its version history. That is the user's own words.
+
+**What is not:** ids, timestamps, `memory_type`, `source`, `topic`, guard flags, edges and embeddings. These are ranking
+inputs; encrypting them means decrypting on every candidate, which is a different engine.
+
+The consequence, stated rather than glossed: an attacker with the database file learns the **shape** and **timing** of the
+corpus — how many facts, when they were written, what kinds, how they connect — but not what any of them say.
+
+| | |
+|---|---|
+| Cipher | AES-256-GCM, authenticated: a modified value fails to decrypt instead of decrypting to garbage |
+| IV | random 12 bytes per value, so two identical facts never produce identical ciphertext |
+| Key | 32 random bytes, generated on first use, stored **outside** the database directory |
+| Env override | `CORTEXDB_ENCRYPTION_KEY` (64 hex characters). A passphrase is **refused**, not hashed |
+| Rotation | every ciphertext has a version byte; a newer version raises rather than being reinterpreted |
+| Missing key | raises. Nothing falls back to plaintext |
+
+See [docs/decisions/encryption-at-rest.md](docs/decisions/encryption-at-rest.md) for the reasoning and the gap this leaves.
+
+> **Status: the module is implemented and verified; it is not yet wired into the read/write path.** Encrypting the store end
+> to end changes seeding, ranking and every export, and is tracked as the remaining work on module 18. It is reported as
+> not done rather than implied by the presence of the module.
