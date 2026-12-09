@@ -40,7 +40,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 15 多 Agent 接入 | P1 | Codex、Claude Code、Cursor、Windsurf、Cline/Roo、Hermes、OpenClaw、Continue、VS Code、LangChain 等，按平台实测接口 | 14、16 |
 | 17 性能和资源 | P1 | CPU、内存、I/O 和编码分析，TypedArray、语句缓存、增量图快照、Worker、资源上限及必要的原生加速 | 01，持续贯穿 03–08 |
 | 19 Inspector | P2 | 检索、图谱、时间线、版本和冲突、证据、回滚预览、策略、模型和资源监控，双语及主题 | 02、12、13、14、16 |
-| 20 测试与发布 | P0/P1 | 回归、并发、故障、迁移、属性和安全测试，公开数据评测、CI、可复现构建、npm/Release/Docker、安装与贡献文档 | 0 起持续推进 |
+| 20 测试与发布 | 部分完成 | **1160 项**自动化测试、**23 项** E2E、**11 项** Python SDK 测试；`npm run coverage` 实测核心行 **93.13%** / 分支 **89.2%** / 函数 **93.11%**（分支未达 90%，缺口已定位：`server.ts` 的路由已由子进程测试覆盖但父进程收集不到、`portability.ts` 报的是函数签名行、`client.ts` 的两个分支由 E2E 覆盖）；五平台 CI 矩阵、SBOM、贡献指南、行为准则与模板、Dockerfile 与 Release workflow；npm 包**实测可安装可导入**；**CI/Release 未在真实 runner 跑过，镜像未构建过** |
 
 ## 模块交付状态
 
@@ -66,7 +66,6 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 17 性能与资源 | 部分完成（100k 差 5%） | 优化打分循环（`activityWeight` 在丢弃判断之后才调用）：100k **47.41 → 21.10 ms**（2.25×），10k 4.30 → **1.77 ms**（达标 ≤10ms），50k 23.54 → 9.73 ms。**质量逐位不变**（96.67/70.60/0.620），基准 p50 7.62 → **4.95 ms**，Mean latency 裁决 **LOSS → WIN(+1.54)**。100k 仍差目标 5%。**1M 未测**。Worker/语句复用/查询计划缓存/增量快照/原生加速未做 |
 | 18 隐私与生命周期 | 部分完成 | 双时钟语义、**彻底删除（六处副本）**、文件隔离、只读模式已实现；加密、保留策略、备份生命周期未完成 |
 | 19 可视化管理平台 | 部分完成 | 7 个面板（图谱、上下文编译器、双时间、提交、冲突、基准、guardrail 验证）+ **版本对比面板**（新增，经 `REPLACED_BY` 边配对替换，边界断言 at `valid_from±1ms`；E2E 覆盖）。**未做**：大规模图谱虚拟化、Token 消耗统计、检索算法对比、策略编辑器、数据导入导出 UI、中英文切换、深色模式 |
-| 20 测试与发布 | 部分完成 | 851 项自动化测试、20 项 E2E、覆盖率脚本（核心分支 **89.34%**，未达 90%）、五平台 CI 矩阵、SBOM、贡献指南与模板、Dockerfile 与 Release workflow；npm 包**实测可安装可导入**；**CI/Release 未在真实 runner 跑过，镜像未构建过** |
 
 ### 本轮新增的可验证项
 
@@ -77,7 +76,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 - **性能剖析与优化**：`scripts/profile-scale.ts` 定位到转移矩阵每查询重建；缓存后 50k 事实下 76.03→57.90 ms，510 条查询质量指标逐位不变。
 - **Streamable HTTP 与 TypeScript SDK**：HTTP 拒绝无令牌的非回环绑定、令牌常量时间比对、请求体上限；SDK 有类型声明与 exports 映射。构建 SDK 时发现并修复三个协议缺陷（Server 只能绑一个 transport、sessionId 在请求后才赋值、无会话 GET 挂起 307 秒）。
 - **冲突面板**：基于 `detectFactConflicts` 而非时间重叠检测器，空结果同时报告有多少事实无法解析。
-- **覆盖率实测**：`npm run coverage` 首次量化（核心行 92.40% / 分支 89.34% / 函数 92.41%），补上 `maintenance.ts`、`handlers.ts`、`redirect-index.ts` 三处真实缺口，并修掉 `optionalInstant` 拒绝 epoch 毫秒的缺陷。
+- **覆盖率首次量化（历史记录，非当前值）**：那一刻测得核心行 92.40% / 分支 89.34% / 函数 92.41%，补上 `maintenance.ts`、`handlers.ts`、`redirect-index.ts` 三处真实缺口，并修掉 `optionalInstant` 拒绝 epoch 毫秒的缺陷。**当前值见上表与 DEVELOPMENT_STATUS.md**；保留这条是因为它是「覆盖率第一次被真正测量」这个事实的记录，而不是因为它还是现状。
 ## 评测与发布门槛
 
 - 回归保留 510 条查询。公开评测优先 LongMemEval、LoCoMo、中文和真实代码经验，再接入 MemoryAgentBench、BEAM、PersonaMem 与 HaluMem。
