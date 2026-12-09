@@ -21,6 +21,7 @@ import { evaluatePolicy, rulesFromMemories } from "../engine/policy.js";
 import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
 import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
 import { eraseFacts } from "../storage/erase.js";
+import { canPromote, extractCandidates, promotedAlpha } from "../engine/learning.js";
 import { parseRetentionPolicy } from "../storage/retention.js";
 import type { MemoryService } from "../storage/service.js";
 
@@ -495,6 +496,116 @@ export const manage: ToolHandler = async (input, { service, now }) => {
       return { ...stats, by_topic: byTopic };
     }
 
+    case "capture": {
+      // MODULE 10's capture half, exposed rather than left as a library nobody calls.
+      //
+      // WHAT IT RETURNS AND WHAT IT REFUSES TO DO. Extraction produces CANDIDATES with a confidence and the reason
+      // each was extracted. Nothing is written. A caller that wants a candidate to become a fact must call
+      // `op=promote` with evidence, because a system where extraction equals belief is a store full of an agent's
+      // guesses holding the same standing as things the user said -- and three months later nobody can tell them
+      // apart.
+      //
+      // Deterministic on purpose: same text, same now, same list. No model is called, so a disagreement can be
+      // located in a pattern rather than in a sampling temperature.
+      const text = String(input.text ?? input.content ?? "");
+      if (text.trim().length === 0) throw new Error("op=capture requires `text` to extract from");
+
+      const candidates = extractCandidates(text, String(input.provenance ?? "conversation"), {
+        now: optionalInstant(input, "as_of") ?? now,
+      });
+
+      return {
+        candidates: candidates.map((candidate) => ({
+          id: candidate.id,
+          content: candidate.content,
+          confidence: candidate.confidence,
+          because: candidate.because,
+          state: candidate.state,
+          established_by: candidate.established_by,
+          // `injection` is attached at runtime by the extractor when the sentence reads as an instruction. It is
+          // not on the interface, so it is read through a narrow cast rather than widening the type for one field
+          // that only the capture path produces.
+          ...((candidate as { injection?: string[] }).injection === undefined
+            ? {}
+            : { injection: (candidate as { injection?: string[] }).injection }),
+        })),
+        candidate_count: candidates.length,
+        // The distinction a caller must not miss, stated in the payload because a reader who stops at the array
+        // would otherwise assume these are now memories.
+        stored: 0,
+        note:
+          candidates.length === 0
+            ? "Nothing in this text matched a capture signal. No candidates were produced and nothing was stored."
+            : `${candidates.length} candidate(s) extracted. NONE ARE STORED and none are searchable: a candidate becomes a fact only through op=promote with evidence (test, commit, user or runtime).`,
+      };
+    }
+
+    case "promote": {
+      // MODULE 11's verification half. Promotion is HARD and rejection is easy, deliberately: a wrong fact damages
+      // every future answer that touches it and is invisible, while a rejected candidate costs one review.
+      //
+      // The evidence set is closed. `canPromote` refuses anything outside {test, commit, user, runtime}, because
+      // "the model was confident" is not evidence and a system that accepts it can always justify itself.
+      const id = String(input.id ?? input.candidate_id ?? "");
+      const content = String(input.content ?? "");
+      if (content.trim().length === 0) throw new Error("op=promote requires the candidate `content`");
+
+      const evidence = Array.isArray(input.evidence) ? input.evidence : [];
+      const candidate = {
+        id: id || `cand_${content.length}`,
+        content,
+        provenance: String(input.provenance ?? "conversation"),
+        confidence: Number(input.confidence ?? 0.5),
+        because: "supplied for promotion",
+        state: "candidate" as const,
+        // `at` is required by the Evidence interface and is not optional for a reason: an evidence record with no
+        // timestamp cannot be checked for staleness, and a 90-day-old test result is not evidence about today.
+        established_by: evidence.map((item) => {
+          const record = item as { kind?: string; ref?: string; at?: string };
+          return {
+            kind: String(record.kind ?? ""),
+            ref: String(record.ref ?? ""),
+            at: String(record.at ?? new Date(now).toISOString()),
+          };
+        }),
+        digest: content,
+        captured_at: new Date(now).toISOString(),
+      };
+
+      const verdict = canPromote(candidate as never, { now });
+
+      if (!verdict.promote) {
+        // NOT promoted, and the reason is the payload. A caller told only "false" would retry with the same
+        // evidence, or worse, write the fact directly and bypass the gate the message exists to enforce.
+        return {
+          promoted: false,
+          reason: verdict.reason,
+          candidate_id: candidate.id,
+          evidence_supplied: candidate.established_by,
+          note: "The candidate remains a candidate. Supply evidence from {test, commit, user, runtime} and try again.",
+        };
+      }
+
+      // Promoted: written as a fact whose alpha is CAPPED below a user statement (0.58 vs 0.6), so an extraction
+      // corroborated twice can rank as well as something the user said and never better.
+      const alpha = promotedAlpha(candidate as never);
+      const written = service.upsert({
+        content,
+        source: "AI_INFERRED",
+        ...(input.topic === undefined ? {} : { topic: String(input.topic) }),
+      });
+
+      return {
+        promoted: true,
+        reason: verdict.reason,
+        candidate_id: candidate.id,
+        node_id: written.node.id,
+        alpha,
+        evidence_supplied: candidate.established_by,
+        // Stated so the caller knows the ceiling is a design decision rather than a rounding artefact.
+        note: `Promoted with alpha ${alpha}, which is capped below the 0.6 a user statement receives. Evidence made this a fact; it did not make it a user's word.`,
+      };
+    }
     case "retention": {
       // A PLAN, not an application. `memory_manage op=retention` answers "what would this policy remove",
       // because the question an operator needs answered before approving a deletion schedule is exactly that.

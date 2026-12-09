@@ -74,7 +74,16 @@ export interface PromotionVerdict {
 /** The structural signals that a sentence is worth remembering. */
 const SIGNALS: { pattern: RegExp; confidence: number; because: string }[] = [
   {
-    pattern: /\b(?:the|a)\s+\w+\s+(?:is|are|was|were|must be|should be)\s+[\w\d]/i,
+    // MEASURED DEFECT: this was `(?:the|a)\s+\w+\s+(?:is|are|...)`, which allows exactly ONE word between the
+    // article and the verb. "The primary region is Osaka" did not match -- and neither did any sentence whose
+    // subject is longer than a single word, which is most of them. The capture path was therefore rejecting the
+    // ordinary declarative facts it exists to find, and the only reason it looked like it worked is that short
+    // subjects ("the timeout is 300") happened to fit.
+    //
+    // `requires` and `needs` are added because a requirement IS a declarative statement about the world, and it is
+    // the shape most deployment and process facts take ("the pipeline requires an approval").
+    pattern:
+      /\b(?:the|a|an|this|that|our|its)\s+(?:\w+[\s-]+){0,5}(?:is|are|was|were|must be|should be|requires?|needs?|uses?|has|have)\s+[\w\d]/i,
     confidence: 0.5,
     because: "declarative statement about a subject",
   },

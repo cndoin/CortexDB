@@ -330,7 +330,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention"],
+          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "capture", "promote"],
           description: "Which maintenance operation.",
         },
         id: { type: "string", description: "op=related: the fact to walk from." },
