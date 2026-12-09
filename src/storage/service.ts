@@ -884,10 +884,10 @@ export class MemoryService {
   /** The same, through the router, so the plan and the budget apply together. */
   compileRouteForResponse(
     text: string,
-    options: CompilerV2Options & { now?: number; latencyBudgetMs?: number; router?: RouterOptions },
+    options: CompilerV2Options & { now?: number; topK?: number; latencyBudgetMs?: number; router?: RouterOptions },
   ): BudgetedContext & { trace: RetrievalTrace; plan: RoutePlan } {
     const { trace, plan } = this.routeQuery(text, {
-      topK: Math.max(options.maxTokens, 50),
+      topK: options.topK ?? Math.max(options.maxTokens, 50),
       now: options.now,
       latencyBudgetMs: options.latencyBudgetMs,
       router: options.router,
@@ -951,7 +951,7 @@ export class MemoryService {
     return now ?? this.fixedNow ?? Date.now();
   }
 
-  private allNodesAsNodes(): MemoryNode[] {
+  allNodesAsNodes(): MemoryNode[] {
     return (this.store.allNodes() as unknown as NodeRow[]).map(rowToNode);
   }
 
@@ -1136,6 +1136,76 @@ export class MemoryService {
     // in-memory snapshot does not, and a stale one answers `current()` with a deleted node.
     this.redirects.reset();
     return result;
+  }
+
+  /**
+   * Walk the causal graph from one fact (module 16, `memory_related`).
+   *
+   * Breadth-first and deterministic: neighbours are visited in id order, so two calls on the same store
+   * produce the same list. Depth is capped and the cap is reported rather than silently applied, because a
+   * caller that asked for nine hops and received six needs to know which it got.
+   *
+   * An unresolved indirect call is ABSENT from the result. That is the honest shape for a static walk, and
+   * the tool description says so: a missing link is not evidence that no link exists.
+   */
+  related(
+    id: string,
+    options: { direction?: "out" | "in" | "both"; depth?: number; kinds?: EdgeKind[] } = {},
+  ): {
+    start: string;
+    depth: number;
+    truncated: boolean;
+    nodes: { id: string; content: string; hops: number; via: EdgeKind; from: string }[];
+    edges: { from: string; to: string; kind: EdgeKind; weight: number }[];
+  } {
+    this.refresh();
+    const direction = options.direction ?? "out";
+    const requested = options.depth ?? 2;
+    const depth = Math.min(6, Math.max(1, Math.trunc(requested)));
+    const kinds = options.kinds && options.kinds.length > 0 ? new Set(options.kinds) : null;
+
+    const nodes: { id: string; content: string; hops: number; via: EdgeKind; from: string }[] = [];
+    const edges: { from: string; to: string; kind: EdgeKind; weight: number }[] = [];
+    const seen = new Set<string>([id]);
+    let truncated = depth < requested;
+
+    let frontier = [id];
+    for (let hop = 1; hop <= depth; hop++) {
+      const next: string[] = [];
+      for (const current of frontier) {
+        const candidates = [
+          ...(direction === "out" || direction === "both" ? this.indexed.outEdges.get(current) ?? [] : []),
+          ...(direction === "in" || direction === "both" ? this.indexed.inEdges.get(current) ?? [] : []),
+        ].filter((edge) => kinds === null || kinds.has(edge.kind));
+
+        // Sorted by the OTHER endpoint then kind, so the walk is reproducible regardless of row order.
+        candidates.sort((a, b) => {
+          const aOther = a.from_id === current ? a.to_id : a.from_id;
+          const bOther = b.from_id === current ? b.to_id : b.from_id;
+          const delta = aOther.localeCompare(bOther);
+          return delta !== 0 ? delta : a.kind.localeCompare(b.kind);
+        });
+
+        for (const edge of candidates) {
+          const other = edge.from_id === current ? edge.to_id : edge.from_id;
+          edges.push({ from: edge.from_id, to: edge.to_id, kind: edge.kind, weight: edge.weight });
+          if (seen.has(other)) continue;
+          seen.add(other);
+          const node = this.indexed.nodes.get(other);
+          if (!node) continue;
+          nodes.push({ id: other, content: node.content, hops: hop, via: edge.kind, from: current });
+          next.push(other);
+        }
+      }
+      frontier = next;
+      if (frontier.length === 0) break;
+    }
+
+    // A walk that hit the depth cap with a live frontier is truncated, and saying so is the difference
+    // between "there is nothing further" and "I stopped looking".
+    if (frontier.length > 0) truncated = true;
+
+    return { start: id, depth, truncated, nodes, edges };
   }
 
   stats() {
