@@ -1,4 +1,4 @@
-/**
+﻿/**
  * The V2 MCP tool surface (module 16).
  *
  * EIGHT TOOLS, AND WHY THESE EIGHT.
@@ -320,7 +320,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview"],
+          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase"],
           description: "Which maintenance operation.",
         },
         id: { type: "string", description: "op=related: the fact to walk from." },
@@ -349,6 +349,25 @@ export const CORE_TOOLS: ToolDefinition[] = [
         topics: {
           type: "boolean",
           description: "op=stats: include a per-topic breakdown.",
+        },
+        ids: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "op=erase: facts to erase permanently. Unlike invalidation this removes every copy in this " +
+            "database, so it requires confirm: true.",
+        },
+        include_chain: {
+          type: "boolean",
+          description:
+            "op=erase: also erase versions these facts superseded. A predecessor can hold the sensitive " +
+            "text, so set this when erasing a corrected fact.",
+        },
+        confirm: {
+          type: "boolean",
+          description:
+            "op=erase: must be true. Erasure cannot be undone -- unlike invalidation, there is no history " +
+            "left to restore.",
         },
       },
       required: ["op"],

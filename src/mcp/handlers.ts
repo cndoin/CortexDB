@@ -1,4 +1,4 @@
-/**
+﻿/**
  * The eight core tool handlers (module 16).
  *
  * WHY THE BODIES LIVE HERE RATHER THAN IN THE TRANSPORT FILE. `server.ts` owns the SDK transport, the
@@ -20,6 +20,7 @@ import { detectFactConflicts } from "../engine/conflict.js";
 import { evaluatePolicy, rulesFromMemories } from "../engine/policy.js";
 import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
 import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
+import { eraseFacts } from "../storage/erase.js";
 import type { MemoryService } from "../storage/service.js";
 
 export interface HandlerContext {
@@ -460,6 +461,33 @@ export const manage: ToolHandler = async (input, { service, now }) => {
         changes_in_target_commit: diff.changes,
         note: "Nothing was changed. Rollback replays these operations in reverse.",
       };
+    }
+
+    case "erase": {
+      // ERASURE IS NOT INVALIDATION, and conflating them is the mistake this op exists to avoid. Invalidation
+      // keeps history on purpose; erasure removes every copy in this database. The report names what remains
+      // outside it, because a backup taken last week still holds the text and saying otherwise would be false.
+      const ids = Array.isArray(input.ids)
+        ? input.ids.map(String)
+        : input.id === undefined
+          ? []
+          : [String(input.id)];
+      if (ids.length === 0) throw new Error("ids is required for op=erase");
+      if (input.confirm !== true) {
+        throw new Error(
+          "op=erase requires confirm: true. It cannot be undone: unlike invalidation, there is no history to restore.",
+        );
+      }
+
+      return eraseFacts(
+        service.store.db,
+        ids.map((id) => ({
+          id,
+          include_chain: Boolean(input.include_chain),
+          reason: input.reason === undefined ? undefined : String(input.reason),
+        })),
+        { now },
+      ) as unknown as Record<string, unknown>;
     }
 
     default:

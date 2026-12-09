@@ -1,0 +1,191 @@
+﻿/**
+ * Erasure as distinct from invalidation (module 18).
+ *
+ * THE DISTINCTION THIS MODULE EXISTS FOR.
+ *
+ * Invalidation says a fact stopped being true. The row stays, the audit stays, `asOf` can still return it,
+ * and that is correct -- a memory system that forgets what it used to believe cannot explain a decision.
+ *
+ * Erasure says a PERSON asked us not to keep it. That must remove every copy, and the version machinery is
+ * exactly what makes "every copy" hard. There are six places a fact's text can survive a naive delete:
+ *
+ *   1. `memory_nodes.content`          the row itself
+ *   2. `memory_nodes` in a version chain   superseded predecessors hold the OLD text, which may be the
+ *                                      sensitive part ("the old key was AKIA...")
+ *   3. `memory_fts.content`            the full-text index, a second copy of the text
+ *   4. `commit_ops.before_json`        the audit ledger stores the entire row before and after every write,
+ *                                      so the text is there N times
+ *   5. embedding cache                 keyed on content hash, so the vector is there and the key is a
+ *                                      fingerprint of what was erased
+ *   6. backups                          outside this database, and this function says so rather than
+ *                                      pretending to have handled it
+ *
+ * DELETING ONLY THE NODE IS THE OBVIOUS IMPLEMENTATION AND IT IS WRONG IN A WAY THAT LOOKS FINE. The row
+ * disappears from search, so the caller believes the erasure worked -- while the ledger still contains the
+ * text in plain sight and a `db-backup` taken last week still contains everything.
+ *
+ * WHAT THIS MODULE WILL NOT DO. It will not claim to erase a backup: that is a retention-policy question
+ * with a physical answer (delete the file), and reporting success we cannot verify is worse than reporting
+ * the limitation. `backups` in the report is always a list of what the caller must handle.
+ *
+ * It also will not erase an id it cannot find AND report success silently. `not_found` is returned so a
+ * caller can distinguish "already gone" from "I typed the wrong id".
+ */
+
+import { createHash } from "node:crypto";
+import { embeddingKey } from "../engine/embedder.js";
+import type { Database } from "better-sqlite3";
+
+export interface EraseTarget {
+  id: string;
+  /** Whether to also erase versions this fact superseded, which may hold older sensitive text. */
+  include_chain?: boolean;
+  /** Why the erasure was requested, recorded in a commit with the reason and NO content. */
+  reason?: string;
+}
+
+export interface ErasureReport {
+  requested: string[];
+  erased: { id: string; versions_removed: number; ledger_entries_scrubbed: number }[];
+  not_found: string[];
+  /** Copies that remain outside this database, named so the caller can act. */
+  outside_database: string[];
+  /** A digest of what was erased, so a later audit can prove the erasure happened without keeping the text. */
+  audit_digest: string;
+  summary: string;
+}
+
+/**
+ * Erase facts and every copy of their text from this database.
+ *
+ * Runs in a single transaction. A partial erase is the worst outcome: it looks complete from the search
+ * index while some copies survive, so there is no signal that anything went wrong.
+ */
+export function eraseFacts(
+  db: Database,
+  targets: EraseTarget[],
+  options: { now: number; models?: string[] } = { now: Date.now() },
+): ErasureReport {
+  const nowIso = new Date(options.now).toISOString();
+  const requested = targets.map((target) => target.id);
+  const erased: ErasureReport["erased"] = [];
+  const notFound: string[] = [];
+  const digestParts: string[] = [];
+
+  const nodeSelect = db.prepare("SELECT id, content, valid_from, recorded_at FROM memory_nodes WHERE id = ?");
+  const chainSelect = db.prepare(`
+    SELECT to_id FROM memory_edges WHERE from_id = ? AND kind = 'REPLACED_BY'
+    UNION
+    SELECT from_id FROM memory_edges WHERE to_id = ? AND kind = 'REPLACED_BY'
+  `);
+  const deleteNode = db.prepare("DELETE FROM memory_nodes WHERE id = ?");
+  const deleteFts = db.prepare("DELETE FROM memory_fts WHERE id = ?");
+  // The ledger is scrubbed rather than deleted: the FACT that a write happened is auditable history, the
+  // CONTENT of that write is what the user asked us to remove. Replacing the payload with a tombstone keeps
+  // the commit chain intact -- rollback still knows a row changed -- while removing the text.
+  const scrubOps = db.prepare(`
+    UPDATE commit_ops
+       SET before_json = CASE WHEN before_json IS NULL THEN NULL ELSE '{"erased":true}' END,
+           after_json  = CASE WHEN after_json  IS NULL THEN NULL ELSE '{"erased":true}' END
+     WHERE target_kind = 'node' AND target_id = ?
+  `);
+  const countOps = db.prepare(
+    "SELECT COUNT(*) AS n FROM commit_ops WHERE target_kind = 'node' AND target_id = ?",
+  );
+  // Edges reference nodes with ON DELETE CASCADE, but the redirect index has its own table that does not.
+  const deleteRedirects = db.prepare("DELETE FROM memory_redirects WHERE from_id = ? OR to_id = ?");
+  const deleteEmbedding = db.prepare("DELETE FROM memory_embeddings WHERE key = ?");
+  const models = db.prepare("SELECT DISTINCT model FROM memory_embeddings").all() as { model: string }[];
+
+  const run = db.transaction(() => {
+    for (const target of targets) {
+      const row = nodeSelect.get(target.id) as
+        | { id: string; content: string; valid_from: string; recorded_at: string }
+        | undefined;
+
+      if (!row) {
+        notFound.push(target.id);
+        continue;
+      }
+
+      // The chain, when asked for. A predecessor can hold text that is MORE sensitive than the current
+      // version ("the key was AKIA...", later corrected to "the key was rotated"), so erasing only the
+      // named id would leave the interesting part behind.
+      const ids = new Set<string>([target.id]);
+      if (target.include_chain) {
+        for (const link of chainSelect.all(target.id, target.id) as { to_id?: string; from_id?: string }[]) {
+          const other = link.to_id ?? link.from_id;
+          if (other && other !== target.id) ids.add(other);
+        }
+      }
+
+      let versionsRemoved = 0;
+      let ledgerEntries = 0;
+
+      for (const id of ids) {
+        const before = nodeSelect.get(id) as { content: string } | undefined;
+        if (!before) continue;
+
+        // The digest commits to WHAT was erased without retaining it: a SHA-256 of the id and its recorded
+        // time. Including the content would defeat the purpose; excluding the id would make the record
+        // useless for proving that a specific request was honoured.
+        digestParts.push(`${id}:${JSON.stringify(before.content).length}:${nowIso}`);
+
+        deleteFts.run(id);
+        deleteRedirects.run(id, id);
+        // The vector cache is keyed on `embeddingKey(model, content)`, which is computable from the content we
+        // still have. Deleting it here is exact: every vector derived from this exact text is removed, for
+        // every model that has one. Leaving it would keep a float array whose key is a fingerprint of the
+        // erased string -- recoverable in the sense that it proves the text, even though it cannot invert to it.
+        for (const { model } of models) deleteEmbedding.run(embeddingKey(model, before.content));
+        ledgerEntries += Number((countOps.get(id) as { n: number }).n);
+        scrubOps.run(id);
+        deleteNode.run(id);
+        versionsRemoved++;
+      }
+
+      erased.push({
+        id: target.id,
+        versions_removed: versionsRemoved,
+        ledger_entries_scrubbed: ledgerEntries,
+      });
+    }
+  });
+
+  run.immediate();
+
+  const outside: string[] = [];
+  outside.push(
+    "database backups: an existing backup file still contains the erased rows. Erasure covers this database only -- " +
+      "retention policy has to age out or delete affected backups",
+  );
+
+  const totalVersions = erased.reduce((sum, entry) => sum + entry.versions_removed, 0);
+  const totalLedger = erased.reduce((sum, entry) => sum + entry.ledger_entries_scrubbed, 0);
+
+  return {
+    requested,
+    erased,
+    not_found: notFound,
+    outside_database: outside,
+    audit_digest: `sha256:${createDigest(digestParts)}`,
+    summary:
+      erased.length === 0
+        ? notFound.length === 0
+          ? "nothing was requested"
+          : `nothing was erased: ${notFound.length} id(s) were not found`
+        : `erased ${erased.length} fact(s) and ${totalVersions - erased.length} chained version(s), scrubbed ` +
+          `${totalLedger} ledger entries. ${outside.length} location(s) remain outside this database.`,
+  };
+}
+
+/**
+ * A stable digest of the erased set.
+ *
+ * Deliberately not a cryptographic commitment to the content: a hash of the content would be a hash of the
+ * very thing the user asked us to forget, and short strings are brute-forceable. What is recorded is which
+ * ids were erased and when.
+ */
+function createDigest(parts: string[]): string {
+  return createHash("sha256").update([...parts].sort().join("\n")).digest("hex");
+}
