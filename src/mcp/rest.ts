@@ -35,6 +35,7 @@ import { HANDLERS } from "./handlers.js";
 import { RateLimiter, type RateLimitOptions } from "./rate-limit.js";
 import { createHash } from "node:crypto";
 import { normaliseInput } from "./handlers.js";
+import { commitEvent, type WebhookDispatcher } from "./webhooks.js";
 
 /** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
 export const REST_ROUTES = [
@@ -206,6 +207,14 @@ export interface RestServerOptions {
   context: Parameters<(typeof HANDLERS)[keyof typeof HANDLERS]>[1];
   /** Reported by /health so a client can tell which build it reached. */
   version?: string;
+  /**
+   * The webhook dispatcher, when the operator wants commit notifications.
+   *
+   * Optional and absent by default, because a notification channel is an outbound network dependency and a local-first engine
+   * must be complete without one. When present, a successful write emits `commit.created` and a successful rollback emits
+   * `commit.rolled-back` -- both after the handler has returned, so no delivery can fail or slow a write.
+   */
+  webhooks?: WebhookDispatcher;
   /**
    * Request rate limiting. ABSENT MEANS NO LIMIT, because a local single-agent setup should not be throttled by
    * default and a limit nobody configured is a surprise. The key is the bearer token when one is set, since on
@@ -486,7 +495,44 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     // a TypeError from a property read, which is the defect `normaliseInput` exists to prevent.
     const input = normaliseInput(parsed);
     const result = await handler(input, options.context);
+
+    // ------------------------------------------------------------------ notifications, after the fact
+    //
+    // Only two things are announced, and both are LEDGER events rather than request events: a write produced a commit, or a
+    // rollback stopped one. Announcing every route would make a webhook a request log, which is a very different and much
+    // larger privacy surface than "your memory changed".
+    //
+    // The emit happens AFTER `await handler(...)` returned and AFTER the body is sent below, so a delivery can never delay or
+    // fail a write. The dispatcher itself is bounded and non-throwing; see src/mcp/webhooks.ts.
+    const notify = (): void => {
+      const dispatcher = options.webhooks;
+      if (dispatcher === undefined || match.tool === null) return;
+
+      // The handler's result shape is tool-specific. Rather than reach into it, the commit is read back from the ledger the
+      // handler just wrote -- which is also the only way to report a truthful id and hash.
+      const latest = options.context.service.log(1)[0];
+      if (latest === undefined) return;
+
+      const rolledBack = match.tool === "memory_manage" && (input as { op?: string }).op === "rollback";
+      const isWrite = match.tool === "memory_write";
+      if (!isWrite && !rolledBack) return;
+
+      dispatcher.emit(
+        commitEvent(latest, {
+          at: new Date().toISOString(),
+          // The namespace is a property of the PROCESS, not of a request: `CORTEXDB_NAMESPACE` selects a database file at
+          // startup and no route can change it. Reading it here rather than from the service keeps that visible -- there is
+          // no per-request namespace to get wrong.
+          namespace: process.env.CORTEXDB_NAMESPACE ?? "default",
+          type: rolledBack ? "commit.rolled-back" : "commit.created",
+        }),
+        // The content is the fact that was written, and only a subscription that opted in ever receives it.
+        isWrite ? String((input as { content?: unknown }).content ?? "") : undefined,
+      );
+    };
+
     send(res, 200, { result });
+    notify();
   }
 
   await new Promise<void>((resolve, reject) => {
