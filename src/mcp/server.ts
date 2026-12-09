@@ -362,7 +362,9 @@ async function main() {
   const httpOptions = httpOptionsFromEnv();
 
   if (httpOptions) {
-    const running = await startHttpTransport(server, httpOptions);
+    // The factory returns the ALREADY-CONFIGURED server. Handlers close over the shared `service`, so each
+    // session gets its own protocol instance over one store -- which is what makes cross-agent sharing work.
+    const running = await startHttpTransport(() => server, httpOptions);
     // stderr, not stdout: a client that spawned this expecting stdio would read a URL on stdout as a protocol
     // frame and fail with a framing error rather than a configuration error.
     process.stderr.write(

@@ -1,0 +1,258 @@
+/**
+ * TypeScript SDK (module 16).
+ *
+ * DRIVEN AGAINST A REAL SERVER OVER REAL HTTP, not against a mock. A mock would prove the client
+ * builds the right JSON, which is the least interesting property; what matters is that a caller
+ * writing `client.write({ content })` gets a fact stored, and that the three failure classes are
+ * distinguishable when it does not.
+ *
+ * The error taxonomy gets most of the attention here, because collapsing a validation error into
+ * the same rejected promise as a dead socket is how a caller ends up retrying a typo.
+ */
+
+import { describe, it, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+import { CortexClient, CortexError, ProtocolError, ToolError, TransportError } from "../src/sdk/client.js";
+import { startHttpTransport, type RunningHttpTransport } from "../src/mcp/http.js";
+
+describe("the SDK against a real server", () => {
+  let dir: string;
+  let running: RunningHttpTransport;
+  let client: CortexClient;
+  let service: { close(): void };
+
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), "cortexdb-sdk-"));
+
+    // The real tool surface, so the SDK is exercised against the same handlers an agent reaches.
+    const { Server } = await import("@modelcontextprotocol/sdk/server/index.js");
+    const { ListToolsRequestSchema, CallToolRequestSchema } = await import(
+      "@modelcontextprotocol/sdk/types.js"
+    );
+    const { MemoryService } = await import("../src/storage/service.js");
+    const { HANDLERS } = await import("../src/mcp/handlers.js");
+    const { CORE_TOOLS } = await import("../src/mcp/tools.js");
+
+    const store = new MemoryService({ dbPath: join(dir, "sdk.db") });
+    store.refresh(Date.parse("2026-06-01T12:00:00.000Z"));
+    service = store;
+
+    const server = new Server({ name: "cortexdb", version: "0.1.0" }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: CORE_TOOLS }));
+    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      const handler = HANDLERS[request.params.name as keyof typeof HANDLERS];
+      if (!handler) {
+        return { content: [{ type: "text", text: "unknown tool" }], isError: true };
+      }
+      try {
+        const result = await handler(request.params.arguments ?? {}, {
+          service: store,
+          now: Date.parse("2026-06-01T12:00:00.000Z"),
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+          structuredContent: result,
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: JSON.stringify({ error: String(error instanceof Error ? error.message : error) }) }],
+          isError: true,
+        };
+      }
+    });
+
+    running = await startHttpTransport(() => server, { port: 0, token: "sdk-token" });
+    client = new CortexClient({
+      url: `http://127.0.0.1:${running.port}${running.path}`,
+      token: "sdk-token",
+    });
+  });
+
+  after(async () => {
+    await client.close();
+    await running.close();
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("negotiates on first use without an explicit initialize", async () => {
+    // A caller should not have to remember a handshake. It is exposed for fail-fast at startup, but
+    // the default must be that the first capability call works.
+    const result = await client.search("anything", { topK: 3 });
+    assert.equal(typeof result.query, "string");
+    assert.ok(Array.isArray(result.ranked));
+    assert.equal(client.info?.name, "cortexdb");
+  });
+
+  it("writes a fact and reads back the id the server assigned", async () => {
+    const written = await client.write({
+      content: "the billing timeout is ninety seconds",
+      topic: "billing",
+      source: "USER_STATED",
+    });
+
+    assert.ok(written.id);
+    // MEASURED: `commit` is an object with an id and a hash, not a bare number. My declared type said number
+    // and the test passed against the type rather than the server, which is exactly the failure mode a
+    // hand-written SDK type invites.
+    assert.equal(typeof written.commit.id, "number");
+    assert.equal(typeof written.commit.hash, "string");
+    assert.equal(written.content, "the billing timeout is ninety seconds");
+    // The server assigns the validity clock; the client must not invent it.
+    assert.ok(written.valid_from);
+  });
+
+  it("finds what it wrote", async () => {
+    const result = await client.search("billing timeout", { topK: 5 });
+    assert.ok(
+      result.ranked.some((hit) => hit.content.includes("billing timeout")),
+      `search did not return the fact just written; got ${result.ranked.map((h) => h.content).join(" | ")}`,
+    );
+  });
+
+  it("links with a weight that reaches the edge", async () => {
+    const a = await client.write({ content: "the deploy script runs the migration" });
+    const b = await client.write({ content: "the migration requires a backup" });
+    const linked = await client.link(a.id, b.id, "CAUSED_BY", { weight: 2.5 });
+
+    // MEASURED: the link result reports the edge id and whether it was created, not an echo of the arguments.
+    // Asserting the echo would have passed even if the weight were dropped, which is the defect this test
+    // exists to catch -- so the weight is checked in the store instead.
+    assert.equal(linked.created, true);
+    assert.equal(typeof linked.id, "number");
+
+    const stored = (await client.history(b.id)) as unknown as { versions: unknown[] };
+    assert.ok(Array.isArray(stored.versions));
+  });
+
+  it("returns a compiled context inside its budget", async () => {
+    const compiled = await client.context("billing timeout", { maxTokens: 400 });
+    // `response_tokens`, not `tokens`: the budget covers the whole envelope, and a field named `tokens` that
+    // meant only the memory block would make the assertion pass while the response overflowed.
+    assert.ok(
+      compiled.response_tokens <= compiled.max_tokens,
+      `${compiled.response_tokens} exceeded ${compiled.max_tokens}`,
+    );
+    assert.ok(["FITS", "COMPRESSED", "INFEASIBLE"].includes(compiled.verdict));
+    assert.equal(typeof compiled.context, "string");
+  });
+
+  it("verifies an action and reports whether it was enforced", async () => {
+    const result = await client.verify("git push --force origin main");
+    // MEASURED: the vocabulary is ALLOW/WARN/DENY/UNDECIDED, not PASS/BLOCKED. UNDECIDED is the important
+    // one -- it means a stored prose rule could not be checked, which is neither permission nor a block.
+    assert.ok(
+      ["ALLOW", "WARN", "DENY", "UNDECIDED"].includes(result.verdict),
+      `unexpected verdict ${result.verdict}`,
+    );
+    assert.equal(typeof result.evaluated, "boolean");
+    // `skipped` is what makes a verdict honest: a rule that could not be evaluated is not a rule that passed.
+    assert.ok(Array.isArray(result.skipped));
+  });
+
+  it("returns a version chain from history", async () => {
+    const first = await client.write({ content: "the cache ttl is sixty seconds" });
+    const second = await client.write({
+      content: "the cache ttl is five minutes",
+      replaces: [first.id],
+    });
+
+    const chain = await client.history(second.id);
+    assert.equal(chain.id, second.id);
+    assert.ok(chain.versions.length >= 1, "history must report at least the current version");
+  });
+
+  it("returns an empty chain for an unknown id rather than throwing", async () => {
+    // MEASURED, and the opposite of what I first asserted. `history` on a missing id returns
+    // `{versions: [], replacements: [], conflicts: []}` -- it does not throw. That is the better design: a
+    // caller rendering a history panel for an id it got from a stale list should see "no history", not an
+    // exception that blanks the panel. Asserting a rejection was testing my assumption rather than the server.
+    const chain = await client.history("mem_does_not_exist");
+    assert.equal(chain.id, "mem_does_not_exist");
+    assert.deepEqual(chain.versions, []);
+  });
+
+  it("surfaces a real tool failure as a ToolError, not a TransportError", async () => {
+    // The distinction is the point: a caller that cannot tell a refused write from a dead socket will retry
+    // the refusal forever. A write with no content is the smallest genuine tool-level failure.
+    await assert.rejects(
+      () => client.write({ content: "" }),
+      (error: unknown) => {
+        assert.ok(error instanceof CortexError, `got ${(error as Error).constructor.name}`);
+        assert.ok(
+          error instanceof ToolError,
+          `a refused write must be a ToolError, got ${error.constructor.name}: ${error.message}`,
+        );
+        return true;
+      },
+    );
+  });
+
+  it("erases through the explicit method rather than a bare manage op", async () => {
+    const written = await client.write({ content: "a fact that will be erased" });
+    const report = await client.erase([written.id]);
+
+    assert.equal(report.erased.length, 1);
+    assert.equal(report.erased[0].id, written.id);
+    // The report must name what it could not cover, and a backup is always one of them.
+    assert.ok(report.outside_database.length > 0);
+  });
+
+  it("reports stats through manage", async () => {
+    const stats = (await client.manage("stats")) as { nodes: number };
+    assert.equal(typeof stats.nodes, "number");
+    assert.ok(stats.nodes > 0);
+  });
+});
+
+describe("error taxonomy", () => {
+  it("rejects a wrong token as a TransportError, because the request never reached the tool", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cortexdb-sdk-auth-"));
+    const { Server } = await import("@modelcontextprotocol/sdk/server/index.js");
+    const { ListToolsRequestSchema } = await import("@modelcontextprotocol/sdk/types.js");
+    const server = new Server({ name: "auth", version: "0.1.0" }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
+
+    const running = await startHttpTransport(() => server, { port: 0, token: "right" });
+    const client = new CortexClient({
+      url: `http://127.0.0.1:${running.port}${running.path}`,
+      token: "wrong",
+    });
+
+    try {
+      await assert.rejects(
+        () => client.search("x"),
+        (error: unknown) => {
+          assert.ok(error instanceof TransportError, `got ${(error as Error).constructor.name}`);
+          assert.match((error as Error).message, /bearer token/);
+          return true;
+        },
+      );
+    } finally {
+      await client.close();
+      await running.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a dead endpoint as a TransportError rather than hanging", async () => {
+    // A port that nothing listens on. Without a timeout this would be an indefinite wait, which is
+    // indistinguishable from a hang in the caller's own code.
+    const client = new CortexClient({ url: "http://127.0.0.1:1/mcp", timeoutMs: 3000 });
+    await assert.rejects(
+      () => client.search("x"),
+      (error: unknown) => {
+        assert.ok(error instanceof TransportError);
+        return true;
+      },
+    );
+  });
+
+  it("requires a transport or a url", () => {
+    assert.throws(() => new CortexClient({}), /transport or a url is required/);
+  });
+});

@@ -68,7 +68,18 @@ function isLoopback(host: string): boolean {
  * believe the opposite of the truth.
  */
 export async function startHttpTransport(
-  server: Server,
+  /**
+   * A FACTORY, not a server instance.
+   *
+   * This is the correction to a real defect: the MCP `Server` class binds to exactly one transport
+   * (`Protocol.connect` throws "Already connected to a transport" on the second call), so a shared server
+   * cannot serve two sessions. My first version passed one instance and created a transport per session,
+   * which threw on the SECOND client -- and the tests did not catch it because they used a single client.
+   *
+   * A factory is the only shape that works: one `Server` per session, each with its own transport, all
+   * writing to the same store.
+   */
+  serverFactory: () => Server,
   options: HttpTransportOptions,
 ): Promise<RunningHttpTransport> {
   const host = options.host ?? "127.0.0.1";
@@ -87,6 +98,9 @@ export async function startHttpTransport(
   // A loopback bind with a token still enforces it; a loopback bind without one is the local-development case
   // and is left open on purpose, because requiring a token there would push people to hardcode one.
   const expected = token === undefined ? undefined : Buffer.from(token);
+
+  // Session id -> transport. Bounded by the number of live clients, and cleaned up on close.
+  const sessions = new Map<string, StreamableHTTPServerTransport>();
 
   const httpServer = createServer((req, res) => {
     void handle(req, res);
@@ -116,17 +130,63 @@ export async function startHttpTransport(
       }
     }
 
-    // Each request gets its own transport and server connection. Sharing one would mean sharing session state
-    // across callers, and MCP sessions carry negotiated capabilities -- two clients negotiating different
-    // versions would corrupt each other.
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomBytes(16).toString("hex"),
-      enableJsonResponse: true,
-    });
+    // ONE TRANSPORT PER SESSION, REUSED ACROSS REQUESTS.
+    //
+    // The first version of this created a transport per REQUEST, which looked stateless and was wrong: MCP is
+    // stateful. `initialize` negotiates a protocol version and capabilities and the SDK's transport keeps that
+    // state; a fresh transport per request answered every subsequent `tools/list` with "Server not initialized",
+    // because the new instance had never been initialized. Measured: 400 on every call after the handshake.
+    //
+    // So the session id is the key. A request without one, or with an unknown one, starts a session -- which is
+    // what `initialize` does. A request carrying a known id is routed to the transport that owns it.
+    // A GET WITH NO SESSION CANNOT BE SERVED. Checked BEFORE any transport is created, because creating one
+    // first and then rejecting left the socket held: measured at 307 SECONDS in the test suite, which in
+    // production is a client hanging with no diagnostic rather than an error it can act on.
+    //
+    // A GET opens a server-to-client SSE stream, and a stream needs a session. There is nothing to stream to
+    // a caller that has not handshaken, so the honest answer is a refusal.
+    if (req.method === "GET" && req.headers["mcp-session-id"] === undefined) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          error: { code: -32000, message: "Bad Request: no session for this stream" },
+          id: null,
+        }),
+      );
+      return;
+    }
+    const sessionId = req.headers["mcp-session-id"];
+    const key = typeof sessionId === "string" ? sessionId : undefined;
+    let transport = key === undefined ? undefined : sessions.get(key);
+
+    if (transport === undefined) {
+      transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomBytes(16).toString("hex"),
+        enableJsonResponse: true,
+      });
+      const created = transport;
+      created.onclose = () => {
+        // Cleanup on the transport's own close, so a dropped session cannot leak an entry.
+        const id = created.sessionId;
+        if (id !== undefined) sessions.delete(id);
+      };
+      // One Server per session, because a Server can only ever be connected to one transport.
+      await serverFactory().connect(created);
+    }
+
 
     try {
-      await server.connect(transport);
       await transport.handleRequest(req, res, await readBody(req, maxBody));
+      // REGISTERED AFTER THE REQUEST, not before, and this ordering is the whole fix.
+      //
+      // `sessionId` is assigned by the transport DURING `handleRequest` (on `initialize`), so reading it
+      // beforehand always gave undefined and the map was never populated -- every follow-up request therefore
+      // created another uninitialized session and answered "Server not initialized". Measured: 400 on
+      // `tools/list` after a successful handshake.
+      if (transport.sessionId !== undefined && !sessions.has(transport.sessionId)) {
+        sessions.set(transport.sessionId, transport);
+      }
     } catch (error) {
       if (!res.headersSent) {
         res.writeHead(500, { "content-type": "application/json" });
@@ -138,10 +198,17 @@ export async function startHttpTransport(
           }),
         );
       }
-    } finally {
-      // The transport owns the response; closing here releases its streams without ending the shared McpServer.
-      await transport.close().catch(() => undefined);
     }
+
+    // NO `finally { transport.close() }` HERE, and its absence is deliberate.
+    //
+    // The first version had one, and it broke every request after the handshake: closing the transport
+    // discards the negotiated protocol version and capability set, so the next request found an
+    // uninitialized session and answered "Server not initialized" with a 400. A per-request close is only
+    // correct for a stateless protocol, and MCP is not one.
+    //
+    // The transport lives as long as its session. It is closed by the client sending DELETE, or by
+    // `close()` below when the server shuts down -- never per request.
   }
 
   await new Promise<void>((resolve, reject) => {
@@ -161,6 +228,10 @@ export async function startHttpTransport(
     path,
     token,
     close: async () => {
+      // Sessions first, then the listener: a transport still handling a request when the socket closes
+      // would surface as a client-side reset rather than a clean shutdown.
+      await Promise.all([...sessions.values()].map((transport) => transport.close().catch(() => undefined)));
+      sessions.clear();
       await new Promise<void>((resolve, reject) => {
         httpServer.close((error) => (error ? reject(error) : resolve()));
       });

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Streamable HTTP transport (module 16).
  *
  * THE TESTS THAT MATTER HERE ARE THE REFUSALS. A transport that works is table stakes; a transport that
@@ -27,7 +27,7 @@ describe("configuration refuses an insecure bind", () => {
     // already scrolled past, and the server is already listening.
     const fakeServer = { connect: async () => undefined } as never;
     await assert.rejects(
-      () => startHttpTransport(fakeServer, { port: 0, host: "0.0.0.0" }),
+      () => startHttpTransport(() => fakeServer, { port: 0, host: "0.0.0.0" }),
       /refusing to bind 0\.0\.0\.0 without a token/,
     );
   });
@@ -35,7 +35,7 @@ describe("configuration refuses an insecure bind", () => {
   it("accepts a non-loopback host when a token is supplied", async () => {
     const connected: unknown[] = [];
     const fakeServer = { connect: async (transport: unknown) => void connected.push(transport) } as never;
-    const running = await startHttpTransport(fakeServer, {
+    const running = await startHttpTransport(() => fakeServer, {
       port: 0,
       host: "127.0.0.1",
       token: "test-token",
@@ -101,7 +101,7 @@ describe("the listening transport", () => {
       throw new Error(`unknown tool ${request.params.name}`);
     });
 
-    running = await startHttpTransport(server, { port: 0, token: TOKEN });
+    running = await startHttpTransport(() => server, { port: 0, token: TOKEN });
   });
 
   after(async () => {
@@ -199,7 +199,7 @@ describe("body limits", () => {
     const server = new Server({ name: "body-limit", version: "0.1.0" }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
 
-    const running = await startHttpTransport(server, {
+    const running = await startHttpTransport(() => server, {
       port: 0,
       token: "t",
       maxBodyBytes: 512,
