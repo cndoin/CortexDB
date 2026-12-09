@@ -1,4 +1,4 @@
-﻿import { test, expect } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 
 /**
  * End-to-end tests for the inspector.
@@ -17,6 +17,27 @@ test.describe("inspector", () => {
     // so this asserts the shape rather than a number that will rot.
     await expect(page.getByTestId("stats")).toContainText(/\d+ live/);
     await expect(page.getByTestId("stats")).toContainText(/\d+ invalidated/);
+  });
+
+  test("the language toggle switches the whole surface, not just one label", async ({ page }) => {
+    await page.goto("/");
+
+    // THE CLAIM MODULE 19 MAKES is a bilingual interface. A toggle that changes one heading is the failure mode:
+    // it looks implemented in a screenshot and leaves the rest of the page in the other language. So this
+    // asserts a TAB label, a STAT label and the button, which live in three different parts of the tree.
+    await expect(page.getByTestId("tab-graph")).toContainText("Graph");
+    await expect(page.getByTestId("locale-toggle")).toBeVisible();
+
+    await page.getByTestId("locale-toggle").click();
+
+    // Tab, stat and title: three regions, one switch.
+    await expect(page.getByTestId("tab-graph")).toContainText("图谱");
+    await expect(page.getByTestId("stats")).toContainText(/有效/);
+    await expect(page.getByTestId("locale-toggle")).toContainText("EN");
+
+    // And back, so the toggle is a toggle rather than a one-way door.
+    await page.getByTestId("locale-toggle").click();
+    await expect(page.getByTestId("tab-graph")).toContainText("Graph");
   });
 
   test("a stale-vocabulary query resolves to the CURRENT fact, not the dead one", async ({

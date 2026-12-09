@@ -20,6 +20,8 @@ import {
   GitCompareArrows,
 } from "lucide-react";
 
+import { localeOf, otherLocale, stringsFor, type Locale } from "./i18n.js";
+
 /** Short local time for a timeline label: date plus minute, no seconds. */
 function shortTime(iso: string): string {
   const at = new Date(iso);
@@ -292,6 +294,14 @@ export default function Inspector() {
     }
   }, []);
   const [tab, setTab] = useState<Tab>("graph");
+  // The locale starts from the browser's own value rather than defaulting to English: a Chinese user opening this page
+  // should not have to find a toggle first. It is read once on mount because a client component cannot read
+  // `navigator` during the server render, and re-reading it on every render would fight the user's choice.
+  const [locale, setLocale] = useState<Locale>("en");
+  useEffect(() => {
+    setLocale(localeOf(typeof navigator === "undefined" ? undefined : navigator.language));
+  }, []);
+  const t = stringsFor(locale);
   const [nodes, setNodes] = useState<MemoryNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
   const [stats, setStats] = useState({ nodes: 0, live: 0, invalidated: 0, edges: 0, commits: 0 });
@@ -414,38 +424,56 @@ export default function Inspector() {
     <div className="flex h-screen w-full flex-col overflow-hidden">
       <header className="flex shrink-0 items-center gap-3 border-b border-line px-3 py-2">
         <Network size={14} className="text-blue-400" />
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400" title={t.appSubtitle}>
           CortexDB
         </span>
         <span className="rounded bg-panel px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-blue-400">
           TC-SynPPR
         </span>
+        {/*
+          The toggle shows the language it switches TO, not the current one -- a button labelled with what it already is
+          reads as a status, and users click it expecting nothing to happen. The `lang` attribute is set so a screen
+          reader pronounces the new strings correctly rather than in the previous language's voice.
+        */}
+        <button
+          data-testid="locale-toggle"
+          lang={otherLocale(locale)}
+          onClick={() => setLocale(otherLocale(locale))}
+          title={t.localeLabel}
+          className="rounded border border-line px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-slate-400 hover:border-blue-700 hover:text-slate-200"
+        >
+          {otherLocale(locale) === "zh" ? "中文" : "EN"}
+        </button>
 
         <span data-testid="stats" className="ml-auto flex items-center gap-3 text-[10px] text-slate-500">
           <span className="flex items-center gap-1">
             <CircleDot size={8} className="text-emerald-500" />
-            {stats.live} live
+            {stats.live} {t.statLive.toLowerCase()}
           </span>
           <span className="flex items-center gap-1">
             <CircleSlash size={8} className="text-rose-500" />
-            {stats.invalidated} invalidated
+            {stats.invalidated} {t.statInvalidated.toLowerCase()}
           </span>
-          <span>{stats.edges} edges</span>
-          <span>{stats.commits} commits</span>
+          <span>
+            {stats.edges} {t.statEdges.toLowerCase()}
+          </span>
+          <span>
+            {stats.commits} {t.statCommits.toLowerCase()}
+          </span>
         </span>
       </header>
 
       <nav className="flex shrink-0 gap-0.5 border-b border-line bg-panel px-2">
         {(
           [
-            ["graph", "Graph walk", Network],
-            ["context", "Context compiler", Package],
-            ["timeline", "Bi-temporal", CircleDot],
-            ["commits", "Commits", GitCommitVertical],
-            ["conflicts", "Conflicts", AlertTriangle],
-            ["benchmark", "Benchmark", BarChart3],
-            ["verify", "Guardrail verifier", ShieldCheck],
-            ["diff", "Version diff", GitCompareArrows],
+            ["graph", t.tabGraph, Network],
+            ["context", t.tabContext, Package],
+            ["timeline", t.tabTimeline, CircleDot],
+            ["commits", t.tabCommits, GitCommitVertical],
+            ["conflicts", t.tabConflicts, AlertTriangle],
+            ["benchmark", t.tabBenchmark, BarChart3],
+            ["verify", t.tabVerify, ShieldCheck],
+            ["diff", t.tabDiff, GitCompareArrows],
           ] as [Tab, string, typeof Network][]
         ).map(([key, label, Icon]) => (
           <button
@@ -469,6 +497,7 @@ export default function Inspector() {
           data-testid="error-banner"
           className="flex shrink-0 items-center gap-2 border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-xs text-red-300"
         >
+          <span className="font-semibold uppercase">{t.error}</span>
           <AlertTriangle size={11} /> {error}
           <button className="ml-auto underline" onClick={() => setError(null)}>
             dismiss
