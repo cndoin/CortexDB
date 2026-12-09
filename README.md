@@ -438,7 +438,7 @@ way to check that it starts on a machine where the paths are still unknown.
 | `memory_link` | Link two facts with a typed causal edge |
 | `memory_feedback` | Record an execution outcome; reinforces only what verifiably succeeded |
 | `memory_verify` | Check a proposed command against stored guardrails **before** running it |
-| `memory_manage` | Authorised maintenance: stats, conflicts, related, rollback, erase, retention |
+| `memory_manage` | Authorised maintenance: stats, conflicts, related, rollback, erase, retention, capture, promote |
 
 Fifteen legacy names (`memory_upsert`, `memory_record_causal`, `memory_compile_context`,
 `memory_reinforce`, `memory_rollback`, `memory_log`, `memory_rollback_preview`, and others) still
@@ -491,6 +491,54 @@ A rule that is only prose is reported as `enforceable: false` rather than silent
 
 ---
 
+### Auto-capture that cannot quietly become belief
+
+An agent that extracts facts and writes them as facts produces a store holding its own guesses with the
+same standing as things you said. Three months later nobody can tell which was which, and the memory is
+now a transcript with opinions -- worse than no memory, because it is confidently wrong.
+
+So capture and belief are separate operations:
+
+```jsonc
+// call
+{ "op": "capture", "text": "The deploy pipeline requires a manual approval. Never force-push to main." }
+
+// result
+{ "candidate_count": 2,
+  "stored": 0,
+  "candidates": [
+    { "content": "Never force-push to main.", "confidence": 0.8,
+      "because": "normative statement: a rule or a prohibition" },
+    { "content": "The deploy pipeline requires a manual approval.", "confidence": 0.5,
+      "because": "declarative statement about a subject" }],
+  "note": "2 candidate(s) extracted. NONE ARE STORED and none are searchable: a candidate becomes a
+           fact only through op=promote with evidence (test, commit, user or runtime)." }
+```
+
+**Promotion requires evidence from a closed set**, and the set is closed on purpose: `test`, `commit`,
+`user`, `runtime`. "The model was confident" is not on the list, because confidence is not evidence and
+a system that accepts it can always justify itself. A test result must NAME the test -- "a test passed"
+with nothing named is indistinguishable from an assertion.
+
+```jsonc
+{ "op": "promote",
+  "content": "The deploy pipeline requires a manual approval.",
+  "evidence": [{ "kind": "test", "ref": "tests/deploy.test.ts::requires approval",
+                 "at": "2026-05-31T00:00:00.000Z" }] }
+
+// result
+{ "promoted": true, "alpha": 0.46, "node_id": "mem_...",
+  "note": "Promoted with alpha 0.46, which is capped below the 0.6 a user statement receives.
+           Evidence made this a fact; it did not make it a user's word." }
+```
+
+The cap is the whole point of the distinction surviving into the ranking: corroboration can raise an
+extraction toward what a user stated and never past it. Evidence older than 90 days is refused, because
+a test result from three months ago says nothing about today's code.
+
+Extraction is deterministic -- pattern and structure over text, no model, no temperature -- so a
+disagreement can be located in a pattern rather than in a sample, and two runs over the same text
+produce the same candidates in the same order.
 ## Using it from code
 
 Two ways in. An agent uses the MCP tools; a program uses the SDK.
