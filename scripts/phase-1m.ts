@@ -78,7 +78,15 @@ try {
   const planMs = time("buildTransitions", () => buildTransitions(corpus, config, seed));
 
   // Phase 4: the solve.
-  const solveMs = time("solve", () => solve(plan, seed, nodeIds, config));
+  // WARM: `plan` is reused, so csrFor hits its (plan, nodeIds) cache. This is the query path.
+  const solveMs = time("solve (plan reused; CSR cached)", () => solve(plan, seed, nodeIds, config));
+  time("solve maxIterations=1 (CSR cached)", () => solve(plan, seed, nodeIds, { ...config, maxIterations: 1 }));
+  time("solve tolerance=1 (no early exit)", () => solve(plan, seed, nodeIds, { ...config, tolerance: 0 }));
+  // The CSR is cached on (plan, nodeIds); a fresh plan defeats it, so this separates build from iterate.
+  // COLD, for contrast and as a warning: a fresh plan each rep defeats csrCache, so this number is the CSR rebuild, not the
+  // solve. An earlier version of this script measured only this and made solve look like half the query cost.
+  const freshPlan = () => buildTransitions(corpus, config, seed);
+  time("solve with a FRESH plan (CSR rebuilt -- NOT the query path)", () => solve(freshPlan(), seed, nodeIds, config));
 
   console.log("");
   console.log(`  phases sum ${(weighMs + seedMs + planMs + solveMs).toFixed(2)} ms against a ${total.toFixed(2)} ms query`);
