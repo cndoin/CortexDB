@@ -52,6 +52,14 @@ import {
 } from "../engine/temporal.js";
 import { nodeFromRow } from "../engine/node.js";
 import { TemporalRedirectIndex } from "../engine/redirect-index.js";
+import {
+  configForPlan,
+  liveGuardrails,
+  requiresGuardrails,
+  route,
+  type RoutePlan,
+  type RouterOptions,
+} from "../engine/router.js";
 
 export interface ServiceOptions {
   dbPath: string;
@@ -774,6 +782,70 @@ export class MemoryService {
   }
 
   // ---------------------------------------------------------------- reads
+
+  /**
+   * Route one question and retrieve through the plan.
+   *
+   * The plan is returned alongside the trace so a caller can see WHY a question took the path it did.
+   * That is not observability decoration: a router whose decision is invisible cannot be debugged when
+   * it misroutes, and the reasons array is the only artifact that distinguishes "the walk found nothing"
+   * from "the walk never ran".
+   *
+   * Guardrails are added to the candidate set for every plan that requires them, at full weight and
+   * independent of rank. A rule that is only included when it ranks is a rule retrieval can silently
+   * drop, and the failure is an agent performing a destructive action with no warning.
+   */
+  routeQuery(
+    text: string,
+    options: { topK?: number; now?: number; latencyBudgetMs?: number; router?: RouterOptions } = {},
+  ): { trace: RetrievalTrace; plan: RoutePlan } {
+    const now = options.now ?? this.fixedNow ?? Date.now();
+    const plan = route(
+      text,
+      {
+        nodeCount: this.indexed.nodes.size,
+        edgeCount: this.indexed.edges.length,
+        now,
+        hasEmbedder: this.neural !== undefined,
+        latencyBudgetMs: options.latencyBudgetMs,
+      },
+      options.router,
+    );
+
+    const config = configForPlan(plan, {
+      ...this.config,
+      now,
+      topK: options.topK ?? this.config.topK,
+    });
+
+    const trace = retrieve(this.indexed, text, { config });
+
+    if (!requiresGuardrails(plan)) return { trace, plan };
+
+    const ranked = [...trace.ranked];
+    const present = new Set(ranked.map((entry) => entry.node.id));
+    const guardrails = liveGuardrails(this.indexed.nodes.values(), now).filter(
+      (node) => !present.has(node.id),
+    );
+
+    for (const node of guardrails) {
+      ranked.push({
+        node,
+        // Full weight is deliberate. A guardrail is not competing for a slot; it is being added because
+        // it must be in the context whether or not it ranked.
+        score: 1,
+        rawScore: 1,
+        seedScore: 0,
+        activity: 1,
+        via: "guardrail (route rule)",
+      });
+    }
+
+    return {
+      trace: { ...trace, ranked: ranked.slice(0, Math.max(config.topK, ranked.length)) },
+      plan,
+    };
+  }
 
   query(text: string, options?: { topK?: number; now?: number }): RetrievalTrace {
     const config: SynPPRConfig = {

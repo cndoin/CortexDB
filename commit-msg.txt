@@ -1,0 +1,46 @@
+﻿feat(router): deterministic query routing with cost ceilings and a guardrail floor
+
+Module 06. Retrieval had become several distinct problems wearing one interface:
+"what is the timeout" is a lookup, "what was it in March" is temporal, "why did the
+release break" is a walk. Running the walk for everything is both slower and worse,
+because propagation dilutes a single-fact answer with neighbours that cite it.
+
+Routing is LOCAL and DETERMINISTIC. No model call: every decision is a function of
+the query string and cheap corpus statistics, so the same question routes the same
+way on two machines and the decision can be audited. Each plan carries `reasons`,
+and a plan without an explanation is a bug.
+
+A plan is a set of independent candidate generators with per-path budgets, not one
+algorithm -- the shape the mixed-retrieval module needs. Cost caps are part of the
+route: a node budget and hop cap, with degradation in a stated order (graph ->
+lexical) that the reasons record, so a caller can tell what actually ran.
+
+Two design corrections the tests forced:
+
+- Composite detection was "top two scores within 0.2". Wrong in both directions:
+  "why did the deploy break after the release" became composite on one temporal
+  preposition, and "why did the timeout change last week" was routed to temporal
+  alone though it asks both. It is now decided by whether each signal rests on
+  structural evidence -- a why-token or a real resolved time expression.
+
+- Temporal tokens are split strong/weak. A flat set routed "which node wins when
+  two write last" to temporal at 0.9 purely from `when` and `last`, ordinary
+  English in a question about concurrency.
+
+- Guardrail injection is now UNCONDITIONAL, and this is the important one. It was
+  gated on the intent being `constraint`, and a procedural question -- "how many
+  billing invoices were retried" -- reached no rule at all. Procedural questions
+  are exactly the ones that precede a destructive action, and a safety floor that
+  depends on the intent classifier has a hole sized like the classifier's mistakes.
+  Intent now changes the WEIGHT (policy questions rank rules first, lookups merely
+  carry them); inclusion is not a ranking decision.
+
+Confidence is evidence strength rather than score margin, so a route chosen on one
+weak token reports ~0.3 instead of claiming certainty.
+
+README/TEACHING note in the source: `summariseRoutes` accumulates outcomes and warns
+about intents that consistently produce nothing, deliberately not wired back into
+routing yet. Tuning heuristics before there is evidence is how a table becomes
+folklore.
+
+Tests 355 -> 383.
