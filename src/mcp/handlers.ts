@@ -1,4 +1,4 @@
-﻿/**
+/**
  * The eight core tool handlers (module 16).
  *
  * WHY THE BODIES LIVE HERE RATHER THAN IN THE TRANSPORT FILE. `server.ts` owns the SDK transport, the
@@ -42,10 +42,31 @@ const requires = (input: Record<string, unknown>, field: string): string => {
   return value;
 };
 
+/**
+ * Read an optional instant, accepting either an ISO-8601 string or epoch milliseconds.
+ *
+ * WHY BOTH. An MCP client sends a string; a program using the SDK often has a `number` already and would
+ * otherwise have to convert it. `Date.parse(String(1750000000000))` is NaN, so the string-only version
+ * rejected a perfectly good epoch with a message claiming it was not ISO-8601 -- which is true and unhelpful,
+ * since the caller never claimed it was.
+ *
+ * A FINITE NUMBER IS STILL VALIDATED. A negative or absurd value is a caller bug, and silently treating it as
+ * 1970 or as the far future would produce a query that looks answered and is not.
+ */
 const optionalInstant = (input: Record<string, unknown>, field: string): number | undefined => {
-  if (input[field] === undefined) return undefined;
-  const parsed = Date.parse(String(input[field]));
-  if (!Number.isFinite(parsed)) throw new Error(`${field} must be an ISO-8601 instant`);
+  const raw = input[field];
+  if (raw === undefined) return undefined;
+
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) throw new Error(`${field} must be an ISO-8601 instant or epoch milliseconds`);
+    // Milliseconds, matching `Date.now()` and every other instant in this codebase. A seconds value would be
+    // ~1000x too small and land in 1970, which is the kind of silent wrong answer worth rejecting.
+    if (raw < 0 || raw > 8.64e15) throw new Error(`${field} is outside the representable date range`);
+    return raw;
+  }
+
+  const parsed = Date.parse(String(raw));
+  if (!Number.isFinite(parsed)) throw new Error(`${field} must be an ISO-8601 instant or epoch milliseconds`);
   return parsed;
 };
 

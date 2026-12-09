@@ -13,6 +13,7 @@
     "test": "tsx --test tests/*.test.ts",
     "mcp": "tsx src/mcp/server.ts",
     "typecheck": "tsc --noEmit",
+    "coverage": "tsx --test --experimental-test-coverage --test-coverage-include=\"src/engine/*.ts\" --test-coverage-include=\"src/storage/*.ts\" --test-coverage-include=\"src/mcp/*.ts\" --test-coverage-include=\"src/sdk/*.ts\" tests/*.test.ts",
     "dev": "next dev --webpack -p 3100",
     "build": "npm run build:cli && next build --webpack",
     "start": "next start -p 3100",
