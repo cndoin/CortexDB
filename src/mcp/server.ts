@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * CortexDB MCP server.
  *
@@ -15,6 +15,7 @@
 import { resolve } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { httpOptionsFromEnv, startHttpTransport } from "./http.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -356,6 +357,28 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 });
 
 async function main() {
+  // HTTP IS OPT-IN AND STDIO IS THE DEFAULT. A stdio server is spawned per client, which is what a desktop
+  // agent expects; the HTTP transport exists for the case stdio cannot serve -- several agents sharing one store.
+  const httpOptions = httpOptionsFromEnv();
+
+  if (httpOptions) {
+    const running = await startHttpTransport(server, httpOptions);
+    // stderr, not stdout: a client that spawned this expecting stdio would read a URL on stdout as a protocol
+    // frame and fail with a framing error rather than a configuration error.
+    process.stderr.write(
+      `cortexdb mcp server ready on http://${running.host}:${running.port}${running.path} ` +
+        `(db: ${DB_PATH}, auth: ${running.token ? "bearer" : "none, loopback only"})\n`,
+    );
+
+    const shutdown = async () => {
+      await running.close();
+      process.exit(0);
+    };
+    process.on("SIGINT", () => void shutdown());
+    process.on("SIGTERM", () => void shutdown());
+    return;
+  }
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
 
@@ -363,7 +386,6 @@ async function main() {
   // Diagnostics go to stderr, where the client can log them without breaking framing.
   process.stderr.write(`cortexdb mcp server ready (db: ${DB_PATH})\n`);
 }
-
 main().catch((error) => {
   process.stderr.write(`cortexdb mcp failed: ${error}\n`);
   process.exit(1);
