@@ -1,7 +1,7 @@
-# CortexDB
+﻿# CortexDB
 
 [![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
-[![Node 20+](https://img.shields.io/badge/node-20%2B-3c873a)](https://nodejs.org)
+[![Node 22+](https://img.shields.io/badge/node-22%2B-3c873a)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-8%20tools-6e56cf)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 

@@ -2,31 +2,33 @@
 #
 # WHAT THIS IS FOR, AND WHAT IT IS NOT.
 #
-# It is a gate on the four claims the README makes that can be checked mechanically:
-# the typecheck is clean, the unit suite passes, the CLI actually builds and runs, and the
-# benchmark numbers in the prose match BENCHMARK_RESULTS.json.
+# It gates the claims the README makes that can be checked mechanically: the typecheck is clean, the
+# unit suite passes on every platform the project claims, the CLI actually builds and runs, the browser
+# suite passes against a real build, and the benchmark numbers in the prose match BENCHMARK_RESULTS.json.
 #
-# It is NOT a benchmark run. `npm run benchmark` encodes 6,820 facts and embeds 3,142 of them
-# through ONNX, which takes minutes and would need the 22 MB model weights downloaded on every
-# push. The committed BENCHMARK_RESULTS.json is the record of a real run; verify-readme.ts
-# checks the README against it. Re-running the benchmark belongs in a scheduled job, not here.
+# WHAT IS DELIBERATELY ABSENT:
 #
-# Playwright is also deliberately absent. The inspector's E2E suite needs a production Next.js
-# build, which roughly triples the job time for a target that the CLI build already covers
-# structurally. It runs locally via `npm run e2e`.
+#   The benchmark itself. `npm run benchmark` encodes 6,820 facts and embeds 3,142 through ONNX, which
+#   needs the model weights downloaded per run and takes minutes. The committed BENCHMARK_RESULTS.json is
+#   the record of a real run, and verify-readme.ts checks the README against it. A scheduled job owns
+#   re-running it; a per-push job would spend the budget on a number that cannot change without a commit.
+#
+# PLATFORM COVERAGE IS THE POINT OF THE MATRIX, and it is not decoration. This project has already shipped
+# two defects that only existed on one OS: an ESM specifier built from a bare Windows path fails with
+# ERR_UNSUPPORTED_ESM_URL_SCHEME before the code under test runs, and the browser suite could not start a
+# server at all on any platform. Neither is visible from a single-platform run.
 
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "next/**"]
   pull_request:
     branches: [main]
-  # Lets a maintainer re-run without pushing an empty commit.
   workflow_dispatch:
 
-# A push that supersedes an in-flight run on the same ref cancels it. Without this, a
-# force-push leaves two runs racing and the older one can finish last and report green.
+# A push that supersedes an in-flight run on the same ref cancels it. Without this, a force-push leaves two
+# runs racing and the older one can finish last and report green.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -35,17 +37,31 @@ permissions:
   contents: read
 
 jobs:
+  # The core gate, on every platform the README claims support for.
   test:
-    name: Node ${{ matrix.node }} on Ubuntu
-    runs-on: ubuntu-latest
+    name: Node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
-        # 20 is the floor the README claims. 22 is what the engine is developed against and
-        # what `better-sqlite3` and `sharp` currently ship prebuilt binaries for; testing both
-        # catches an accidental use of a Node 22+ API in code that claims to support 20.
-        node: ["22", "24"]
+        include:
+          # The primary platform: developed and benchmarked here.
+          - os: ubuntu-latest
+            node: "22"
+          - os: ubuntu-latest
+            node: "24"
+          # Node 22 is the documented floor. 24 is what the engine is developed against and what
+          # better-sqlite3 ships prebuilt binaries for; testing both catches an accidental Node 24+ API in
+          # code that claims to support 22.
+          - os: macos-latest
+            node: "22"
+          - os: windows-latest
+            node: "22"
+          # ARM64 is a claim in the README. The path handling, sqlite prebuilds and ONNX runtime are all
+          # architecture-sensitive, so claiming it without running it is a guess.
+          - os: ubuntu-24.04-arm
+            node: "22"
 
     steps:
       - name: Checkout
@@ -57,9 +73,11 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
-      # `npm ci` runs the `prepare` script, which compiles the CLI/MCP bundle. So a broken
-      # prepare fails here, before any test runs -- which is exactly the failure that would
-      # otherwise surface only for someone running `npx github:cndoin/CortexDB`.
+      # `npm ci` runs `prepare`, which compiles the CLI/MCP bundle, so a broken prepare fails here before any
+      # test runs -- the failure that would otherwise surface only for someone running `npx github:cndoin/...`.
+      #
+      # `--ignore-scripts` is NOT used here. It is used locally on machines without a C toolchain to skip
+      # better-sqlite3's build, which masks exactly the failure CI should catch. A runner has the toolchain.
       - name: Install dependencies
         run: npm ci
 
@@ -69,38 +87,114 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      # Proves the installer's own claim: that dist/cli.js exists and that the MCP server it
-      # points agents at is a real file. A `doctor` that cannot find its own server is the
-      # bug that reaches users as "MCP server failed to start".
+      # Proves the installer's own claim: dist/cli.js exists and the MCP server it points agents at is a real
+      # file. A `doctor` that cannot find its own server is the bug that reaches users as "MCP server failed
+      # to start".
       - name: Build CLI and MCP bundle
         run: npm run build:cli
 
       - name: CLI smoke test
+        shell: bash
         run: |
           set -euo pipefail
           node dist/cli.js --version
           node dist/cli.js doctor
-          # `install --dry-run` must never write. Running it against a runner home that has no
-          # agent configs proves detection degrades to "skipped" rather than creating files.
+          # `install --dry-run` must never write. Against a runner home with no agent configs this proves
+          # detection degrades to "skipped" rather than creating files.
           node dist/cli.js install --dry-run
-          # Guard: the MCP server must be present, because every agent config points at it.
           test -f dist/mcp/server.js
 
       - name: README matches BENCHMARK_RESULTS.json
         run: npx tsx scripts/verify-readme.ts
 
-      # The installer writes configs into other people's files. These assertions are the
-      # difference between "the tests pass" and "the tests pass on a machine shaped like the
-      # one that will break it".
+      # The installer writes into other people's files. These assertions are the difference between "the tests
+      # pass" and "the tests pass on a machine shaped like the one that will break it".
       - name: Installer isolation checks
+        shell: bash
         run: |
           set -euo pipefail
-          # No agent config may be created by a dry run.
-          before=$(find "$HOME" -maxdepth 2 -name '.claude.json' 2>/dev/null | wc -l)
+          marker="$HOME/.claude.json"
+          before=0; [ -f "$marker" ] && before=1
           node dist/cli.js install --dry-run > /dev/null
-          after=$(find "$HOME" -maxdepth 2 -name '.claude.json' 2>/dev/null | wc -l)
+          after=0; [ -f "$marker" ] && after=1
           if [ "$before" != "$after" ]; then
             echo "install --dry-run created a config file"
             exit 1
           fi
           echo "dry run wrote nothing"
+
+  # The browser suite, kept separate because it needs a production Next.js build and a Chromium download.
+  # Splitting it means a flaky browser never masks a failing unit test, and the core gate stays fast.
+  e2e:
+    name: Inspector E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # No server is started by hand: playwright.config.ts owns it, including the demo corpus the suite needs.
+      # That ownership is what makes this reproducible -- the suite previously required a manually started
+      # server and a manually seeded database, so a fresh clone got 17 connection failures.
+      - name: Run E2E
+        run: npm run e2e
+        env:
+          CI: "1"
+
+      - name: Upload traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: test-results/
+          if-no-files-found: ignore
+
+  # Dependency and supply-chain checks. Separate so a new advisory does not block a fix that is already in
+  # flight, while still surfacing on every push.
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # `--omit=dev` because a vulnerability in a test-only dependency is not a reason to block a release,
+      # while one in a shipped dependency is. Two separate reports, so the distinction stays visible.
+      - name: Audit shipped dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit everything, without blocking
+        run: npm audit --audit-level=high || true
+        continue-on-error: true
+
+      - name: Software bill of materials
+        run: npx --yes @cyclonedx/cyclonedx-npm --output-file sbom.cdx.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
