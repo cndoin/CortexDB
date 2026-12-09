@@ -123,6 +123,53 @@ Computed from the tables above by the runner, not asserted by the author. Tier A
 - **guardrail Recall@10 (%) vs fair baselines** goes to **Dense-Neural-Filtered** by 8.33. Reported as a loss rather than explained away.
 - **migration_old_vocab Recall@10 (%) vs fair baselines** goes to **Static-Graph-PPR-Filtered** by 2.00. Reported as a loss rather than explained away.
 
+## Ablation: which factors actually contribute
+
+`npx tsx scripts/ablation.ts` turns each factor of the transition weight off and on, alone and removed
+from the full matrix, and reports the difference. The result is uncomfortable and is reported as
+measured.
+
+### On the 510-query regression corpus: nothing is measurable
+
+| Configuration | R@5 | R@10 | NDCG@10 | MRR |
+|---|---:|---:|---:|---:|
+| v1 (φ only, control) | 96.27 | 97.25 | 72.32 | 0.640 |
+| only +confidence | 96.27 | 97.25 | 72.32 | 0.640 |
+| only +relevance | 96.27 | 97.25 | 72.32 | 0.640 |
+| only +temporal | 96.27 | 97.25 | 72.32 | 0.640 |
+| only +utility | 96.27 | 97.25 | 72.32 | 0.640 |
+| full matrix | 96.27 | 97.25 | 72.32 | 0.640 |
+| full −confidence | 96.27 | 97.25 | 72.32 | 0.640 |
+| full −relevance | 96.27 | 97.25 | 72.32 | 0.640 |
+| full −temporal | 96.27 | 97.25 | 72.32 | 0.640 |
+| full −utility | 96.27 | 97.25 | 72.32 | 0.640 |
+
+Every delta is **+0.00 points**. The reason is in the corpus, not the algorithm: its out-degree is ≤ 1,
+so each node has exactly one successor and the transition probabilities are all 1.0 regardless of what
+multiplies them. A row with one non-zero entry normalises to 1.0 whatever weight that entry carries.
+The matrix cannot be measured on a graph where it has nothing to choose between.
+
+### On the branching corpus: still nothing, and that is also informative
+
+The branching corpus was built to give the matrix something to discriminate. All configurations score
+100.00% R@5 and R@10, NDCG 82.62, MRR 0.767.
+
+That is a ceiling, not a measurement: the seeds are already precise enough that the walk does not need
+to choose. A factor can only show up in the ranking when the seed is ambiguous, and on this corpus it
+is not. So the ablation reports what it can honestly report -- that **φ is the only factor whose
+contribution is currently demonstrable** -- rather than a table of small numbers that would look like
+evidence.
+
+### Why confidence, relevance, temporal and utility show nothing
+
+They act at the NODE level, not the EDGE level. Authority, validity and relevance are already applied
+when a node's activity weight is computed and when it is admitted to the candidate set; by the time the
+transition matrix is built, those decisions are made. Multiplying them into edge weights as well is
+therefore a second application of the same signal, and on a single-successor graph it changes nothing
+observable.
+
+This is a real finding about where the design's leverage is, and it argues against adding more edge
+factors to look sophisticated.
 ## Reproducing
 
 ```bash

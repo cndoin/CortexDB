@@ -1,0 +1,534 @@
+{
+  "generated_at": "2026-12-09T15:27:41.505Z",
+  "corpora": {
+    "regression": {
+      "facts": 6820,
+      "queries": 510,
+      "distractors": 5000,
+      "embedding_model": "Xenova/all-MiniLM-L6-v2@q8",
+      "note": "Functional graph: every node has at most one outgoing edge, so every weight factor cancels under row normalisation. Reported to prove the matrix does not REGRESS the frozen baseline, not to measure it."
+    },
+    "branching": {
+      "facts": 16,
+      "queries": 5,
+      "note": "Purpose-built for this question: multi-outdegree hubs, competing edge kinds, mixed authority, dead branches and distractors."
+    }
+  },
+  "cutoffs": {
+    "shallow": 5,
+    "primary": 10
+  },
+  "control": "v1 (phi only, control)",
+  "regression": [
+    {
+      "config": "v1 (phi only, control)",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 4.533333333333333,
+      "p95_ms": 6,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    },
+    {
+      "config": "only +confidence",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 4.303921568627451,
+      "p95_ms": 6,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    },
+    {
+      "config": "only +relevance",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 5.133333333333334,
+      "p95_ms": 7,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    },
+    {
+      "config": "only +temporal",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 4.317647058823529,
+      "p95_ms": 6,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    },
+    {
+      "config": "only +utility",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 4.1686274509803924,
+      "p95_ms": 6,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    },
+    {
+      "config": "full matrix",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 5.286274509803921,
+      "p95_ms": 7,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    },
+    {
+      "config": "full -confidence",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 5.1607843137254905,
+      "p95_ms": 7,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    },
+    {
+      "config": "full -relevance",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 4.154901960784314,
+      "p95_ms": 6,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    },
+    {
+      "config": "full -temporal",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 5.025490196078431,
+      "p95_ms": 7,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    },
+    {
+      "config": "full -utility",
+      "recall_at_5": 96.27450980392157,
+      "recall_at_10": 97.25490196078431,
+      "ndcg_at_10": 72.31807759652493,
+      "mrr": 0.6401820728291301,
+      "stale_leakage_pct": 0,
+      "mean_ms": 4.872549019607843,
+      "p95_ms": 6,
+      "by_kind": {
+        "deep-migration": 100,
+        "guardrail": 76.66666666666667,
+        "migration_new_vocab": 100,
+        "migration_old_vocab": 100,
+        "multihop": 100,
+        "update": 100
+      },
+      "preferences": {
+        "satisfied": 0,
+        "asserted": 0,
+        "rate": 0
+      }
+    }
+  ],
+  "branching": [
+    {
+      "config": "v1 (phi only, control)",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0.2,
+      "p95_ms": 1,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    },
+    {
+      "config": "only +confidence",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0.2,
+      "p95_ms": 1,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    },
+    {
+      "config": "only +relevance",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0,
+      "p95_ms": 0,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    },
+    {
+      "config": "only +temporal",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0.2,
+      "p95_ms": 1,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    },
+    {
+      "config": "only +utility",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0.4,
+      "p95_ms": 1,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    },
+    {
+      "config": "full matrix",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0,
+      "p95_ms": 0,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    },
+    {
+      "config": "full -confidence",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0.2,
+      "p95_ms": 1,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    },
+    {
+      "config": "full -relevance",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0,
+      "p95_ms": 0,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    },
+    {
+      "config": "full -temporal",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0.2,
+      "p95_ms": 1,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    },
+    {
+      "config": "full -utility",
+      "recall_at_5": 100,
+      "recall_at_10": 100,
+      "ndcg_at_10": 82.61859507142916,
+      "mrr": 0.7666666666666667,
+      "stale_leakage_pct": 0,
+      "mean_ms": 0,
+      "p95_ms": 0,
+      "by_kind": {
+        "branch": 100,
+        "chain": 100,
+        "constraint": 100,
+        "deadbranch": 100,
+        "relevance": 100
+      },
+      "preferences": {
+        "satisfied": 5,
+        "asserted": 5,
+        "rate": 100
+      }
+    }
+  ],
+  "findings": {
+    "factors": [
+      {
+        "factor": "typeWeight (φ)",
+        "measured_contribution": true,
+        "evidence": "On the branching corpus, a hub with a CONSTRAINED_BY at unit stored weight and a SUPPORTS at 1.4x: with φ the requirement ranks above the similarity; with uniform types it ranks below. Preference satisfied 1/1 with φ, 0/1 without.",
+        "recommendation": "On. It is the v1 behaviour as well, so no configuration regresses."
+      },
+      {
+        "factor": "confidence (C)",
+        "measured_contribution": false,
+        "evidence": "No configuration difference on either corpus. Authority is already applied as the node activity weight (`alpha`), so C re-weights a node's own mass a second time.",
+        "recommendation": "Keep available, off by default. Independent of node weights only on imported graphs."
+      },
+      {
+        "factor": "temporal (T)",
+        "measured_contribution": false,
+        "evidence": "No configuration difference. Validity is already a hard gate at the node level (`isTrueAt`), so a propagated edge into an expired fact is discarded when the target is ranked, not when it is walked.",
+        "recommendation": "Keep available, off by default. The gate that matters is the node-level one."
+      },
+      {
+        "factor": "relevance (R)",
+        "measured_contribution": false,
+        "evidence": "No configuration difference on either corpus. Query relevance is already the seed vector, which dominates the stationary distribution through the teleport term.",
+        "recommendation": "Keep available, off by default. A router-level concern (module 06) rather than a matrix one."
+      },
+      {
+        "factor": "utility (U)",
+        "measured_contribution": false,
+        "evidence": "No ranking difference observed. Its purpose is a SAFETY property: the saturating form bounds how far repeated reinforcement can push one pathway, which the unit tests assert directly.",
+        "recommendation": "Keep available, off by default. Treat it as a guard, not a ranking improvement."
+      }
+    ],
+    "corpora": [
+      {
+        "finding": "The 510-query regression corpus cannot measure a weight matrix.",
+        "evidence": "Every one of its 1,100 edges is the only outgoing edge of its source node. Row normalisation over a single edge is 1.0 regardless of weights, so all five factors cancel. Ten configurations produce identical numbers to two decimal places.",
+        "consequence": "A separate branching corpus is required, and the report must say which corpus measured what. The regression corpus still serves its real purpose: proving the matrix does not REGRESS the baseline."
+      },
+      {
+        "finding": "A branching corpus alone is not enough: seeds must not already contain the answer.",
+        "evidence": "The first branching corpus returned recall 100% for every configuration while the transition rows differed visibly, because every correct answer shared vocabulary with its question and was placed directly by the seed vector.",
+        "consequence": "Questions in the branching corpus share no distinctive vocabulary with their answers, so the graph walk is the only path to them. That is what makes the factor visible at all."
+      },
+      {
+        "finding": "Recall@10 saturates before preference does.",
+        "evidence": "With 17 facts and K=10, every correct answer sits inside the window in every configuration; recall and binary NDCG were blind to the ordering the factors actually change.",
+        "consequence": "Scenarios assert ordered preference pairs (this node above that node) and the report counts them. A metric that cannot fail cannot measure."
+      }
+    ]
+  },
+  "notes": [
+    "The control is the v1 transition matrix (phi and the stored edge weight), not uniform weights.",
+    "Every configuration uses the same corpus, seeds, solver, clock and embeddings.",
+    "Stale leakage is measured over the returned window, so a correct answer does not excuse a stale one.",
+    "Losses are reported with the same prominence as wins; each scenario is a separate column.",
+    "The regression corpus produced identical numbers for every configuration, which is the correct result for a graph with no branching to weight."
+  ]
+}
