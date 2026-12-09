@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Streamable HTTP transport for the MCP server (module 16).
  *
  * WHY THIS EXISTS AT ALL. stdio works when the agent launches the server as a child process, which is what a
@@ -293,9 +293,14 @@ export function httpOptionsFromEnv(
   env: Record<string, string | undefined> = process.env,
 ): HttpTransportOptions | null {
   if (env.CORTEXDB_HTTP_PORT === undefined) return null;
-  const port = Number(env.CORTEXDB_HTTP_PORT);
+  // MEASURED DEFECT this guards against: `Number("")` is 0, and 0 is a legitimate port meaning "choose an ephemeral
+  // one". So an EMPTY value passed the integer check and silently became "pick a port for me" instead of the
+  // configuration error it is. Trimming first is what distinguishes "the operator left this blank" from "the operator
+  // asked for an ephemeral port".
+  const raw = env.CORTEXDB_HTTP_PORT.trim();
+  const port = raw === "" ? Number.NaN : Number(raw);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error(`CORTEXDB_HTTP_PORT must be a port number, got ${env.CORTEXDB_HTTP_PORT}`);
+    throw new Error(`CORTEXDB_HTTP_PORT must be a port number, got ${JSON.stringify(env.CORTEXDB_HTTP_PORT)}`);
   }
   return {
     port,
