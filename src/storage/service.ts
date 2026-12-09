@@ -8,6 +8,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { screenForStorage, type SensitivityFinding } from "../engine/redact.js";
 import { Store } from "../storage/store.js";
 import {
   embeddingKey,
@@ -172,6 +173,17 @@ interface EmbeddedSnapshot {
 }
 
 export class MemoryService {
+  /**
+   * What the last write removed, so a caller can be told rather than silently given different text.
+   *
+   * A write that quietly rewrote the content would be exactly the surprise that teaches an agent to distrust the
+   * store, so the findings are kept and surfaced instead of being discarded after redaction.
+   */
+  lastScreening: SensitivityFinding[] = [];
+
+  /** Opt-in refusal. Off by default because losing a fact is worse than storing a redacted credential. */
+  strictScreening = false;
+
   readonly store: Store;
   readonly config: SynPPRConfig;
   /** Version chain index. Rebuilt from the graph on demand; see module 04. */
@@ -330,8 +342,27 @@ export class MemoryService {
 
   upsert(input: UpsertInput): UpsertResult {
     const result = this.store.db.transaction((): UpsertResult => {
-      const content = String(input.content ?? "").trim();
-      if (!content) throw new Error("content is required");
+      const rawContent = String(input.content ?? "").trim();
+      if (!rawContent) throw new Error("content is required");
+
+      // ------------------------------------------------- sensitive data (module 14 / module 10)
+      //
+      // SCREENING RUNS ON THE RAW INPUT, BEFORE THE FINGERPRINT.
+      //
+      // Before the fingerprint because idempotency is a promise about what the CALLER SENT: a retry carrying the same
+      // text must be recognised as the same request even though the stored form is redacted. Hashing the redacted text
+      // would work until the redaction rules change, at which point every retry across that change becomes a duplicate
+      // write.
+      //
+      // The policy is redact-and-store, not refuse. Refusing loses the fact along with the secret, and an agent that
+      // cannot record "the staging database is at host db-3" because a password shared the sentence will stop
+      // recording at all -- a worse outcome, because the store then holds neither the secret nor the knowledge.
+      //
+      // STRICT MODE IS OPT-IN. Dropping a write silently is worse than an awkward one, so refusal has to be asked for.
+      const screening = screenForStorage(rawContent, { strict: this.strictScreening });
+      if (screening.refuse) throw new Error(screening.reason);
+      const content = screening.content;
+      this.lastScreening = screening.redacted ? screening.findings : [];
 
       // THE WRITE CLOCK IS THE INJECTED ONE WHEN THERE IS ONE.
       //

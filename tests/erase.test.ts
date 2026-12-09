@@ -23,7 +23,16 @@ import { MemoryService } from "../src/storage/service.js";
 import { eraseFacts } from "../src/storage/erase.js";
 
 const NOW = Date.parse("2026-06-01T12:00:00.000Z");
-const SECRET = "the production key is AKIAIOSFODNN7EXAMPLE";
+// A token with NO recognisable credential shape, on purpose.
+//
+// This test used `AKIAIOSFODNN7EXAMPLE`, an AWS access key id. Once write-time redaction landed, that literal was
+// replaced with `[redacted:aws-access-key]` before storage -- so it was never in the database, and the assertion
+// "the text survives until erased" could not hold. The engine was right; the fixture was testing the wrong thing.
+//
+// Erasure and redaction are different guarantees and this file tests erasure. A shapeless token is the honest
+// fixture: redaction does not claim to catch it (that limit is pinned in tests/redact.test.ts), so it reaches the
+// store and the erase path has something real to destroy.
+const SECRET = "the production key is zq7-x9k2-m4p8-w3n6-v5t1";
 
 let dir: string;
 let service: MemoryService;
@@ -69,14 +78,14 @@ describe("erasure", () => {
     const written = service.upsert({ content: SECRET });
     // The write alone puts the text in the ledger at least twice: `after_json` on the insert, and the
     // snapshot a later update would record. So the naive delete leaves it visible here.
-    assert.ok(survivingCopies(service.store.db, "AKIAIOSFODNN7EXAMPLE").length > 0);
+    assert.ok(survivingCopies(service.store.db, "zq7-x9k2-m4p8-w3n6-v5t1").length > 0);
 
     const report = eraseFacts(service.store.db, [{ id: written.node.id }], { now: NOW });
 
     assert.equal(report.erased.length, 1);
     assert.deepEqual(report.not_found, []);
     assert.deepEqual(
-      survivingCopies(service.store.db, "AKIAIOSFODNN7EXAMPLE"),
+      survivingCopies(service.store.db, "zq7-x9k2-m4p8-w3n6-v5t1"),
       [],
       "every copy inside this database must be gone",
     );
@@ -138,7 +147,7 @@ describe("erasure", () => {
     const withoutChain = eraseFacts(service.store.db, [{ id: current.node.id }], { now: NOW });
     assert.equal(withoutChain.erased[0].versions_removed, 1);
     assert.ok(
-      survivingCopies(service.store.db, "AKIAIOSFODNN7EXAMPLE").length > 0,
+      survivingCopies(service.store.db, "zq7-x9k2-m4p8-w3n6-v5t1").length > 0,
       "without include_chain the predecessor's text is expected to survive -- this is the documented default",
     );
 
@@ -153,7 +162,7 @@ describe("erasure", () => {
     const withChain = eraseFacts(service.store.db, [{ id: b.node.id, include_chain: true }], { now: NOW });
 
     assert.equal(withChain.erased[0].versions_removed, 2);
-    assert.deepEqual(survivingCopies(service.store.db, "AKIAIOSFODNN7EXAMPLE"), []);
+    assert.deepEqual(survivingCopies(service.store.db, "zq7-x9k2-m4p8-w3n6-v5t1"), []);
   });
 
   it("is atomic: a bad id in the batch does not leave a partial erase", async () => {
@@ -166,7 +175,7 @@ describe("erasure", () => {
     // The batch reports both outcomes, and the found one is fully erased.
     assert.equal(report.erased.length, 1);
     assert.deepEqual(report.not_found, ["mem_missing"]);
-    assert.deepEqual(survivingCopies(service.store.db, "AKIAIOSFODNN7EXAMPLE"), []);
+    assert.deepEqual(survivingCopies(service.store.db, "zq7-x9k2-m4p8-w3n6-v5t1"), []);
   });
 
   it("records a digest that proves the erasure without retaining the text", async () => {
