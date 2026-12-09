@@ -350,6 +350,29 @@ npm run dev            # inspector on http://127.0.0.1:3100
 
 ### CortexDB 2.0 development branch
 
+See the [Chinese README](README.zh-CN.md), [roadmap](ROADMAP.md),
+[validation status](DEVELOPMENT_STATUS.md), and [changelog](CHANGELOG.md).
+
+```bash
+node dist/cli.js db-check --db ./memory.db
+node dist/cli.js db-checkpoint --db ./memory.db
+node dist/cli.js db-backup ./memory-snapshot.db --db ./memory.db
+node dist/cli.js db-restore ./memory-snapshot.db --db ./restored.db
+```
+
+Backup and restore use SQLite snapshots and require a new destination on a filesystem
+that supports hard links. Before upgrading a database, back it up and stop earlier
+CortexDB processes that may still be writing to it. Start recovery from the restored
+file by passing its path as `--db` or `CORTEXDB_PATH`.
+
+Set `CORTEXDB_NAMESPACE` to a lowercase project name to select a separate local
+database. `--db` and `CORTEXDB_PATH` take precedence. Use `CORTEXDB_READ_ONLY=1` for an MCP
+client that reads an existing database. This mode hides mutation tools and opens SQLite
+read-only. Its retrieval path uses sparse search, which can run without writing to the
+embedding cache. Separate files and read-only handles operate within the host account's
+file permissions. Every MCP write is marked `AI_INFERRED`; user-confirmed constraints
+can be written in the local Inspector.
+
 The inspector opens an empty database on first run. Set `CORTEXDB_DEMO=1` with
 `CORTEXDB_PATH` unset to open an isolated `data/demo.db`. Start the inspector in this
 mode for the Playwright suite.

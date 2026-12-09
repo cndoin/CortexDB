@@ -132,3 +132,7 @@ npm run benchmark -- --noise 20000   # heavier
 ```
 
 The corpus is generated from a fixed seed, so two runs produce identical facts and identical queries. Latency numbers depend on the machine and are the only figures that will differ.
+
+## V2 branch regression
+
+The [V2 validation record](DEVELOPMENT_STATUS.md) links the independent runs to their code, corpus, and model versions. It reports ranking parity across the six systems and preserves the original benchmark above for comparison.
