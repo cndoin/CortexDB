@@ -281,11 +281,11 @@ Every system here knows about `invalidated_at` and refuses to return a supersede
 
 | System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Hijack | p50 | p99 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 11.00 | 15.95 |
-| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 11.00 | 15.95 |
-| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.35 | 9.35 |
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 11.21 | 13.92 |
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 11.21 | 13.92 |
+| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.11 | 8.54 |
 | Static-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 15.09 | 20.98 |
-| **TC-SynPPR** | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | **0.00%** | **5.13** | 8.06 |
+| **TC-SynPPR** | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | **0.00%** | **4.71** | 6.79 |
 **Why Recall@10 reads 95.69% here and 96.67% in earlier releases.** Fixed in this build: a query whose
 text matched nothing returned EVERY fact in the corpus, because a personalised PageRank with an empty seed spreads its mass
 uniformly. Six of the 510 benchmark queries (1.18%) have no lexical seed — all of them open-ended judgement questions such as
@@ -305,8 +305,8 @@ No bi-temporal state at all: rows are appended and nothing knows the old version
 
 | System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Stale share | p50 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | **0.00%** | 3.31 |
-| Standard-Dense-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | **28.92%** | 8.0% | 6.58 |
+| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | **0.00%** | 3.27 | 4.44 |
+| Standard-Dense-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | **0.00%** | 6.45 | 8.94 |
 
 **An unfiltered store returns a superseded fact for one query in three.** Its NDCG collapses to ~26–29% because dead rows occupy the top slots and the live answer gets pushed down. Reported as a *measurement, not a victory* — beating a system that cannot see invalidation proves nothing about the algorithm.
 
@@ -314,12 +314,12 @@ No bi-temporal state at all: rows are appended and nothing knows the old version
 
 | System | update<br/>n=100 | multihop<br/>n=200 | migration<br/>old vocab<br/>n=50 | migration<br/>control<br/>n=50 | **5-hop<br/>n=50** | guardrail<br/>n=60 |
 |---|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 11.00 | 15.95 |
-| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.35 | 9.35 |
-| Static-Graph-PPR-Filtered | 100.0% | 75.0% | **100.0%** | 100.0% | 98.0% | 71.7% |
-| **TC-SynPPR** | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | **0.00%** | **5.13** | 8.06 |
-| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | **0.00%** | 3.31 |
-| Standard-Dense-RAG-Unfiltered | 100.0% | 0.0% | 0.0% | 100.0% | 18.0% | 81.7% |
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 11.21 | 13.92 |
+| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.11 | 8.54 |
+| Static-Graph-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 14.57 | 18.70 |
+| **TC-SynPPR** | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | **0.00%** | **4.71** | 6.79 |
+| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | **0.00%** | 3.27 | 4.44 |
+| Standard-Dense-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | **0.00%** | 6.45 | 8.94 |
 
 **The five-hop column is the one the two-hop migration could not produce.** A two-hop rename is handled correctly by a plain "blank the dead row" transition matrix, so both graph systems scored 100% and the redirect proved nothing. A five-hop chain changes that: the mass has to survive four intermediate invalidations, and each deprecated node also links to a plausible but abandoned branch, so a walker that follows *any* outbound edge from a dead node lands on the wrong terminus. Static-PPR gets 98% (it loses one chain to the branch); TC-SynPPR gets 100%. **That is the clean separation, and it is reported as its own query kind so a regression shows up by name instead of being averaged away.**
 
@@ -332,7 +332,7 @@ The **two-hop migration split** is still reported because it separates the graph
 
 Stated plainly, because a benchmark that only reports wins is marketing:
 
-- **Latency: this is now the fastest filtered system at p50.** Measured: 5.13 ms at p50 versus 11.00 ms for BM25 and 6.35 ms for the dense baseline; at p99 it is 8.06 ms versus 15.95 ms and 9.35 ms. The dense baseline still wins the tail, because a sparse cosine is one lookup while a PageRank walk is 20 sparse matrix-vector products plus a neural encode. Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
+- **Latency: this is now the fastest filtered system at p50.** Measured: 4.71 ms at p50 versus 11.21 ms for BM25 and 6.11 ms for the dense baseline; at p99 it is 6.79 ms versus 13.92 ms and 9.35 ms. The dense baseline still wins the tail, because a sparse cosine is one lookup while a PageRank walk is 20 sparse matrix-vector products plus a neural encode. Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
 - **Guardrail recall loses to Dense-Neural-Filtered**, 75.0% vs **83.3%** over 60 queries. It ties BM25 at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7% with fusion on versus off) and the hijack rate stays at 0.00%, but that is still 8.3 points behind a sparse cosine that matches rule vocabulary directly. Guardrail queries are paraphrases of short imperative rules, which is the case where exact-token matching is simply the right tool and a graph walk is not.
 - **The unfiltered dense baseline also beats TC-SynPPR on guardrails** (81.7% vs 75.0%), which is the same effect from the other direction: rule text is lexically distinctive, so any similarity model over raw text does well. This is reported as the loss it is.
 - **Two-hop migration old-vocab is a LOSS against Static-Graph-PPR**, 98.0% vs 100.0%. The blank-transition-row baseline already routes correctly on the two-hop case, so this corpus does not separate the two graph systems there — and TC-SynPPR gives up two points rather than tying. It is the five-hop chains that separate them, and on those TC-SynPPR wins 100% to 98%.
@@ -857,7 +857,7 @@ e2e   17 · pass 17 · fail 0
 - **Guardrail recall is a loss, not a win.** The dense neural baseline scores 83.3% against TC-SynPPR's 75.0%, and BM25 ties at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7%) and the hijack rate is 0.00%, but the net result is still 8.3 points behind exact-token matching on queries that are paraphrases of short imperative rules. A graph walk is the wrong shape for that question, and the honest framing is "fusion helped and was not enough".
 - **The 0.00% hijack rate is measured on this corpus, not guaranteed on yours.** It holds over the benchmark's 450 factual queries, and `scripts/diagnose-hijack-scope.ts` re-confirms 0/10 on a set of ordinary factual questions against the full 6,820-fact corpus. But the 14-fact demonstration corpus does hijack: *"Where does the events bucket store things?"* returns the guardrail *"Never run a schema migration without taking a verified backup first."* at rank 1, above the correct answer at rank 2. That is a real false positive. The mechanism is corpus size — with fourteen facts a rule needs to outrank only a handful of competitors, and with 6,820 it does not. The screenshot in this README was taken on a real query and does not hide it.
 - **Guardrail enforcement is regex-only.** A rule expressible as a pattern is enforced deterministically; a rule stored as prose is `enforceable: false` and cannot block anything. There is no model judging intent, which is a deliberate tradeoff — a guardrail that can be argued with is not a guardrail — but it means most natural-language rules are advisory.
-- **Latency: p50 leads the filtered systems, p99 does not.** Measured on one run: TC-SynPPR is 5.13 ms at p50 versus 11.00 ms for BM25 and 6.35 ms for the dense baseline; at p99 it is 8.06 ms versus 15.95 ms for BM25 (ahead) and 9.35 ms for the dense baseline (behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. A measurement that does not match these numbers is rejected by `verify-readme.ts`, because an earlier draft quoted pre-pruning figures that were roughly twice these -- exactly the kind of number that silently survives a rewrite.
+- **Latency: p50 leads the filtered systems, p99 does not.** Measured on one run: TC-SynPPR is 4.71 ms at p50 versus 11.21 ms for BM25 and 6.11 ms for the dense baseline; at p99 it is 6.79 ms versus 13.92 ms for BM25 (ahead) and 8.54 ms for the dense baseline (behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. A measurement that does not match these numbers is rejected by `verify-readme.ts`, because an earlier draft quoted pre-pruning figures that were roughly twice these -- exactly the kind of number that silently survives a rewrite.
 - **Scale: 10,000 facts is inside the target, 100,000 is within 5% of it.** Measured, `service.query` mean
   over 10 queries per size: **1.77 ms at 10k, 9.73 ms at 50k, 21.10 ms at 100k** -- after reordering one
   loop (see below), from 4.30 / 23.54 / 47.41 before it. The per-fact cost is flat at

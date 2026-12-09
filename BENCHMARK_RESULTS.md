@@ -23,10 +23,10 @@ Every system in this tier knows about `invalidated_at` and refuses to return a s
 
 | System | Tier | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms | p95 ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | A · fair | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | 0.00% | 11.22 | 13.23 |
-| Dense-Neural-Filtered | A · fair | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | 0.00% | 6.57 | 8.25 |
-| Static-Graph-PPR-Filtered | A · fair | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | 0.00% | 15.26 | 17.97 |
-| **TC-SynPPR** | A · ours | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | 0.00% | 5.29 | 6.76 |
+| BM25-Filtered | A · fair | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | 0.00% | 11.30 | 13.09 |
+| Dense-Neural-Filtered | A · fair | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | 0.00% | 6.45 | 8.14 |
+| Static-Graph-PPR-Filtered | A · fair | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | 0.00% | 14.76 | 17.33 |
+| **TC-SynPPR** | A · ours | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | 0.00% | 4.73 | 5.86 |
 
 ## Tier B — real-world default (not a fair fight)
 
@@ -34,8 +34,8 @@ These have **no** bi-temporal state: rows are appended and nothing knows the old
 
 | System | Tier | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms | p95 ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Unfiltered | B · unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | 8.06% | 3.37 | 4.18 |
-| Standard-Dense-RAG-Unfiltered | B · unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | 7.98% | 6.87 | 8.68 |
+| BM25-Unfiltered | B · unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | 8.06% | 3.32 | 4.05 |
+| Standard-Dense-RAG-Unfiltered | B · unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | 7.98% | 6.83 | 8.52 |
 
 ## By query kind
 
@@ -111,7 +111,7 @@ Computed from the tables above by the runner, not asserted by the author. Tier A
 | fair | Recall@10 (%) vs fair baselines | win | TC-SynPPR | 9.42 |
 | fair | NDCG@10 (%) vs fair baselines | win | TC-SynPPR | 4.92 |
 | fair | MRR vs fair baselines | win | TC-SynPPR | 0.03 |
-| fair | Mean latency (ms) vs fair baselines | win | TC-SynPPR | 1.28 |
+| fair | Mean latency (ms) vs fair baselines | win | TC-SynPPR | 1.72 |
 | fair | multihop Recall@10 (%) vs fair baselines | win | TC-SynPPR | 24.50 |
 | fair | guardrail Recall@10 (%) vs fair baselines | **loss** | Dense-Neural-Filtered | -16.66 |
 | fair | migration_old_vocab Recall@10 (%) vs fair baselines | **loss** | Static-Graph-PPR-Filtered | -2.00 |
