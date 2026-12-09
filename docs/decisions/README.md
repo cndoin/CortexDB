@@ -35,6 +35,7 @@ Statuses: `accepted`, `superseded by ADR-NNNN`, `deprecated`, `experimental`.
 | [0010](0010-no-steering-api-in-mcp.md) | No `memory_steer` tool | accepted |
 | [0011](0011-write-time-redaction.md) | Redaction at write time, not read time | accepted |
 | [0012](0012-activation-count-not-access-log.md) | An activation count, not an access log | accepted |
+| [0013](0013-exact-sparse-index-over-approximate-dense.md) | An exact sparse index, not an approximate dense one | accepted |
 
 ## Adding a record
 

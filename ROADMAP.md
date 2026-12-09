@@ -40,7 +40,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 15 多 Agent 接入 | P1 | Codex、Claude Code、Cursor、Windsurf、Cline/Roo、Hermes、OpenClaw、Continue、VS Code、LangChain 等，按平台实测接口 | 14、16 |
 | 17 性能和资源 | P1 | CPU、内存、I/O 和编码分析，TypedArray、语句缓存、增量图快照、Worker、资源上限及必要的原生加速 | 01，持续贯穿 03–08 |
 | 19 Inspector | P2 | 检索、图谱、时间线、版本和冲突、证据、回滚预览、策略、模型和资源监控，双语及主题 | 02、12、13、14、16 |
-| 20 测试与发布 | 部分完成 | **1222 项**自动化测试、**23 项** E2E、**11 项** Python SDK 测试；`npm run coverage` 实测核心行 **93.13%** / 分支 **89.2%** / 函数 **93.11%**（分支未达 90%，缺口已定位：`server.ts` 的路由已由子进程测试覆盖但父进程收集不到、`portability.ts` 报的是函数签名行、`client.ts` 的两个分支由 E2E 覆盖）；五平台 CI 矩阵、SBOM、贡献指南、行为准则与模板、Dockerfile 与 Release workflow；**12 份架构决策记录**（`docs/decisions/`，每条含被否决方案与守护它的测试，`tests/decisions.test.ts` 保证引用不失效）；npm 包**实测可安装可导入**；**CI/Release 未在真实 runner 跑过，镜像未构建过** |
+| 20 测试与发布 | 部分完成 | **1231 项**自动化测试、**23 项** E2E、**11 项** Python SDK 测试；`npm run coverage` 实测核心行 **93.13%** / 分支 **89.2%** / 函数 **93.11%**（分支未达 90%，缺口已定位：`server.ts` 的路由已由子进程测试覆盖但父进程收集不到、`portability.ts` 报的是函数签名行、`client.ts` 的两个分支由 E2E 覆盖）；五平台 CI 矩阵、SBOM、贡献指南、行为准则与模板、Dockerfile 与 Release workflow；**12 份架构决策记录**（`docs/decisions/`，每条含被否决方案与守护它的测试，`tests/decisions.test.ts` 保证引用不失效）；npm 包**实测可安装可导入**；**CI/Release 未在真实 runner 跑过，镜像未构建过** |
 
 ## 模块交付状态
 
@@ -58,7 +58,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 05 混合检索 | 部分完成（EXPERIMENTAL） | RRF 秩级融合、确定性改写、无答案判定已实现并单测；**未**在 510 条查询上与单路径做对照，故不声称质量提升 |
 | 06 查询路由 | 完成 | 确定性分类、成本上限、可观测决策、guardrail 无条件注入、`force` 强制单路径 |
 | 07 Embedding | 部分完成（第二模型 BLOCKED） | **框架已实测**：`Embedder` 接口支持任意维度（64 维 stub 跑通编码、保序、余弦、BLOB 往返、模型绑定键）；降级嵌入器在无权重时产出可用向量。**BLOCKED**：多语言模型实际质量对比、GPU、INT8/INT4 对照——仓库内仅一份英文量化 ONNX |
-| 08 向量与图索引 | 部分完成（ANN BLOCKED） | 精确扫描基线**已实测**：50k 12.77 ms（在 100k/20ms 目标内），1M 外推 255 ms（超 100ms 目标 2.5×）——ANN 在当前规模无性能理由，1M 才有。**未做**：过滤式 ANN、PQ、增量倒排失效重建、持久化 CSR |
+| 08 向量与图索引 | 部分完成 | 精确扫描基线**已实测**：50k 12.77 ms。**稀疏倒排索引已实现并实测**：1,000,000 条向量上查询 **13.28 ms**（目标 ≤100 ms，**达成，7.5× 余量**），索引构建 0.76 s，近 500 万条 posting（每向量 4.94 条），对比精确扫描 1M 外推 568 ms 为 **43× 加速**；且**结果精确**，与全量扫描逐行逐分一致（`tests/sparse-index.test.ts` 9 项）。**适用范围如实标注**：仅适用于稀疏向量（本项目 fallback embedder 为哈希词袋，384 维中仅 4 维非零）；神经模型输出稠密向量，对该索引不适用，`sparseIndexIsWorthwhile` 会拒绝而非静默退化。**未做**：过滤式 ANN、PQ、增量倒排失效重建、持久化 CSR、热冷分离 |
 | 09 记忆类型 | 完成 | 六种生命周期、带类型的 supersession 强制；schema v3。**独立衰减此前是未接线的表**——`decayWeight` 从不读 `memory_type`，六类实测同一曲线；已修复并接入（CONSTRAINT 不衰减、PROCEDURAL > SEMANTIC > EPISODIC > WORKING） |
 | 10 自动捕获 | 部分完成 | 确定性抽取、候选区、置信度与来源已实现，**已通过 `op=capture` 可调用**；声明式信号正则此前只允许单词主语、漏掉绝大多数事实（已修复）。**增量文件监听、Git 导入、敏感信息过滤**未实现 |
 | 11 可验证经验 | 部分完成 | 证据类型封闭集、可查证引用、过期证据拒绝、晋升后置信度上限 0.58 已实现，**已通过 `op=promote` 可调用**（此前 `learning.ts` 在 import 图上完全不可达）。**周期性整合、跨 Agent 共享**未实现 |
