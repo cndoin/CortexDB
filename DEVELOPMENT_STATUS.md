@@ -4,8 +4,8 @@
 
 ## 当前状态（本机实测）
 
-- 分支 `next/cortexdb-v2`，自 `ecc6d6d` 起 35 个提交。`main` 未改动，仍在 `ba6d7fd`。未使用强制推送。
-- 自动化测试 **780 项全部通过**；浏览器 E2E **20 项全部通过**（干净克隆、无残留服务、无预置数据）。
+- 分支 `next/cortexdb-v2`，自 `ecc6d6d` 起 42 个提交。`main` 未改动，仍在 `ba6d7fd`。未使用强制推送。
+- 自动化测试 **806 项全部通过**；浏览器 E2E **20 项全部通过**（干净克隆、无残留服务、无预置数据）。
 - `tsc --noEmit` 干净。`npm run build` 与 `npm run build:cli` 均成功。
 - 环境：Windows 11、Node v26.13.1、npm 11.20.0、无 MSVC（依赖以 `--ignore-scripts` 安装，better-sqlite3 使用随包预编译二进制）。
 
@@ -95,9 +95,9 @@
 - **未实现 模块 15（多 Agent 接入）**：未在任何真实平台实测，不虚构不存在的 Hook。Codex、Claude Code、Cursor、Cline 等适配需要逐平台验证接口，本阶段无该环境。
 - **部分完成 模块 16**：MCP stdio、**Streamable HTTP**、**TypeScript SDK** 均已测。HTTP 拒绝无令牌的非回环绑定、令牌常量时间比对、路径先于协议检查、请求体有上限、无会话 GET 立即拒绝。SDK 有类型声明与 `exports` 映射，`import("cortexdb")` 已验证可解析。**REST 数据 API、Python SDK 未实现**；HTTP 认证是单一共享令牌，不是多租户身份。
 - **未实现 模块 17（性能与资源验收）**：无固定机器重复采样。延迟数字不参与任何结论。
-- **部分完成 模块 18**：彻底删除与双时钟语义已完成；加密、保留策略、备份生命周期未实现，且删除**明确不覆盖备份文件**，报告里如实列出。
+- **部分完成 模块 18**：彻底删除、双时钟语义、**保留策略（规划器）**已完成。保留策略只**规划**不执行：`op=retention` 回答「这条策略会删掉什么」，返回 `applied: false` 并注明未改动任何数据。两处结构性保护写进代码而非文档：**guardrail 永不因年龄退役**，**有效期仍开放的事实永不被归档**。策略解析遇到未知类型、缺失或负的时长、未知动作时**拒绝而非丢弃**——静默丢弃意味着运维以为数据在按计划删除、实际被保留。**加密、归档落地、备份生命周期未实现**，且删除**明确不覆盖备份文件**，报告里如实列出。
 - **部分完成 模块 19（Inspector）**：既有面板与 **20 项** E2E 通过；**冲突面板已接入**（基于语义检测器，区分冲突与时间重叠）。**策略面板与证据面板未接入**。
-- **部分完成 模块 20**：**780 项**单元/集成测试、20 项 E2E、覆盖率脚本、五平台 CI 矩阵、SBOM、贡献指南与模板。**npm 包已实测可打包、可安装、可导入**（tarball 装入独立目录后 `import("cortexdb")` 与 `npx cortexdb --version` 均通过）。**CI 与 Release workflow 从未在真实 Actions runner 上执行过**，本机只验证了 YAML 结构与作业定义。**Docker 镜像从未构建过**——本机 Docker daemon 未运行，`docker build` 在第一条指令前即失败；Dockerfile 仅做静态检查（三阶段、非 root、tini、VOLUME、dist 与 models 拷贝）。npm 与 GHCR 均未实际发布。
+- **部分完成 模块 20**：**806 项**单元/集成测试、20 项 E2E、覆盖率脚本、五平台 CI 矩阵、SBOM、贡献指南与模板。**npm 包已实测可打包、可安装、可导入**（tarball 装入独立目录后 `import("cortexdb")` 与 `npx cortexdb --version` 均通过）。**CI 与 Release workflow 从未在真实 Actions runner 上执行过**，本机只验证了 YAML 结构与作业定义。**Docker 镜像从未构建过**——本机 Docker daemon 未运行，`docker build` 在第一条指令前即失败；Dockerfile 仅做静态检查（三阶段、非 root、tini、VOLUME、dist 与 models 拷贝）。npm 与 GHCR 均未实际发布。
 - **EXPERIMENTAL 模块 05（混合检索）**：RRF 融合与无答案判定已单测，并已在**必然分歧**的语料上做过路径对照（见上）：`graph` 能通过重定向找回词汇不重叠的答案，`lexical` 不能，而 **`auto` 在此形状的问题上会丢失该答案**。这既是保留路由器的实测依据，也是它的已知局限。**510 条查询无法区分路径**（五种模式逐位相同），因此仍不声称总体质量提升。
 - **EXPERIMENTAL 模块 10/11（自动捕获与可验证经验）**：候选区、证据封闭集、过期拒绝与置信度上限已实现并测试。但增量文件监听、Git 导入、敏感信息过滤、周期性整合、跨 Agent 共享**未实现**，也没有任何真实使用数据。
 - **外部数据集评测（LongMemEval、LoCoMo、BEAM、PersonaMem、MemoryAgentBench、HaluMem）未接入**：这些是数据集，仓库内没有，也不做替代品。伪造一个替身会产出看起来像测量、实际无意义的数字。

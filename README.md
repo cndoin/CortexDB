@@ -429,41 +429,56 @@ way to check that it starts on a machine where the paths are still unknown.
 
 | Tool | What it does |
 |---|---|
-| `memory_upsert` | Store a fact; `replaces` invalidates predecessors and wires `REPLACED_BY` |
-| `memory_record_causal` | Link two facts with a typed causal edge |
-| `memory_compile_context` | Token-bounded XML fragment, guardrails reserved first |
-| `memory_reinforce` | Raise `validation_count`, strengthen co-activated edges |
-| `memory_rollback` | Exact undo by replaying commit ops in reverse |
-| `memory_log` | Commit history, newest first |
-| `memory_rollback_preview` | What a rollback *would* change, changing nothing |
-| `memory_verify_action` | Check a proposed command against stored guardrails **before** running it |
+| Tool | What it does |
+|---|---|
+| `memory_search` | Unified retrieval across lexical, entity, graph and (if loaded) dense paths |
+| `memory_write` | Store a fact; `replaces` closes predecessors and wires `REPLACED_BY` |
+| `memory_context` | Compile a task context under a whole-response token ceiling |
+| `memory_history` | Versions and evidence for one fact, optionally following replacements |
+| `memory_link` | Link two facts with a typed causal edge |
+| `memory_feedback` | Record an execution outcome; reinforces only what verifiably succeeded |
+| `memory_verify` | Check a proposed command against stored guardrails **before** running it |
+| `memory_manage` | Authorised maintenance: stats, conflicts, related, rollback, erase, retention |
 
+Fifteen legacy names (`memory_upsert`, `memory_record_causal`, `memory_compile_context`,
+`memory_reinforce`, `memory_rollback`, `memory_log`, `memory_rollback_preview`, and others) still
+work: each carries `forwardsTo` naming the core tool it maps onto. An existing configuration does
+not break, and a reader can see where the call actually goes.
 The tool descriptions state what the engine **cannot** do. `memory_reinforce` says so explicitly: the engine cannot distinguish a task that succeeded from an agent that believes it succeeded, so reinforcing a wrong answer entrenches the wrong answer.
 
 ### Executable guardrails
 
-Context injection is advice. `memory_verify_action` is an interlock:
+Context injection is advice. `memory_verify` is an interlock:
 
 ```jsonc
 // call
-{ "proposed_code_or_command": "git push --force origin main",
-  "context_query": "pushing a fix to a shared branch" }
+{ "action": "git push --force origin main",
+  "context": "pushing a fix to a shared branch" }
 
-// result
-{ "verdict": "BLOCKED",
-  "enforced": true,
-  "violations": [{
-    "ruleId": "guard-force-push",
-    "ruleText": "Never force-push to a shared branch.",
+// result (measured, not illustrative)
+{ "verdict": "DENY",
+  "evaluated": true,
+  "summary": "denied by guard-force-push: a force-push rewrites history that other people have already pulled",
+  "interpretation": "Do not run this. The fired rules name the violation and the matched text.",
+  "fired": [{
+    "id": "guard-force-push",
+    "text": "Never force-push to a shared branch.",
+    "effect": "block",
+    "severity": "block",
     "kind": "anti-pattern",
     "matched": "git push --force",
-    "pattern": "git\\s+push[^\\n]*--force(?![-a-z])",
     "explanation": "a force-push rewrites history that other people have already pulled"
   }]}
 ```
 
-**Read `enforced` before treating `PASS` as approval.** When it is `false`, no stored rule could be expressed as a pattern, so `PASS` means *nothing was checked*, not *this is safe*. The payload says that in words too, because an agent that reads only the JSON will otherwise stop at the verdict.
+**`UNDECIDED` is not approval, and reading `verdict` alone is not enough.** Four verdicts exist:
+`ALLOW`, `WARN`, `DENY` and `UNDECIDED`. The last one means a rule *could have prevented* this
+action but cannot be evaluated mechanically -- a prose rule with no pattern. Its `interpretation`
+reads "NOT approved". An agent that reads only the JSON and stops at a verdict must still not
+conclude it was approved, which is why the payload carries a sentence saying so.
 
+`DENY` and `WARN` both populate `fired`, and every entry names the rule, the matched text and why.
+`WARN` fires on a `warn`-severity rule and does not block.
 Guardrails gain optional `anti_pattern_regex`, `required_pattern_regex` and `severity` (`block` / `warn` / `info`). A `block` match wins over a `warn`; an `info` match is reported and changes nothing. Patterns are compiled case-insensitively and without flags, so repeated verification is deterministic — a guardrail that can be argued with is not a guardrail, and neither is one whose verdict drifts.
 
 Two real false positives are recorded as tests, because both would have taught a user to disable the interlock:
@@ -630,7 +645,7 @@ e2e   17 · pass 17 · fail 0
 - **The HTTP transport authenticates with a shared token, not identities.** `CORTEXDB_HTTP_PORT` starts a Streamable HTTP endpoint so several agents can share one store, and it refuses a non-loopback bind without a token. But the token is one secret for every caller: there is no per-user identity, no per-caller rate limit, and no way to attribute a write to the agent that made it. It is a local or single-team transport, not a multi-tenant service. The REST endpoints used by the Inspector bind loopback and are meant for local inspection.
 - **The installer edits files it does not own, and that cannot be made risk-free.** A `~/.claude.json` may hold history, preferences and other MCP servers. The mitigations are real — timestamped backup first, textual splice instead of parse-and-reserialise for TOML, refusal to touch a file that will not parse, atomic rename — but a config format that changes shape will break this before it breaks anything else. `--dry-run` exists for that reason.
 - **Agent detection is a path check, not a guarantee.** Six agents and their standard locations are covered; an agent installed somewhere unusual, or a config at a non-standard path, will be reported as not found. The manual snippets above exist for exactly that case, and `install` never silently decides you do not want an agent you named explicitly.
-- **`init-rules` depends on the agent reading the file.** `AGENTS.md` and `CLAUDE.md` are conventions, not a protocol. An agent that ignores its instruction file will ignore this block too; the rules reduce the chance of the agent forgetting the tools, they do not enforce it. Only `memory_verify_action` enforces anything, and only rules with patterns.
+- **`init-rules` depends on the agent reading the file.** `AGENTS.md` and `CLAUDE.md` are conventions, not a protocol. An agent that ignores its instruction file will ignore this block too; the rules reduce the chance of the agent forgetting the tools, they do not enforce it. Only `memory_verify` enforces anything, and only rules with patterns.
 
 
 ---
