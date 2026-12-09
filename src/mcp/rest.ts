@@ -166,6 +166,14 @@ function clientErrorStatus(error: Error): number | undefined {
   //   "import expects ..."
   //   "not a CortexDB export ..."
   const isValidation =
+    // MEASURED: `unknown op: not-a-real-op` was classified as a 500, because no pattern matched it. It is plainly a
+    // bad request -- the caller sent an op the handler does not serve -- and a 500 tells them to retry a call that
+    // will always fail the same way.
+    /\bunknown op\b/i.test(message) ||
+    // MEASURED, second defect: `op=erase requires confirm: true` was also a 500. My pattern was `is required`, but the
+    // handler writes `requires`. A refusal that names the missing field is a bad request whether it says "requires" or
+    // "is required", and matching only one form made half the refusals look like server faults.
+    /\brequires\b/i.test(message) ||
     /\bis required\b/i.test(message) ||
     /\bmust be\b/i.test(message) ||
     /\bis not one of\b/i.test(message) ||
