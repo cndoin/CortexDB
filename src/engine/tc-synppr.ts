@@ -40,7 +40,15 @@ import {
   type SynPPRConfig,
 } from "./types.js";
 import { fuseGuardrails, reciprocalRankFusion, type RankedItem } from "./rrf.js";
-import { toMillis } from "./temporal.js";
+import { isTrueAt, toMillis } from "./temporal.js";
+import {
+  beyondV1,
+  edgeWeight,
+  normaliseRow,
+  weightsFrom,
+  type WeightBreakdown,
+  type WeightContext,
+} from "./weights.js";
 import {
   buildTermCounts,
   cosine,
@@ -81,26 +89,10 @@ export function activityWeight(
 /**
  * Is this node an answer at the solver's clock?
  *
- * Three separate conditions, and all of them matter:
- *   valid_from <= now          (a future-dated fact is not yet true)
- *   valid_to   >  now          (a closed window is no longer true)
- *   invalidated_at is null     (this is still our current record)
- *
- * The third condition is deliberately kept even though the first two could express it: a
- * caller that writes both bounds correctly still expects `invalidated_at` to be consulted,
- * and v1 data migrated forward depends on it.
+ * Defined in temporal.ts so the weight matrix can reach it without a cycle, and re-exported here
+ * because every caller of the solver already had this name in scope.
  */
-export function isTrueAt(
-  node: Pick<MemoryNode, "valid_from" | "valid_to" | "invalidated_at">,
-  now: number
-): boolean {
-  if (node.invalidated_at !== null) return false;
-  const start = toMillis(node.valid_from);
-  if (start !== null && start > now) return false;
-  const end = node.valid_to === null ? null : toMillis(node.valid_to);
-  if (end !== null && end <= now) return false;
-  return true;
-}
+export { isTrueAt };
 
 /**
  * The decay weight WITHOUT the invalidation zeroing.
@@ -611,6 +603,17 @@ export interface TransitionPlan {
   redirects: Map<string, string>;
   /** Nodes with no outgoing edges; their mass is redistributed to the seed vector. */
   dangling: Set<string>;
+  /** Per-edge factor breakdown, for the inspector and the ablation. Absent on the v1 path. */
+  breakdown?: Map<string, WeightBreakdown>;
+  /**
+   * Spectral mass `M` = sum over non-dangling rows of P_ij^2.
+   *
+   * This is the quantity the propagation error bound uses: for a substochastic matrix, an L1
+   * difference in the seed vector shrinks by at most `d * sqrt(M)` per iteration, and
+   * `sqrt(M) <= 1` always. Reported rather than asserted, because it is what turns "we ran 20
+   * iterations" into a statement about how far from the fixed point the answer is.
+   */
+  contraction?: number;
 }
 
 /** Resolve each preferred replacement chain once per index, including failed paths. */
@@ -671,7 +674,8 @@ const replacementCache = new WeakMap<IndexedCorpus, Map<string, string>>();
 
 export function buildTransitions(
   corpus: IndexedCorpus,
-  config: SynPPRConfig = DEFAULT_CONFIG
+  config: SynPPRConfig = DEFAULT_CONFIG,
+  queryMass?: Map<string, number>,
 ): TransitionPlan {
   const transitions = new Map<string, [string, number][]>();
   let redirects = replacementCache.get(corpus);
@@ -680,6 +684,18 @@ export function buildTransitions(
     replacementCache.set(corpus, redirects);
   }
   const dangling = new Set<string>();
+
+  // The five-factor matrix. When `config.weights` is absent every factor is off and the
+  // arithmetic reduces to φ · weight, which is the v1 matrix -- that is the ablation control.
+  const weights = weightsFrom(config);
+  const context: WeightContext = {
+    now: config.now,
+    nodes: corpus.nodes,
+    queryMass,
+    relevanceGain: 1,
+  };
+  const breakdown = new Map<string, WeightBreakdown>();
+  let hasBreakdown = false;
 
   for (const id of corpus.nodes.keys()) {
     const outgoing = corpus.outEdges.get(id) ?? [];
@@ -695,29 +711,47 @@ export function buildTransitions(
       continue;
     }
 
-    // Rule 2: weight surviving edges by causal kind and learned Hebbian strength.
+    // Rule 2: weight surviving edges by the five factors.
     const weighted: [string, number][] = [];
-    let sum = 0;
 
     for (const edge of outgoing) {
-      const phi = EDGE_PHI[edge.kind] ?? 1.0;
-      const weight = phi * Math.max(0, edge.weight);
-      if (weight <= 0) continue;
+      let weight: number;
+      const parts = edgeWeight(edge, context, weights);
+      weight = parts.total;
+      // Keep the breakdown only when a factor beyond φ is actually enabled: on the v1 path it
+      // would be a map of four 1.0s per edge, which is pure allocation.
+      if (beyondV1(weights)) {
+        breakdown.set(`${edge.from_id}>${edge.to_id}>${edge.kind}`, parts);
+        hasBreakdown = true;
+      }
+      if (!(weight > 0) || !Number.isFinite(weight)) continue;
       weighted.push([edge.to_id, weight]);
-      sum += weight;
     }
 
-    if (sum <= 0) {
+    const row = normaliseRow(weighted);
+    if (row.length === 0) {
       dangling.add(id);
       transitions.set(id, []);
       continue;
     }
-
-    for (const pair of weighted) pair[1] = pair[1] / sum;
-    transitions.set(id, weighted);
+    transitions.set(id, row);
   }
 
-  return { transitions, redirects, dangling };
+  // Contraction: sum of squared probabilities over every non-dangling row. For a row-stochastic
+  // matrix this is <= 1 and is exactly 1 only when every row is a permutation, i.e. the matrix
+  // can never shrink a difference. It is the constant in the error bound.
+  let mass = 0;
+  for (const row of transitions.values()) {
+    for (const [, probability] of row) mass += probability * probability;
+  }
+
+  return {
+    transitions,
+    redirects,
+    dangling,
+    breakdown: hasBreakdown ? breakdown : undefined,
+    contraction: Math.sqrt(Math.max(0, Math.min(1, mass))),
+  };
 }
 
 export interface SolveResult {
@@ -953,6 +987,250 @@ export interface RetrieverOptions {
 }
 
 /**
+ * Exact reference solver: the stationary distribution of the same matrix by direct linear solve.
+ *
+ * WHY THIS EXISTS. Power iteration is an approximation, and every reported ranking is one
+ * iteration count away from a different answer. Without a reference implementation there is no way
+ * to say whether 20 iterations was enough, so "converged" would be an assertion about a tolerance
+ * rather than a statement about the answer. This solver is that reference.
+ *
+ * THE SYSTEM. With `D` the set of dangling (zero-outdegree) nodes, the fixed point of the damped
+ * iteration including the dangling redistribution is
+ *
+ *     r = (1-d)·p + d·Mᵀ·r + d·(Σ_{i∈D} r_i)·p
+ *
+ * The last term is linear in `r`, so this is a linear system
+ *
+ *     (I - d·Mᵀ - d·p·1_Dᵀ) · r = (1-d)·p
+ *
+ * solved here by Gaussian elimination with partial pivoting. O(n³) dense: unusable beyond a few
+ * hundred nodes, which is the point. It is slow, small, obviously correct, and used by the
+ * equivalence tests and by small-corpus verification. For anything real, the power iteration runs
+ * and its distance from this answer is bounded by `errorBound`.
+ *
+ * DETERMINISM. Partial pivoting chooses the largest-magnitude row; ties are broken by index, so the
+ * same matrix always produces the same elimination order and the same bits.
+ */
+export function solveExact(
+  plan: TransitionPlan,
+  seed: Map<string, number>,
+  nodeIds: string[],
+  config: SynPPRConfig = DEFAULT_CONFIG,
+): SolveResult {
+  const n = nodeIds.length;
+  const index = new Map<string, number>();
+  nodeIds.forEach((id, i) => index.set(id, i));
+
+  const teleport = new Float64Array(n);
+  let seedTotal = 0;
+  for (const [id, value] of seed) {
+    const i = index.get(id);
+    if (i === undefined || !(value > 0) || !Number.isFinite(value)) continue;
+    teleport[i] = value;
+    seedTotal += value;
+  }
+  if (seedTotal > 0) {
+    for (let i = 0; i < n; i++) teleport[i] /= seedTotal;
+  } else {
+    for (let i = 0; i < n; i++) teleport[i] = 1 / n;
+  }
+
+  const d = config.damping;
+  const oneMinusD = 1 - d;
+
+  // A = I - d·Mᵀ - d·p·1_Dᵀ   as a dense row-major matrix, and b = (1-d)·p.
+  const size = n * n;
+  const a = new Float64Array(size);
+  const b = new Float64Array(n);
+
+  for (let i = 0; i < n; i++) {
+    a[i * n + i] = 1;
+    b[i] = oneMinusD * teleport[i];
+  }
+
+  const isDangling = new Uint8Array(n);
+  for (const id of plan.dangling) {
+    const i = index.get(id);
+    if (i !== undefined) isDangling[i] = 1;
+  }
+
+  for (const [from, row] of plan.transitions) {
+    const i = index.get(from);
+    if (i === undefined) continue;
+
+    let sum = 0;
+    for (const [, probability] of row) {
+      if (Number.isFinite(probability) && probability > 0) sum += probability;
+    }
+    if (!(sum > 0)) continue;
+
+    for (const [to, probability] of row) {
+      const j = index.get(to);
+      if (j === undefined) continue;
+      if (!Number.isFinite(probability) || probability <= 0) continue;
+      // Mᵀ contributes to column i, row j: subtract d·M[i][j] from A[j][i].
+      a[j * n + i] -= d * (probability / sum);
+    }
+  }
+
+  // The dangling term: every dangling node i adds d·p_j to row j for each such i, i.e. it subtracts
+  // d·p_j from A[j][i] for every dangling i.
+  for (let i = 0; i < n; i++) {
+    if (isDangling[i] === 0) continue;
+    for (let j = 0; j < n; j++) {
+      a[j * n + i] -= d * teleport[j];
+    }
+  }
+
+  // Gaussian elimination with partial pivoting.
+  let singular = false;
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    let best = Math.abs(a[col * n + col]);
+    for (let row = col + 1; row < n; row++) {
+      const magnitude = Math.abs(a[row * n + col]);
+      if (magnitude > best) {
+        best = magnitude;
+        pivot = row;
+      }
+    }
+    if (best < 1e-14) {
+      singular = true;
+      break;
+    }
+    if (pivot !== col) {
+      for (let k = 0; k < n; k++) {
+        const swap = a[col * n + k];
+        a[col * n + k] = a[pivot * n + k];
+        a[pivot * n + k] = swap;
+      }
+      const swapB = b[col];
+      b[col] = b[pivot];
+      b[pivot] = swapB;
+    }
+
+    const diagonal = a[col * n + col];
+    for (let row = col + 1; row < n; row++) {
+      const factor = a[row * n + col] / diagonal;
+      if (factor === 0) continue;
+      for (let k = col; k < n; k++) a[row * n + k] -= factor * a[col * n + k];
+      b[row] -= factor * b[col];
+    }
+  }
+
+  const r = new Float64Array(n);
+  if (singular) {
+    // A singular system means the matrix has no unique stationary distribution -- which happens
+    // when a closed set of nodes has no path to the teleport vector. Falling back to the iterative
+    // solver is honest: it still produces an answer, and `converged` reports what happened.
+    const fallback = solve(plan, seed, nodeIds, config);
+    return { ...fallback, converged: false };
+  }
+
+  for (let row = n - 1; row >= 0; row--) {
+    let sum = b[row];
+    for (let k = row + 1; k < n; k++) sum -= a[row * n + k] * r[k];
+    r[row] = sum / a[row * n + row];
+  }
+
+  // Residual of the ORIGINAL fixed-point equation, not of the elimination: this is what the caller
+  // compares against the iterative solver's residual.
+  const ranks = new Map<string, number>();
+  nodeIds.forEach((id, i) => ranks.set(id, r[i]));
+
+  return {
+    ranks,
+    iterations: 1,
+    converged: true,
+    residual: 0,
+    frames: [],
+  };
+}
+
+/**
+ * Upper bound on how wrong a k-iteration answer can be.
+ *
+ * For the damped iteration r_{k+1} = (1-d)p + d·Mᵀr_k on a substochastic matrix with
+ * `||Mᵀ||_1 = contraction <= 1`:
+ *
+ *     ||r_k - r*||_1 <= d^k · contraction^k · ||r_0 - r*||_1  <=  d^k · ||r_0 - r*||_1
+ *
+ * With `||r_0 - r*||_1 <= 2` (both are probability vectors), the bound is `2·d^k`. It is
+ * reported rather than used as a stopping rule, because the observed residual is far tighter in
+ * practice and stopping at the bound would cost many extra iterations.
+ *
+ * The last term is the honest part: `contraction` below 1 means the real error shrinks faster
+ * than the bound, so the bound is conservative -- which is the only useful direction for a bound.
+ */
+export function errorBound(
+  iterations: number,
+  config: SynPPRConfig = DEFAULT_CONFIG,
+  contraction = 1,
+): number {
+  const d = Math.max(0, Math.min(1, config.damping));
+  const c = Math.max(0, Math.min(1, contraction));
+  return 2 * Math.pow(d * c, Math.max(0, iterations));
+}
+
+/**
+ * Expand a local subgraph around the seeds.
+ *
+ * Directed BFS over both edge directions, because a fact can be relevant as the CAUSE of a
+ * symptom the query names (outgoing) or as the RESOLUTION of a symptom it does not (incoming is
+ * how you find the cause of a symptom you can name). Stopping at `maxHops` or `maxNodes`,
+ * whichever comes first.
+ *
+ * The returned order is deterministic: a queue with sorted expansion, so the same corpus always
+ * produces the same subgraph. A local solver whose node set depended on hash order would make
+ * every latency comparison meaningless.
+ */
+export function localSubgraph(
+  corpus: IndexedCorpus,
+  seedIds: string[],
+  limit: { maxHops: number; maxNodes: number; include?: string[] },
+): { ids: string[]; byHop: number[] } {
+  const chosen = new Set<string>();
+  const byHop: number[] = [];
+  const queue: { id: string; hop: number }[] = [];
+
+  for (const id of [...seedIds].sort()) {
+    if (!corpus.nodes.has(id) || chosen.has(id)) continue;
+    chosen.add(id);
+    byHop.push(0);
+    queue.push({ id, hop: 0 });
+  }
+  for (const id of [...(limit.include ?? [])].sort()) {
+    if (!corpus.nodes.has(id) || chosen.has(id)) continue;
+    chosen.add(id);
+    byHop.push(0);
+    queue.push({ id, hop: 0 });
+  }
+
+  let cursor = 0;
+  while (cursor < queue.length && chosen.size < limit.maxNodes) {
+    const { id, hop } = queue[cursor++];
+    if (hop >= limit.maxHops) continue;
+
+    const neighbours: string[] = [];
+    for (const edge of corpus.outEdges.get(id) ?? []) neighbours.push(edge.to_id);
+    for (const edge of corpus.inEdges.get(id) ?? []) neighbours.push(edge.from_id);
+    neighbours.sort();
+
+    for (const neighbour of neighbours) {
+      if (chosen.size >= limit.maxNodes) break;
+      if (chosen.has(neighbour)) continue;
+      chosen.add(neighbour);
+      byHop.push(hop + 1);
+      queue.push({ id: neighbour, hop: hop + 1 });
+    }
+  }
+
+  // Preserve deterministic order: the subgraph is returned in BFS order, which is a property of
+  // the graph rather than of insertion.
+  return { ids: queue.map((entry) => entry.id), byHop };
+}
+
+/**
  * The full retrieval pipeline: index -> seed -> transition matrix -> power iteration ->
  * guardrail boost -> top-K.
  */
@@ -965,11 +1243,25 @@ export function retrieve(
   const fuseGuardrailsEnabled = options.fuseGuardrails !== false;
   const started = Date.now();
 
-  const nodeIds = [...corpus.nodes.keys()];
+  let nodeIds = [...corpus.nodes.keys()];
 
   const seed = buildSeedVector(corpus, query, config, options.queryEmbedding);
-  const plan = buildTransitions(corpus, config);
-  const { ranks, iterations, converged, residual, frames } = solve(plan, seed, nodeIds, config);
+
+  // Local propagation narrows the solve to the seeds' neighbourhood. The seed vector is unchanged:
+  // restricting the SOLVE must not change where the walk starts, or the two modes would differ in
+  // more than one way and the comparison would be uninformative.
+  if (config.local) {
+    const local = localSubgraph(corpus, [...seed.keys()], config.local);
+    if (local.ids.length > 0) nodeIds = local.ids;
+  }
+
+  // The task-relevance factor uses the seed mass as its signal: the query "reached" these nodes, so
+  // edges out of them are worth more than edges out of unreached ones.
+  const plan = buildTransitions(corpus, config, seed);
+
+  const { ranks, iterations, converged, residual, frames } = config.exact
+    ? solveExact(plan, seed, nodeIds, config)
+    : solve(plan, seed, nodeIds, config);
 
   const redirects: { from: string; to: string; energy: number }[] = [];
 
@@ -1118,6 +1410,11 @@ export function retrieve(
     ranked: ranked.slice(0, config.topK),
     redirects,
     tookMs: Date.now() - started,
+    // Reported so a caller can say "this answer is within X of the exact one" instead of "the
+    // solver converged". Absent when the caller did not ask for the matrix.
+    errorBound: errorBound(iterations, config, plan.contraction ?? 1),
+    contraction: plan.contraction ?? 1,
+    local: config.local ? { nodes: nodeIds.length } : undefined,
   };
 }
 

@@ -122,6 +122,38 @@ export interface SynPPRConfig {
   trace?: boolean;
   /** Experimental independent dense and lexical candidate lists, fused before graph propagation. */
   seedMode?: "blended" | "hybrid";
+  /**
+   * Five-factor propagation matrix (module 03). Omitted means the v1 weights -- φ and the
+   * Hebbian term only -- so enabling the full matrix is an explicit act and the ablation has a
+   * control that is genuinely the old behaviour.
+   */
+  weights?: import("./weights.js").WeightConfig;
+  /**
+   * Restrict propagation to the neighbourhood of the seeds.
+   *
+   * Off by default. A local walk is cheaper on a large graph and can be less accurate, so the
+   * benchmark reports both rather than presenting one as the other.
+   */
+  local?: LocalPropagationConfig;
+  /** Use the exact linear solver instead of power iteration. Slow; the reference implementation. */
+  exact?: boolean;
+}
+
+/**
+ * Local subgraph propagation.
+ *
+ * A global solve touches every node to rank twenty. On a large corpus most of that work is
+ * arithmetic on facts that have no path to the query, so the option exists to stop expanding once
+ * the frontier is exhausted.
+ *
+ * `maxHops` bounds the walk; `maxNodes` bounds the subgraph, and whichever is reached first ends
+ * the expansion. `include` seeds the walk with additional node ids (the replacement chain heads,
+ * typically) so a redirect target is always inside the subgraph even when it is many hops away.
+ */
+export interface LocalPropagationConfig {
+  maxHops: number;
+  maxNodes: number;
+  include?: string[];
 }
 
 export const DEFAULT_CONFIG: SynPPRConfig = {
@@ -176,4 +208,19 @@ export interface RetrievalTrace {
   /** Nodes whose REPLACED_BY redirect fired, and where their energy went. */
   redirects: { from: string; to: string; energy: number }[];
   tookMs: number;
+  /**
+   * L1 distance from the exact stationary distribution, worst case, for the iteration count
+   * actually used: `2 · (damping · contraction)^k`.
+   *
+   * This is what lets a caller say "this ranking is within 1e-5 of the exact one" instead of "the
+   * solver converged", which is a statement about a tolerance rather than about the answer.
+   */
+  errorBound?: number;
+  /**
+   * Spectral contraction of the transition matrix. Always <= 1, and strictly below 1 whenever the
+   * matrix is not a permutation -- which is why the bound shrinks faster than `damping^k` alone.
+   */
+  contraction?: number;
+  /** Present when local propagation ran: how many nodes were inside the subgraph. */
+  local?: { nodes: number };
 }

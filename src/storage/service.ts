@@ -29,6 +29,7 @@ import {
 } from "../engine/compiler.js";
 import {
   DEFAULT_CONFIG,
+  EDGE_PHI,
   type EdgeKind,
   type MemoryEdge,
   type MemoryNode,
@@ -725,7 +726,19 @@ export class MemoryService {
   }
 
   /** Create many edges in one commit. Unknown endpoints are skipped. */
-  bulkLink(links: { from: string; to: string; kind: EdgeKind }[]): number {
+  /**
+   * Create causal edges.
+   *
+   * `weight` is the stored Hebbian strength the transition matrix multiplies by. It defaults to the
+   * type's base φ, which is what an edge with no history should carry.
+   *
+   * Accepting it here rather than only through `reinforce()` matters for imports and for tests: a
+   * caller reconstructing a graph from another system knows how strongly a relationship was
+   * established, and the alternative is to write the edge and then call reinforce() a number of times
+   * to fake it. Before this parameter existed the value was silently dropped, which made every
+   * "competing edges with different strengths" fixture identical.
+   */
+  bulkLink(links: { from: string; to: string; kind: EdgeKind; weight?: number }[]): number {
     const created = this.store.db.transaction(() => {
       const commit = this.store.beginCommit(`link ${links.length} edges`);
       let count = 0;
@@ -739,6 +752,7 @@ export class MemoryService {
           from_id: link.from,
           to_id: link.to,
           kind: link.kind,
+          weight: link.weight ?? EDGE_PHI[link.kind] ?? 1,
         });
         if (!created) continue;
         count++;

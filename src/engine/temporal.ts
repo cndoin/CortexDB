@@ -142,6 +142,33 @@ export function isCurrentlyTrue(
   return isAnswerableAt({ ...node, recorded_at: "", invalidated_at: null }, { validTime: now });
 }
 
+/**
+ * Is this node an answer at the solver's clock?
+ *
+ * Three separate conditions, and all of them matter:
+ *   valid_from <= now          (a future-dated fact is not yet true)
+ *   valid_to   > now           (a closed window is no longer true)
+ *   invalidated_at is null     (this is still our current record)
+ *
+ * The third condition is deliberately kept even though the first two could express it: a caller
+ * that writes both bounds correctly still expects `invalidated_at` to be consulted, and v1 data
+ * migrated forward depends on it.
+ *
+ * This lives here rather than in the solver because the weight matrix needs the same predicate,
+ * and importing it from the solver created a cycle.
+ */
+export function isTrueAt(
+  node: Pick<MemoryNode, "valid_from" | "valid_to" | "invalidated_at">,
+  now: number
+): boolean {
+  if (node.invalidated_at !== null) return false;
+  const start = toMillis(node.valid_from);
+  if (start !== null && start > now) return false;
+  const end = node.valid_to === null ? null : toMillis(node.valid_to);
+  if (end !== null && end <= now) return false;
+  return true;
+}
+
 /** A fact dated in the future is recorded but not yet true; it must not rank. */
 export function isFutureDated(node: Pick<MemoryNode, "valid_from">, now: number): boolean {
   const start = toMillis(node.valid_from);
