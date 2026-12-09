@@ -290,3 +290,109 @@ describe("request bodies the transport must accept or refuse deliberately", () =
     }
   });
 });
+
+describe("session termination by DELETE", () => {
+  // CORRECTS A RECORDED MISTAKE. Last round I wrote a DELETE test that hung and recorded the transport as having an
+  // unfixed defect: "a DELETE with no session id creates a new transport". Measuring the endpoint directly showed otherwise
+  // -- a DELETE with no session answers 400 immediately. What hung was MY test: it sent `accept: application/json,
+  // text/event-stream` and then issued a DELETE, and the SSE-flavoured request was what waited. The defect was in the test.
+  //
+  // These assertions pin the real semantics, which are correct: a DELETE with a live session ends it (200), a second DELETE
+  // finds nothing to end (404), and the session is genuinely gone -- a `tools/list` with the old id is refused rather than
+  // served as an initialized session.
+
+  async function liveServer() {
+    const { Server } = await import("@modelcontextprotocol/sdk/server/index.js");
+    const { ListToolsRequestSchema } = await import("@modelcontextprotocol/sdk/types.js");
+    const server = new Server({ name: "delete-session", version: "0.1.0" }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
+    return startHttpTransport(() => server, { port: 0, token: "t" });
+  }
+
+  async function handshake(port: number, path: string): Promise<string | null> {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: "Bearer t",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } },
+      }),
+    });
+    assert.equal(response.status, 200, "the handshake must succeed for the rest of this to mean anything");
+    return response.headers.get("mcp-session-id");
+  }
+
+  it("ends a live session and then reports it as gone", async () => {
+    const running = await liveServer();
+    try {
+      const sessionId = await handshake(running.port, running.path);
+      assert.ok(sessionId, "a handshake must return a session id");
+
+      const ended = await fetch(`http://127.0.0.1:${running.port}${running.path}`, {
+        method: "DELETE",
+        headers: { authorization: "Bearer t", "mcp-session-id": sessionId! },
+      });
+      assert.equal(ended.status, 200, "a DELETE for a live session must end it");
+
+      // The session must be GONE, not merely answered. A transport that replied 200 and kept the session would look correct
+      // here and leak every session a long-lived client ever opened.
+      const again = await fetch(`http://127.0.0.1:${running.port}${running.path}`, {
+        method: "DELETE",
+        headers: { authorization: "Bearer t", "mcp-session-id": sessionId! },
+      });
+      assert.equal(again.status, 404, "a terminated session must not be endable twice");
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("refuses a follow-up request on a terminated session instead of serving it", async () => {
+    // The property that actually matters for correctness: after DELETE, the old session id must not be treated as initialized.
+    // Answering a terminated session would mean a client's memory operations continue after it asked to stop.
+    const running = await liveServer();
+    try {
+      const sessionId = await handshake(running.port, running.path);
+      await fetch(`http://127.0.0.1:${running.port}${running.path}`, {
+        method: "DELETE",
+        headers: { authorization: "Bearer t", "mcp-session-id": sessionId! },
+      });
+
+      const followUp = await fetch(`http://127.0.0.1:${running.port}${running.path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer t",
+          "mcp-session-id": sessionId!,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      });
+      assert.equal(followUp.status, 404, "a terminated session must not serve requests");
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("answers a DELETE with no session at all, rather than creating one to delete", async () => {
+    // THIS IS THE MEASUREMENT THAT CORRECTED THE RECORDED "DEFECT". A bodyless DELETE with no session id must be answered, not
+    // hang, and must not leave a session behind. 400 is the honest answer: there is nothing to terminate and this request
+    // cannot name what it meant.
+    const running = await liveServer();
+    try {
+      const response = await fetch(`http://127.0.0.1:${running.port}${running.path}`, {
+        method: "DELETE",
+        headers: { authorization: "Bearer t" },
+        signal: AbortSignal.timeout(5_000),
+      });
+      assert.equal(response.status, 400, `a session-less DELETE produced ${response.status}`);
+    } finally {
+      await running.close();
+    }
+  });
+});
