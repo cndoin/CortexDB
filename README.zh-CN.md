@@ -198,6 +198,7 @@ cortexdb db-backup ./backup.db          # 在线快照，绝不覆盖已有目�
 cortexdb db-restore ./backup.db --db ./restored.db
 cortexdb db-export ./memory.jsonl      # 可移植导出（JSON 或 JSONL）
 cortexdb db-import ./memory.jsonl --dry-run   # 先报告冲突，不写入
+cortexdb md-export ./memory.md         # 可编辑的 Markdown 视图（供人工复核）
 ```
 
 恢复**总是创建新文件**。快照经过完整性校验后才发布；失败时不会留下半成品目标文件。
@@ -211,7 +212,7 @@ schema 迁移是**按列存在性**驱动的，不是按版本号：它读取 `t
 
 ```bash
 npm ci
-npm test              # 831 项
+npm test              # 851 项
 npm run typecheck     # tsc --noEmit
 npm run e2e           # 20 项浏览器 E2E
 npm run coverage      # 覆盖率（核心模块分支 89.50%）
