@@ -4,8 +4,8 @@
 
 ## 当前状态（本机实测）
 
-- 分支 `next/cortexdb-v2`，自 `ecc6d6d` 起 63 个提交。`main` 未改动，仍在 `ba6d7fd`。未使用强制推送。
-- 自动化测试 **921 项全部通过**；浏览器 E2E **20 项全部通过**（干净克隆、无残留服务、无预置数据）。
+- 分支 `next/cortexdb-v2`，自 `ecc6d6d` 起 68 个提交。`main` 未改动，仍在 `ba6d7fd`。未使用强制推送。
+- 自动化测试 **943 项全部通过**；浏览器 E2E **20 项全部通过**（干净克隆、无残留服务、无预置数据）。
 - `tsc --noEmit` 干净。`npm run build` 与 `npm run build:cli` 均成功。
 - 环境：Windows 11、Node v26.13.1、npm 11.20.0、无 MSVC（依赖以 `--ignore-scripts` 安装，better-sqlite3 使用随包预编译二进制）。
 
@@ -30,6 +30,28 @@
 **一并记录的真实局限**：`require:` 语义是「任何动作都必须匹配 X」，因此对无关动作也 DENY（实测
 `Always regenerate the lockfile. require: /npm\s+(?:install|ci)/` 对「reorder the imports」返回 DENY）。没有条件形式，
 所以它只适用于真正对所有动作都成立的约束。README 之前把它当条件规则展示，是会被人照抄的形状。
+## 模块 16：REST 接口，与 MCP 共用同一套 handler
+
+MCP 是「模型与工具对话」的协议，对构建脚本、CI 任务、面板和 `curl` 是错误形状——而这些都是记忆引擎的真实消费者。
+本轮补上 REST 接口，**没有第二套实现**：每条路由都派发进 MCP 工具用的同一张 `HANDLERS` 表，所以在一处修好的行为
+不会在另一处仍然坏着，分歧会变成测试失败而不是两条代码路径各自漂移。
+
+实测（真实启动进程，非 mock）：`cortexdb serve --port 7399` → `/health` 返回 9 条路由 → `/v1/write` 写入
+`mem_4afcfdd3-...` → `/v1/search` 取回同一事实 → `/v1/verify` 对 `git push --force origin main` 返回 `DENY`。
+
+**鉴权沿用 MCP 传输的规则**：非 loopback 绑定无 token **在启动时直接拒绝**，不是警告。鉴权在路由之前检查，所以
+未认证的扫描器无法用 401/404 差异枚举路径。
+
+**修复的真实缺陷**：第一版把 handler 的校验错误映射成 **500**——`memory_search({})` 返回「internal error」，
+真相是「query is required」，且 500 会告诉调用方「重试」而不是「改请求」。现在 `clientErrorStatus()` 按 handler
+实际产生的消息形状（`is required` / `must be` / `is not one of` / `expects` …）判定 400，且**故意狭窄**：
+其余一律 500，因为把真实崩溃猜成客户端错误会同时瞒过调用方和日志。
+
+**我自己犯的三次形状假设错误**（都被测试抓住并改正）：`memory_write` 返回字段在**顶层**不在 `node` 下；
+`memory_search` 返回 `ranked` 不是 `results`；且 `ranked[i]` 是**扁平**的 `{id, content, score, ...}` 而非
+`{node: {...}}`。从内部类型推测 REST 投影形状，正是「凭记忆写 API 文档」的错误。
+
+**未实现并明确点名**（不写空壳）：限流、多租户、Webhook、Python SDK。
 ## 模块 13：省略内容现在可以分页取回
 
 **缺口**：编译器报告 `omitted` 列表并建议「用更大的 `max_tokens` 再检索」。这是**建议而非能力**：已经把上下文
@@ -220,7 +242,7 @@
   **未做**：模块 17 列出的 Worker Threads、批量操作、Prepared Statement 复用、查询计划缓存、Graph Snapshot 增量更新、低内存/高性能模式、Rust/WASM 加速、168 小时连续运行。**延迟数字仍不参与任何质量结论**——它们是单机单次测量，机器噪声大（同一代码 p95 在 8–46 ms 间浮动），只用于判断数量级。
 - **部分完成 模块 18**：彻底删除、双时钟语义、**保留策略（规划器）**、**JSON/JSONL 与 Markdown 导入导出**已完成。Markdown 面向人工复核与编辑：按 (topic, id) 稳定排序使 diff 可读，且**在两处声明损失内容**——API 返回 `lossy` 列表、渲染文本写明「not for backup」、CLI 每次成功导出都打印清单。导出携带**两个时钟**与**边的存储权重**——只带 `content` 与 `created_at` 的文件无法恢复 `asOf` 答案，只带边类型会让 Hebbian 强化过的路径悄悄回落到基准强度。导入按**版本号拒绝**它不认识的格式而非猜测；默认碰撞策略是 `skip` 而非 `replace`，因为导入到有数据的库通常是合并，用过期副本覆盖活跃事实是合并绝不能有的失效。刻意**不导出**提交台账与向量缓存：commit id 是本地概念，重放外来台账会破坏回滚；缓存可由内容加模型推导，带上会把文件绑定到单一模型版本。保留策略只**规划**不执行：`op=retention` 回答「这条策略会删掉什么」，返回 `applied: false` 并注明未改动任何数据。两处结构性保护写进代码而非文档：**guardrail 永不因年龄退役**，**有效期仍开放的事实永不被归档**。策略解析遇到未知类型、缺失或负的时长、未知动作时**拒绝而非丢弃**——静默丢弃意味着运维以为数据在按计划删除、实际被保留。**加密、归档落地、备份生命周期未实现**，且删除**明确不覆盖备份文件**，报告里如实列出。
 - **部分完成 模块 19（Inspector）**：既有面板与 **20 项** E2E 通过；**冲突面板已接入**（基于语义检测器，区分冲突与时间重叠）。**策略面板与证据面板未接入**。
-- **部分完成 模块 20**：**921 项**单元/集成测试、20 项 E2E、覆盖率脚本、五平台 CI 矩阵、SBOM、贡献指南与模板。**npm 包已实测可打包、可安装、可导入**（tarball 装入独立目录后 `import("cortexdb")` 与 `npx cortexdb --version` 均通过）。**CI 与 Release workflow 从未在真实 Actions runner 上执行过**，本机只验证了 YAML 结构与作业定义。**Docker 镜像从未构建过**——本机 Docker daemon 未运行，`docker build` 在第一条指令前即失败；Dockerfile 仅做静态检查（三阶段、非 root、tini、VOLUME、dist 与 models 拷贝）。npm 与 GHCR 均未实际发布。
+- **部分完成 模块 20**：**943 项**单元/集成测试、20 项 E2E、覆盖率脚本、五平台 CI 矩阵、SBOM、贡献指南与模板。**npm 包已实测可打包、可安装、可导入**（tarball 装入独立目录后 `import("cortexdb")` 与 `npx cortexdb --version` 均通过）。**CI 与 Release workflow 从未在真实 Actions runner 上执行过**，本机只验证了 YAML 结构与作业定义。**Docker 镜像从未构建过**——本机 Docker daemon 未运行，`docker build` 在第一条指令前即失败；Dockerfile 仅做静态检查（三阶段、非 root、tini、VOLUME、dist 与 models 拷贝）。npm 与 GHCR 均未实际发布。
 - **EXPERIMENTAL 模块 05（混合检索）**：RRF 融合与无答案判定已单测，并已在**必然分歧**的语料上做过路径对照（见上）：`graph` 能通过重定向找回词汇不重叠的答案，`lexical` 不能，而 **`auto` 在此形状的问题上会丢失该答案**。这既是保留路由器的实测依据，也是它的已知局限。**510 条查询无法区分路径**（五种模式逐位相同），因此仍不声称总体质量提升。
 - **部分完成 模块 10/11（自动捕获与可验证经验 / CortexLearn）**：两道门禁已实现并**通过 `memory_manage op=capture` / `op=promote` 真正可调用**——此前 `learning.ts` 在 import 图上**完全不可达**，是一份没人能调用的严谨代码（七项创新之一）。候选区不写入任何数据（载荷里 `stored: 0` 并明说不可检索），提升必须提供 `{test, commit, user, runtime}` 之一的证据且**每次拒绝都给出理由**，提升后的 alpha 上限 0.58 低于用户陈述的 0.6。
 

@@ -613,6 +613,71 @@ async function mcpCommand(args: ParsedArgs): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------- serve
+
+/**
+ * The REST API, for consumers that are not a model.
+ *
+ * MCP is a protocol for a model talking to a tool; it is the wrong shape for a build script, a CI job, a dashboard
+ * or `curl`. This command starts the HTTP surface on the same handlers, so a caller that cannot speak MCP is not
+ * locked out of the engine.
+ */
+async function serveCommand(args: ParsedArgs): Promise<void> {
+  const host = flagString(args.flags, "host") ?? "127.0.0.1";
+  const port = Number(flagString(args.flags, "port") ?? 7333);
+  const token = flagString(args.flags, "token") ?? process.env.CORTEXDB_HTTP_TOKEN;
+  const database = resolvedDbPath(args.flags);
+
+  if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be an integer between 0 and 65535");
+
+  const { MemoryService } = await import("../storage/service.js");
+  const { startRestServer, openApiDocument } = await import("../mcp/rest.js");
+
+  // `--openapi` prints the document and exits, so a client generator can run without starting a server. Writing the
+  // spec to stdout rather than to a file keeps the command usable in a pipeline.
+  if (args.flags.has("openapi")) {
+    line(JSON.stringify(openApiDocument({ version: "0.1.0" }), null, 2));
+    return;
+  }
+
+  const service = new MemoryService({ dbPath: database });
+  const now = Date.now();
+  service.refresh(now);
+
+  let rest;
+  try {
+    rest = await startRestServer({
+      host,
+      port,
+      ...(token === undefined ? {} : { token }),
+      context: { service, now },
+      version: "0.1.0",
+    });
+  } catch (error) {
+    // The refusal for a non-loopback bind without a token is the important one to surface verbatim: it explains the
+    // exact risk and the two ways to fix it.
+    fail(error instanceof Error ? error.message : String(error));
+    return;
+  }
+
+  line(`${bold("cortexdb serve")} ${dim("->")} http://${rest.host}:${rest.port}`);
+  line(dim(`  database: ${database}`));
+  line(dim(`  routes:   GET /health, POST /v1/{search,write,context,history,link,feedback,verify,manage}`));
+  if (token === undefined) {
+    line(dim(`  auth:     none (loopback bind). Set CORTEXDB_HTTP_TOKEN to require a bearer token.`));
+  } else {
+    line(dim(`  auth:     bearer token required`));
+  }
+  line(dim(`  ctrl-c to stop`));
+
+  const shutdown = async () => {
+    await rest.close();
+    service.close();
+    process.exit(0);
+  };
+  process.once("SIGINT", () => void shutdown());
+  process.once("SIGTERM", () => void shutdown());
+}
 // ---------------------------------------------------------------------------- ui
 
 /**
@@ -942,6 +1007,7 @@ function helpCommand(): void {
   line(`  init-rules   Write the Memory & Guardrail Protocol into AGENTS.md / CLAUDE.md`);
   line(`  ui           Open the web inspector against your global memory database`);
   line(`  mcp          Run the MCP server on stdio (used by agents, not by you)`);
+  line(`  serve        Run the REST API (--port, --host, --token, --openapi)`);
   line(`  doctor       Check that the server, database and agent configs are in place`);
   line(`  db-check     Inspect database and audit log integrity`);
   line(`  db-checkpoint  Run a passive WAL checkpoint`);
@@ -993,7 +1059,10 @@ export async function run(argv: string[]): Promise<void> {
       await uiCommand(args);
       return;
     case "mcp":
-      await mcpCommand(args);
+      await mcpCommand(args);
+    case "serve":
+      await serveCommand(args);
+      return;
       return;
     case "db-check":
     case "db-checkpoint":

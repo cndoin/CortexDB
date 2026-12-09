@@ -1,0 +1,319 @@
+/**
+ * REST API over the same handlers the MCP tools use (module 16).
+ *
+ * WHY A REST SURFACE AT ALL WHEN MCP EXISTS. MCP is a protocol for a model talking to a tool. It is the wrong shape
+ * for a build script, a CI job, a dashboard, a Python client or `curl`, and every one of those is a real consumer of
+ * a memory engine. This module adds a plain HTTP surface without adding a second implementation: both go through
+ * `HANDLERS`, so a behaviour fixed in one is fixed in both, and a divergence would be a visible test failure rather
+ * than two code paths drifting.
+ *
+ * FOUR DECISIONS THAT ARE THE WHOLE MODULE:
+ *
+ *   1. ONE IMPLEMENTATION. Every route dispatches into `HANDLERS[name]`. There is no REST-specific memory logic to
+ *      get out of sync, and the same `normaliseInput` guard rejects a malformed payload identically.
+ *
+ *   2. THE SAME AUTH RULE AS MCP. A non-loopback bind without a token is refused at startup, not warned about.
+ *      A shared memory database reachable from the network without authentication is a write target; the failure
+ *      mode is not "someone reads my notes" but "someone rewrites what my agent believes".
+ *
+ *   3. A REQUEST BODY CEILING AND A TIMEOUT. An unbounded body is a memory exhaustion path, and an unbounded handler
+ *      is a hung connection. Both are cheap to add and both are the kind of thing that is only noticed in an
+ *      incident.
+ *
+ *   4. ERRORS ARE TYPED, NOT 500. A handler that throws because the caller sent a bad field is a 400 with the
+ *      message. Only an unexpected throw is a 500, and it does not echo the stack to the client.
+ *
+ * WHAT IS DELIBERATELY ABSENT: authentication beyond a bearer token, rate limiting, and multi-tenancy. Those are
+ * named in the module list and none of them can be honestly implemented and tested in this round, so the README says
+ * they are absent rather than shipping a stub that looks like a feature.
+ */
+
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+
+import { HANDLERS } from "./handlers.js";
+import { normaliseInput } from "./handlers.js";
+
+/** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
+export const REST_ROUTES = [
+  { method: "GET", path: "/health", tool: null, description: "Liveness and version. No store access." },
+  { method: "POST", path: "/v1/search", tool: "memory_search", description: "Unified retrieval." },
+  { method: "POST", path: "/v1/write", tool: "memory_write", description: "Store or correct a fact." },
+  { method: "POST", path: "/v1/context", tool: "memory_context", description: "Compile a task context." },
+  { method: "POST", path: "/v1/history", tool: "memory_history", description: "Versions and evidence." },
+  { method: "POST", path: "/v1/link", tool: "memory_link", description: "Link two facts." },
+  { method: "POST", path: "/v1/feedback", tool: "memory_feedback", description: "Record an outcome." },
+  { method: "POST", path: "/v1/verify", tool: "memory_verify", description: "Check an action against guardrails." },
+  { method: "POST", path: "/v1/manage", tool: "memory_manage", description: "Authorised maintenance." },
+] as const;
+
+/**
+ * The OpenAPI document, generated FROM `REST_ROUTES` rather than written beside it.
+ *
+ * A hand-maintained spec drifts the first time a route is added, and a stale spec is worse than none: a client
+ * generated from it calls an endpoint that no longer exists. Generating it from the same array the router uses means
+ * the two cannot disagree.
+ */
+export function openApiDocument(options: { version?: string } = {}): Record<string, unknown> {
+  const paths: Record<string, unknown> = {};
+  for (const route of REST_ROUTES) {
+    const entry = (paths[route.path] ?? {}) as Record<string, unknown>;
+    entry[route.method.toLowerCase()] = {
+      summary: route.description,
+      ...(route.tool === null
+        ? {}
+        : {
+            requestBody: {
+              required: false,
+              content: { "application/json": { schema: { type: "object", additionalProperties: true } } },
+            },
+            responses: {
+              "200": {
+                description: `Result of the ${route.tool} handler, wrapped as {result}`,
+                content: { "application/json": { schema: { type: "object" } } },
+              },
+              "400": { description: "The request body or its fields were invalid" },
+              "401": { description: "A bearer token is required and was missing or wrong" },
+            },
+          }),
+    };
+    paths[route.path] = entry;
+  }
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "CortexDB memory API",
+      version: options.version ?? "0.1.0",
+      description:
+        "Local-first temporal memory for AI agents. Every route dispatches into the same handler the MCP tools use, " +
+        "so this surface cannot diverge from the tool surface in behaviour.",
+    },
+    paths,
+    components: {
+      securitySchemes: {
+        bearer: { type: "http", scheme: "bearer" },
+      },
+    },
+  };
+}
+
+export interface RestServerOptions {
+  host?: string;
+  port?: number;
+  token?: string;
+  /** Request body ceiling. A memory engine's writes are small; 1 MB is generous and bounded. */
+  maxBodyBytes?: number;
+  /** Per-request deadline. A handler that never returns must not hold a socket open forever. */
+  requestTimeoutMs?: number;
+  /** Anything the caller must supply to the handlers, injected so tests can pin the clock. */
+  context: Parameters<(typeof HANDLERS)[keyof typeof HANDLERS]>[1];
+  /** Reported by /health so a client can tell which build it reached. */
+  version?: string;
+}
+
+export interface RunningRestServer {
+  server: Server;
+  port: number;
+  host: string;
+  close(): Promise<void>;
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
+
+function isLoopback(host: string): boolean {
+  return LOOPBACK.has(host) || host.startsWith("127.");
+}
+
+/** Read a body with a hard ceiling, so a large upload cannot exhaust memory before it is rejected. */
+async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buffer.length;
+    if (total > maxBytes) {
+      // Destroying the request rather than buffering and then refusing: the point of a ceiling is to stop reading.
+      throw Object.assign(new Error(`request body exceeds ${maxBytes} bytes`), { statusCode: 413 });
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * Classify a thrown handler error as a client error or an internal one.
+ *
+ * MEASURED DEFECT: the first version mapped everything without an explicit `statusCode` to 500, so
+ * `memory_search({})` returned "internal error" with status 500 when the truth was "query is required" and the
+ * status should have been 400. A handler's validation message is the most useful thing the caller can receive, and
+ * turning it into an opaque 500 both hides it and tells the caller to retry instead of fixing their request.
+ *
+ * The handlers validate their own input with plain `throw new Error(...)` -- there is no error class to test against,
+ * so the classification has to be a heuristic. It is deliberately narrow: only a message that NAMES a field or
+ * states a requirement becomes a 400. Anything else stays a 500, because guessing "client error" for a real crash
+ * would hide a bug from the caller and from the logs.
+ */
+function clientErrorStatus(error: Error): number | undefined {
+  const explicit = (error as { statusCode?: number }).statusCode;
+  if (typeof explicit === "number") return explicit;
+
+  const message = error.message ?? "";
+  // The shapes the handlers actually produce, verified against their source rather than imagined:
+  //   "<field> is required"
+  //   "op must be one of ..."
+  //   "<field> must be ..."
+  //   "import expects ..."
+  //   "not a CortexDB export ..."
+  const isValidation =
+    /\bis required\b/i.test(message) ||
+    /\bmust be\b/i.test(message) ||
+    /\bis not one of\b/i.test(message) ||
+    /\bexpects\b/i.test(message) ||
+    /\bnot a CortexDB export\b/i.test(message) ||
+    /\bnot valid JSON\b/i.test(message) ||
+    /\bhas no \w+ string\b/i.test(message) ||
+    /\bunknown metadata key\b/i.test(message) ||
+    /\bline \d+ has type\b/i.test(message) ||
+    /\brefuses\b/i.test(message) ||
+    /\bcannot be set on write\b/i.test(message);
+
+  return isValidation ? 400 : undefined;
+}
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(payload),
+    // A memory engine's responses are per-request; caching them would serve a caller an answer computed for a
+    // different clock or a different store state.
+    "cache-control": "no-store",
+  });
+  res.end(payload);
+}
+
+export async function startRestServer(options: RestServerOptions): Promise<RunningRestServer> {
+  const host = options.host ?? "127.0.0.1";
+  const maxBody = options.maxBodyBytes ?? 1024 * 1024;
+  const timeoutMs = options.requestTimeoutMs ?? 30_000;
+
+  if (!isLoopback(host) && !options.token) {
+    throw new Error(
+      `refusing to bind ${host} without a token: this API can write to the store, and a shared memory database ` +
+        `reachable from the network without authentication is a write target. Set CORTEXDB_HTTP_TOKEN, or bind ` +
+        `127.0.0.1 and let each client run its own process.`,
+    );
+  }
+
+  const expected = options.token === undefined ? undefined : Buffer.from(options.token);
+
+  const server = createServer((req, res) => {
+    // The deadline is per request, and `setTimeout` on the response closes the socket rather than leaving the
+    // handler running while the client has given up.
+    const timer = setTimeout(() => {
+      if (!res.writableEnded) {
+        send(res, 503, { error: "request timed out", timeout_ms: timeoutMs });
+      }
+    }, timeoutMs);
+    res.on("close", () => clearTimeout(timer));
+
+    void (async () => {
+      try {
+        await route(req, res);
+      } catch (error) {
+        const thrown = error as Error;
+        const status = clientErrorStatus(thrown) ?? 500;
+        // A 5xx does not echo the message, because an unexpected throw can contain a file path or a query. A 4xx
+        // does, because the caller needs to know which field was wrong.
+        const message = status >= 500 ? "internal error" : thrown.message;
+        if (!res.writableEnded) send(res, status, { error: message });
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+  });
+
+  async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+
+    // Authentication before routing, so an unauthenticated scanner cannot enumerate which routes exist by
+    // collecting 404s and 405s.
+    if (expected !== undefined) {
+      const header = req.headers.authorization ?? "";
+      const presented = header.startsWith("Bearer ") ? Buffer.from(header.slice(7)) : Buffer.alloc(0);
+      const ok =
+        presented.length === expected.length && presented.length > 0 && timingSafeEqual(presented, expected);
+      if (!ok) {
+        res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="cortexdb"' }).end();
+        return;
+      }
+    }
+
+    if (req.method === "GET" && url.pathname === "/health") {
+      send(res, 200, { ok: true, version: options.version ?? "0.1.0", routes: REST_ROUTES.length });
+      return;
+    }
+
+    const match = REST_ROUTES.find((entry) => entry.path === url.pathname && entry.method === req.method);
+    if (!match) {
+      // Distinguish "no such path" from "wrong method" so a client can fix its call, without listing alternatives
+      // to an unauthenticated caller.
+      const pathExists = REST_ROUTES.some((entry) => entry.path === url.pathname);
+      send(res, pathExists ? 405 : 404, {
+        error: pathExists ? `method ${req.method} is not allowed on ${url.pathname}` : "no such route",
+      });
+      return;
+    }
+
+    if (match.tool === null) {
+      send(res, 200, { ok: true });
+      return;
+    }
+
+    const raw = await readBody(req, maxBody);
+    let parsed: unknown;
+    try {
+      // An empty body is treated as an empty object rather than an error, because `memory_manage op=stats` needs no
+      // arguments and a client sending `{}` is doing the right thing.
+      parsed = raw.trim().length === 0 ? {} : JSON.parse(raw);
+    } catch {
+      send(res, 400, { error: "request body is not valid JSON" });
+      return;
+    }
+
+    const handler = HANDLERS[match.tool as keyof typeof HANDLERS];
+    if (handler === undefined) {
+      send(res, 500, { error: `route ${match.path} names a tool that is not registered: ${match.tool}` });
+      return;
+    }
+
+    // The SAME input guard the MCP path uses. A REST client sending `null` gets the same clear refusal rather than
+    // a TypeError from a property read, which is the defect `normaliseInput` exists to prevent.
+    const input = normaliseInput(parsed);
+    const result = await handler(input, options.context);
+    send(res, 200, { result });
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(options.port ?? 0, host, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : (options.port ?? 0);
+
+  return {
+    server,
+    port,
+    host,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+  };
+}

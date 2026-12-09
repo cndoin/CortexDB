@@ -627,6 +627,51 @@ secret, not an identity — there is no per-user attribution, so this is a local
 transport rather than a multi-tenant service.
 
 ---
+## REST API, for callers that are not a model
+
+MCP is a protocol for a model talking to a tool. It is the wrong shape for a build script, a CI job, a
+dashboard or `curl`, and every one of those is a real consumer of a memory engine.
+
+```bash
+cortexdb serve --port 7399            # loopback, no auth
+cortexdb serve --openapi > openapi.json   # print the spec and exit
+```
+
+```bash
+curl -s localhost:7399/v1/write -H 'content-type: application/json' \
+  -d '{"content":"the primary region is Osaka","topic":"infra"}'
+# {"result":{"id":"mem_8c1178aa-...","content":"the primary region is Osaka", ...}}
+
+curl -s localhost:7399/v1/search -H 'content-type: application/json' \
+  -d '{"query":"primary region","top_k":3}' | jq '.result.ranked[0].content'
+# "the primary region is Osaka"
+```
+
+**There is no second implementation.** Every route dispatches into the same `HANDLERS` table the MCP tools
+use, so a behaviour cannot be fixed in one surface and left broken in the other, and a divergence is a test
+failure rather than two code paths drifting. The nine routes are `/health` plus one for each core tool;
+`openApiDocument()` is generated *from* that route array, so the spec cannot claim an endpoint the router
+does not serve.
+
+**The auth rule is the MCP transport's rule.** A non-loopback bind without a token is refused at startup,
+not warned about — a shared memory database reachable from the network without authentication is a write
+target, and the failure mode is not "someone reads my notes" but "someone rewrites what my agent believes".
+Auth is checked before routing, so an unauthenticated scanner cannot enumerate paths from 401-versus-404.
+
+**Errors are typed, not 500.** A validation failure is a 400 carrying the handler's own message, because
+that message names the field. Only an unexpected throw is a 500, and it does not echo its text — a 5xx body
+can otherwise leak a path or a query.
+
+| Status | Means |
+|---|---|
+| 400 | The body or a field was invalid; the message says which |
+| 401 | A token is required and was missing or wrong |
+| 404 / 405 | No such route / wrong method for an existing route |
+| 413 | Body over the 1 MB ceiling, enforced while reading |
+| 503 | The per-request deadline expired |
+
+**Not implemented, and named rather than stubbed:** rate limiting, multi-tenancy, webhooks and a Python
+SDK. Each is in the module list and none of them can be honestly built and tested in this round.
 ## The Inspector
 
 Six panels, each reading real engine state — nothing is fabricated at render time.
