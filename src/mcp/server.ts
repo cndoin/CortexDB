@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * CortexDB MCP server.
  *
@@ -30,45 +30,50 @@ import { detectFactConflicts } from "../engine/conflict.js";
 import { evaluatePolicy, rulesFromMemories } from "../engine/policy.js";
 import { ALL_TOOLS, LEGACY_OP, resolveTool } from "./tools.js";
 import { HANDLERS, normaliseInput } from "./handlers.js";
+import {
+  memoiseCounter,
+  memoiseWithReset,
+  readOnlyFromEnv,
+  seedModeFromEnv,
+  shouldPrepareModel,
+} from "./bootstrap.js";
 
 const DB_PATH = databasePath("./data/cortexdb.db");
 
-const readOnly = process.env.CORTEXDB_READ_ONLY === "1";
+const readOnly = readOnlyFromEnv(process.env);
 const service = new MemoryService({
   dbPath: DB_PATH,
   readonly: readOnly,
-  config: { seedMode: process.env.CORTEXDB_HYBRID === "1" ? "hybrid" : "blended" },
+  config: { seedMode: seedModeFromEnv(process.env) },
 });
 
-let modelReady: Promise<unknown> | undefined;
-
-function prepareModel(): Promise<unknown> | undefined {
-  if (readOnly || process.env.CORTEXDB_NEURAL !== "1") return undefined;
-  modelReady ??= loadNeuralEmbedder({
+// The startup decisions and the memoisation live in ./bootstrap.ts, so they can be tested without importing this module --
+// importing it opens a database and installs signal handlers. See that file's header for the behaviour that was untested
+// because it was unreachable from a test here.
+const loadModelOnce = memoiseWithReset(() =>
+  loadNeuralEmbedder({
     cacheDir: process.env.CORTEXDB_MODEL_DIR,
     allowRemote: false,
-  }).then((embedder) => service.useEmbedder(embedder)).catch((error) => {
-    modelReady = undefined;
-    throw error;
-  });
-  return modelReady;
+  }).then((embedder) => service.useEmbedder(embedder)),
+);
+
+function prepareModel(): Promise<unknown> | undefined {
+  if (!shouldPrepareModel(process.env, readOnly)) return undefined;
+  return loadModelOnce();
 }
 
-let tokenizerReady: Promise<(text: string) => number> | undefined;
+const loadTokenizerOnce = memoiseCounter(() =>
+  import("@huggingface/transformers").then(async ({ AutoTokenizer }) => {
+    const tokenizer = await AutoTokenizer.from_pretrained(resolve(process.env.CORTEXDB_TOKENIZER_PATH!), {
+      local_files_only: true,
+    });
+    return (text: string) => tokenizer.encode(text, { add_special_tokens: false }).length;
+  }),
+);
 
 function prepareTokenizer(): Promise<(text: string) => number> | undefined {
-  const path = process.env.CORTEXDB_TOKENIZER_PATH;
-  if (!path) return undefined;
-  tokenizerReady ??= import("@huggingface/transformers")
-    .then(async ({ AutoTokenizer }) => {
-      const tokenizer = await AutoTokenizer.from_pretrained(resolve(path), { local_files_only: true });
-      return (text: string) => tokenizer.encode(text, { add_special_tokens: false }).length;
-    })
-    .catch((error) => {
-      tokenizerReady = undefined;
-      throw error;
-    });
-  return tokenizerReady;
+  if (!process.env.CORTEXDB_TOKENIZER_PATH) return undefined;
+  return loadTokenizerOnce();
 }
 
 const server = new Server(

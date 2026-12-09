@@ -189,11 +189,32 @@ export async function startHttpTransport(
       }
     } catch (error) {
       if (!res.headersSent) {
-        res.writeHead(500, { "content-type": "application/json" });
+        // ------------------------------------------------------------------ client faults are not server faults
+        //
+        // MEASURED DEFECT this corrects. `readBody` rejects with two different errors that mean two different things:
+        // "request body was not valid JSON" (the CLIENT sent something unparseable) and "request body exceeded N bytes"
+        // (the CLIENT sent too much). Both were answered 500. A 500 tells a caller the SERVER is broken and invites a retry
+        // of a request that will always fail the same way -- and it hides a real client bug behind a server-fault signal,
+        // which is exactly what a monitoring dashboard should not report as our outage.
+        //
+        // The distinction is made by the same narrow reasoning as `clientErrorStatus` in rest.ts: only messages this
+        // transport itself produces for a bad body become 400. Anything else -- a protocol implementation error, a thrown
+        // TypeError, a store failure -- stays 500, because guessing "client error" for a crash would hide a bug from the
+        // caller AND from the logs.
+        const message = error instanceof Error ? error.message : String(error);
+        const isClientFault =
+          /not valid JSON/.test(message) || /exceeded \d+ bytes/.test(message);
+        const status = isClientFault ? 400 : 500;
+        res.writeHead(status, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
             jsonrpc: "2.0",
-            error: { code: -32603, message: error instanceof Error ? error.message : String(error) },
+            error: {
+              // -32700 is JSON-RPC's "parse error", which is what a malformed body is. Using -32603 (internal error) for a
+              // client's syntax mistake tells a JSON-RPC client to treat its own bad request as our fault.
+              code: isClientFault ? -32700 : -32603,
+              message,
+            },
             id: null,
           }),
         );

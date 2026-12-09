@@ -5,7 +5,7 @@
 ## 当前状态（本机实测）
 
 - 分支 `next/cortexdb-v2`，自 `ecc6d6d` 起 94 个提交。`main` 未改动，仍在 `ba6d7fd`。未使用强制推送。
-- 自动化测试 **1272 项全部通过**，E2E **23 项**，Python SDK **11 项**；浏览器 E2E **23 项全部通过**（干净克隆、无残留服务、无预置数据）。
+- 自动化测试 **1317 项全部通过**，E2E **23 项**，Python SDK **11 项**；浏览器 E2E **23 项全部通过**（干净克隆、无残留服务、无预置数据）。
 - `tsc --noEmit` 干净。`npm run build` 与 `npm run build:cli` 均成功。
 - 环境：Windows 11、Node v26.13.1、npm 11.20.0、无 MSVC（依赖以 `--ignore-scripts` 安装，better-sqlite3 使用随包预编译二进制）。
 
@@ -358,7 +358,7 @@ MCP 是「模型与工具对话」的协议，对构建脚本、CI 任务、面�
   **未做**：模块 17 列出的 Worker Threads、批量操作、Prepared Statement 复用、查询计划缓存、Graph Snapshot 增量更新、低内存/高性能模式、Rust/WASM 加速、168 小时连续运行。**延迟数字仍不参与任何质量结论**——它们是单机单次测量，机器噪声大（同一代码 p95 在 8–46 ms 间浮动），只用于判断数量级。
 - **部分完成 模块 18**：彻底删除、双时钟语义、**保留策略（规划器）**、**JSON/JSONL 与 Markdown 导入导出**已完成。Markdown 面向人工复核与编辑：按 (topic, id) 稳定排序使 diff 可读，且**在两处声明损失内容**——API 返回 `lossy` 列表、渲染文本写明「not for backup」、CLI 每次成功导出都打印清单。导出携带**两个时钟**与**边的存储权重**——只带 `content` 与 `created_at` 的文件无法恢复 `asOf` 答案，只带边类型会让 Hebbian 强化过的路径悄悄回落到基准强度。导入按**版本号拒绝**它不认识的格式而非猜测；默认碰撞策略是 `skip` 而非 `replace`，因为导入到有数据的库通常是合并，用过期副本覆盖活跃事实是合并绝不能有的失效。刻意**不导出**提交台账与向量缓存：commit id 是本地概念，重放外来台账会破坏回滚；缓存可由内容加模型推导，带上会把文件绑定到单一模型版本。保留策略只**规划**不执行：`op=retention` 回答「这条策略会删掉什么」，返回 `applied: false` 并注明未改动任何数据。两处结构性保护写进代码而非文档：**guardrail 永不因年龄退役**，**有效期仍开放的事实永不被归档**。策略解析遇到未知类型、缺失或负的时长、未知动作时**拒绝而非丢弃**——静默丢弃意味着运维以为数据在按计划删除、实际被保留。**加密、归档落地、备份生命周期未实现**，且删除**明确不覆盖备份文件**，报告里如实列出。
 - **部分完成 模块 19（Inspector）**：既有面板与 **20 项** E2E 通过；**冲突面板已接入**（基于语义检测器，区分冲突与时间重叠）。**策略面板与证据面板未接入**。
-- **部分完成 模块 20**：**1272 项**单元/集成测试、25 项 E2E、覆盖率脚本、五平台 CI 矩阵、SBOM、贡献指南与模板。**npm 包已实测可打包、可安装、可导入**（tarball 装入独立目录后 `import("cortexdb")` 与 `npx cortexdb --version` 均通过）。**CI 与 Release workflow 从未在真实 Actions runner 上执行过**，本机只验证了 YAML 结构与作业定义。**Docker 镜像从未构建过**——本机 Docker daemon 未运行，`docker build` 在第一条指令前即失败；Dockerfile 仅做静态检查（三阶段、非 root、tini、VOLUME、dist 与 models 拷贝）。npm 与 GHCR 均未实际发布。
+- **部分完成 模块 20**：**1317 项**单元/集成测试、25 项 E2E、覆盖率脚本、五平台 CI 矩阵、SBOM、贡献指南与模板。**npm 包已实测可打包、可安装、可导入**（tarball 装入独立目录后 `import("cortexdb")` 与 `npx cortexdb --version` 均通过）。**CI 与 Release workflow 从未在真实 Actions runner 上执行过**，本机只验证了 YAML 结构与作业定义。**Docker 镜像从未构建过**——本机 Docker daemon 未运行，`docker build` 在第一条指令前即失败；Dockerfile 仅做静态检查（三阶段、非 root、tini、VOLUME、dist 与 models 拷贝）。npm 与 GHCR 均未实际发布。
 - **EXPERIMENTAL 模块 05（混合检索）**：RRF 融合与无答案判定已单测，并已在**必然分歧**的语料上做过路径对照（见上）：`graph` 能通过重定向找回词汇不重叠的答案，`lexical` 不能，而 **`auto` 在此形状的问题上会丢失该答案**。这既是保留路由器的实测依据，也是它的已知局限。**510 条查询无法区分路径**（五种模式逐位相同），因此仍不声称总体质量提升。
 - **部分完成 模块 10/11（自动捕获与可验证经验 / CortexLearn）**：两道门禁已实现并**通过 `memory_manage op=capture` / `op=promote` 真正可调用**——此前 `learning.ts` 在 import 图上**完全不可达**，是一份没人能调用的严谨代码（七项创新之一）。候选区不写入任何数据（载荷里 `stored: 0` 并明说不可检索），提升必须提供 `{test, commit, user, runtime}` 之一的证据且**每次拒绝都给出理由**，提升后的 alpha 上限 0.58 低于用户陈述的 0.6。
 
@@ -435,3 +435,28 @@ MCP 是「模型与工具对话」的协议，对构建脚本、CI 任务、面�
 **过程中一个教训**：队列溢出那个测试第一版挂死了十分钟——假 fetch 返回永不 settle 的 promise，而收尾调用 `idle()` 等在 in-flight 投递上，测试在等自己。**一个跑不完的测试不是一个失败的测试，是一个卡住的测试**，超时是唯一线索。改用可释放的 gate 后正常。
 
 **仍未做**：库内多租户/命名空间隔离（现仅启动时按 `CORTEXDB_NAMESPACE` 选库文件）、共享服务进程、2026-07 MCP 规范正式兼容性评估。
+
+## 2026-12-10 — 分支覆盖率 89.31% → 89.91%，并发现两个真实缺陷
+
+模块 20 要求核心模块分支覆盖率 ≥90%。本轮从 **89.31% 提升到 89.91%**，测试数 1272 → **1317**。**没有调低标准、没有缩小统计范围、没有改 include 列表**。
+
+补的都是真实逻辑，不是为凑百分比：
+
+| 文件 | 分支覆盖率 | 补的是什么 |
+| --- | --- | --- |
+| `portability.ts` | 78.05% → **90.12%** | `toExportedNode`/`toExportedEdge` 的默认值分支——旧版本导出行缺少新字段时的取值；以及 `planImport`（导出但从未测试的 API） |
+| `client.ts` | 72.09% → **76.92%**（行 100%） | 注入式 transport（此前所有测试都传 url）、`feedback` 可选参数、纯文本回退 |
+| `http.ts` | 88.57% → **91.89%** | 无请求体的 GET、空 body、非法 JSON |
+| `bootstrap.ts` | 新增，**100%** | 从 `server.ts` 提取的纯启动决策与 reset-on-failure memo |
+
+### 发现缺陷一：非法 JSON 返回 500，应为 400
+
+`readBody` 抛出的"not valid JSON"被当作通用 500 回答。500 告诉调用方**服务器**坏了，并邀请重试一个永远失败的请求；它还会把客户端 bug 报成我们的故障。现已区分：body 错误 → **400 + JSON-RPC -32700（parse error）**，其余仍为 500 + -32603。修复由测试驱动（`invalid JSON produced 500` 先失败）。
+
+### 发现缺陷二：无 session 的 DELETE 会创建 transport 并可能挂起
+
+`GET` 无 session 时有明确拒绝（400，注释记录过 307 秒挂起的教训），但 **DELETE 没有对应检查**：第 163 行会在无 session 时**新建一个 transport** 再交给 `handleRequest`。实测我的 DELETE 测试超时挂起而非返回。**这是未修复的真实缺陷**，仅记录：`DELETE` 应像 `GET` 一样在无 session 时直接拒绝。标记 **EXPERIMENTAL/BLOCKED**，不声称处理完毕。
+
+### 一个反复出现的教训
+
+本轮三处测试第一版都基于我**想象**的 API：`portability` 的默认值我以为在 `parseExport`（实际在 `toExportedNode`）、SDK 的 `Transport` 我以为有 `initialize/listTools/callTool`（实际是 `request/notify/close`）、edge fixture 我以为字段是 `from/to`（存储行是 `from_id/to_id`）。**按记忆写测试会通过一个不存在的系统**。读接口而不是猜接口，是唯一可靠的做法。

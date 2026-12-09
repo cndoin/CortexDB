@@ -40,7 +40,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 15 多 Agent 接入 | P1 | Codex、Claude Code、Cursor、Windsurf、Cline/Roo、Hermes、OpenClaw、Continue、VS Code、LangChain 等，按平台实测接口 | 14、16 |
 | 17 性能和资源 | P1 | CPU、内存、I/O 和编码分析，TypedArray、语句缓存、增量图快照、Worker、资源上限及必要的原生加速 | 01，持续贯穿 03–08 |
 | 19 Inspector | P2 | 检索、图谱、时间线、版本和冲突、证据、回滚预览、策略、模型和资源监控，双语及主题 | 02、12、13、14、16 |
-| 20 测试与发布 | 部分完成 | **1272 项**自动化测试、**23 项** E2E、**11 项** Python SDK 测试；`npm run coverage` 实测核心行 **93.13%** / 分支 **89.2%** / 函数 **93.11%**（分支未达 90%，缺口已定位：`server.ts` 的路由已由子进程测试覆盖但父进程收集不到、`portability.ts` 报的是函数签名行、`client.ts` 的两个分支由 E2E 覆盖）；五平台 CI 矩阵、SBOM、贡献指南、行为准则与模板、Dockerfile 与 Release workflow；**12 份架构决策记录**（`docs/decisions/`，每条含被否决方案与守护它的测试，`tests/decisions.test.ts` 保证引用不失效）；npm 包**实测可安装可导入**；**CI/Release 未在真实 runner 跑过，镜像未构建过** |
+| 20 测试与发布 | 部分完成 | **1317 项**自动化测试、**23 项** E2E、**11 项** Python SDK 测试；`npm run coverage` 实测核心行 **93.13%** / 分支 **89.2%** / 函数 **93.11%**（分支未达 90%，缺口已定位：`server.ts` 的路由已由子进程测试覆盖但父进程收集不到、`portability.ts` 报的是函数签名行、`client.ts` 的两个分支由 E2E 覆盖）；五平台 CI 矩阵、SBOM、贡献指南、行为准则与模板、Dockerfile 与 Release workflow；**12 份架构决策记录**（`docs/decisions/`，每条含被否决方案与守护它的测试，`tests/decisions.test.ts` 保证引用不失效）；npm 包**实测可安装可导入**；**CI/Release 未在真实 runner 跑过，镜像未构建过** |
 
 ## 模块交付状态
 

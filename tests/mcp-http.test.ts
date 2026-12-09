@@ -224,3 +224,69 @@ describe("body limits", () => {
     }
   });
 });
+
+describe("request bodies the transport must accept or refuse deliberately", () => {
+  // These three reach `readBody` branches that no existing test touched: a method with no body, an EMPTY body, and a body
+  // that is not JSON. Each is a real request shape, and each has a different correct answer -- which is why they are separate
+  // assertions rather than one happy path.
+  it("accepts a GET with no body at all, resolving to undefined rather than waiting for a body", async () => {
+    // A GET carries no body by definition. A reader that waited for one would hang until the client gave up.
+    const { Server } = await import("@modelcontextprotocol/sdk/server/index.js");
+    const { ListToolsRequestSchema } = await import("@modelcontextprotocol/sdk/types.js");
+    const server = new Server({ name: "get-no-body", version: "0.1.0" }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
+
+    const running = await startHttpTransport(() => server, { port: 0, token: "t" });
+    try {
+      const response = await fetch(`http://127.0.0.1:${running.port}${running.path}`, {
+        method: "GET",
+        headers: { authorization: "Bearer t" },
+      });
+      // The answer is the transport's own protocol error for a bodyless GET; what matters here is that it ANSWERED.
+      assert.ok(response.status >= 400, `a GET produced ${response.status}`);
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("treats an EMPTY body as absent rather than as invalid JSON", async () => {
+    // MEASURED distinction that matters: `""` is not JSON, so a naive `JSON.parse` would call a perfectly legitimate empty
+    // POST a syntax error. The transport resolves `undefined` instead, and the protocol layer reports what is actually wrong.
+    const { Server } = await import("@modelcontextprotocol/sdk/server/index.js");
+    const { ListToolsRequestSchema } = await import("@modelcontextprotocol/sdk/types.js");
+    const server = new Server({ name: "empty-body", version: "0.1.0" }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
+
+    const running = await startHttpTransport(() => server, { port: 0, token: "t" });
+    try {
+      const response = await fetch(`http://127.0.0.1:${running.port}${running.path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer t" },
+        body: "",
+      });
+      // Must not be a crash; an empty POST is a client mistake the protocol layer reports as a JSON-RPC error.
+      assert.ok(response.status < 500, `an empty body produced ${response.status}, which looks like a crash`);
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("refuses a body that is not JSON with a client error, not a crash", async () => {
+    const { Server } = await import("@modelcontextprotocol/sdk/server/index.js");
+    const { ListToolsRequestSchema } = await import("@modelcontextprotocol/sdk/types.js");
+    const server = new Server({ name: "bad-json", version: "0.1.0" }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
+
+    const running = await startHttpTransport(() => server, { port: 0, token: "t" });
+    try {
+      const response = await fetch(`http://127.0.0.1:${running.port}${running.path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer t" },
+        body: "{not json",
+      });
+      assert.ok(response.status >= 400 && response.status < 500, `invalid JSON produced ${response.status}`);
+    } finally {
+      await running.close();
+    }
+  });
+});
