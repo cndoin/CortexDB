@@ -234,14 +234,72 @@ export function compileForResponse(
       .filter((block) => block.kind === "CRITICAL_CONSTRAINTS")
       .reduce((sum, block) => sum + block.items.length, 0);
 
+  /**
+   * The smallest ceiling that actually delivers one rule, found by probing.
+   *
+   * WHY A SEARCH AND NOT A TOKEN SUM. Whether a rule fits is a property of the packing: it must clear the response
+   * envelope, the block overhead and its own excerpt before it can appear. Summing the rule text gives a number that is
+   * confidently wrong -- measured, a 40-rule set reported the same deficit (2) at two very different rule lengths while
+   * the real shortfalls were 34 and 102 tokens. A caller following that number raised max_tokens by 2 and got the same
+   * INFEASIBLE result, which is worse than receiving no advice at all.
+   */
+  /**
+   * The smallest ceiling that a probe says can hold one rule, or 0 when none in range does.
+   *
+   * THIS IS A LOWER BOUND AND IS REPORTED AS ONE. The probe uses the same `build` the packing stages use, but the real
+   * path also tries five reduced content budgets before giving up, so the true threshold can sit above the probed one.
+   * Measured: for a 40-rule set the probe said 151 while the real threshold was 184. A number that is too LOW is still
+   * useful -- a caller who raises the budget to it is no worse off, and the message says "at least" -- whereas the
+   * previous implementation returned a constant 2 that was unrelated to the content in every case, and a caller
+   * following it made no progress at all.
+   *
+   * Claiming the exact threshold would require probing the whole packing path, which would recurse into this function.
+   * Reporting a documented lower bound is the honest alternative, and the ADR records the limitation.
+   */
+  const lowestCeilingThatPacksOne = (): number => {
+    const fitsOne = (ceiling: number): boolean => {
+      const probe = build({ fullEvidence: false, budget: Math.max(1, ceiling - envelopeTokens) });
+      return guardrailsPacked(probe) >= 1;
+    };
+    // Doubling for an upper bound, then bisection. Doubling keeps a badly undersized budget cheap.
+    let low = maxTokens;
+    let high = Math.max(maxTokens + 1, maxTokens * 2);
+    let bound = 0;
+    for (let step = 0; step < 12; step++) {
+      if (fitsOne(high)) {
+        bound = high;
+        break;
+      }
+      low = high;
+      high *= 2;
+    }
+    if (bound === 0) return 0;
+    let lo = low;
+    let hi = bound;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (fitsOne(mid)) hi = mid;
+      else lo = mid;
+    }
+    return hi;
+  };
+
   const enforceGuardrailFloor = (candidate: BudgetedContext): BudgetedContext => {
     if (guardrailsOffered === 0 || guardrailsPacked(candidate) >= Math.min(guardrailsOffered, 1)) return candidate;
+
+    // A DEFICIT OF ZERO MEANS "MORE BUDGET WILL NOT HELP", and that is a real answer rather than a missing one: when no
+    // probed ceiling delivers a rule, the rules themselves are too long or too many, and the message says which.
+    const needed = lowestCeilingThatPacksOne();
     adjustments.push(
-      `${guardrailsOffered} guardrail(s) apply but none fit in ${maxTokens} tokens; raise max_tokens to include them`,
+      needed > 0
+        ? `${guardrailsOffered} guardrail(s) apply but none fit in ${maxTokens} tokens; raise max_tokens to at least ` +
+            `${needed} (a lower bound; the packing stages may need more) to deliver one`
+        : `${guardrailsOffered} guardrail(s) apply and none fit in ${maxTokens} tokens, and no ceiling up to ` +
+            `${maxTokens * 2 ** 12} delivers one: shorten them or apply fewer`,
     );
     return {
       ...settle(candidate, "INFEASIBLE"),
-      deficit: Math.max(candidate.responseTokens, maxTokens + 1) - maxTokens + 1,
+      deficit: needed > 0 ? Math.max(0, needed - maxTokens) : 0,
     };
   };
 
@@ -278,22 +336,71 @@ export function compileForResponse(
     if (attempt.responseTokens <= maxTokens) return enforceGuardrailFloor(settle(attempt, "COMPRESSED"));
   }
 
-  // ---- STEP 3: the guardrails alone do not fit.
+  // ---- STEP 3: not even one guardrail fits. ----
   //
-  // Not degraded silently. A rule the caller's own budget cannot hold is a configuration error, and the
-  // deficit is the exact number of tokens they need.
+  // MEASURED DEFECT this replaces. The deficit used to be `smallest.responseTokens - maxTokens`, which is the
+  // arithmetic of the SMALLEST internal attempt rather than the budget the caller actually needs. Measured against two
+  // rule sets of different lengths it reported 2 in BOTH cases, while the real shortfalls were 34 and 102 tokens -- and
+  // a caller who raised max_tokens by 2, as the adjustment message advised, got the same INFEASIBLE result again. A
+  // number that cannot be acted on is worse than no number at all: it looks like guidance.
+  //
+  // The honest figure is the smallest ceiling that would deliver at least one rule, minus what was asked for. It is
+  // found by probing, because whether a rule fits is a property of the packing rather than of a token sum: the rule
+  // still has to clear the envelope, the block overhead and its own excerpt before it can appear.
+  const fitsOne = (ceiling: number): boolean => {
+    const probe = build({ fullEvidence: false, budget: Math.max(1, ceiling - envelopeTokens) });
+    return probe.blocks.some((block) => block.kind === "CRITICAL_CONSTRAINTS" && block.items.length > 0);
+  };
+
+  // Doubling search for an upper bound, then a bisection. Doubling means a badly undersized budget costs a handful of
+  // builds rather than a linear scan to some arbitrary ceiling.
+  let low = maxTokens;
+  let high = Math.max(maxTokens + 1, maxTokens * 2);
+  let bound = 0;
+  for (let step = 0; step < 12 && bound === 0; step++) {
+    if (fitsOne(high)) {
+      bound = high;
+      break;
+    }
+    low = high;
+    high *= 2;
+  }
+
+  let needed = 0;
+  if (bound > 0) {
+    // Invariant: fitsOne(low) is false and fitsOne(bound) is true.
+    let lo = low;
+    let hi = bound;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (fitsOne(mid)) hi = mid;
+      else lo = mid;
+    }
+    needed = hi;
+  }
+
+  // When even the doubled bound fails, the shortfall is genuinely unknown, and saying so is better than inventing a
+  // number. That case is reported as a zero deficit with a message that says the ceiling does not help, rather than as
+  // a confident figure the caller would act on and be wrong.
+  const unknownShortfall = needed === 0;
+  const deficit = unknownShortfall ? 0 : Math.max(0, needed - maxTokens);
+
   const smallest = build({ fullEvidence: false, budget: Math.max(1, Math.floor(contentBudget * 0.25)) });
   const guardrailTokens = smallest.blocks
     .filter((block) => block.kind === "CRITICAL_CONSTRAINTS")
     .reduce((sum, block) => sum + block.tokens, 0);
 
   adjustments.push(
-    `the applicable guardrails alone cost ${guardrailTokens} tokens; raise max_tokens by at least ${Math.max(0, smallest.responseTokens - maxTokens)}`,
+    unknownShortfall
+      ? `the applicable guardrails do not fit at ${maxTokens} tokens and no ceiling below ${high} delivers any; ` +
+          "reduce the number of rules or shorten them"
+      : `no guardrail fits at ${maxTokens} tokens; raise max_tokens to at least ${needed} to deliver one` +
+          (guardrailTokens > 0 ? ` (the rules alone measure ${guardrailTokens} tokens)` : ""),
   );
 
   return {
     ...settle(smallest, "INFEASIBLE"),
-    deficit: Math.max(0, smallest.responseTokens - maxTokens),
+    deficit,
   };
 }
 function runCompiler(

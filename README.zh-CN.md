@@ -300,6 +300,7 @@ W_ij = φ_ij · C_ij · R_ij(q) · T_ij(t) · U_ij
 
 - [English README](README.md)
 - [技术白皮书](WHITEPAPER.md) — 算法、架构与实测结果
+- [架构决策记录](docs/decisions/README.md) — 每条决策的取舍、被否决的方案，以及由哪个测试保证它仍然成立
 - [CortexDB 2.0 路线图](ROADMAP.md)
 - [开发及验证状态](DEVELOPMENT_STATUS.md) — 已实测与未实测，逐项标注
 - [基准报告](BENCHMARK_RESULTS.md)

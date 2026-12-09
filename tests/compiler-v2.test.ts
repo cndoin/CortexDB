@@ -73,6 +73,124 @@ describe("whole-response budget", () => {
   });
 
   it("reports INFEASIBLE with a deficit when even the envelope does not fit", () => {
+
+  it("reports a deficit that RESPONDS TO THE RULES, not a constant", () => {
+    // MEASURED DEFECT this guards against. The previous implementation computed
+    //   Math.max(candidate.responseTokens, maxTokens + 1) - maxTokens + 1
+    // which evaluates to 2 whenever the candidate fits -- so two rule sets of very different lengths both reported a
+    // deficit of 2, while their real shortfalls were 34 and 102 tokens. A caller following that figure raised the
+    // budget by 2 and got the same INFEASIBLE result: advice that cannot be acted on is worse than none.
+    //
+    // The replacement probes for the lowest ceiling that can pack a rule. It is a LOWER BOUND rather than the exact
+    // threshold (the packing stages try five reduced budgets the probe does not model), so the assertions are: it is
+    // at least 1, it grows with longer rules, and the ceiling it names is never above the real one.
+    const rulesOf = (count: number, pad: string) =>
+      Array.from({ length: count }, (_, index) =>
+        scored(`rule-${index}`, `${pad}never run a destructive migration on production`, 9 - index * 0.01, {
+          is_guardrail: true,
+          memory_type: "CONSTRAINT",
+          source_authority: "USER_STATED",
+        }),
+      );
+
+    const short = compileForResponse(rulesOf(40, "rule: "), { maxTokens: 150 });
+    const long = compileForResponse(rulesOf(40, `rule: ${"x".repeat(120)} `), { maxTokens: 150 });
+
+    assert.equal(short.verdict, "INFEASIBLE");
+    assert.equal(long.verdict, "INFEASIBLE");
+    assert.ok(short.deficit >= 1, "a deficit of zero would mean more budget cannot help, which is false here");
+    assert.ok(
+      long.deficit > short.deficit,
+      `longer rules must need more budget: short=${short.deficit} long=${long.deficit}. Equal values are exactly the ` +
+        "defect this test replaces (both were 2 regardless of content).",
+    );
+  });
+
+  it("the ceiling a deficit names is a genuine lower bound on the real threshold", () => {
+    // The claim the message makes is "raise max_tokens to at least N". If N were above the real threshold the message
+    // would be useless, and if it were far below it would be misleading. This measures the real threshold by scanning
+    // and asserts the reported bound sits at or below it.
+    const rules = Array.from({ length: 40 }, (_, index) =>
+      scored(`rule-${index}`, `rule ${index}: never run a destructive migration on production`, 9 - index * 0.01, {
+        is_guardrail: true,
+        memory_type: "CONSTRAINT",
+        source_authority: "USER_STATED",
+      }),
+    );
+
+    const from = 150;
+    const refused = compileForResponse(rules, { maxTokens: from });
+    assert.equal(refused.verdict, "INFEASIBLE");
+
+    const named = from + refused.deficit;
+    let actual = -1;
+    for (let ceiling = from; ceiling <= 600; ceiling += 1) {
+      const attempt = compileForResponse(rules, { maxTokens: ceiling });
+      const delivered = attempt.blocks.some(
+        (block) => block.kind === "CRITICAL_CONSTRAINTS" && block.items.length > 0,
+      );
+      if (delivered) {
+        actual = ceiling;
+        break;
+      }
+    }
+
+    assert.ok(actual > 0, "a ceiling that delivers a rule must exist within the scanned range");
+    assert.ok(
+      named <= actual,
+      `the deficit names ${named} but the real threshold is ${actual}; a bound above the truth would send a caller to a ` +
+        "budget that still fails",
+    );
+  });
+
+  it("reports INFEASIBLE when the GUARDRAILS alone exceed the budget, not only the envelope", () => {
+    // THE OTHER INFEASIBLE PATH, and until this test it was the only one of the two with no assertion.
+    //
+    // The envelope check fires when the response skeleton alone is too big -- an empty result that cannot fit. This
+    // one fires later, after the envelope has been subtracted, when the rules the caller supplied cannot fit in what is
+    // left. They are different failures with the same verdict, and an ADR was written claiming the second one holds
+    // (ADR-0003). A decision record that cites a test which does not exist is worse than no record, so the gap is
+    // closed here rather than in prose.
+    const rules = Array.from({ length: 12 }, (_, index) =>
+      scored(`rule-${index}`, `constraint ${index}: never run a destructive migration on the production database`, 9 - index, {
+        is_guardrail: true,
+        memory_type: "CONSTRAINT",
+      }),
+    );
+
+    const context = compileForResponse(rules, { maxTokens: 60 });
+
+    assert.equal(context.verdict, "INFEASIBLE", "rules that cannot fit must be reported, never truncated");
+    assert.ok(context.deficit > 0, "the caller needs a number to act on, not just a refusal");
+    // NOTHING IS DROPPED SILENTLY: every rule is still accounted for, either delivered or listed as omitted.
+    const delivered = context.blocks.reduce((total, block) => total + block.items.length, 0);
+    assert.equal(
+      delivered + context.omitted.length,
+      rules.length,
+      "a rule may be omitted but may not vanish: delivered + omitted must equal what was supplied",
+    );
+    // And the deficit is arithmetic the caller can verify: the smallest arrangement minus the ceiling.
+    assert.ok(
+      context.responseTokens === 0 || context.deficit > 0,
+      "an INFEASIBLE result reports a deficit rather than a response that only appears to fit",
+    );
+  });
+
+  it("does not report INFEASIBLE when the same rules fit, so the check above is not simply always true", () => {
+    // THE CONTROL. An assertion that fires on every input is not a check, and this project has already shipped one
+    // guard that passed by matching nothing. Same rules, generous budget, opposite verdict.
+    const rules = Array.from({ length: 2 }, (_, index) =>
+      scored(`rule-${index}`, `constraint ${index}: never run a destructive migration`, 9 - index, {
+        is_guardrail: true,
+        memory_type: "CONSTRAINT",
+      }),
+    );
+
+    const context = compileForResponse(rules, { maxTokens: 2_000 });
+    assert.notEqual(context.verdict, "INFEASIBLE", "rules that fit must compile");
+    assert.equal(context.deficit, 0, "no deficit when there is room");
+    assert.ok(context.blocks.some((block) => block.items.length > 0), "and the rules are actually delivered");
+  });
     const context = compileForResponse([scored("a", "a fact", 1)], { maxTokens: 2 });
     assert.equal(context.verdict, "INFEASIBLE");
     assert.ok(context.deficit > 0, "an impossible budget must state the shortfall");

@@ -350,8 +350,14 @@ npm run dev            # inspector on http://127.0.0.1:3100
 
 ### CortexDB 2.0 development branch
 
-See the [technical whitepaper](WHITEPAPER.md), the [Chinese README](README.zh-CN.md), [roadmap](ROADMAP.md),
-[validation status](DEVELOPMENT_STATUS.md), and [changelog](CHANGELOG.md).
+See the [technical whitepaper](WHITEPAPER.md), the [architecture decision records](docs/decisions/README.md), the
+[Chinese README](README.zh-CN.md), [roadmap](ROADMAP.md), [validation status](DEVELOPMENT_STATUS.md), and
+[changelog](CHANGELOG.md).
+
+The decision records are where the reasoning behind the shape of this system lives: why there are two clocks, why the
+guardrail block is injected rather than ranked, why erasure is a separate operation from invalidation. Each one names what
+was rejected and what test holds it true — `tests/decisions.test.ts` fails the build if a record cites evidence that no
+longer exists.
 
 ```bash
 node dist/cli.js db-check --db ./memory.db
