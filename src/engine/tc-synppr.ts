@@ -39,11 +39,12 @@ import {
   type ScoredNode,
   type SynPPRConfig,
 } from "./types.js";
-import { fuseGuardrails } from "./rrf.js";
+import { fuseGuardrails, reciprocalRankFusion, type RankedItem } from "./rrf.js";
 import {
   buildTermCounts,
   cosine,
   IdfTable,
+  lexicalTokens,
   weigh,
   type WeightedVector,
 } from "./text.js";
@@ -284,12 +285,46 @@ export const NEURAL_SEED_WEIGHT = 0.5;
  */
 export const LEXICAL_BASELINE = 0.18;
 
+function hybridSeeds(
+  corpus: IndexedCorpus,
+  query: string,
+  config: SynPPRConfig,
+  queryEmbedding: Float32Array,
+): Map<string, number> {
+  const lexical = [...buildSeedVector(corpus, query, config)].map(([id, score]) => ({ id, score }));
+  const dense: RankedItem[] = [];
+  let best = 0;
+  for (const [id, vector] of corpus.embeddings ?? []) {
+    const node = corpus.nodes.get(id);
+    if (!node || vector.length !== queryEmbedding.length) continue;
+    const similarity = cosineOfUnit(vector, queryEmbedding);
+    if (similarity < LEXICAL_BASELINE || seedWeight(node, config) <= 0) continue;
+    best = Math.max(best, similarity);
+    dense.push({ id, score: similarity });
+  }
+  const semantic = dense
+    .filter(({ score }) => score >= Math.max(LEXICAL_BASELINE, best * 0.75))
+    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+    .slice(0, SEED_CANDIDATE_LIMIT);
+  const fused = reciprocalRankFusion({
+    graphRanking: semantic,
+    lexicalRanking: lexical,
+    specificity: lexical.length ? 0.6 : 0,
+  }).slice(0, SEED_CANDIDATE_LIMIT);
+  const total = fused.reduce((sum, entry) => sum + entry.rrfScore, 0);
+  return new Map(fused.map(({ id, rrfScore }) => [id, rrfScore / total]));
+}
+
 export function buildSeedVector(
   corpus: IndexedCorpus,
   query: string,
   config: SynPPRConfig = DEFAULT_CONFIG,
   queryEmbedding?: Float32Array
 ): Map<string, number> {
+  if (config.seedMode === "hybrid" && corpus.embeddings && queryEmbedding) {
+    return hybridSeeds(corpus, query, config, queryEmbedding);
+  }
+
   const queryVector = weigh(buildTermCounts(query), corpus.idf);
 
   // Collect every node with real semantic evidence first, so the floor can be computed from
@@ -465,7 +500,8 @@ export function buildSeedVector(
     }
   }
 
-  const bestSimilarity = Math.max(...scored.map((entry) => entry.similarity));
+  let bestSimilarity = 0;
+  for (const entry of scored) bestSimilarity = Math.max(bestSimilarity, entry.similarity);
   if (bestSimilarity <= 0) return new Map();
 
   const floor = Math.max(SEED_ABSOLUTE_FLOOR, bestSimilarity * SEED_RELATIVE_FLOOR);
@@ -550,32 +586,71 @@ export interface TransitionPlan {
   dangling: Set<string>;
 }
 
+/** Resolve each preferred replacement chain once per index, including failed paths. */
+function resolveReplacements(corpus: IndexedCorpus): Map<string, string> {
+  const successors = new Map<string, string>();
+  for (const [id, node] of corpus.nodes) {
+    if (node.invalidated_at === null) continue;
+    let best: MemoryNode | undefined;
+    let latest = -Infinity;
+    for (const edge of corpus.outEdges.get(id) ?? []) {
+      if (edge.kind !== "REPLACED_BY" || edge.to_id === id) continue;
+      const target = corpus.nodes.get(edge.to_id);
+      if (!target) continue;
+      const at = Date.parse(target.valid_from);
+      const time = Number.isFinite(at) ? at : -Infinity;
+      if (!best || time > latest || (time === latest && target.id < best.id)) {
+        best = target;
+        latest = time;
+      }
+    }
+    if (best) successors.set(id, best.id);
+  }
+
+  const resolved = new Map<string, string | null>();
+  for (const start of successors.keys()) {
+    const path = new Set<string>();
+    let current: string | undefined = start;
+    let destination: string | null = null;
+    while (current !== undefined && !path.has(current)) {
+      if (resolved.has(current)) {
+        destination = resolved.get(current) ?? null;
+        break;
+      }
+      if (corpus.nodes.get(current)?.invalidated_at === null) {
+        destination = current;
+        break;
+      }
+      path.add(current);
+      current = successors.get(current);
+    }
+    for (const id of path) resolved.set(id, destination);
+  }
+  const redirects = new Map<string, string>();
+  for (const [from, to] of resolved) if (to !== null) redirects.set(from, to);
+  return redirects;
+}
+
+const replacementCache = new WeakMap<IndexedCorpus, Map<string, string>>();
+
 export function buildTransitions(
   corpus: IndexedCorpus,
   config: SynPPRConfig = DEFAULT_CONFIG
 ): TransitionPlan {
   const transitions = new Map<string, [string, number][]>();
-  const redirects = new Map<string, string>();
+  let redirects = replacementCache.get(corpus);
+  if (!redirects) {
+    redirects = resolveReplacements(corpus);
+    replacementCache.set(corpus, redirects);
+  }
   const dangling = new Set<string>();
 
-  for (const [id, node] of corpus.nodes) {
+  for (const id of corpus.nodes.keys()) {
     const outgoing = corpus.outEdges.get(id) ?? [];
-
-    // Rule 1: a superseded node with a successor hands over everything.
-    if (node.invalidated_at !== null) {
-      const replacement = outgoing.find((edge) => {
-        if (edge.kind !== "REPLACED_BY") return false;
-        const target = corpus.nodes.get(edge.to_id);
-        // Only redirect to a node that is itself current. Redirecting to another corpse
-        // would just move the staleness one hop.
-        return target !== undefined && target.invalidated_at === null;
-      });
-
-      if (replacement) {
-        transitions.set(id, [[replacement.to_id, 1]]);
-        redirects.set(id, replacement.to_id);
-        continue;
-      }
+    const replacement = redirects.get(id);
+    if (replacement !== undefined) {
+      transitions.set(id, [[replacement, 1]]);
+      continue;
     }
 
     if (outgoing.length === 0) {
@@ -864,6 +939,13 @@ export function retrieve(
 
   const scored: ScoredNode[] = [];
 
+  const redirectTargets = new Set<string>();
+  for (const [from, to] of plan.redirects) {
+    const energy = ranks.get(from) ?? 0;
+    redirects.push({ from, to, energy });
+    if (energy > 0) redirectTargets.add(to);
+  }
+
   for (const id of nodeIds) {
     const node = corpus.nodes.get(id)!;
     const rawScore = ranks.get(id) ?? 0;
@@ -893,30 +975,8 @@ export function retrieve(
 
     if (score <= 0) continue;
 
-    let via = seedScore > 0 ? "seed" : "graph";
-
-    // Explain the provenance HONESTLY: a node is "via redirect" only when the mass it
-    // received actually came from a redirect, not merely when such an edge exists.
-    //
-    // The earlier version tested only for the existence of an incoming REPLACED_BY edge
-    // from a dead node. Every stage-3 revision in an overwrite chain has such an edge, so
-    // EVERY result was labelled "redirect" -- including nodes the query matched directly.
-    // A provenance label that is always true carries no information and made the diagnostic
-    // output actively misleading while I was chasing a different bug.
-    if (seedScore <= 0) {
-      const incomingRedirect = corpus.inEdges.get(id)?.find((edge) => {
-        if (edge.kind !== "REPLACED_BY") return false;
-        const source = corpus.nodes.get(edge.from_id);
-        return source !== undefined && source.invalidated_at !== null;
-      });
-      if (incomingRedirect) via = "redirect";
-    }
-
+    const via = seedScore > 0 ? "seed" : redirectTargets.has(id) ? "redirect" : "graph";
     scored.push({ node, score, rawScore, seedScore, activity, via });
-  }
-
-  for (const [from, to] of plan.redirects) {
-    redirects.push({ from, to, energy: ranks.get(from) ?? 0 });
   }
 
   scored.sort((a, b) => {
@@ -1027,14 +1087,9 @@ export function retrieve(
 
 /** Tokenise for exact-overlap comparison. Lowercase alphanumeric runs of length 2+. */
 function tokenSet(text: string): Set<string> {
-  const tokens = new Set<string>();
-  for (const token of text.toLowerCase().split(/[^a-z0-9]+/)) {
-    if (token.length >= 2) tokens.add(token);
-  }
-  return tokens;
+  return new Set(lexicalTokens(text));
 }
 
-/** Jaccard overlap of two token sets. Symmetric, unlike plain count overlap. */
 function jaccardOverlap(a: Set<string>, b: Set<string>): number {
   if (a.size === 0 || b.size === 0) return 0;
 

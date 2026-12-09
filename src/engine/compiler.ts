@@ -22,6 +22,7 @@
  *      complete one, and the model has no way to know it should look further.
  */
 
+import { lexicalTokens } from "./text.js";
 import type { ScoredNode } from "./types.js";
 
 /**
@@ -81,6 +82,8 @@ export interface CompiledContext {
 
 export interface CompilerOptions {
   maxTokens: number;
+  /** Count the rendered fragment with the target model's tokenizer when supplied. */
+  countTokens?: (text: string) => number;
   /**
    * Fraction of the budget reserved for guardrails before facts are packed.
    * 0.4 means a guardrail never competes with a fact for the last available slot.
@@ -110,15 +113,8 @@ export interface CompilerOptions {
  * candidate set.
  */
 export function similarity(a: string, b: string): number {
-  const tokenize = (text: string) =>
-    String(text ?? "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .split(" ")
-      .filter((token) => token.length > 1);
-
-  const left = tokenize(a);
-  const right = tokenize(b);
+  const left = lexicalTokens(a);
+  const right = lexicalTokens(b);
   if (left.length === 0 || right.length === 0) return 0;
 
   const leftSet = new Set(left);
@@ -146,15 +142,8 @@ export function weightedSimilarity(
   documentFrequency: Map<string, number>,
   total: number
 ): number {
-  const tokenize = (text: string) =>
-    String(text ?? "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .split(" ")
-      .filter((token) => token.length > 1);
-
-  const left = [...new Set(tokenize(a))];
-  const right = new Set(tokenize(b));
+  const left = [...new Set(lexicalTokens(a))];
+  const right = new Set(lexicalTokens(b));
   if (left.length === 0 || right.size === 0) return 0;
 
   // idf over the candidate set. A token in every document is worth ~0.
@@ -183,7 +172,8 @@ function escapeXml(text: string): string {
   return String(text)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function renderBlock(kind: BlockKind, block: CompiledBlock): string {
@@ -199,7 +189,8 @@ export function compile(
   ranked: ScoredNode[],
   options: CompilerOptions
 ): CompiledContext {
-  const maxTokens = Math.max(1, Math.trunc(options.maxTokens));
+  const maxTokens = Number.isFinite(options.maxTokens) ? Math.max(1, Math.trunc(options.maxTokens)) : 1;
+  const countTokens = options.countTokens ?? estimateTokens;
   const guardrailReserve = Math.min(
     1,
     Math.max(0, options.guardrailReserve ?? 0.4)
@@ -224,15 +215,8 @@ export function compile(
   // Document frequency over the candidate set, so boilerplate tokens can be discounted by
   // the deduplicator. See weightedSimilarity() for why plain Jaccard fails here.
   const documentFrequency = new Map<string, number>();
-  const tokenize = (text: string) =>
-    String(text ?? "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .split(" ")
-      .filter((token) => token.length > 1);
-
   for (const entry of ranked) {
-    for (const token of new Set(tokenize(entry.node.content))) {
+    for (const token of new Set(lexicalTokens(entry.node.content))) {
       documentFrequency.set(token, (documentFrequency.get(token) ?? 0) + 1);
     }
   }
@@ -292,7 +276,7 @@ export function compile(
       continue;
     }
 
-    const tokens = estimateTokens(content) + 8; // per-item tag overhead
+    const tokens = countTokens(content) + 8; // per-item tag overhead
     if (guardrailSpent + tokens > guardrailCap) {
       omitted.push({
         id: entry.node.id,
@@ -331,7 +315,7 @@ export function compile(
       continue;
     }
 
-    const tokens = estimateTokens(content) + 8;
+    const tokens = countTokens(content) + 8;
 
     // Hard ceiling: never exceed maxTokens, never truncate to fit.
     if (spent + tokens + blockOverhead > packingBudget) {
@@ -370,102 +354,31 @@ export function compile(
   }
 
   const blocks = [guardrailBlock, factBlock, chainBlock];
-  const body = blocks
-    .map((block) => renderBlock(block.kind, block))
-    .filter(Boolean)
-    .join("\n\n");
-
-  // The omission notice is part of the output and is charged against the budget, so the
-  // caller cannot receive a document that claims completeness while being truncated.
-  //
-  // THE BUDGET MUST BE REDUCED TO PAY FOR IT. An earlier version appended the notice after
-  // packing had already filled maxTokens, so the compiled document came in OVER budget
-  // (measured 132 tokens against a 120 limit). A hard ceiling that the formatting can
-  // breach is not a ceiling. Space for the notice is therefore reserved up front.
-  const noticeTemplate = (count: number) =>
-    `<OMITTED count="${count}">${count} relevant memories did not fit in this budget. Retrieve again with a larger max_tokens if they may matter.</OMITTED>`;
-
-  // Reserve for the notice sized with a realistic count so the reservation is not a guess.
-  const noticeReserve = estimateTokens(noticeTemplate(ranked.length)) + 2;
-
-  let notice = "";
-  if (omitted.length > 0) {
-    let count = omitted.length;
-    notice = "\n" + noticeTemplate(count);
-
-    // If the reserved estimate was short, shrink the count until it genuinely fits.
-    while (estimateTokens(notice) > noticeReserve && count > 1) {
-      count--;
-      notice = "\n" + noticeTemplate(count);
-      omitted.length = count;
-    }
-  }
-
-  const text = (body + notice).trim();
-
-  // FINAL ENFORCEMENT. The incremental accounting above estimates the cost of each item
-  // before adding it, but the rendered document also contains XML tags, indentation and
-  // separators whose size is easiest to get wrong -- and an estimate that is wrong in the
-  // permissive direction breaks the hard ceiling. So the rendered text is measured and, if
-  // it is over budget, items are dropped from the lowest-ranked block until it fits.
-  //
-  // This is a backstop, not the primary mechanism: it only runs when the estimate was
-  // optimistic, which is exactly when a silent overrun would otherwise ship.
-  let finalText = text;
-  let finalBlocks = blocks;
-
-  if (estimateTokens(finalText) > maxTokens) {
-    finalBlocks = blocks.map((block) => ({ ...block, items: [...block.items] }));
-
-    // Drop from the weakest block first: causal chain, then facts, then constraints.
-    const dropOrder: BlockKind[] = ["CAUSAL_CHAIN", "ACTIVE_FACTS", "CRITICAL_CONSTRAINTS"];
-
-    for (const kind of dropOrder) {
-      const block = finalBlocks.find((b) => b.kind === kind);
-
-      while (block && block.items.length > 0) {
-        const rebuilt = finalBlocks
-          .map((b) => renderBlock(b.kind, b))
-          .filter(Boolean)
-          .join("\n\n");
-        const rebuiltNotice = omitted.length > 0 ? "\n" + noticeTemplate(omitted.length) : "";
-
-        if (estimateTokens((rebuilt + rebuiltNotice).trim()) <= maxTokens) break;
-
-        block.items.pop();
-      }
-
-      const candidate = finalBlocks
-        .map((b) => renderBlock(b.kind, b))
-        .filter(Boolean)
-        .join("\n\n");
-      const candidateNotice = omitted.length > 0 ? "\n" + noticeTemplate(omitted.length) : "";
-
-      if (estimateTokens((candidate + candidateNotice).trim()) <= maxTokens) {
-        finalText = (candidate + candidateNotice).trim();
-        break;
-      }
-    }
-
-    // If it still does not fit, drop the notice text itself: a complete document with no
-    // meta-commentary is better than a document that violates its own ceiling.
-    if (estimateTokens(finalText) > maxTokens) {
-      finalText = finalBlocks
-        .map((b) => renderBlock(b.kind, b))
-        .filter(Boolean)
-        .join("\n\n")
-        .trim();
-    }
-  }
-
-  return {
-    blocks: finalBlocks,
-    text: finalText,
-    // Reported from the actual rendered text rather than from an accumulator, so the
-    // number cannot disagree with the document it describes.
-    tokens: estimateTokens(finalText),
-    maxTokens,
-    omitted,
-    deduplicated,
+  const render = () => blocks.map((block) => renderBlock(block.kind, block)).filter(Boolean).join("\n\n");
+  const withNotice = (body: string) => {
+    if (omitted.length === 0) return body;
+    const notice = `<OMITTED count="${omitted.length}">${omitted.length} relevant memories did not fit in this budget. Retrieve again with a larger max_tokens if they may matter.</OMITTED>`;
+    const text = body ? `${body}\n${notice}` : notice;
+    return countTokens(text) <= maxTokens ? text : body;
   };
+
+  // Check the actual XML rather than trusting the sum of per-item estimates. Remove the
+  // weakest items first and keep omission metadata and block counts in sync with the text.
+  let body = render();
+  for (const block of [chainBlock, factBlock, guardrailBlock]) {
+    while (block.items.length > 0 && countTokens(body) > maxTokens) {
+      const item = block.items.pop()!;
+      block.tokens -= item.tokens;
+      omitted.push({
+        id: item.id,
+        content: item.content,
+        score: item.score,
+        reason: "rendered token budget exhausted",
+      });
+      body = render();
+    }
+  }
+
+  const text = withNotice(body);
+  return { blocks, text, tokens: countTokens(text), maxTokens, omitted, deduplicated };
 }

@@ -206,3 +206,42 @@ describe("tool description states the limits", () => {
     }
   });
 });
+
+it("loads advisory rules without a context query over the MCP stdio transport", async () => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const { fileURLToPath } = await import("node:url");
+  const dir = mkdtempSync(join(tmpdir(), "cortexdb-mcp-stdio-"));
+  const dbPath = join(dir, "test.db");
+  const writer = new MemoryService({ dbPath });
+  const client = new Client({ name: "cortexdb-test", version: "1" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", fileURLToPath(new URL("../src/mcp/server.ts", import.meta.url))],
+    env: { CORTEXDB_PATH: dbPath },
+    stderr: "ignore",
+  });
+
+  try {
+    writer.upsert({ id: "old-rule", content: "Superseded rule", is_guardrail: true });
+    writer.upsert({
+      id: "current-rule",
+      content: "Save a copy of invoices",
+      is_guardrail: true,
+      replaces: ["old-rule"],
+    });
+    await client.connect(transport);
+    const response = await client.callTool({
+      name: "memory_verify_action",
+      arguments: { proposed_code_or_command: "npm run build" },
+    });
+    assert.notEqual(response.isError, true);
+    const payload = JSON.stringify(response.content);
+    assert.match(payload, /current-rule/);
+    assert.doesNotMatch(payload, /old-rule/);
+  } finally {
+    await client.close();
+    writer.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

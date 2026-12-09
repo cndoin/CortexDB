@@ -104,6 +104,8 @@ export interface SynPPRConfig {
    * iteration. The benchmark sets it false: it runs 3,060 solves and never reads a frame.
    */
   trace?: boolean;
+  /** Experimental independent dense and lexical candidate lists, fused before graph propagation. */
+  seedMode?: "blended" | "hybrid";
 }
 
 export const DEFAULT_CONFIG: SynPPRConfig = {

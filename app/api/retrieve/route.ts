@@ -20,7 +20,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "a query is required" }, { status: 400 });
     }
 
-    const explanation = service.explain(query);
     const trace = service.query(query, { topK: Number(body.topK ?? 10) });
 
     return NextResponse.json({
@@ -29,7 +28,7 @@ export async function POST(req: Request) {
       converged: trace.converged,
       residual: trace.residual,
       took_ms: trace.tookMs,
-      frames: explanation.frames,
+      frames: trace.frames,
       seeds: trace.seeds.slice(0, 12).map((seed) => ({
         id: seed.id,
         seedScore: seed.seedScore,

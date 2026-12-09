@@ -15,14 +15,15 @@ const globalForDb = globalThis as unknown as {
 
 export function getService(): MemoryService {
   if (!globalForDb.__cortexService) {
-    const path = process.env.CORTEXDB_PATH ?? resolve(process.cwd(), "data", "cortexdb.db");
+    const demo = process.env.CORTEXDB_DEMO === "1";
+    const path = process.env.CORTEXDB_PATH ??
+      resolve(process.cwd(), "data", demo ? "demo.db" : "cortexdb.db");
     const service = new MemoryService({ dbPath: path });
 
-    // Seed a small demonstration corpus only when the database is empty, so the inspector
-    // is not a blank page on first run. Nothing is fabricated at query time: these are real
-    // rows going through the real write path.
-    if (service.stats().nodes === 0) {
-      seedDemo(service);
+    if (demo && !process.env.CORTEXDB_PATH) {
+      service.store.db.transaction(() => {
+        if (service.stats().nodes === 0) seedDemo(service);
+      }).immediate();
     }
 
     globalForDb.__cortexService = service;

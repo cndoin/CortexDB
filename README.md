@@ -343,9 +343,45 @@ For the engine itself:
 
 ```bash
 npm run benchmark      # writes BENCHMARK_RESULTS.json + .md
-npm test               # 251 unit tests
+npm test               # unit and MCP tests
 npm run typecheck      # tsc --noEmit, zero errors
 npm run dev            # inspector on http://127.0.0.1:3100
+```
+
+### CortexDB 2.0 development branch
+
+The inspector opens an empty database on first run. Set `CORTEXDB_DEMO=1` with
+`CORTEXDB_PATH` unset to open an isolated `data/demo.db`. Start the inspector in this
+mode for the Playwright suite.
+
+The SQLite migration adds explicit rollback markers and rebuilds the FTS index from
+stored text. New batch commits record each change, and rollback rejects older commits
+whose logs do not contain enough information to restore nodes and links exactly.
+Keep a database backup if you need to restore a point before one of those commits.
+
+| MCP setting | Behavior |
+|---|---|
+| `CORTEXDB_NEURAL=1` | Loads the bundled MiniLM encoder locally for context retrieval. The default uses sparse retrieval. |
+| `CORTEXDB_MODEL_DIR` | Locates the MiniLM cache. Use an absolute path if the client starts MCP outside the repo. The default is `./models`. |
+| `CORTEXDB_TOKENIZER_PATH` | Loads the target generation model’s tokenizer from a local directory and counts the rendered context fragment. MCP reports `estimated` when this setting is absent. |
+| `CORTEXDB_HYBRID=1` | Enables experimental dense and lexical candidate fusion when neural retrieval is enabled. |
+
+The 510-query synthetic corpus was rerun with the same quantized MiniLM encoder. The
+historical benchmark files in this repository preserve the original published run.
+
+| Run | Recall@10 | NDCG@10 | Rule Recall@10 | Stale-fact leakage |
+|---|---:|---:|---:|---:|
+| Original code, `ba6d7fd` | 96.67% | 71.98% | 75.00% | 0% |
+| Development branch, blended seeds | 96.67% | 70.57% | 75.00% | 0% |
+| Development branch, experimental hybrid | 93.14% | 64.05% | 88.33% | 0% |
+
+The blended run held recall and lost 1.41 points of NDCG@10 after the replacement
+chain change. Independent candidate fusion improved rule recall and reduced overall
+recall, so it remains opt-in. These measurements cover 6,820 synthetic memories.
+
+```bash
+npm run benchmark -- --suffix .v2
+npm run benchmark -- --hybrid --suffix .hybrid
 ```
 
 ### Use it as an MCP server

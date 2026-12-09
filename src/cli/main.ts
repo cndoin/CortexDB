@@ -704,9 +704,7 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
   line();
 
   if (!existsSync(dbPath)) {
-    // Not an error: the inspector seeds a demonstration corpus into an empty database so the
-    // page is not blank. Saying so prevents "did it create the file I asked for".
-    line(yellow("  the database does not exist yet; a demonstration corpus will be written"));
+    line(yellow("  the database does not exist yet; the inspector will open an empty database"));
     line();
   }
 

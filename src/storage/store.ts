@@ -9,18 +9,24 @@
  *   knew something else, so you cannot count what leaked, only that the current text looks
  *   right.
  *
- *   COMMITS ARE APPEND-ONLY. Every mutation records a row in `memory_commits` with an
- *   ordered list of operations. `rollback` replays those operations in reverse. Nothing is
- *   ever `DELETE`d by normal use, so a rollback to any earlier commit is exact.
+ *   Every service mutation records an ordered list of operations. Rollback replays these in
+ *   reverse and marks reverted commits so they cannot be applied twice.
  *
  *   FTS5 IS AN INDEX, NOT A SOURCE OF TRUTH. The FTS table is rebuilt from `memory_nodes`
- *   when it drifts, and triggers keep it in step. A corrupt index is recoverable; a corrupt
+ *   when it drifts, and storage writes keep it in step. A corrupt index is recoverable; a corrupt
  *   source of truth is not.
  */
 
 import Database from "better-sqlite3";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { lexicalTokens } from "../engine/text.js";
+
+function ftsContent(content: string): string {
+  // Preserve English FTS length and stemming. Separate Han characters before unicode61
+  // sees them, so it can match the same units used by lexicalTokens.
+  return content.normalize("NFKC").replace(/\p{Script=Han}/gu, (char) => ` ${char} `);
+}
 
 export interface StorageOptions {
   /** Path to the SQLite file, or ":memory:" for tests and benchmarks. */
@@ -36,6 +42,7 @@ export interface CommitRow {
   created_at: string;
   parent_id: number | null;
   op_count: number;
+  reverted: number;
 }
 
 export interface CommitOp {
@@ -50,10 +57,6 @@ export interface CommitOp {
 }
 
 const SCHEMA = `
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS memory_nodes (
   id                TEXT PRIMARY KEY,
   content           TEXT NOT NULL,
@@ -83,8 +86,7 @@ CREATE TABLE IF NOT EXISTS memory_edges (
   coactivation_count INTEGER NOT NULL DEFAULT 0
 );
 
--- A pair may carry at most one edge of each kind. Two REPLACED_BY edges out of the same
--- node would make the energy redirect ambiguous.
+-- A pair may carry at most one edge of each kind.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_edges_unique
   ON memory_edges(from_id, to_id, kind);
 CREATE INDEX IF NOT EXISTS idx_edges_from ON memory_edges(from_id);
@@ -147,11 +149,9 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
  */
 export class Store {
   readonly db: Database.Database;
-  private readonly path: string;
+
 
   constructor(options: StorageOptions) {
-    this.path = options.path;
-
     if (options.path !== ":memory:") {
       const resolved = resolve(options.path);
       const dir = dirname(resolved);
@@ -162,7 +162,23 @@ export class Store {
     }
 
     if (options.migrate !== false) {
-      this.db.exec(SCHEMA);
+      this.db.pragma("journal_mode = WAL");
+      this.db.pragma("synchronous = NORMAL");
+    }
+    this.db.pragma("foreign_keys = ON");
+    if (options.migrate !== false) {
+      this.db.transaction(() => {
+        this.db.exec(SCHEMA);
+        const columns = this.db.pragma("table_info(memory_commits)") as { name: string }[];
+        if (!columns.some((column) => column.name === "reverted")) {
+          this.db.exec(`
+            ALTER TABLE memory_commits ADD COLUMN reverted INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE memory_commits ADD COLUMN rollback_format INTEGER NOT NULL DEFAULT 1;
+            UPDATE memory_commits SET reverted = 1 WHERE message LIKE '% [reverted]';
+          `);
+          this.reindex();
+        }
+      }).immediate();
     }
   }
 
@@ -172,34 +188,41 @@ export class Store {
 
   // ---------------------------------------------------------------- nodes
 
-  upsertNode(node: Record<string, unknown>): void {
-    this.db
-      .prepare(
-        `INSERT INTO memory_nodes
-           (id, content, valid_from, invalidated_at, source_authority, alpha,
-            validation_count, last_activated_at, is_guardrail, session_id, topic, created_commit)
-         VALUES
-           (@id, @content, @valid_from, @invalidated_at, @source_authority, @alpha,
-            @validation_count, @last_activated_at, @is_guardrail, @session_id, @topic, @created_commit)
-         ON CONFLICT(id) DO UPDATE SET
-           content = excluded.content,
-           valid_from = excluded.valid_from,
-           invalidated_at = excluded.invalidated_at,
-           source_authority = excluded.source_authority,
-           alpha = excluded.alpha,
-           validation_count = excluded.validation_count,
-           last_activated_at = excluded.last_activated_at,
-           is_guardrail = excluded.is_guardrail,
-           session_id = excluded.session_id,
-           topic = excluded.topic,
-           created_commit = excluded.created_commit`
-      )
-      .run(node);
+  private nodeUpsert?: Database.Statement;
+  private nodeSelect?: Database.Statement;
+  private ftsDelete?: Database.Statement;
+  private ftsInsert?: Database.Statement;
 
-    this.db.prepare("DELETE FROM memory_fts WHERE id = ?").run(node.id);
-    this.db
-      .prepare("INSERT INTO memory_fts (id, content) VALUES (?, ?)")
-      .run(node.id, node.content);
+  upsertNode(node: Record<string, unknown>, previous = this.getNode(String(node.id))): void {
+    this.nodeUpsert ??= this.db.prepare(
+      `INSERT INTO memory_nodes
+         (id, content, valid_from, invalidated_at, source_authority, alpha,
+          validation_count, last_activated_at, is_guardrail, session_id, topic, created_commit)
+       VALUES
+         (@id, @content, @valid_from, @invalidated_at, @source_authority, @alpha,
+          @validation_count, @last_activated_at, @is_guardrail, @session_id, @topic, @created_commit)
+       ON CONFLICT(id) DO UPDATE SET
+         content = excluded.content,
+         valid_from = excluded.valid_from,
+         invalidated_at = excluded.invalidated_at,
+         source_authority = excluded.source_authority,
+         alpha = excluded.alpha,
+         validation_count = excluded.validation_count,
+         last_activated_at = excluded.last_activated_at,
+         is_guardrail = excluded.is_guardrail,
+         session_id = excluded.session_id,
+         topic = excluded.topic,
+         created_commit = excluded.created_commit`
+    );
+    this.nodeUpsert.run(node);
+
+    if (previous?.content === node.content) return;
+    if (previous) {
+      this.ftsDelete ??= this.db.prepare("DELETE FROM memory_fts WHERE id = ?");
+      this.ftsDelete.run(node.id);
+    }
+    this.ftsInsert ??= this.db.prepare("INSERT INTO memory_fts (id, content) VALUES (?, ?)");
+    this.ftsInsert.run(node.id, ftsContent(String(node.content)));
   }
 
   invalidateNode(id: string, invalidatedAt: string): void {
@@ -209,7 +232,8 @@ export class Store {
   }
 
   getNode(id: string): Record<string, unknown> | undefined {
-    return this.db.prepare("SELECT * FROM memory_nodes WHERE id = ?").get(id) as
+    this.nodeSelect ??= this.db.prepare("SELECT * FROM memory_nodes WHERE id = ?");
+    return this.nodeSelect.get(id) as
       | Record<string, unknown>
       | undefined;
   }
@@ -235,21 +259,38 @@ export class Store {
     kind: string;
     weight?: number;
   }): number {
-    const existing = this.db
-      .prepare(
-        "SELECT id FROM memory_edges WHERE from_id = ? AND to_id = ? AND kind = ?"
-      )
-      .get(edge.from_id, edge.to_id, edge.kind) as { id: number } | undefined;
+    return this.ensureEdge(edge).id;
+  }
 
-    if (existing) return existing.id;
+  private ensureEdge(edge: { from_id: string; to_id: string; kind: string; weight?: number }) {
+    const inserted = this.db.prepare(`
+      INSERT INTO memory_edges (from_id, to_id, kind, weight) VALUES (?, ?, ?, ?)
+      ON CONFLICT(from_id, to_id, kind) DO NOTHING
+      RETURNING id
+    `).get(edge.from_id, edge.to_id, edge.kind, edge.weight ?? 1) as { id: number } | undefined;
+    if (inserted) return { id: inserted.id, created: true };
+    const existing = this.db.prepare(`
+      SELECT id FROM memory_edges WHERE from_id = ? AND to_id = ? AND kind = ?
+    `).get(edge.from_id, edge.to_id, edge.kind) as { id: number };
+    return { id: existing.id, created: false };
+  }
 
-    const info = this.db
-      .prepare(
-        "INSERT INTO memory_edges (from_id, to_id, kind, weight) VALUES (?, ?, ?, ?)"
-      )
-      .run(edge.from_id, edge.to_id, edge.kind, edge.weight ?? 1.0);
-
-    return Number(info.lastInsertRowid);
+  recordEdgeInsert(
+    commit: ReturnType<Store["beginCommit"]>,
+    edge: Parameters<Store["upsertEdge"]>[0],
+  ): { id: number; created: boolean } {
+    const result = this.ensureEdge(edge);
+    if (result.created) {
+      commit.record({
+        seq: 0,
+        op: "insert",
+        target_kind: "edge",
+        target_id: String(result.id),
+        before_json: null,
+        after_json: JSON.stringify(this.getEdge(result.id)),
+      });
+    }
+    return result;
   }
 
   allEdges(): Record<string, unknown>[] {
@@ -298,7 +339,7 @@ export class Store {
 
     const info = this.db
       .prepare(
-        "INSERT INTO memory_commits (hash, message, created_at, parent_id) VALUES (?, ?, ?, ?)"
+        "INSERT INTO memory_commits (hash, message, created_at, parent_id, rollback_format) VALUES (?, ?, ?, ?, 2)"
       )
       .run(hash, message, createdAt, parent?.id ?? null);
 
@@ -349,19 +390,13 @@ export class Store {
    * they were reverted rather than deleted.
    */
   rollback(commitId: number): { undone: number; ops: number } {
-    const target = this.db
-      .prepare("SELECT id FROM memory_commits WHERE id = ?")
-      .get(commitId) as { id: number } | undefined;
+    return this.db.transaction(() => {
+      const affected = this.rollbackCandidates(commitId);
+      let ops = 0;
+      const markReverted = this.db.prepare(
+        "UPDATE memory_commits SET reverted = 1, message = message || ' [reverted]' WHERE id = ?"
+      );
 
-    if (!target) throw new Error(`no commit with id ${commitId}`);
-
-    const affected = this.db
-      .prepare("SELECT id FROM memory_commits WHERE id >= ? ORDER BY id DESC")
-      .all(commitId) as { id: number }[];
-
-    let ops = 0;
-
-    const undo = this.db.transaction(() => {
       for (const { id } of affected) {
         const recorded = this.commitOps(id);
 
@@ -396,18 +431,29 @@ export class Store {
         }
       }
 
-      // Mark the undone commits. Kept in the table so the history shows the reversion
-      // rather than pretending those commits never happened.
-      for (const { id } of affected) {
-        this.db
-          .prepare("UPDATE memory_commits SET message = message || ' [reverted]' WHERE id = ? AND message NOT LIKE '%[reverted]%'")
-          .run(id);
-      }
-    });
+      for (const { id } of affected) markReverted.run(id);
+      return { undone: affected.length, ops };
+    }).immediate();
+  }
 
-    undo();
+  rollbackCandidates(commitId: number): { id: number; message: string }[] {
+    const target = this.db.prepare("SELECT 1 FROM memory_commits WHERE id = ?").get(commitId);
+    if (!target) throw new Error(`no commit with id ${commitId}`);
 
-    return { undone: affected.length, ops };
+    const legacy = this.db.prepare(`
+      SELECT c.id FROM memory_commits c JOIN commit_ops o ON o.commit_id = c.id
+      WHERE c.id >= ? AND c.reverted = 0
+        AND c.rollback_format = 1 AND (
+          (o.target_id LIKE 'bulk:%' AND o.before_json IS NULL AND o.after_json IS NULL)
+          OR (c.message LIKE 'upsert % (replaces %' AND o.op = 'update' AND o.target_kind = 'node')
+        )
+      ORDER BY c.id DESC LIMIT 1
+    `).get(commitId) as { id: number } | undefined;
+    if (legacy) throw new Error(`Commit ${legacy.id} has incomplete legacy operation history; exact rollback requires a backup`);
+
+    return this.db.prepare(`
+      SELECT id, message FROM memory_commits WHERE id >= ? AND reverted = 0 ORDER BY id DESC
+    `).all(commitId) as { id: number; message: string }[];
   }
 
   /**
@@ -489,27 +535,22 @@ export class Store {
 
   /** Rebuild the FTS index from the source of truth. */
   reindex(): number {
-    const nodes = this.allNodes();
-    const rebuild = this.db.transaction(() => {
+    return this.db.transaction(() => {
+      const nodes = this.allNodes();
       this.db.exec("DELETE FROM memory_fts");
       const insert = this.db.prepare(
         "INSERT INTO memory_fts (id, content) VALUES (?, ?)"
       );
       for (const node of nodes) {
-        insert.run(node.id as string, node.content as string);
+        insert.run(node.id, ftsContent(String(node.content)));
       }
-    });
-    rebuild();
-    return nodes.length;
+      return nodes.length;
+    }).immediate();
   }
 
   /** Full-text search returning node ids ordered by BM25. Used by the lexical baselines. */
   ftsSearch(query: string, limit = 50): { id: string; bm25: number }[] {
-    const tokens = String(query ?? "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .split(" ")
-      .filter((token) => token.length > 1);
+    const tokens = [...new Set(lexicalTokens(query))];
 
     if (tokens.length === 0) return [];
 

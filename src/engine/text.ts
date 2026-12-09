@@ -32,30 +32,27 @@ const STOPWORDS = new Set([
   "should", "may", "might", "must", "not", "no", "yes",
 ]);
 
+/** Split Han characters individually so a short query can match a longer Chinese phrase. */
+export function lexicalTokens(text: string): string[] {
+  const value = String(text ?? "");
+  if (/^[\x00-\x7f]*$/.test(value)) return value.toLowerCase().match(/[a-z0-9]{2,}/g) ?? [];
+  const normalized = value.normalize("NFKC").toLowerCase();
+  return normalized.match(/\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{M}\p{N}]){2,}/gu) ?? [];
+}
+
 export function tokenize(text: string): string[] {
-  return String(text ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .split(" ")
-    .filter((token) => token.length > 1 && !STOPWORDS.has(token));
+  return lexicalTokens(text).filter((token) => !STOPWORDS.has(token));
 }
 
 /** Character 3-grams over a normalised token stream, for morphological fuzz. */
 export function charTrigrams(text: string): string[] {
-  const compact = String(text ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
+  const normalized = String(text ?? "").normalize("NFKC").toLowerCase();
+  const compact = normalized.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
   const grams: string[] = [];
-  const padded = ` ${compact} `;
+  const padded = /^[\x00-\x7f]*$/.test(compact) ? ` ${compact} ` : [...` ${compact} `];
 
   for (let i = 0; i + 3 <= padded.length; i++) {
-    const gram = padded.slice(i, i + 3);
-    if (/^[a-z0-9 ]{3}$/.test(gram) && gram.trim().length > 0) {
-      grams.push(gram);
-    }
+    grams.push(padded[i] + padded[i + 1] + padded[i + 2]);
   }
   return grams;
 }

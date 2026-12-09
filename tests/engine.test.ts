@@ -607,3 +607,44 @@ describe("text similarity", () => {
     assert.equal(similarity(a, b), similarity(b, a));
   });
 });
+
+describe("retrieval and compilation regressions", () => {
+  it("redirects a chain to the current revision and stops at cycles", () => {
+    const dead = (id: string) => node({ id, invalidated_at: "2026-01-01T12:00:00Z" });
+    const nodes = [dead("old"), dead("middle"), node({ id: "live" }), dead("cycleA"), dead("cycleB")];
+    const links = [
+      edge("old", "middle", "REPLACED_BY"),
+      edge("middle", "live", "REPLACED_BY"),
+      edge("cycleA", "cycleB", "REPLACED_BY"),
+      edge("cycleB", "cycleA", "REPLACED_BY"),
+    ];
+    const plan = buildTransitions(indexCorpus(nodes, links.reverse()), config);
+    assert.deepEqual(plan.transitions.get("old"), [["live", 1]]);
+    assert.equal(plan.redirects.get("middle"), "live");
+    assert.equal(plan.redirects.has("cycleA"), false);
+  });
+
+  it("can seed an independent semantic candidate with no vocabulary overlap", () => {
+    const corpus = indexCorpus(
+      [node({ id: "lexical", content: "invoicing queue" }), node({ id: "semantic", content: "ledger worker" })],
+      [],
+      new Map([["lexical", new Float32Array([0, 1])], ["semantic", new Float32Array([1, 0])]]),
+    );
+    const seeds = buildSeedVector(corpus, "invoicing queue", { ...config, seedMode: "hybrid" }, new Float32Array([1, 0]));
+    assert.ok(seeds.has("lexical"));
+    assert.ok(seeds.has("semantic"));
+  });
+
+  it("checks rendered XML against the supplied tokenizer and reports all omitted memories", () => {
+    const corpus = indexCorpus([node({ id: 'x"y', content: "计费配置 billing" })], []);
+    const trace = retrieve(corpus, "计费配置 billing", { config });
+    const countTokens = (text: string) => [...text].length;
+    const output = compile(trace.ranked, { maxTokens: 31, countTokens });
+    assert.equal(output.tokens, countTokens(output.text));
+    assert.ok(output.tokens <= 31);
+    assert.equal(output.omitted[0]?.id, 'x"y');
+    assert.ok(output.blocks.every((block) => block.items.length === 0 && block.tokens === 0));
+    const roomy = compile(trace.ranked, { maxTokens: 200, countTokens });
+    assert.match(roomy.text, /x&quot;y/);
+  });
+});

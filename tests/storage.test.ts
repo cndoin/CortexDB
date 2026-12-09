@@ -398,3 +398,103 @@ describe("bulk operations", () => {
     assert.equal(created, 0);
   });
 });
+
+describe("transaction and snapshot regressions", () => {
+  beforeEach(fresh);
+  afterEach(() => {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("undoes a failed replacement including the commit and FTS changes", () => {
+    service.bulkLoad([{ id: "old", content: "original" }]);
+    service.store.db.exec(`
+      CREATE TRIGGER reject_edge BEFORE INSERT ON memory_edges
+      BEGIN SELECT RAISE(ABORT, 'injected failure'); END
+    `);
+    assert.throws(() => service.upsert({ id: "next", content: "replacement", replaces: ["old"] }), /injected failure/);
+    assert.equal(service.store.getNode("next"), undefined);
+    assert.equal(service.store.getNode("old")?.invalidated_at, null);
+    assert.equal(service.store.ftsSearch("replacement").length, 0);
+    assert.equal(service.log().length, 1);
+  });
+
+  it("restores nodes, edges and FTS after overlapping batch edits", () => {
+    service.bulkLoad([{ id: "a", content: "original" }, { id: "b", content: "target" }]);
+    service.bulkLink([{ from: "a", to: "b", kind: "SUPPORTS" }]);
+    const before = service.store.allNodes();
+    const edges = service.store.allEdges();
+    service.bulkLoad([{ id: "a", content: "intermediate" }, { id: "a", content: "edited" }, { id: "c", content: "inserted" }]);
+    const target = service.log()[0].id;
+    assert.deepEqual(service.store.allEdges(), edges);
+    service.bulkLink([{ from: "a", to: "c", kind: "CAUSED_BY" }]);
+    service.bulkInvalidate([{ id: "b", at: new Date().toISOString() }]);
+    assert.equal(service.rollback(target).undone, 3);
+    assert.deepEqual(service.store.allNodes(), before);
+    assert.deepEqual(service.store.allEdges(), edges);
+    assert.equal(service.store.ftsSearch("edited").length, 0);
+    assert.equal(service.store.ftsSearch("original")[0]?.id, "a");
+    assert.deepEqual(service.rollback(target), { undone: 0, ops: 0 });
+  });
+
+  it("removes just the newly added replacement edge when both endpoints already exist", () => {
+    service.bulkLoad([{ id: "a", content: "old" }, { id: "b", content: "original target" }]);
+    const edit = service.upsert({ id: "b", content: "updated target", replaces: ["a"] });
+    assert.equal(service.store.allEdges().length, 1);
+    service.rollback(edit.commit.id);
+    assert.equal(service.store.getNode("b")?.content, "original target");
+    assert.equal(service.store.allEdges().length, 0);
+  });
+
+  it("refreshes graph and node data after commits from another connection", () => {
+    const writer = new MemoryService({ dbPath: join(dir, "test.db") });
+    try {
+      assert.equal(service.query("旧的计费配置").ranked.length, 0);
+      writer.upsert({ id: "old", content: "旧的计费配置" });
+      assert.equal(service.query("计费配置").ranked[0]?.node.id, "old");
+      assert.equal(service.store.ftsSearch("计费配置")[0]?.id, "old");
+      const revision = writer.upsert({ id: "new", content: "采用审计流", replaces: ["old"] });
+      assert.equal(service.query("计费配置").ranked[0]?.node.id, "new");
+      writer.rollback(revision.commit.id);
+      assert.equal(service.query("计费配置").ranked[0]?.node.id, "old");
+    } finally {
+      writer.close();
+    }
+  });
+
+  it("rejects legacy rollback before touching any newer commit", () => {
+    const commit = service.store.beginCommit("bulk load 1 memories");
+    commit.record({
+      seq: 0, op: "insert", target_kind: "node", target_id: "bulk:1",
+      before_json: null, after_json: null,
+    });
+    service.store.db.prepare("UPDATE memory_commits SET rollback_format = 1 WHERE id = ?").run(commit.commitId);
+    const later = service.upsert({ content: "must survive" });
+    assert.throws(() => service.rollback(commit.commitId), /incomplete legacy operation history/);
+    assert.equal(service.store.getNode(later.node.id)?.content, "must survive");
+  });
+
+  it("encodes only new content after a concurrent edit and reuses the cached text after rollback", async () => {
+    const calls: string[][] = [];
+    service.upsert({ id: "item", content: "first version" });
+    await service.useEmbedder({
+      model: "test",
+      dimensions: 2,
+      isNeural: false,
+      async embed(texts) {
+        calls.push([...texts]);
+        return texts.map(() => new Float32Array([1, 0]));
+      },
+    });
+    const writer = new MemoryService({ dbPath: join(dir, "test.db") });
+    try {
+      const edit = writer.upsert({ id: "item", content: "second version" });
+      await service.queryAsync("version");
+      writer.rollback(edit.commit.id);
+      await service.queryAsync("version");
+      assert.deepEqual(calls, [["first version"], ["second version"], ["version"], ["version"]]);
+    } finally {
+      writer.close();
+    }
+  });
+});

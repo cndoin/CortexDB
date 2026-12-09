@@ -19,8 +19,6 @@ import {
   reinforce,
   retrieve,
   activityWeight,
-  buildTransitions,
-  traceIterations,
   type IndexedCorpus,
 } from "../engine/tc-synppr.js";
 import {
@@ -108,60 +106,76 @@ function rowToEdge(row: Record<string, unknown>): MemoryEdge {
   };
 }
 
-/** Monotonic, sortable, human-readable ids. Deliberately not random. */
+/** Sortable, human-readable ids. */
 function makeId(sequence: number): string {
   return `mem_${sequence.toString().padStart(6, "0")}`;
+}
+
+interface CorpusRows {
+  nodes: NodeRow[];
+  edges: Record<string, unknown>[];
+}
+
+interface EmbeddedSnapshot {
+  embeddings: Map<string, Float32Array>;
+  computed: number;
+  cached: number;
 }
 
 export class MemoryService {
   readonly store: Store;
   readonly config: SynPPRConfig;
-  private corpus: IndexedCorpus;
-  /**
-   * Neural embedder, when one has been attached.
-   *
-   * OPTIONAL, AND THAT IS A REAL LIMIT RATHER THAN A CONVENIENCE. Embedding every stored
-   * fact takes seconds and needs a 22MB model, so the service starts without one and the
-   * caller attaches it with `useEmbedder()`. Until then queries use the sparse seed path.
-   *
-   * The benchmark found this gap by measuring it: on the guardrail queries, going through
-   * this service scored 60.0% while the same engine driven directly with embeddings scored
-   * 65.0%. The production path was strictly worse than the benchmarked one, which is the
-   * kind of difference that makes a published number untrue for real users.
-   */
-  private embedder: Embedder | null = null;
-  private embeddings: Map<string, Float32Array> | undefined;
-  private embeddingModel: string | null = null;
+  private corpus: IndexedCorpus | undefined;
+  private dataVersion: number | undefined;
+  private fixedNow: number | undefined;
+  private readonly readCorpusRows: () => CorpusRows;
+  private neural?: {
+    embedder: Embedder;
+    snapshots: WeakMap<IndexedCorpus, Promise<EmbeddedSnapshot>>;
+  };
 
   constructor(options: ServiceOptions) {
     this.store = new Store({ path: options.dbPath });
-    this.config = { ...DEFAULT_CONFIG, ...(options.config ?? {}), now: Date.now() };
-    this.corpus = this.buildCorpus();
+    this.config = { ...DEFAULT_CONFIG, now: Date.now(), ...options.config };
+    this.fixedNow = options.config?.now;
+    this.readCorpusRows = this.store.db.transaction(() => ({
+      nodes: this.store.allNodes() as unknown as NodeRow[],
+      edges: this.store.allEdges(),
+    }));
   }
 
   close(): void {
     this.store.close();
   }
 
-  /** True when queries in this service use neural seed vectors. */
+  /** True when asynchronous queries have an embedding backend. */
   get usesNeuralSeeds(): boolean {
-    return this.embeddings !== undefined;
+    return this.neural !== undefined;
   }
 
-  /**
-   * Attach an embedder and embed every stored fact.
-   *
-   * Vectors go through the same SQLite cache the benchmark uses, keyed on content, so a
-   * second call with an unchanged corpus does no work. Returns the cache statistics so a
-   * caller can report them rather than guessing.
-   */
   async useEmbedder(embedder: Embedder): Promise<{ computed: number; cached: number }> {
-    this.embedder = embedder;
+    const corpus = this.indexed;
+    const snapshot = this.embedSnapshot(corpus, embedder);
+    const previous = this.neural;
+    const neural = { embedder, snapshots: new WeakMap([[corpus, snapshot]]) };
+    this.neural = neural;
+    try {
+      const { computed, cached } = await snapshot;
+      return { computed, cached };
+    } catch (error) {
+      if (this.neural === neural) this.neural = previous;
+      throw error;
+    }
+  }
 
-    const nodes = this.store.allNodes() as unknown as NodeRow[];
+  private async embedSnapshot(corpus: IndexedCorpus, embedder: Embedder): Promise<EmbeddedSnapshot> {
+    const modelKey = `${embedder.model}:${embedder.dimensions}`;
     const unique = new Map<string, string>();
-    for (const row of nodes) {
-      unique.set(embeddingKey(embedder.model, row.content), row.content);
+    const hashesByNode = new Map<string, string>();
+    for (const node of corpus.nodes.values()) {
+      const key = embeddingKey(modelKey, node.content);
+      unique.set(key, node.content);
+      hashesByNode.set(node.id, key);
     }
 
     const keys = [...unique.keys()];
@@ -169,13 +183,18 @@ export class MemoryService {
 
     const vectorsByHash = new Map<string, Float32Array>();
     for (const [hash, blob] of cachedRows) {
-      vectorsByHash.set(hash, unpackVector(blob));
+      if (blob.length === embedder.dimensions * Float32Array.BYTES_PER_ELEMENT) {
+        vectorsByHash.set(hash, unpackVector(blob));
+      }
     }
 
     const missing = keys.filter((key) => !vectorsByHash.has(key));
     if (missing.length > 0) {
       const texts = missing.map((key) => unique.get(key)!);
       const vectors = await embedder.embed(texts);
+      if (vectors.length !== texts.length || vectors.some((vector) => vector.length !== embedder.dimensions)) {
+        throw new Error(`Invalid embedding dimensions from ${embedder.model}`);
+      }
 
       const toPersist: {
         key: string;
@@ -198,228 +217,181 @@ export class MemoryService {
       this.store.saveEmbeddings(toPersist);
     }
 
-    // Re-key to node id, which is what the index uses.
-    const byNodeId = new Map<string, Float32Array>();
-    for (const row of nodes) {
-      const vector = vectorsByHash.get(embeddingKey(embedder.model, row.content));
-      if (vector) byNodeId.set(String(row.id), vector);
-    }
-
-    this.embeddings = byNodeId;
-    this.embeddingModel = embedder.model;
-    this.corpus = this.buildCorpus();
-
-    return { computed: missing.length, cached: cachedRows.size };
+    const embeddings = new Map<string, Float32Array>();
+    for (const [id, hash] of hashesByNode) embeddings.set(id, vectorsByHash.get(hash)!);
+    return { embeddings, computed: missing.length, cached: keys.length - missing.length };
   }
 
-  /** Drop the neural path and fall back to sparse seeds. */
   disableEmbedder(): void {
-    this.embedder = null;
-    this.embeddings = undefined;
-    this.embeddingModel = null;
-    this.corpus = this.buildCorpus();
+    this.neural = undefined;
   }
 
-  /**
-   * Query with the neural seed path when an embedder is attached.
-   *
-   * Separate from `query()` because encoding is asynchronous and the synchronous path is
-   * used by the compiler, the inspector and every existing test. Keeping both means nothing
-   * that works today changes behaviour.
-   */
-  async queryAsync(
-    text: string,
-    options?: { topK?: number; now?: number }
-  ): Promise<RetrievalTrace> {
-    const queryEmbedding =
-      this.embedder && this.embeddings
-        ? (await this.embedder.embed([text]))[0]
-        : undefined;
+  async queryAsync(text: string, options?: { topK?: number; now?: number }): Promise<RetrievalTrace> {
+    const neural = this.neural;
+    if (!neural) return this.query(text, options);
 
+    // Capture one consistent graph and its content. Awaiting the model cannot mix vectors
+    // from an older revision with a graph rebuilt by a concurrent write.
+    const corpus = this.indexed;
     const config = {
       ...this.config,
-      now: options?.now ?? this.config.now,
+      now: options?.now ?? this.fixedNow ?? Date.now(),
       topK: options?.topK ?? this.config.topK,
     };
+    let snapshot = neural.snapshots.get(corpus);
+    if (!snapshot) {
+      snapshot = this.embedSnapshot(corpus, neural.embedder).catch((error) => {
+        neural.snapshots.delete(corpus);
+        throw error;
+      });
+      neural.snapshots.set(corpus, snapshot);
+    }
 
-    return retrieve(this.corpus, text, { config, queryEmbedding });
-  }
-
-  /** Re-read the whole store into memory. Small corpora make this cheaper than caching. */
-  private buildCorpus(): IndexedCorpus {
-    const nodes = (this.store.allNodes() as unknown as NodeRow[]).map(rowToNode);
-    const edges = this.store.allEdges().map(rowToEdge);
-    return indexCorpus(nodes, edges, this.embeddings, this.embeddingModel ?? undefined);
+    const { embeddings } = await snapshot;
+    const [queryEmbedding] = await neural.embedder.embed([text]);
+    if (queryEmbedding?.length !== neural.embedder.dimensions) {
+      throw new Error(`Invalid query embedding from ${neural.embedder.model}`);
+    }
+    return retrieve(
+      { ...corpus, embeddings, embeddingModel: neural.embedder.model },
+      text,
+      { config, queryEmbedding },
+    );
   }
 
   refresh(now?: number): void {
-    if (now !== undefined) this.config.now = now;
-    else this.config.now = Date.now();
-    this.corpus = this.buildCorpus();
+    this.fixedNow = now;
+    this.corpus = undefined;
   }
 
   get indexed(): IndexedCorpus {
+    const version = this.store.db.pragma("data_version", { simple: true }) as number;
+    if (!this.corpus || version !== this.dataVersion) {
+      const { nodes, edges } = this.readCorpusRows();
+      this.corpus = indexCorpus(nodes.map(rowToNode), edges.map(rowToEdge));
+      this.dataVersion = version;
+    }
     return this.corpus;
   }
 
   // ---------------------------------------------------------------- writes
 
   upsert(input: UpsertInput): UpsertResult {
-    const content = String(input.content ?? "").trim();
-    if (!content) throw new Error("content is required");
+    const result = this.store.db.transaction(() => {
+      const content = String(input.content ?? "").trim();
+      if (!content) throw new Error("content is required");
 
-    const now = new Date().toISOString();
-    const source: SourceAuthority =
-      input.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
+      const now = new Date().toISOString();
+      const source: SourceAuthority =
+        input.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
 
-    const sequence =
-      (this.store.db.prepare("SELECT COUNT(*) AS n FROM memory_nodes").get() as { n: number })
-        .n + 1;
-
-    const id = input.id?.trim() || makeId(sequence);
-
-    const existing = this.store.getNode(id) as NodeRow | undefined;
-
-    const node: MemoryNode = {
-      id,
-      content,
-      valid_from: input.valid_from ?? now,
-      invalidated_at: null,
-      source_authority: source,
-      alpha: source === "USER_STATED" ? 1.0 : 0.6,
-      validation_count: existing?.validation_count ?? 0,
-      last_activated_at: existing?.last_activated_at ?? now,
-      is_guardrail: Boolean(input.is_guardrail),
-      session_id: String(input.session_id ?? ""),
-      topic: String(input.topic ?? ""),
-      created_commit: 0,
-    };
-
-    const commit = this.store.beginCommit(
-      `upsert ${id}${input.replaces?.length ? ` (replaces ${input.replaces.join(",")})` : ""}`
-    );
-
-    node.created_commit = commit.commitId;
-
-    commit.record({
-      seq: 0,
-      op: existing ? "update" : "insert",
-      target_kind: "node",
-      target_id: id,
-      before_json: existing ? JSON.stringify(existing) : null,
-      after_json: JSON.stringify(node),
-    });
-
-    this.store.upsertNode({
-      ...node,
-      is_guardrail: node.is_guardrail ? 1 : 0,
-    } as unknown as Record<string, unknown>);
-
-    // Supersede the nodes this one replaces, and redirect their outgoing mass here.
-    const superseded: string[] = [];
-
-    for (const oldId of input.replaces ?? []) {
-      const old = this.store.getNode(oldId) as NodeRow | undefined;
-      if (!old) continue;
-
-      // Do not re-invalidate something already invalidated: that would move its
-      // invalidated_at forward and corrupt the bi-temporal history.
-      if (old.invalidated_at === null) {
-        commit.record({
-          seq: 0,
-          op: "invalidate",
-          target_kind: "node",
-          target_id: oldId,
-          before_json: JSON.stringify(old),
-          after_json: JSON.stringify({ ...old, invalidated_at: now }),
-        });
-        this.store.invalidateNode(oldId, now);
-        superseded.push(oldId);
+      let id = input.id?.trim();
+      if (!id) {
+        const { n } = this.store.db.prepare("SELECT COUNT(*) AS n FROM memory_nodes").get() as { n: number };
+        let sequence = n + 1;
+        do {
+          id = makeId(sequence++);
+        } while (this.store.getNode(id));
       }
+      if (input.replaces?.includes(id)) throw new Error("a memory cannot replace itself");
 
-      // The REPLACED_BY edge is what the energy redirect follows. Its base weight is the
-      // largest of the four kinds precisely because it points at current truth.
-      const edgeId = this.store.upsertEdge({
-        from_id: oldId,
-        to_id: id,
-        kind: "REPLACED_BY",
-        weight: 2.0,
+      const existing = this.store.getNode(id) as NodeRow | undefined;
+
+      const node: MemoryNode = {
+        id,
+        content,
+        valid_from: input.valid_from ?? now,
+        invalidated_at: null,
+        source_authority: source,
+        alpha: source === "USER_STATED" ? 1.0 : 0.6,
+        validation_count: existing?.validation_count ?? 0,
+        last_activated_at: existing?.last_activated_at ?? now,
+        is_guardrail: Boolean(input.is_guardrail),
+        session_id: String(input.session_id ?? ""),
+        topic: String(input.topic ?? ""),
+        created_commit: 0,
+      };
+
+      const commit = this.store.beginCommit(
+        `upsert ${id}${input.replaces?.length ? ` (replaces ${input.replaces.join(",")})` : ""}`
+      );
+
+      node.created_commit = commit.commitId;
+
+      commit.record({
+        seq: 0,
+        op: existing ? "update" : "insert",
+        target_kind: "node",
+        target_id: id,
+        before_json: existing ? JSON.stringify(existing) : null,
+        after_json: JSON.stringify(node),
       });
 
-      if (!this.store.getEdge(edgeId)) {
-        commit.record({
-          seq: 0,
-          op: "insert",
-          target_kind: "edge",
-          target_id: String(edgeId),
-          before_json: null,
-          after_json: null,
+      this.store.upsertNode({
+        ...node,
+        is_guardrail: node.is_guardrail ? 1 : 0,
+      } as unknown as Record<string, unknown>);
+
+      // Supersede the nodes this one replaces, and redirect their outgoing mass here.
+      const superseded: string[] = [];
+
+      for (const oldId of input.replaces ?? []) {
+        const old = this.store.getNode(oldId) as NodeRow | undefined;
+        if (!old) continue;
+
+        // Do not re-invalidate something already invalidated: that would move its
+        // invalidated_at forward and corrupt the bi-temporal history.
+        if (old.invalidated_at === null) {
+          commit.record({
+            seq: 0,
+            op: "invalidate",
+            target_kind: "node",
+            target_id: oldId,
+            before_json: JSON.stringify(old),
+            after_json: JSON.stringify({ ...old, invalidated_at: now }),
+          });
+          this.store.invalidateNode(oldId, now);
+          superseded.push(oldId);
+        }
+
+        // The REPLACED_BY edge is what the energy redirect follows. Its base weight is the
+        // largest of the four kinds precisely because it points at current truth.
+        this.store.recordEdgeInsert(commit, {
+          from_id: oldId,
+          to_id: id,
+          kind: "REPLACED_BY",
+          weight: 2.0,
         });
       }
-    }
 
-    let edgeCount = 0;
-    for (const link of input.links ?? []) {
-      if (!this.store.getNode(link.to)) continue;
-      const before = this.store.db
-        .prepare(
-          "SELECT id FROM memory_edges WHERE from_id = ? AND to_id = ? AND kind = ?"
-        )
-        .get(id, link.to, link.kind) as { id: number } | undefined;
-
-      const edgeId = this.store.upsertEdge({
-        from_id: id,
-        to_id: link.to,
-        kind: link.kind,
-      });
-
-      if (!before) {
-        commit.record({
-          seq: 0,
-          op: "insert",
-          target_kind: "edge",
-          target_id: String(edgeId),
-          before_json: null,
-          after_json: null,
-        });
+      let edgeCount = 0;
+      for (const link of input.links ?? []) {
+        if (!this.store.getNode(link.to)) continue;
+        this.store.recordEdgeInsert(commit, { from_id: id, to_id: link.to, kind: link.kind });
+        edgeCount++;
       }
-      edgeCount++;
-    }
 
-    this.refresh();
-
-    return {
-      node,
-      superseded,
-      edges: edgeCount,
-      commit: { id: commit.commitId, hash: commit.hash },
-    };
+      return {
+        node,
+        superseded,
+        edges: edgeCount,
+        commit: { id: commit.commitId, hash: commit.hash },
+      };
+    }).immediate();
+    this.corpus = undefined;
+    return result;
   }
 
   recordCausal(from: string, to: string, kind: EdgeKind): { id: number; created: boolean } {
-    if (!this.store.getNode(from)) throw new Error(`no node ${from}`);
-    if (!this.store.getNode(to)) throw new Error(`no node ${to}`);
+    const result = this.store.db.transaction(() => {
+      if (!this.store.getNode(from)) throw new Error(`no node ${from}`);
+      if (!this.store.getNode(to)) throw new Error(`no node ${to}`);
 
-    const existing = this.store.db
-      .prepare("SELECT id FROM memory_edges WHERE from_id = ? AND to_id = ? AND kind = ?")
-      .get(from, to, kind) as { id: number } | undefined;
-
-    const commit = this.store.beginCommit(`edge ${from} -[${kind}]-> ${to}`);
-    const id = this.store.upsertEdge({ from_id: from, to_id: to, kind });
-
-    if (!existing) {
-      commit.record({
-        seq: 0,
-        op: "insert",
-        target_kind: "edge",
-        target_id: String(id),
-        before_json: null,
-        after_json: null,
-      });
-    }
-
-    this.refresh();
-    return { id, created: !existing };
+      const commit = this.store.beginCommit(`edge ${from} -[${kind}]-> ${to}`);
+      return this.store.recordEdgeInsert(commit, { from_id: from, to_id: to, kind });
+    }).immediate();
+    this.corpus = undefined;
+    return result;
   }
 
   /**
@@ -430,70 +402,72 @@ export class MemoryService {
    * MCP tool description says so explicitly rather than implying the engine knows.
    */
   reinforceNodes(ids: string[]): { nodes: number; edges: number; commit: { id: number; hash: string } } {
-    const commit = this.store.beginCommit(`reinforce ${ids.length} node(s)`);
+    const result = this.store.db.transaction(() => {
+      const commit = this.store.beginCommit(`reinforce ${ids.length} node(s)`);
 
-    const before = new Map<string, NodeRow>();
-    for (const id of ids) {
-      const row = this.store.getNode(id) as NodeRow | undefined;
-      if (row) before.set(id, row);
-    }
+      const before = new Map<string, NodeRow>();
+      for (const id of ids) {
+        const row = this.store.getNode(id) as NodeRow | undefined;
+        if (row) before.set(id, row);
+      }
 
-    const edgeBefore = new Map<number, Record<string, unknown>>();
-    for (const row of this.store.allEdges()) {
-      edgeBefore.set(Number(row.id), row);
-    }
+      const edgeBefore = new Map<number, Record<string, unknown>>();
+      for (const row of this.store.allEdges()) {
+        edgeBefore.set(Number(row.id), row);
+      }
 
-    const result = reinforce(this.corpus, ids, this.config);
+      const result = reinforce(this.indexed, ids, { ...this.config, now: this.fixedNow ?? Date.now() });
 
-    for (const node of result.nodes) {
-      const previous = before.get(node.id);
-      if (!previous) continue;
+      for (const node of result.nodes) {
+        const previous = before.get(node.id);
+        if (!previous) continue;
 
-      commit.record({
-        seq: 0,
-        op: "update",
-        target_kind: "node",
-        target_id: node.id,
-        before_json: JSON.stringify(previous),
-        after_json: JSON.stringify(node),
-      });
+        commit.record({
+          seq: 0,
+          op: "update",
+          target_kind: "node",
+          target_id: node.id,
+          before_json: JSON.stringify(previous),
+          after_json: JSON.stringify(node),
+        });
 
-      this.store.upsertNode({
-        ...node,
-        is_guardrail: node.is_guardrail ? 1 : 0,
-      } as unknown as Record<string, unknown>);
-    }
+        this.store.upsertNode({
+          ...node,
+          is_guardrail: node.is_guardrail ? 1 : 0,
+        } as unknown as Record<string, unknown>);
+      }
 
-    for (const edge of result.edges) {
-      const previous = edgeBefore.get(edge.id);
-      if (!previous) continue;
+      for (const edge of result.edges) {
+        const previous = edgeBefore.get(edge.id);
+        if (!previous) continue;
 
-      commit.record({
-        seq: 0,
-        op: "update",
-        target_kind: "edge",
-        target_id: String(edge.id),
-        before_json: JSON.stringify(previous),
-        after_json: JSON.stringify(edge),
-      });
-    }
+        commit.record({
+          seq: 0,
+          op: "update",
+          target_kind: "edge",
+          target_id: String(edge.id),
+          before_json: JSON.stringify(previous),
+          after_json: JSON.stringify(edge),
+        });
+      }
 
-    // Edge updates are applied one row at a time; a single prepared statement reused in a
-    // loop is the correct shape here, not a batch, because each row has its own values.
-    const update = this.store.db.prepare(
-      "UPDATE memory_edges SET weight = ?, coactivation_count = ? WHERE id = ?"
-    );
-    for (const edge of result.edges) {
-      update.run(edge.weight, edge.coactivation_count, edge.id);
-    }
+      // Edge updates are applied one row at a time; a single prepared statement reused in a
+      // loop is the correct shape here, not a batch, because each row has its own values.
+      const update = this.store.db.prepare(
+        "UPDATE memory_edges SET weight = ?, coactivation_count = ? WHERE id = ?"
+      );
+      for (const edge of result.edges) {
+        update.run(edge.weight, edge.coactivation_count, edge.id);
+      }
 
-    this.refresh();
-
-    return {
-      nodes: result.nodes.length,
-      edges: result.edges.length,
-      commit: { id: commit.commitId, hash: commit.hash },
-    };
+      return {
+        nodes: result.nodes.length,
+        edges: result.edges.length,
+        commit: { id: commit.commitId, hash: commit.hash },
+      };
+    }).immediate();
+    this.corpus = undefined;
+    return result;
   }
 
   /**
@@ -516,126 +490,98 @@ export class MemoryService {
       valid_from?: string;
     }[]
   ): number {
-    const commit = this.store.beginCommit(`bulk load ${rows.length} memories`);
-    const insert = this.store.db.prepare(
-      `INSERT OR REPLACE INTO memory_nodes
-         (id, content, valid_from, invalidated_at, source_authority, alpha,
-          validation_count, last_activated_at, is_guardrail, session_id, topic, created_commit)
-       VALUES (?, ?, ?, NULL, ?, ?, 0, ?, ?, ?, ?, ?)`
-    );
-    const clearFts = this.store.db.prepare("DELETE FROM memory_fts WHERE id = ?");
-    const fillFts = this.store.db.prepare(
-      "INSERT INTO memory_fts (id, content) VALUES (?, ?)"
-    );
-
-    const write = this.store.db.transaction(() => {
+    this.store.db.transaction(() => {
+      const commit = this.store.beginCommit(`bulk load ${rows.length} memories`);
+      const now = new Date().toISOString();
       for (const row of rows) {
-        const source: SourceAuthority =
-          row.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
-        const at = row.valid_from ?? new Date().toISOString();
+        const before = this.store.getNode(row.id);
+        const source = row.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
+        const at = row.valid_from ?? now;
+        const after = {
+          id: row.id,
+          content: row.content,
+          valid_from: at,
+          invalidated_at: null,
+          source_authority: source,
+          alpha: source === "USER_STATED" ? 1 : 0.6,
+          validation_count: 0,
+          last_activated_at: at,
+          is_guardrail: row.is_guardrail ? 1 : 0,
+          session_id: String(row.session_id ?? ""),
+          topic: String(row.topic ?? ""),
+          created_commit: commit.commitId,
+        };
 
-        insert.run(
-          row.id,
-          row.content,
-          at,
-          source,
-          source === "USER_STATED" ? 1.0 : 0.6,
-          at,
-          row.is_guardrail ? 1 : 0,
-          String(row.session_id ?? ""),
-          String(row.topic ?? ""),
-          commit.commitId
-        );
-
-        clearFts.run(row.id);
-        fillFts.run(row.id, row.content);
+        this.store.upsertNode(after, before);
+        commit.record({
+          seq: 0,
+          op: before ? "update" : "insert",
+          target_kind: "node",
+          target_id: row.id,
+          before_json: before ? JSON.stringify(before) : null,
+          after_json: JSON.stringify(after),
+        });
       }
-    });
+    }).immediate();
 
-    write();
-
-    commit.record({
-      seq: 0,
-      op: "insert",
-      target_kind: "node",
-      target_id: `bulk:${rows.length}`,
-      before_json: null,
-      after_json: null,
-    });
-
-    this.refresh();
+    this.corpus = undefined;
     return rows.length;
   }
 
   /** Invalidate many nodes at one instant, in a single commit. */
   bulkInvalidate(entries: { id: string; at: string }[]): number {
-    const commit = this.store.beginCommit(`invalidate ${entries.length} memories`);
-    const update = this.store.db.prepare(
-      "UPDATE memory_nodes SET invalidated_at = ? WHERE id = ? AND invalidated_at IS NULL"
-    );
+    this.store.db.transaction(() => {
+      const commit = this.store.beginCommit(`invalidate ${entries.length} memories`);
+      for (const entry of entries) {
+        const before = this.store.getNode(entry.id);
+        if (!before || before.invalidated_at !== null) continue;
+        this.store.invalidateNode(entry.id, entry.at);
+        commit.record({
+          seq: 0,
+          op: "invalidate",
+          target_kind: "node",
+          target_id: entry.id,
+          before_json: JSON.stringify(before),
+          after_json: JSON.stringify({ ...before, invalidated_at: entry.at }),
+        });
+      }
+    }).immediate();
 
-    const apply = this.store.db.transaction(() => {
-      for (const entry of entries) update.run(entry.at, entry.id);
-    });
-    apply();
-
-    commit.record({
-      seq: 0,
-      op: "invalidate",
-      target_kind: "node",
-      target_id: `bulk:${entries.length}`,
-      before_json: null,
-      after_json: null,
-    });
-
-    this.refresh();
+    this.corpus = undefined;
     return entries.length;
   }
 
-  /** Create many edges in one commit. Unknown endpoints are skipped, not thrown on. */
+  /** Create many edges in one commit. Unknown endpoints are skipped. */
   bulkLink(links: { from: string; to: string; kind: EdgeKind }[]): number {
-    const commit = this.store.beginCommit(`link ${links.length} edges`);
-    let created = 0;
-
-    const apply = this.store.db.transaction(() => {
+    const created = this.store.db.transaction(() => {
+      const commit = this.store.beginCommit(`link ${links.length} edges`);
+      let count = 0;
       for (const link of links) {
         if (!this.store.getNode(link.from) || !this.store.getNode(link.to)) continue;
-        const before = this.store.db
-          .prepare(
-            "SELECT id FROM memory_edges WHERE from_id = ? AND to_id = ? AND kind = ?"
-          )
-          .get(link.from, link.to, link.kind) as { id: number } | undefined;
-        if (before) continue;
-        this.store.upsertEdge({ from_id: link.from, to_id: link.to, kind: link.kind });
-        created++;
+        const { created } = this.store.recordEdgeInsert(commit, {
+          from_id: link.from,
+          to_id: link.to,
+          kind: link.kind,
+        });
+        if (created) count++;
       }
-    });
-    apply();
+      return count;
+    }).immediate();
 
-    commit.record({
-      seq: 0,
-      op: "insert",
-      target_kind: "edge",
-      target_id: `bulk:${created}`,
-      before_json: null,
-      after_json: null,
-    });
-
-    this.refresh();
+    this.corpus = undefined;
     return created;
   }
 
   // ---------------------------------------------------------------- reads
 
   query(text: string, options?: { topK?: number; now?: number }): RetrievalTrace {
-    if (options?.now !== undefined) this.config.now = options.now;
-
     const config: SynPPRConfig = {
       ...this.config,
+      now: options?.now ?? this.fixedNow ?? Date.now(),
       topK: options?.topK ?? this.config.topK,
     };
 
-    return retrieve(this.corpus, text, { config });
+    return retrieve(this.indexed, text, { config });
   }
 
   compileContext(
@@ -648,6 +594,17 @@ export class MemoryService {
     });
     const compiled = compile(trace.ranked, options);
     return { ...compiled, trace };
+  }
+
+  async compileContextAsync(
+    text: string,
+    options: CompilerOptions & { now?: number }
+  ): Promise<CompiledContext & { trace: RetrievalTrace }> {
+    const trace = await this.queryAsync(text, {
+      topK: Math.max(options.maxTokens, 50),
+      now: options.now,
+    });
+    return { ...compile(trace.ranked, options), trace };
   }
 
   /** Per-iteration damping trace, for the inspector's graph-walk panel. */
@@ -686,7 +643,7 @@ export class MemoryService {
         invalidated_at: node.invalidated_at,
         topic: node.topic,
         is_guardrail: node.is_guardrail,
-        activity: activityWeight(node, this.config),
+        activity: activityWeight(node, { ...this.config, now: this.fixedNow ?? Date.now() }),
       }))
       .sort((a, b) => Date.parse(b.valid_from) - Date.parse(a.valid_from));
   }
@@ -721,7 +678,7 @@ export class MemoryService {
 
   rollback(commitId: number) {
     const result = this.store.rollback(commitId);
-    this.refresh();
+    this.corpus = undefined;
     return result;
   }
 

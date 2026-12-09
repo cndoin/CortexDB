@@ -13,7 +13,7 @@ test.describe("inspector", () => {
     await page.goto("/");
 
     await expect(page.getByTestId("stats")).toBeVisible();
-    // The demo corpus is seeded on first run; the exact count may change as the seed grows,
+    // With CORTEXDB_DEMO=1 the demo corpus is seeded on first run; the exact count may change as the seed grows,
     // so this asserts the shape rather than a number that will rot.
     await expect(page.getByTestId("stats")).toContainText(/\d+ live/);
     await expect(page.getByTestId("stats")).toContainText(/\d+ invalidated/);

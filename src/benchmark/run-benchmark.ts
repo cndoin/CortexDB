@@ -206,6 +206,7 @@ export interface RunOptions {
   neural?: boolean;
   /** Where the ONNX weights live. */
   modelDir?: string;
+  seedMode?: SynPPRConfig["seedMode"];
 }
 
 export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkReport> {
@@ -290,7 +291,13 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
 
   // trace: false -- the benchmark never reads the residual curve, and recording 20 frames
   // per solve across 3,060 solves is measurable allocation for nothing.
-  const config: SynPPRConfig = { ...DEFAULT_CONFIG, now: clock, topK: K, trace: false };
+  const config: SynPPRConfig = {
+    ...DEFAULT_CONFIG,
+    now: clock,
+    topK: K,
+    trace: false,
+    seedMode: options.seedMode,
+  };
   // ---------------------------------------------------------------- embeddings
   //
   // Computed ONCE for the whole corpus and shared by every system that wants them: the dense

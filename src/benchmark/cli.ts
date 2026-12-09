@@ -228,15 +228,16 @@ export function renderMarkdown(report: BenchmarkReport): string {
 async function main() {
   const noise = Number(argValue("noise", "5000"));
   const outSuffix = argValue("suffix", "");
+  const seedMode = process.argv.includes("--hybrid") ? "hybrid" : "blended";
 
   console.log("CortexDB benchmark");
   console.log(`  distractors: ${noise}`);
-  console.log("  generating corpus...");
+  console.log(`  seed mode: ${seedMode}`);
 
   const started = Date.now();
-  const report = await runBenchmark({ noiseRecords: noise });
+  const report = await runBenchmark({ noiseRecords: noise, seedMode, neural: !process.argv.includes("--no-neural") });
 
-  console.log(`  corpus loaded and indexed in ${Date.now() - started}ms`);
+  console.log(`  benchmark completed in ${Date.now() - started}ms`);
   console.log("");
   console.log("");
   console.log(`  embeddings: ${report.embedding_model ?? "SPARSE TF-IDF (neural model unavailable)"}`);

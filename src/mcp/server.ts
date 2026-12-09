@@ -12,6 +12,7 @@
  * reads it.
  */
 
+import { resolve } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -20,12 +21,47 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 import { MemoryService } from "../storage/service.js";
+import { loadNeuralEmbedder } from "../engine/embedder.js";
 import { EDGE_KINDS } from "../engine/types.js";
 import { BUILTIN_GUARDRAILS, verifyAction, type GuardrailRule } from "../engine/guardrails.js";
 
 const DB_PATH = process.env.CORTEXDB_PATH ?? "./data/cortexdb.db";
 
-const service = new MemoryService({ dbPath: DB_PATH });
+const service = new MemoryService({
+  dbPath: DB_PATH,
+  config: { seedMode: process.env.CORTEXDB_HYBRID === "1" ? "hybrid" : "blended" },
+});
+
+let modelReady: Promise<unknown> | undefined;
+
+function prepareModel(): Promise<unknown> | undefined {
+  if (process.env.CORTEXDB_NEURAL !== "1") return undefined;
+  modelReady ??= loadNeuralEmbedder({
+    cacheDir: process.env.CORTEXDB_MODEL_DIR,
+    allowRemote: false,
+  }).then((embedder) => service.useEmbedder(embedder)).catch((error) => {
+    modelReady = undefined;
+    throw error;
+  });
+  return modelReady;
+}
+
+let tokenizerReady: Promise<(text: string) => number> | undefined;
+
+function prepareTokenizer(): Promise<(text: string) => number> | undefined {
+  const path = process.env.CORTEXDB_TOKENIZER_PATH;
+  if (!path) return undefined;
+  tokenizerReady ??= import("@huggingface/transformers")
+    .then(async ({ AutoTokenizer }) => {
+      const tokenizer = await AutoTokenizer.from_pretrained(resolve(path), { local_files_only: true });
+      return (text: string) => tokenizer.encode(text, { add_special_tokens: false }).length;
+    })
+    .catch((error) => {
+      tokenizerReady = undefined;
+      throw error;
+    });
+  return tokenizerReady;
+}
 
 const server = new Server(
   { name: "cortexdb", version: "0.1.0" },
@@ -265,14 +301,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const query = String(input.query ?? "");
         const maxTokens = Number(input.max_tokens ?? 800);
 
-        const compiled = service.compileContext(query, {
+        const [, countTokens] = await Promise.all([prepareModel(), prepareTokenizer()]);
+        const compiled = await service.compileContextAsync(query, {
           maxTokens: Number.isFinite(maxTokens) ? maxTokens : 800,
+          countTokens,
         });
 
         return ok({
           context: compiled.text,
           tokens: compiled.tokens,
           max_tokens: compiled.maxTokens,
+          token_count_mode: countTokens ? "tokenizer" : "estimated",
           // Surfaced prominently because a silent omission is the failure mode that
           // matters: an agent that does not read this will answer from partial context.
           omitted_count: compiled.omitted.length,
@@ -305,9 +344,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const commitId = Number(input.commit_id);
         if (!Number.isInteger(commitId)) return fail("commit_id must be an integer");
 
-        const diff = service.diff(commitId);
-        const log = service.log(200);
-        const affected = log.filter((entry) => entry.id >= commitId);
+        const { affected, diff } = service.store.db.transaction(() => ({
+          affected: service.store.rollbackCandidates(commitId),
+          diff: service.diff(commitId),
+        }))();
 
         return ok({
           would_revert_commits: affected.length,
@@ -321,34 +361,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const action = String(input.proposed_code_or_command ?? "");
         const contextQuery = String(input.context_query ?? "").trim();
 
-        // Which rules to check. With a context query, retrieve the guardrails the engine
-        // considers relevant -- which is the whole point of putting them in a memory in the
-        // first place: the rule that applies is not known ahead of time.
-        //
-        // Without one, check EVERY stored rule. That is the conservative direction: a
-        // verifier that silently checks nothing because it was not told what to look for is
-        // the failure mode that makes an interlock worse than none.
-        let rules: GuardrailRule[] = BUILTIN_GUARDRAILS;
-
-        if (contextQuery.length > 0) {
-          const relevant = service.query(contextQuery, { topK: 20 });
-
-          // Stored guardrails that the query actually reached, as prose-only rules.
-          //
-          // They are appended as `enforceable: false` rather than being guessed into a
-          // pattern: turning "never deploy on a Friday" into a regex automatically is
-          // exactly the kind of inference that produces a rule blocking the wrong thing.
-          const stored: GuardrailRule[] = relevant.ranked
-            .filter((entry) => entry.node.is_guardrail)
-            .filter((entry) => !BUILTIN_GUARDRAILS.some((rule) => rule.id === entry.node.id))
-            .map((entry) => ({
-              id: entry.node.id,
-              text: entry.node.content,
-              severity: "warn" as const,
-            }));
-
-          rules = [...BUILTIN_GUARDRAILS, ...stored];
-        }
+        const now = Date.now();
+        const nodes = contextQuery
+          ? service.query(contextQuery, { topK: 20, now }).ranked.map((entry) => entry.node)
+          : [...service.indexed.nodes.values()];
+        const builtinIds = new Set(BUILTIN_GUARDRAILS.map((rule) => rule.id));
+        const stored: GuardrailRule[] = nodes
+          .filter((node) =>
+            node.is_guardrail && node.invalidated_at === null &&
+            Date.parse(node.valid_from) <= now && !builtinIds.has(node.id)
+          )
+          .map((node) => ({ id: node.id, text: node.content, severity: "warn" }));
+        const rules = [...BUILTIN_GUARDRAILS, ...stored];
 
         const result = verifyAction(action, rules);
 
