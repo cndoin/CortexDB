@@ -680,8 +680,30 @@ export class Store {
               this.deleteNode(entry.target_id);
             } else {
               const before = entry.before_json ? JSON.parse(entry.before_json) : null;
-              if (before) this.upsertNode(before);
-              else this.deleteNode(entry.target_id);
+              if (before) {
+                // A REDACTED IMAGE NEEDS `content` PUT BACK, and this is where it is put back.
+                //
+                // With `redactLedgerContent` on, the image has no `content` key -- that is the whole point of the option and the
+                // reason one plaintext copy disappears. But `upsertNode` needs all fifteen fields, so a restore raised
+                // `Missing named parameter "content"`. Found by running a rollback against a redacted ledger rather than by
+                // reading the code: the option and rollback looked independent and are not.
+                //
+                // The text is taken from the live row, which is the value the image described. If the row is gone there is
+                // nothing to restore and the honest answer is to raise rather than write a fact with empty content.
+                if (before.content === undefined) {
+                  const live = this.getNode(String(before.id));
+                  if (live === undefined) {
+                    throw new Error(
+                      `cannot roll back ${String(before.id)}: the fact was deleted and its ledger image was redacted, so its ` +
+                        `text no longer exists anywhere`,
+                    );
+                  }
+                  before.content = live.content;
+                }
+                this.upsertNode(before);
+              } else {
+                this.deleteNode(entry.target_id);
+              }
             }
           } else if (entry.target_kind === "edge") {
             const edgeId = Number(entry.target_id);

@@ -87,6 +87,22 @@ export interface ServiceOptions {
      * impossible to tell; see docs/decisions/encryption-not-wired.md.
      */
     fullTextIndex?: boolean;
+
+    /**
+     * Keep `content` out of the commit ledger. Default `false`.
+     *
+     * The ledger stores a full row image per write, and that image measured IDENTICAL, key for key, to a `memory_nodes` row --
+     * `content` included. It is the last of the plaintext copies listed in docs/decisions/encryption-not-wired.md.
+     *
+     * With this on, those images keep every field rollback and idempotent replay need and drop only the text, which the live
+     * row still holds. Two consequences, both checked rather than hoped for: a privacy-erased write can no longer be replayed
+     * (its fact may be gone, so it raises instead of returning a redacted body), and a fact that has since been rewritten also
+     * refuses replay rather than returning the old text.
+     *
+     * Default stays `false` because a ledger that reconstructs history without the live table is genuinely useful, and because
+     * changing it silently would alter what an existing rollback restores.
+     */
+    redactLedgerContent?: boolean;
 }
 
 export interface UpsertInput {
@@ -204,6 +220,9 @@ export class MemoryService {
   private corpus: IndexedCorpus | undefined;
   private dataVersion: number | undefined;
   private fixedNow: number | undefined;
+
+  /** See ServiceOptions.redactLedgerContent. */
+  private redactLedgerContent: boolean = false;
   private readonly readCorpusRows: () => CorpusRows;
   private neural?: {
     embedder: Embedder;
@@ -214,6 +233,8 @@ export class MemoryService {
     this.store = new Store({ path: options.dbPath, readonly: options.readonly, fullTextIndex: options.fullTextIndex });
     this.config = { ...DEFAULT_CONFIG, now: Date.now(), ...options.config };
     this.fixedNow = options.config?.now;
+    // Whether ledger row images drop `content`. See ServiceOptions.redactLedgerContent and `ledgerImage`.
+    this.redactLedgerContent = options.redactLedgerContent === true;
     this.redirects = new TemporalRedirectIndex(this.store);
     this.readCorpusRows = this.store.db.transaction(() => ({
       nodes: this.store.allNodes() as unknown as NodeRow[],
@@ -407,9 +428,34 @@ export class MemoryService {
           if (previous.reverted) throw new Error("request_id belongs to a rolled-back write");
           const [recorded] = this.store.commitOps(previous.commit_id);
           if (!recorded?.after_json) throw new Error("Incomplete idempotent write history");
+
+          // THE NODE IS REBUILT FROM `memory_nodes`, NOT FROM THE LEDGER, when the ledger image is redacted.
+          //
+          // MEASURED, NOT ASSUMED: the ledger image and the live row have IDENTICAL key sets -- alpha, content,
+          // created_commit, id, invalidated_at, is_guardrail, last_activated_at, memory_type, recorded_at, session_id,
+          // source_authority, topic, valid_from, valid_to, validation_count -- so a sequential retry can be served from the
+          // table the row still lives in. That is what makes it possible to keep the plaintext out of the ledger, which is the
+          // last of the copies listed in docs/decisions/encryption-not-wired.md.
+          //
+          // A redacted image (`{"erased": true}`, written by lib/erase on a privacy delete) has no `content` key at all, so
+          // `content` in the parsed object is undefined. Substituting the live row is only valid when that row is the one the
+          // commit wrote, which `created_commit` proves; a superseded or deleted fact falls through to the original path and
+          // keeps the ledger's copy of the old values, because there the image is genuinely the only record.
+          const image = JSON.parse(recorded.after_json) as Partial<MemoryNode> & { erased?: boolean };
+          const restored =
+            image.content === undefined
+              ? (this.store.getNode(recorded.target_id) as unknown as NodeRow | undefined)
+              : undefined;
+          if (image.content === undefined && restored === undefined) {
+            throw new Error("privacy-erased write cannot be replayed; the fact no longer exists");
+          }
+          if (restored !== undefined && String(restored.created_commit) !== String(previous.commit_id)) {
+            throw new Error("privacy-erased write cannot be replayed; the fact has since been rewritten");
+          }
+
           return {
             ...JSON.parse(previous.result_json) as Pick<UpsertResult, "superseded" | "edges">,
-            node: JSON.parse(recorded.after_json) as MemoryNode,
+            node: (restored !== undefined ? nodeFromRow(restored as unknown as Record<string, unknown>) : image) as MemoryNode,
             commit: { id: previous.commit_id, hash: previous.hash },
           };
         }
@@ -465,8 +511,8 @@ export class MemoryService {
         op: existing ? "update" : "insert",
         target_kind: "node",
         target_id: id,
-        before_json: existing ? JSON.stringify(existing) : null,
-        after_json: JSON.stringify(node),
+        before_json: existing ? this.ledgerImageBefore(existing) : null,
+        after_json: this.ledgerImage(node),
       });
 
       this.store.upsertNode({
@@ -529,8 +575,8 @@ export class MemoryService {
             op: "invalidate",
             target_kind: "node",
             target_id: oldId,
-            before_json: JSON.stringify(old),
-            after_json: JSON.stringify(after),
+            before_json: this.ledgerImageBefore(old),
+            after_json: this.ledgerImage(after),
           });
 
           if (shouldCloseValidity) this.store.expireNode(oldId, nextValidTo);
@@ -691,8 +737,8 @@ export class MemoryService {
           op: "update",
           target_kind: "node",
           target_id: node.id,
-          before_json: JSON.stringify(previous),
-          after_json: JSON.stringify(node),
+          before_json: this.ledgerImageBefore(previous),
+          after_json: this.ledgerImage(node),
         });
 
         this.store.upsertNode({
@@ -710,7 +756,7 @@ export class MemoryService {
           op: "update",
           target_kind: "edge",
           target_id: String(edge.id),
-          before_json: JSON.stringify(previous),
+          before_json: this.ledgerImageBefore(previous),
           after_json: JSON.stringify(edge),
         });
       }
@@ -794,8 +840,8 @@ export class MemoryService {
           op: before ? "update" : "insert",
           target_kind: "node",
           target_id: row.id,
-          before_json: before ? JSON.stringify(before) : null,
-          after_json: JSON.stringify(after),
+          before_json: before ? this.ledgerImageBefore(before) : null,
+          after_json: this.ledgerImage(after),
         });
       }
     }).immediate();
@@ -849,8 +895,8 @@ export class MemoryService {
           op: "invalidate",
           target_kind: "node",
           target_id: entry.id,
-          before_json: JSON.stringify(before),
-          after_json: JSON.stringify(after),
+          before_json: this.ledgerImageBefore(before),
+          after_json: this.ledgerImage(after),
         });
         changed++;
       }
@@ -1010,6 +1056,45 @@ export class MemoryService {
    * Full weight rather than a boost, because a guardrail is not competing: it is present because it must be. This is the
    * same choice `routeQuery` already made, so the two paths now agree by construction.
    */
+  /**
+   * The row image written to the commit ledger.
+   *
+   * WHY THIS EXISTS. `commit_ops.after_json` / `before_json` hold a full node row, `content` included -- measured key-for-key
+   * identical to a `memory_nodes` row. That is the LAST of the plaintext copies listed in
+   * docs/decisions/encryption-not-wired.md, and it is recoverable rather than required: rollback needs the row to restore, and
+   * idempotent replay needs the node to return, and both can be served from the values here plus the fact that the live row is
+   * the same one. The text itself is the only field the ledger does not need, so it is the only one dropped.
+   *
+   * `content: undefined` is deliberate rather than an empty string. A redacted image has NO `content` key, which is the
+   * signal the idempotency path reads to know it must reconstruct the node from `memory_nodes` instead of trusting the ledger.
+   * An empty string would look like a fact whose text is empty, which is a different and wrong thing.
+   */
+  private ledgerImage(row: Record<string, unknown> | NodeRow | Partial<MemoryNode>): string {
+    if (this.redactLedgerContent !== true) return JSON.stringify(row);
+    const { content: _content, ...rest } = row as Record<string, unknown>;
+    return JSON.stringify(rest);
+  }
+
+  /**
+   * The PRE-write image, which is NOT redacted, and the asymmetry is deliberate.
+   *
+   * `after_json` describes a state the live row still holds, so dropping its `content` loses nothing: the text is one lookup away
+   * and the replay path above reconstructs it. `before_json` describes a state that NO LONGER EXISTS once the write lands. Its
+   * text is the only record of what was there before, so redacting it does not merely remove a copy -- it makes rollback restore
+   * the wrong value.
+   *
+   * MEASURED, TWICE. Rolling back a redacted ledger first raised `Missing named parameter "content"`, and after that was
+   * repaired by filling `content` from the live row, the rollback reported `undone: 1` and left the row holding the NEW text.
+   * Both failures came from treating the two images as interchangeable; they are not.
+   *
+   * So `redactLedgerContent` removes one copy and keeps one, which is honest: the ledger still holds the pre-write text because
+   * undo is impossible without it. A caller who wants that gone too needs retention or a privacy erase, not this option.
+   */
+  private ledgerImageBefore(row: Record<string, unknown> | NodeRow | Partial<MemoryNode>): string {
+    return JSON.stringify(row);
+  }
+
+
   private withGuardrails(ranked: ScoredNode[], now: number): ScoredNode[] {
     const present = new Set(ranked.map((entry) => entry.node.id));
     const missing = liveGuardrails(this.indexed.nodes.values(), now).filter((node) => !present.has(node.id));

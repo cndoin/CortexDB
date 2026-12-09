@@ -1020,6 +1020,19 @@ corpus — how many facts, when they were written, what kinds, how they connect 
 
 See [docs/decisions/encryption-at-rest.md](docs/decisions/encryption-at-rest.md) for the reasoning and the gap this leaves.
 
-> **Status: the module is implemented and verified; it is not yet wired into the read/write path.** Encrypting the store end
-> to end changes seeding, ranking and every export, and is tracked as the remaining work on module 18. It is reported as
-> not done rather than implied by the presence of the module.
+> **Status: the module is implemented and verified; it is not yet wired into the read/write path.** Two of the copies it
+> would have to cover are now removable — see below — so the remaining work is the encryption itself, not the plumbing.
+>
+> **Reducing the copies first.** A fact's text is stored in `memory_nodes.content`, and two other places duplicate it. Both
+> can now be removed:
+>
+> | option | removes | effect |
+> |---|---|---|
+> | `fullTextIndex: false` | the FTS table and its FTS5 shadow table | ranking is unchanged — measured, identical ids |
+> | `redactLedgerContent: true` | `content` in the ledger's **after**-images | replay reconstructs from the live row |
+>
+> The ledger's **before**-images keep their text, because that is the only record of what a fact said before a write and
+> rollback cannot restore without it. Removing it would make undo silently restore the newer value — which is worse than an
+> undo that refuses.
+>
+> With both options set, one copy of the text remains: `memory_nodes.content`, the one an encryption layer must cover.
