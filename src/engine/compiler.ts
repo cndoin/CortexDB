@@ -23,6 +23,7 @@
  */
 
 import { lexicalTokens } from "./text.js";
+import { mayEnterConstraints } from "./injection.js";
 import type { ScoredNode } from "./types.js";
 
 /**
@@ -237,9 +238,24 @@ export function compile(
         dedupeThreshold
     );
 
+  /**
+   * THE SECURITY BOUNDARY.
+   *
+   * A guardrail reaches the critical-constraints block only if it is user-stated AND contains no instruction
+   * override. The block is the one place the model is told to OBEY, so a memory that reassigns the model's
+   * role or claims a new system prompt must never land there -- otherwise the store has laundered an
+   * injection into a policy, and no later check can undo that.
+   *
+   * This costs a filter over the guardrails, which are few. Everything else in the pipeline can be
+   * approximate; this must not be, so it is checked here rather than trusted from earlier.
+   */
   const isTrustedConstraint = ({ node }: ScoredNode) =>
-    node.is_guardrail && node.source_authority === "USER_STATED";
+    node.is_guardrail &&
+    node.source_authority === "USER_STATED" &&
+    mayEnterConstraints(node).allowed;
   const guardrails = ranked.filter(isTrustedConstraint);
+  // A guardrail that failed the injection check is still RETURNED -- it may be exactly what the user needs to
+  // see -- but as a fact, where the model is told it is data.
   const facts = ranked.filter((entry) => !isTrustedConstraint(entry));
 
   const guardrailBlock: CompiledBlock = {
