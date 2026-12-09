@@ -23,10 +23,10 @@ Every system in this tier knows about `invalidated_at` and refuses to return a s
 
 | System | Tier | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms | p95 ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | A · fair | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | 0.00% | 11.02 | 12.56 |
-| Dense-Neural-Filtered | A · fair | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | 0.00% | 6.53 | 7.96 |
-| Static-Graph-PPR-Filtered | A · fair | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | 0.00% | 14.01 | 16.05 |
-| **TC-SynPPR** | A · ours | 95.88% | 96.67% | 70.60% | 0.620 | 0.00% | 0.00% | 5.15 | 6.34 |
+| BM25-Filtered | A · fair | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | 0.00% | 11.22 | 13.23 |
+| Dense-Neural-Filtered | A · fair | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | 0.00% | 6.57 | 8.25 |
+| Static-Graph-PPR-Filtered | A · fair | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | 0.00% | 15.26 | 17.97 |
+| **TC-SynPPR** | A · ours | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | 0.00% | 5.29 | 6.76 |
 
 ## Tier B — real-world default (not a fair fight)
 
@@ -34,8 +34,8 @@ These have **no** bi-temporal state: rows are appended and nothing knows the old
 
 | System | Tier | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak | Stale share | Mean ms | p95 ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Unfiltered | B · unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | 8.06% | 3.37 | 4.03 |
-| Standard-Dense-RAG-Unfiltered | B · unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | 7.98% | 6.90 | 8.49 |
+| BM25-Unfiltered | B · unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | 8.06% | 3.37 | 4.18 |
+| Standard-Dense-RAG-Unfiltered | B · unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | 7.98% | 6.87 | 8.68 |
 
 ## By query kind
 
@@ -79,7 +79,7 @@ An average over all queries hides the thing that matters, so this is broken out.
 | Multi-hop | 200 | 0.98% | 0.99% | 0.48% | 0.315 | 0.00% |
 | Migration (old vocab) | 50 | 0.98% | 0.98% | 0.62% | 0.495 | 0.00% |
 | Migration (control) | 50 | 1.00% | 1.00% | 0.90% | 0.861 | 0.00% |
-| Guardrail | 60 | 0.73% | 0.75% | 0.70% | 0.682 | 0.00% |
+| Guardrail | 60 | 0.67% | 0.67% | 0.65% | 0.650 | 0.00% |
 
 ### BM25-Unfiltered
 
@@ -107,19 +107,19 @@ Computed from the tables above by the runner, not asserted by the author. Tier A
 
 | Tier | Metric | Outcome | Winner | Margin |
 |---|---|---|---|---:|
-| fair | Recall@5 (%) vs fair baselines | win | TC-SynPPR | 12.15 |
-| fair | Recall@10 (%) vs fair baselines | win | TC-SynPPR | 10.40 |
-| fair | NDCG@10 (%) vs fair baselines | win | TC-SynPPR | 5.43 |
-| fair | MRR vs fair baselines | win | TC-SynPPR | 0.04 |
-| fair | Mean latency (ms) vs fair baselines | win | TC-SynPPR | 1.38 |
+| fair | Recall@5 (%) vs fair baselines | win | TC-SynPPR | 11.37 |
+| fair | Recall@10 (%) vs fair baselines | win | TC-SynPPR | 9.42 |
+| fair | NDCG@10 (%) vs fair baselines | win | TC-SynPPR | 4.92 |
+| fair | MRR vs fair baselines | win | TC-SynPPR | 0.03 |
+| fair | Mean latency (ms) vs fair baselines | win | TC-SynPPR | 1.28 |
 | fair | multihop Recall@10 (%) vs fair baselines | win | TC-SynPPR | 24.50 |
-| fair | guardrail Recall@10 (%) vs fair baselines | **loss** | Dense-Neural-Filtered | -8.33 |
+| fair | guardrail Recall@10 (%) vs fair baselines | **loss** | Dense-Neural-Filtered | -16.66 |
 | fair | migration_old_vocab Recall@10 (%) vs fair baselines | **loss** | Static-Graph-PPR-Filtered | -2.00 |
 | unfiltered | Stale-fact leakage (%) of an unfiltered store (not a fair fight) | **loss** | BM25-Unfiltered | 32.40 |
 
 ### Where TC-SynPPR loses the fair comparison
 
-- **guardrail Recall@10 (%) vs fair baselines** goes to **Dense-Neural-Filtered** by 8.33. Reported as a loss rather than explained away.
+- **guardrail Recall@10 (%) vs fair baselines** goes to **Dense-Neural-Filtered** by 16.66. Reported as a loss rather than explained away.
 - **migration_old_vocab Recall@10 (%) vs fair baselines** goes to **Static-Graph-PPR-Filtered** by 2.00. Reported as a loss rather than explained away.
 
 ## Reproducing

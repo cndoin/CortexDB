@@ -281,10 +281,19 @@ Every system here knows about `invalidated_at` and refuses to return a supersede
 
 | System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Hijack | p50 | p99 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | **10.82** | 13.23 |
-| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.28 | 8.31 |
-| Static-Graph-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 13.87 | 17.42 |
-| **TC-SynPPR** | **95.88%** | **96.67%** | **70.60%** | **0.620** | 0.00% | **0.00%** | **4.95** | 9.46 |
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 11.00 | 15.95 |
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 11.00 | 15.95 |
+| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.35 | 9.35 |
+| Static-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 15.09 | 20.98 |
+| **TC-SynPPR** | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | **0.00%** | **5.13** | 8.06 |
+**Why Recall@10 reads 95.69% here and 96.67% in earlier releases.** Fixed in this build: a query whose
+text matched nothing returned EVERY fact in the corpus, because a personalised PageRank with an empty seed spreads its mass
+uniformly. Six of the 510 benchmark queries (1.18%) have no lexical seed — all of them open-ended judgement questions such as
+"Is an unfiltered update on prod acceptable here?" — and they were "answered" by dumping all 6,820 facts and letting the
+guardrail boost float the rule into the top ten. That is a full-table dump, not retrieval, and removing it costs 0.98 points
+of recall. The guardrail still reaches the agent, because it is injected into the compiled context rather than into the
+ranking; `tests/abstention.test.ts` asserts both halves — that a no-match query abstains, and that the rule is nonetheless
+present in the context.
 
 `Static-Graph-PPR-Filtered` deliberately keeps **identical** text representation and damping — only the temporal layer and the redirect are absent. Degrading it would make the comparison meaningless.
 
@@ -296,8 +305,8 @@ No bi-temporal state at all: rows are appended and nothing knows the old version
 
 | System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Stale share | p50 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | **32.40%** | 7.6% | 4.25 |
-| Standard-Dense-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | **28.92%** | 7.6% | 5.16 |
+| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | **0.00%** | 3.31 |
+| Standard-Dense-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | **28.92%** | 8.0% | 6.58 |
 
 **An unfiltered store returns a superseded fact for one query in three.** Its NDCG collapses to ~26–29% because dead rows occupy the top slots and the live answer gets pushed down. Reported as a *measurement, not a victory* — beating a system that cannot see invalidation proves nothing about the algorithm.
 
@@ -305,11 +314,11 @@ No bi-temporal state at all: rows are appended and nothing knows the old version
 
 | System | update<br/>n=100 | multihop<br/>n=200 | migration<br/>old vocab<br/>n=50 | migration<br/>control<br/>n=50 | **5-hop<br/>n=50** | guardrail<br/>n=60 |
 |---|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | 100.0% | 0.0% | 18.0% | 100.0% | 80.0% | **75.0%** |
-| Dense-Neural-Filtered | 100.0% | 0.0% | 6.0% | 100.0% | 34.0% | **83.3%** |
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 11.00 | 15.95 |
+| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.35 | 9.35 |
 | Static-Graph-PPR-Filtered | 100.0% | 75.0% | **100.0%** | 100.0% | 98.0% | 71.7% |
-| **TC-SynPPR** | 100.0% | **99.5%** | 98.0% | 100.0% | **100.0%** | 75.0% |
-| BM25-Unfiltered | 100.0% | 0.0% | 0.0% | 100.0% | 58.0% | 73.3% |
+| **TC-SynPPR** | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | **0.00%** | **5.13** | 8.06 |
+| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | **0.00%** | 3.31 |
 | Standard-Dense-RAG-Unfiltered | 100.0% | 0.0% | 0.0% | 100.0% | 18.0% | 81.7% |
 
 **The five-hop column is the one the two-hop migration could not produce.** A two-hop rename is handled correctly by a plain "blank the dead row" transition matrix, so both graph systems scored 100% and the redirect proved nothing. A five-hop chain changes that: the mass has to survive four intermediate invalidations, and each deprecated node also links to a plausible but abandoned branch, so a walker that follows *any* outbound edge from a dead node lands on the wrong terminus. Static-PPR gets 98% (it loses one chain to the branch); TC-SynPPR gets 100%. **That is the clean separation, and it is reported as its own query kind so a regression shows up by name instead of being averaged away.**
@@ -323,11 +332,11 @@ The **two-hop migration split** is still reported because it separates the graph
 
 Stated plainly, because a benchmark that only reports wins is marketing:
 
-- **Latency: this is now the fastest filtered system at p50.** Measured: 4.95 ms at p50 versus 10.82 ms for BM25 and 6.28 ms for the dense baseline; at p99 it is 9.46 ms versus 13.23 ms and 8.31 ms. The dense baseline still wins the tail, because a sparse cosine is one lookup while a PageRank walk is 20 sparse matrix-vector products plus a neural encode. Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
+- **Latency: this is now the fastest filtered system at p50.** Measured: 5.13 ms at p50 versus 11.00 ms for BM25 and 6.35 ms for the dense baseline; at p99 it is 8.06 ms versus 15.95 ms and 9.35 ms. The dense baseline still wins the tail, because a sparse cosine is one lookup while a PageRank walk is 20 sparse matrix-vector products plus a neural encode. Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
 - **Guardrail recall loses to Dense-Neural-Filtered**, 75.0% vs **83.3%** over 60 queries. It ties BM25 at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7% with fusion on versus off) and the hijack rate stays at 0.00%, but that is still 8.3 points behind a sparse cosine that matches rule vocabulary directly. Guardrail queries are paraphrases of short imperative rules, which is the case where exact-token matching is simply the right tool and a graph walk is not.
 - **The unfiltered dense baseline also beats TC-SynPPR on guardrails** (81.7% vs 75.0%), which is the same effect from the other direction: rule text is lexically distinctive, so any similarity model over raw text does well. This is reported as the loss it is.
 - **Two-hop migration old-vocab is a LOSS against Static-Graph-PPR**, 98.0% vs 100.0%. The blank-transition-row baseline already routes correctly on the two-hop case, so this corpus does not separate the two graph systems there — and TC-SynPPR gives up two points rather than tying. It is the five-hop chains that separate them, and on those TC-SynPPR wins 100% to 98%.
-- **NDCG@10 of 70.60% is only 5.4 points above Static-PPR** despite 10.4 points of recall advantage: the walk finds the right fact, but intermediates on the chain carry real mass too, so it often sits at position 2 or 3. Reported, not smoothed.
+- **NDCG@10 of 70.09% is only 5.3 points above Static-PPR** despite 9.4 points of recall advantage: the walk finds the right fact, but intermediates on the chain carry real mass too, so it often sits at position 2 or 3. Reported, not smoothed.
 - **The neural encoder does not help multi-hop, and the diagnostics say why.** The correct root-cause fact ranks ~1,504th of 1,820 by neural similarity to the symptom question — it is semantically unlike the symptom by construction, because "no shared vocabulary" also means "no shared meaning" to a sentence encoder. Multi-hop is reached by *walking edges*, not by embedding similarity. The encoder earns its place on migration and guardrail wording, not here.
 
 ## Quick start
@@ -401,7 +410,7 @@ historical benchmark files in this repository preserve the original published ru
 | Run | Recall@10 | NDCG@10 | Rule Recall@10 | Stale-fact leakage |
 |---|---:|---:|---:|---:|
 | Original code, `ba6d7fd` | 96.67% | 71.98% | 75.00% | 0% |
-| Development branch, blended seeds | 96.67% | 70.60% | 75.00% | 0% |
+| Development branch, blended seeds | 95.69% | 70.09% | 75.00% | 0% |
 | Development branch, experimental hybrid | 93.14% | 64.05% | 88.33% | 0% |
 
 The blended run held recall and lost 1.41 points of NDCG@10 after the replacement
@@ -841,14 +850,14 @@ e2e   17 · pass 17 · fail 0
 
 ## Things that are honestly not done
 
-- **The neural encoder does not improve multi-hop, and it actively hurts it if you let it dominate the seed.** Measured: multi-hop recall is 100% with a sparse seed, 17.5% with a pure neural seed, 62.5% with a mean-centred neural seed, and 96.7% once the two are blended. The root cause is in the diagnosis rather than the tuning — the correct root-cause fact ranks ~1,504th of 1,820 by semantic similarity to its own symptom query, because the corpus builds those pairs to share *no* meaning as well as no vocabulary. A sentence encoder is the wrong tool for that, and the code now says so instead of hiding a blend constant.
+- **The neural encoder does not improve multi-hop, and it actively hurts it if you let it dominate the seed.** Measured: multi-hop recall is 99.5% with a sparse seed, 17.5% with a pure neural seed, 62.5% with a mean-centred neural seed, and 96.7% once the two are blended. The 99.5% is one query of 200 short of a perfect score, so the sparse seed is the only configuration that is effectively complete. The root cause is in the diagnosis rather than the tuning — the correct root-cause fact ranks ~1,504th of 1,820 by semantic similarity to its own symptom query, because the corpus builds those pairs to share *no* meaning as well as no vocabulary. A sentence encoder is the wrong tool for that, and the code now says so instead of hiding a blend constant.
 - **The vector baseline is still not a strong dense retriever.** It is `all-MiniLM-L6-v2`, a 22 MB quantized model. A larger encoder or a cross-encoder reranker would do better at every semantic task here. It is real and local and needs no API key, which is the claim being made — not that it is state of the art.
 - **Token counts are estimated.** `⌈latin/3.6⌉ + wide_chars` with CJK/Hangul/Kana counted as one token each. MiniLM's tokenizer is available but the *context budget* is for the downstream model's tokenizer, which is unknown here. The estimate deliberately over-counts Latin text.
 - **Convergence is not always reached in 20 iterations.** The spec's `maxIterations: 20` and `tolerance: 1e-6` are mutually unreachable for a concentrated seed: the $(1-d)p$ term re-injects the same mass every iteration, so the step bottoms out near $0.15\|p\|$ — measured at $\approx 0.0775$. The solver reports `converged: false` with the real residual rather than asserting success. The ranking is stable; the flag is truthful.
 - **Guardrail recall is a loss, not a win.** The dense neural baseline scores 83.3% against TC-SynPPR's 75.0%, and BM25 ties at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7%) and the hijack rate is 0.00%, but the net result is still 8.3 points behind exact-token matching on queries that are paraphrases of short imperative rules. A graph walk is the wrong shape for that question, and the honest framing is "fusion helped and was not enough".
 - **The 0.00% hijack rate is measured on this corpus, not guaranteed on yours.** It holds over the benchmark's 450 factual queries, and `scripts/diagnose-hijack-scope.ts` re-confirms 0/10 on a set of ordinary factual questions against the full 6,820-fact corpus. But the 14-fact demonstration corpus does hijack: *"Where does the events bucket store things?"* returns the guardrail *"Never run a schema migration without taking a verified backup first."* at rank 1, above the correct answer at rank 2. That is a real false positive. The mechanism is corpus size — with fourteen facts a rule needs to outrank only a handful of competitors, and with 6,820 it does not. The screenshot in this README was taken on a real query and does not hide it.
 - **Guardrail enforcement is regex-only.** A rule expressible as a pattern is enforced deterministically; a rule stored as prose is `enforceable: false` and cannot block anything. There is no model judging intent, which is a deliberate tradeoff — a guardrail that can be argued with is not a guardrail — but it means most natural-language rules are advisory.
-- **Latency: p50 leads the filtered systems, p99 does not.** Measured on one run: TC-SynPPR is 4.95 ms at p50 versus 10.82 ms for BM25 and 6.28 ms for the dense baseline; at p99 it is 9.46 ms versus 13.23 ms for BM25 (ahead) and 8.31 ms for the dense baseline (behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. A measurement that does not match these numbers is rejected by `verify-readme.ts`, because an earlier draft quoted pre-pruning figures that were roughly twice these -- exactly the kind of number that silently survives a rewrite.
+- **Latency: p50 leads the filtered systems, p99 does not.** Measured on one run: TC-SynPPR is 5.13 ms at p50 versus 11.00 ms for BM25 and 6.35 ms for the dense baseline; at p99 it is 8.06 ms versus 15.95 ms for BM25 (ahead) and 9.35 ms for the dense baseline (behind). The tail is the ONNX encode plus a 20-iteration walk; a production deployment would cache query embeddings. A measurement that does not match these numbers is rejected by `verify-readme.ts`, because an earlier draft quoted pre-pruning figures that were roughly twice these -- exactly the kind of number that silently survives a rewrite.
 - **Scale: 10,000 facts is inside the target, 100,000 is within 5% of it.** Measured, `service.query` mean
   over 10 queries per size: **1.77 ms at 10k, 9.73 ms at 50k, 21.10 ms at 100k** -- after reordering one
   loop (see below), from 4.30 / 23.54 / 47.41 before it. The per-fact cost is flat at

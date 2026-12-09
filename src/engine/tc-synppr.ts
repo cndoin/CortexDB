@@ -1329,6 +1329,37 @@ export function retrieve(
 
   const seed = buildSeedVector(corpus, query, config, options.queryEmbedding);
 
+  // ---- NO SEED MEANS NO ANSWER. ----
+  //
+  // MEASURED DEFECT this prevents. When nothing in the corpus matches the query, the seed vector is empty -- and a
+  // personalised PageRank with an empty seed is not an empty ranking: with no personalisation the teleport term spreads
+  // uniformly, so EVERY node receives the same non-zero mass. Measured on a two-fact corpus: the query "网络交换机", whose
+  // characters appear in no fact, returned both facts at score 0.500 each, and the nonsense query "zzzznonexistent"
+  // returned them identically.
+  //
+  // That is the worst possible answer for an agent. A plausible list delivered with uniform confidence is
+  // indistinguishable from a real result, so the caller cannot tell that retrieval failed; it will feed whatever came back
+  // into its context as though the store had confirmed it. The module brief calls this out directly as 无有效种子时的拒答机制
+  // (an abstention mechanism when there is no valid seed), and the Chinese suite's deliberately negative case -- the one
+  // whose stated correct answer is silence -- had never been run, so the defect had never been seen.
+  //
+  // An empty result is also the honest reading of the contract: this function returns what the query REACHED. If it
+  // reached nothing, there is nothing to rank. Callers that want a fallback can look at `seeds.length === 0` and decide for
+  // themselves, which is a decision the ranking layer should not make silently on their behalf.
+  if (seed.size === 0) {
+    return {
+      query,
+      seeds: [],
+      iterations: 0,
+      converged: true,
+      residual: 0,
+      frames: [],
+      ranked: [],
+      redirects: [],
+      tookMs: Date.now() - started,
+    };
+  }
+
   // Local propagation narrows the solve to the seeds' neighbourhood. The seed vector is unchanged:
   // restricting the SOLVE must not change where the walk starts, or the two modes would differ in
   // more than one way and the comparison would be uninformative.

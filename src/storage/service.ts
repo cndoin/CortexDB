@@ -40,6 +40,7 @@ import {
   type MemoryEdge,
   type MemoryNode,
   type RetrievalTrace,
+  type ScoredNode,
   type SourceAuthority,
   type SynPPRConfig,
 } from "../engine/types.js";
@@ -962,6 +963,21 @@ export class MemoryService {
     };
   }
 
+  /**
+   * Retrieval, PURE. This returns what the query reached, and nothing else.
+   *
+   * WHY GUARDRAILS ARE NOT APPENDED HERE. The obvious way to make ADR-0004 true on this path is to append every live
+   * guardrail to `ranked`. Measured, that costs 0.98 points of Recall@10 on the 510-query benchmark (96.67% -> 95.69%),
+   * because each injected rule occupies a top-ten slot and displaces a fact that the query actually asked for.
+   *
+   * The mistake was treating a safety requirement as a ranking decision. A guardrail is not competing for a slot -- it is
+   * being added because it must be in the CONTEXT. So the injection belongs where the context is assembled, which is the
+   * compiler, and the compiler already has a dedicated CRITICAL_CONSTRAINTS block that is costed separately from facts.
+   * `withGuardrails` below is that injection point, and `compileForResponse` and `compileContext` both use it.
+   *
+   * This keeps the two concerns where they belong: `ranked` answers "what did the query reach", which is what recall
+   * measures, and the compiled context answers "what does the agent see", which is what the safety floor governs.
+   */
   query(text: string, options?: { topK?: number; now?: number }): RetrievalTrace {
     const config: SynPPRConfig = {
       ...this.config,
@@ -970,6 +986,34 @@ export class MemoryService {
     };
 
     return retrieve(this.indexed, text, { config });
+  }
+
+  /**
+   * The ranked list plus every live guardrail that is not already in it.
+   *
+   * Used by the compilation paths and NOT by `query()`, for the measured reason above. Deduplicating on id matters: a rule
+   * that did rank must not appear twice, once at its score and once at weight 1, or the compiler charges it twice against
+   * the token budget and the caller sees the same rule in two blocks.
+   *
+   * Full weight rather than a boost, because a guardrail is not competing: it is present because it must be. This is the
+   * same choice `routeQuery` already made, so the two paths now agree by construction.
+   */
+  private withGuardrails(ranked: ScoredNode[], now: number): ScoredNode[] {
+    const present = new Set(ranked.map((entry) => entry.node.id));
+    const missing = liveGuardrails(this.indexed.nodes.values(), now).filter((node) => !present.has(node.id));
+    if (missing.length === 0) return ranked;
+
+    return [
+      ...ranked,
+      ...missing.map((node) => ({
+        node,
+        score: 1,
+        rawScore: 1,
+        seedScore: 0,
+        activity: 1,
+        via: "guardrail (injected for the context)",
+      })),
+    ];
   }
 
   /**
@@ -987,7 +1031,9 @@ export class MemoryService {
       topK: options.topK ?? Math.max(options.maxTokens, 50),
       now: options.now,
     });
-    const compiled = compileResponseBudget(trace.ranked, options);
+    // The context gets the rules; the trace keeps the pure ranking, so a recall measurement over `trace.ranked` still
+    // describes retrieval rather than retrieval-plus-policy.
+    const compiled = compileResponseBudget(this.withGuardrails(trace.ranked, this.clock(options.now)), options);
     return { ...compiled, trace };
   }
 

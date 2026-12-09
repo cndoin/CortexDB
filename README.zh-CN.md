@@ -212,7 +212,7 @@ schema 迁移是**按列存在性**驱动的，不是按版本号：它读取 `t
 
 ```bash
 npm ci
-npm test              # 1205 项
+npm test              # 1222 项
 npm run typecheck     # tsc --noEmit
 npm run e2e           # 20 项浏览器 E2E
 npm run coverage      # 覆盖率（核心模块分支 89.50%）
