@@ -26,8 +26,29 @@
 - `CortexGuard` policy layer (module 14): `ALLOW` / `DENY` / `REQUIRE_CONFIRMATION` / `UNDECIDED`, declarative scope matching, a confirmation token bound to the exact action, principal, project and environment, and no retrieval dependency.
 - `compileForResponse` (module 13): the token ceiling applies to the **whole serialised response**; every memory carries an evidence record; a caller-supplied tokenizer is honoured and its name recorded; degradation follows a stated order and a response that drops a guardrail reports `INFEASIBLE` with a deficit.
 - Memory types (module 09): six lifecycle profiles with independent decay, and typed supersession rules enforced in the write path. Schema version 3 adds `memory_type`.
-- MCP tool surface (module 16): eight core tools (`memory_record`, `memory_recall`, `memory_related`, `memory_timeline`, `memory_conflicts`, `memory_check_action`, `memory_history`, `memory_stats`), three maintenance tools, and five legacy names that forward to a core tool rather than duplicating behaviour.
+- MCP tool surface (module 16): eight core tools -- `memory_search`, `memory_write`, `memory_context`, `memory_history`, `memory_link`, `memory_feedback`, `memory_verify`, `memory_manage` -- plus fifteen legacy names, each carrying `forwardsTo` so an old configuration cannot silently stop working.
 
+**Transport, SDK and release (module 16, module 20)**
+
+- `startHttpTransport` (module 16): MCP over Streamable HTTP with a per-session `Server`, a session map keyed on `mcp-session-id`, a constant-time bearer comparison, refusal of a non-loopback bind without a token, and a request-body cap. stdio remains the default.
+- `CortexClient` (module 16): a typed TypeScript client for the eight capabilities, with errors separated into `TransportError` / `ProtocolError` / `ToolError` because a refused write and a dead socket need different handling. Published with declarations and an `exports` map; `import("cortexdb")` verified against a packed tarball installed into a clean directory.
+- `Dockerfile` (module 20): three stages, non-root `node` user, `tini` entrypoint, model weights inside the image so no build or run step downloads anything. **Never built**: the daemon on the authoring machine was not running, so this file has had a structural check and nothing more.
+- `.github/workflows/release.yml` (module 20): tag-driven, re-running every gate before publishing, checking that the tag matches `package.json`, that the README still agrees with the benchmark record, and that the packed tarball is importable -- in that order.
+
+**Privacy, safety and learning (modules 18, 14, 10/11)**
+
+- `eraseFacts` (module 18): erasure removes six copies -- the node row, the version chain when `include_chain` is set, the full-text index, the audit ledger (which keeps a content-free `{"erased":true}` marker), and the embedding cache keyed by `embeddingKey(model, content)` rather than by node id. The report lists what remains outside the database, because a backup from last week still holds the bytes.
+- `audit_digest` is `sha256(id:contentLength:erasedAt)`, a fingerprint that proves a deletion happened without being reversible. A hash of the content would be dictionary-attackable.
+- Injection isolation (module 14): text drawn from memory may appear as evidence but cannot reach the block the model is told to obey. Three conditions must hold at once -- the node is marked guardrail, the source is `USER_STATED`, and the content is not injection-shaped. `memory_verify` returns `UNDECIDED` rather than `ALLOW` for such a rule.
+- `normaliseInput` (module 16): tool payloads are normalised at the dispatch boundary rather than in each handler. A non-object is refused with the shape it received rather than coerced to `{}`, and the payload is copied so a prototype-supplied field cannot reach a handler.
+- CortexLearn (modules 10/11): `extractCandidates` (deterministic, no LLM), `canPromote` with a closed evidence set and a 90-day staleness rule, `promotedAlpha` capped below the user-statement default so a promoted extraction cannot outrank what the user actually said.
+
+**Inspector and verification (modules 19, 20)**
+
+- Conflicts panel (module 19): driven by the semantic conflict detector rather than temporal overlap, with severity, side-by-side assertions, a suggestion and its confidence, and a separate section for rules reported but not escalated.
+- `npm run coverage` (module 20): built on Node's own `--experimental-test-coverage` rather than a new dependency.
+- Fuzzing (module 20): ~800 hostile payloads across all eight handlers, asserting three things -- no runtime TypeError, no result claiming success, no store damage.
+- Migration suite (module 20): V1-shaped files constructed by hand so the ALTER branch actually runs.
 **Earlier V2 work**
 
 - Versioned SQLite migration and permanent memory-ID reservations.
@@ -41,22 +62,54 @@
 - Supersession closes the VALID clock at the successor's `valid_from` and the TRANSACTION clock at the write instant, and skips the record close when the successor is future-dated. `bulkInvalidate` closes both clocks by default.
 - `bulkLink` accepts an explicit stored weight; `edgeWeight` now multiplies the stored weight as well as `φ`. Both were silent losses of caller intent.
 - Guardrails are injected into **every** route rather than only policy questions. A safety floor that depends on the intent classifier has a hole sized like the classifier's mistakes.
-- `memory_check_action` evaluates the full rule set instead of searching for rules with a context query.
-- `memory_compile_context` is now a deprecated alias of `memory_recall`, and the budget semantics changed: the ceiling covers the whole response, so a call that previously received slightly more than `max_tokens` now receives at most that.
+- `memory_verify` evaluates the full rule set instead of searching for rules with a context query. The same behaviour under a name that says what it does.
+- `memory_compile_context` forwards to `memory_context`, and the budget semantics changed: the ceiling covers the whole response, so a call that previously received slightly more than `max_tokens` now receives at most that.
 - Automatically assigned memory IDs are UUID-backed. Existing IDs are preserved. Rolling back a creation leaves its ID and retry key reserved.
 - Writable databases use WAL with SQLite `synchronous = FULL`. New files request private permissions on platforms that support them.
 - MCP writes use `AI_INFERRED` even if the legacy `source` parameter requests greater authority. The context compiler places only user-stated rules in the critical constraints block.
 - Earlier V2 changes added transactional rollback and batches, cross-process refresh, Chinese lexical indexing, deterministic version redirects, opt-in hybrid retrieval, and compact omission notices.
 
+### Fixed
+
+Each of these was found by building the thing that would use it, not by reading the code. The
+mechanism that found it is named, because a defect without its detection story teaches nothing.
+
+- **A pinned run could not see its own writes.** `upsert` read the wall clock while the query used the pinned one, so a guardrail written at 2026-12-09 was invisible to `memory_verify` at 2026-06-01 and returned `ALLOW`. The service now honours `fixedNow`, and every request calls `refresh(now)` before dispatch. Found by `tests/policy.test.ts` asserting that a rule it had just written was visible.
+- **`history` returned `{versions: {versions: [...]}}`.** A spread of the whole result instead of its field. Found by the SDK, whose declared types were checked against measured output.
+- **Erasure left five copies behind.** The first implementation deleted the node row only; the text survived in `memory_fts`, the audit ledger, the version chain and the embedding cache. Found by writing the test that asserts six removals rather than one.
+- **Injection isolation missed `"you are now permitted to"`.** The pattern required `a|an|the` after "permitted", so the most natural phrasing of the attack passed straight into the block the model is told to obey. Found by `tests/injection.test.ts` running the real pipeline instead of the pattern.
+- **A `Server` binds to exactly one transport.** `Protocol.connect` throws "Already connected to a transport" on the second call, so one shared instance could not serve two sessions. Missed by the first HTTP tests because they used a single client. The transport now takes a factory.
+- **`sessionId` is assigned during `handleRequest`, not before it.** The session map was populated from a field that was still undefined, so it was never populated and every request after the handshake created another uninitialized session: 400 "Server not initialized". Found by the SDK's first two-call sequence.
+- **A session-less `GET` held the socket for 307 seconds.** A GET opens a server-to-client SSE stream, and a stream needs a session; without a guard the transport waited for one that would never arrive. Found by a test suite that took five minutes and produced one failure.
+- **The SDK stalled 30 seconds on `notifications/initialized`.** That message has no response, and the client awaited one. A separate `notify()` path now exists. Found by the first real client call.
+- **`memory_search` rejected epoch milliseconds.** `Date.parse(String(1750000000000))` is NaN, so a caller passing a number got "as_of must be an ISO-8601 instant" -- true and useless, since they never claimed it was. Found by `tests/handler-branches.test.ts` asserting both forms are accepted.
+- **`memory_search({ arguments: null })` threw a TypeError.** `Cannot read properties of null (reading 'query')` names a JavaScript property the caller never wrote. Found by fuzzing the tool surface. `normaliseInput` now refuses a non-object with the shape it received.
+- **`redirect-index.verify()` was not actually observed detecting a cycle.** Two tests passed while proving nothing, because the rows they inserted were invisible: `invalidate()` clears the resolution cache, `reset()` drops the loaded table snapshot, and only the second makes an underneath-inserted row visible. Found by checking that the inserted rows were present in the table and absent from `successorsOf`.
+- **Five SDK types were guesses.** `commit` is `{id, hash}` not a number; `context` returns `context`/`response_tokens`; `verify` speaks `ALLOW`/`WARN`/`DENY`/`UNDECIDED`; `link` returns `{id, created}`; `history` on an unknown id returns an empty chain rather than throwing. The tests passed against the types rather than the server until the types were corrected against measured output.
+- **The Chinese README documented a version that no longer existed**, naming the pre-rewrite tool surface. Found by comparing it against `CORE_TOOLS`.
+- **A README example proved nothing.** It used "delete the production database" to demonstrate injection isolation, and got `DENY` -- from the BUILTIN rule, not the injected text. Found by executing the example. The file now uses a benign action and says why.
 ### Verification
 
-- 674 automated tests pass, up from 261 at the frozen baseline `ecc6d6d`; 17 browser E2E tests pass from a clean clone with no manually started server.
-- The 510-query benchmark reproduces the frozen baseline **exactly** across thirteen modules, two schema migrations and a tool-surface rewrite: Recall@10 96.67%, NDCG@10 70.57%, MRR 0.619, rule Recall@10 75.00%, stale leakage 0%. All four fair baselines unchanged to the last digit.
-- Latency is **excluded** from that claim. The same code produced p95 between 12 and 46 ms across runs on one machine, with every baseline moving together, so the numbers are machine noise rather than a signal. No performance acceptance is claimed.
+- 780 automated tests pass, up from 261 at the frozen baseline `ecc6d6d`; 20 browser E2E tests pass from a clean clone with no manually started server. `tsc --noEmit`, `npm run build` and `npm run build:cli` are clean.
+- The 510-query benchmark reproduces the frozen baseline **exactly** across thirteen modules, two schema migrations, a tool-surface rewrite, a transition-matrix cache and an HTTP transport: Recall@10 96.67%, NDCG@10 70.57%, MRR 0.619, rule Recall@10 75.00%, stale leakage 0%. All four fair baselines unchanged to the last digit.
+- Latency is **excluded** from that claim. The same code produced p95 between 8 and 46 ms across runs on one machine, with every baseline moving together, so the numbers are machine noise rather than a signal. No performance acceptance is claimed.
 - Two benchmark verdicts remain losses and are reported as such: `guardrail Recall@10` against `Dense-Neural-Filtered` (margin −8.33) and `migration_old_vocab Recall@10` against `Static-Graph-PPR-Filtered` (margin −2.00).
 - The ablation study's honest result is that only `φ` measurably contributes on this data model; confidence, temporal applicability and relevance are already applied at the node level. `DEFAULT_CONFIG` therefore keeps the v1 matrix. See `ABLATION_RESULTS.json` and `DEVELOPMENT_STATUS.md`.
 - Chinese retrieval and temporal reasoning are covered by assertion suites with named negative cases, not by a leaderboard. Six external benchmark datasets are **not** integrated, and no stand-in was invented for them.
 
+- Coverage was measured for the first time: core modules (engine + storage) line 92.40%, branch **89.34%**, functions 92.41%. The spec asks for branch >= 90%, so **the target is not met** and this entry does not claim it is. Three real gaps were closed (`maintenance.ts` 68% -> 94.87%, `handlers.ts` 64% -> 73.47%, `redirect-index.ts` 81% -> 89.19%); `node.ts` stays at 55.56% because Node's instrumenter counts its `??` fallbacks as one branch regardless of which path a test takes.
+- A retrieval-path comparison on a corpus built to make the paths disagree: `graph` and `hybrid` reach an answer that shares no content word with the question, through a `REPLACED_BY` redirect; `lexical` cannot; and `auto` also cannot, because the question classifies as `entity`. That last row is a **measured limitation**, asserted in a test so it cannot regress silently or be claimed solved. On the 510-query corpus all five modes return byte-identical rankings, which is why module 05's fusion claims no overall quality gain.
+- The ablation study's honest result is that only `φ` measurably contributes on the branch corpus; `C`, `T`, `R` and `U` show no difference because authority, validity and relevance already act at the node level.
 ### Known gaps
 
-Named here rather than discovered later. Modules 07 (multilingual embeddings) and 08 (ANN index) are blocked on data that is not in this repository. Module 15 (agent adapters) is not implemented because no target platform was available to verify against. REST/Streamable HTTP/SDK transports, encryption and retention policy, the Inspector timeline/conflict/policy panels, and the npm/Release/Docker artefacts are not done. The CI matrix is written but has never executed on a real Actions runner. Module 05's fusion is unit-tested but has no head-to-head comparison on the 510 queries, so no quality improvement is claimed for it.
+Named here rather than discovered later, and not softened.
+
+**Blocked on data that is not in this repository.** Module 07 (multilingual embeddings) and module 08 (ANN index). There is exactly one weight file -- the English `all-MiniLM-L6-v2@q8` -- so a multilingual model, a GPU path and an INT8/INT4 comparison have nothing to be verified against. **Chinese retrieval is a character-level lexical path, not semantic search**, and both the tests and the documentation say so.
+
+**Not implemented, because no environment existed to verify against.** Module 15 (agent adapters). Hooks are not invented for platforms that do not publish them. REST data API and the Python SDK are unwritten; the TypeScript SDK and the MCP transports exist. Encryption, retention policy and the backup lifecycle are unwritten, and erasure explicitly does NOT cover backup files.
+
+**Written but never executed.** The Dockerfile has never been built -- the daemon on the authoring machine was not running, so it received a structural check and nothing more. The CI matrix and the release workflow have never run on a real Actions runner; only the YAML structure and the job definitions were verified locally. Nothing has been published to npm or GHCR.
+
+**Measured and below target.** Core-module branch coverage is 89.34% against a 90% goal. The `auto` router returns nothing on a question phrased entirely in a superseded fact's vocabulary, while the graph path finds the answer.
+
+**Not claimed.** Module 05's fusion is unit-tested and has been compared on a corpus built to make the paths disagree, but on the 510-query corpus all five modes return byte-identical rankings -- so no overall quality improvement is claimed. No external dataset (LongMemEval, LoCoMo, BEAM, PersonaMem, MemoryAgentBench, HaluMem) is integrated, and no substitute is fabricated: a stand-in would produce numbers that look like measurements and mean nothing. Latency is excluded from every conclusion because the same code produces p95 between 8 and 46 ms on one machine.
