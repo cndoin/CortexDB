@@ -1,4 +1,4 @@
-﻿# CortexDB
+# CortexDB
 
 [![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
 [![Node 22+](https://img.shields.io/badge/node-22%2B-3c873a)](https://nodejs.org)
@@ -662,6 +662,20 @@ encode one query (ONNX)                      1.33 ms
 
 The honest summary is that the scheduled optimisation was worth 1.4 ms and the unscheduled one was worth 17 ms. Only the profiler knew that in advance, and I did not.
 
+
+---
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the two rules that shape everything else: no measurement may be
+invented, and no bar may be lowered to make a run green. It also lists the six places where code exists
+because a specific bug shipped once — read those tests before changing the code they guard.
+
+[SECURITY.md](SECURITY.md) covers reporting a vulnerability privately.
+
+If you are proposing an algorithm, the issue template asks for a reference implementation, an ablation, and
+**the result that would make you abandon the idea**. That last one is not a formality: two rounds were spent
+on an experiment that could not fail before anyone noticed the corpus could not discriminate.
 
 ---
 
