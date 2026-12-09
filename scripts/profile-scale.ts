@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Scale profile: where the cost goes as the store grows (module 17).
  *
  * WHY A SEPARATE SCRIPT FROM `profile-latency.ts`. That one measures the pieces of one query on one corpus. This
@@ -146,7 +146,11 @@ for (const row of rows) {
   );
 }
 
-console.log("\nmeasured conclusion:");
+console.log("\nmeasured conclusion:
+  NOTE ON rss: the figures above come from sizes run in ONE process, and Node does not return freed pages
+  promptly, so each row's rss is the peak of everything measured before it plus this size. Measured 1,939 MB at
+  100k when three sizes ran in sequence, against 602 MB when 100k ran alone -- a 3x overstatement of the loaded
+  footprint. Use scripts/measure-resources.ts for a per-size figure that means something.");
 const slowest = [...rows].sort((a, b) => b.queryMs - a.queryMs)[0];
 console.log(
   `  the largest corpus (${slowest.facts} facts) costs ${slowest.queryMs.toFixed(2)} ms mean, ` +

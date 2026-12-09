@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "measure:scan": "tsx scripts/measure-exact-scan.ts",
     "measure:index": "tsx scripts/measure-sparse-index.ts",
+    "measure:resources": "tsx --expose-gc scripts/measure-resources.ts",
     "test:python": "python sdk/python/test_client.py && python sdk/python/test_rate_limit.py",
     "measure:budget": "tsx scripts/measure-budget.ts",
     "coverage": "tsx --test --experimental-test-coverage --test-coverage-include=\"src/engine/*.ts\" --test-coverage-include=\"src/storage/*.ts\" --test-coverage-include=\"src/mcp/*.ts\" --test-coverage-include=\"src/sdk/*.ts\" tests/*.test.ts",

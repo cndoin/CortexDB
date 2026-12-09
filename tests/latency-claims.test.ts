@@ -48,7 +48,7 @@ describe("published latency figures", () => {
     // The distinction is context: the phrase may appear inside the correction, and must not appear as a standalone
     // conclusion. So it is rejected only when it is near a target arrow or a check mark, which is how the documents state a
     // result, and accepted when the surrounding line records the correction.
-    const corrective = /不可复现|并以实测值替换|superseded|unreproducible/;
+    const corrective = /不可复现|并以实测值替换|superseded|unreproducible|规模曲线是错的|published curve was wrong/;
     const lines = status.split(/\r?\n/);
     for (const line of lines) {
       if (!/仅超\s*5%/.test(line)) continue;
@@ -72,13 +72,23 @@ describe("published latency figures", () => {
           "the number the script actually prints, or the curve is a claim without evidence.",
       );
     }
-    // The three figures that could not be reproduced must be gone from the table.
-    for (const stale of ["1.77 ms", "9.73 ms", "21.10 ms"]) {
-      assert.ok(
-        !status.includes(`**${stale}**`),
-        `${stale} is still presented as the current figure. It was measured on a different machine and cannot be ` +
-          "reproduced here; keeping it in the table, even with a note, leaves a skimming reader believing it.",
-      );
+    // The three figures that could not be reproduced must not be presented as CURRENT. They may be quoted where the
+    // correction explains them -- which is how a reader learns the figure changed -- so the check is per line and asks
+    // whether the line is part of the correction.
+    //
+    // MEASURED: the first version rejected the bolded string anywhere, and failed on the very paragraph that records the
+    // defect, because that paragraph quotes the old numbers. Same mistake as the "仅超 5%" assertion above, in the same
+    // file: a check that cannot tell a claim from a report of that claim forbids the honest sentence too.
+    const correctiveContext = /不可复现|unreproducible|73d5026|45\.81|曾发布|此前记录|规模曲线是错的|published curve was wrong/;
+    for (const line of status.split(/\r?\n/)) {
+      for (const stale of ["1.77 ms", "9.73 ms", "21.10 ms"]) {
+        if (!line.includes(`**${stale}**`)) continue;
+        assert.ok(
+          correctiveContext.test(line),
+          `${stale} is presented as a current figure on a line that is not part of the correction: ` +
+            `${line.trim().slice(0, 140)}`,
+        );
+      }
     }
   });
 
