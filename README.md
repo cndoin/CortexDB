@@ -627,6 +627,44 @@ secret, not an identity — there is no per-user attribution, so this is a local
 transport rather than a multi-tenant service.
 
 ---
+## Credentials are redacted before they are stored
+
+A memory engine is where an agent writes down what it learned, and what it learned sometimes includes a key someone
+pasted. Redaction runs on every write, before the row exists:
+
+```jsonc
+// memory_write
+{ "content": "the prod key is AKIAIOSFODNN7EXAMPLE for deploy", "topic": "ops" }
+
+// stored, and returned
+{ "content": "the prod key is [redacted:aws-access-key] for deploy" }
+```
+
+**Injection defence and redaction are separate on purpose.** Injection asks *who wrote this* — is the text giving
+instructions? Redaction asks *what is in it* — is the text a credential? A trustworthy author can paste a key, and an
+attacker writing injection text may leak nothing. Conflating them would either miss pasted secrets or treat a leaked
+key as an attack.
+
+**A detector that flags everything is worse than none**, because the operator learns to click past it. Every pattern
+is anchored on a shape prose does not have, and two of them verify before reporting:
+
+| Pattern | Verification |
+|---|---|
+| `password:` / `token:` assignment | rejected when the value is a *reference*: `process.env.TOKEN`, `${API_KEY}`, `<your token>` |
+| 16-digit number | rejected unless it passes a Luhn sum — an order id or build number is not a card |
+
+Measured: **10/10** credential shapes found, **0/10** prose false positives, including the 16-digit order id and build
+number a shape-only rule would have flagged. Detected: provider keys (`sk-`, `ghp_`, `xox`), AWS key ids, JWTs, bearer
+headers, PEM private keys, connection strings with inline passwords, and Luhn-valid card numbers.
+
+**The policy is redact-and-store, not refuse.** Refusing loses the fact along with the secret; an agent that cannot
+record "the staging database is at host db-3" because a password shared the sentence will stop recording entirely,
+leaving the store with neither the secret nor the knowledge. `service.strictScreening = true` opts into refusal for
+high-confidence credentials.
+
+**What it cannot do, stated rather than implied:** it cannot find a secret with no recognisable shape. `the password is
+hunter2` is stored unchanged — there is no delimiter to anchor a pattern on, and a detector claiming to catch it would
+be claiming natural-language understanding. That case is pinned in `tests/redact.test.ts` so the limit stays visible.
 ## REST API, for callers that are not a model
 
 MCP is a protocol for a model talking to a tool. It is the wrong shape for a build script, a CI job, a
