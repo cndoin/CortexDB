@@ -18,6 +18,7 @@
  */
 
 import Database from "better-sqlite3";
+import { encryptText, decryptText, isEncrypted } from "./encryption.js";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { lexicalTokens } from "../engine/text.js";
@@ -54,6 +55,18 @@ export interface StorageOptions {
    * The benchmark needs it, so the default stays `true` and nothing that measures the baseline changes.
    */
   fullTextIndex?: boolean;
+  /**
+   * Encrypt `memory_nodes.content` at rest. Default `false`.
+   *
+   * MEASURED BEFORE THIS WAS OFFERED, not after: with `fullTextIndex:false` and `redactLedgerContent:true` an exhaustive scan
+   * of every table and column finds the text in exactly one place, `memory_nodes.content`. So one encryption point covers the
+   * whole database. With either of those options left at its default there is a second or third copy that this does NOT
+   * cover, and `inspect` reports which -- claiming otherwise would be the false assurance that
+   * docs/decisions/encryption-not-wired.md exists to prevent.
+   *
+   * The key is 32 bytes, supplied by the caller or loaded from `CORTEXDB_KEY_FILE` / `CORTEXDB_ENCRYPTION_KEY`.
+   */
+  encryptionKey?: Buffer;
 }
 
 export interface CommitRow {
@@ -399,6 +412,27 @@ export class Store {
       // Asking the file rather than the option is deliberate: a file that already has the index and is opened with
       // `fullTextIndex:false` keeps it (the drop is conditional on emptiness), so the two can legitimately disagree.
       this.ftsEnabled = this.probeFts();
+
+      // THE KEY IS VALIDATED AGAINST THE FILE, not merely stored.
+      //
+      // Opening an encrypted database without a key would otherwise read ciphertext as text and rank it: the ranking would
+      // silently return garbage, which is the failure mode this whole line exists to prevent. Opening a PLAINTEXT database with
+      // a key is fine -- mixed values pass through decryption unchanged -- so only the one direction is refused here.
+      if (options.encryptionKey !== undefined && options.encryptionKey.length !== 32) {
+        throw new Error(`encryptionKey must be 32 bytes, got ${options.encryptionKey.length}`);
+      }
+      this.encryptionKey = options.encryptionKey;
+      if (this.encryptionKey === undefined) {
+        const encrypted = this.db
+          .prepare("SELECT COUNT(*) AS n FROM memory_nodes WHERE content LIKE 'cdbe1:%'")
+          .get() as { n: number };
+        if (encrypted.n > 0) {
+          throw new Error(
+            `this database has ${encrypted.n} encrypted fact(s) but no key was supplied. Set CORTEXDB_ENCRYPTION_KEY or pass ` +
+              `StorageOptions.encryptionKey. Opening it without one would serve ciphertext to the ranking.`,
+          );
+        }
+      }
     } catch (error) {
       this.db.close();
       throw error;
@@ -440,6 +474,16 @@ export class Store {
   private nodeSelect?: Database.Statement;
   /** Whether the database actually has a memory_fts table. See StorageOptions.fullTextIndex. */
   private ftsEnabled = true;
+  /** Set when the caller asked for encryption; undefined means values are stored as given. See StorageOptions.encryptionKey. */
+  private encryptionKey: Buffer | undefined;
+
+  /**
+   * Whether a key is in use, for reporting. Deliberately a boolean and not the key: a getter that returned the Buffer would make
+   * it trivial for any diagnostic or log line to capture the key material.
+   */
+  get encryptionKeyPresent(): boolean {
+    return this.encryptionKey !== undefined;
+  }
   private ftsDelete?: Database.Statement;
   private ftsInsert?: Database.Statement;
 
@@ -470,7 +514,13 @@ export class Store {
     // A caller that does not know about memory_type gets an empty string rather than a missing bind, because
     // better-sqlite3 rejects a statement whose named parameters are absent -- and every diagnostic script and
     // test fixture predates this column.
-    this.nodeUpsert.run({ memory_type: "", ...node });
+    //
+    // ENCRYPTION HAPPENS HERE, in the ONE place a node's text reaches the database. Measured first: with
+    // `fullTextIndex:false` and `redactLedgerContent:true` the exhaustive scan finds the text in exactly one column,
+    // `memory_nodes.content`, so encrypting at this single write point covers the whole database -- no FTS copy, no
+    // ledger copy. The value written is ciphertext with a version prefix; `decryptRow` reverses it on the way out.
+    const row = this.encryptionKey === undefined ? node : { ...node, content: encryptText(String(node.content ?? ""), this.encryptionKey) };
+    this.nodeUpsert.run({ memory_type: "", ...row });
 
     if (!this.ftsEnabled) return;
     if (previous?.content === node.content) return;
@@ -501,18 +551,41 @@ export class Store {
       .run(invalidatedAt, id);
   }
 
+  /**
+   * Decrypt a row's text on the way out.
+   *
+   * The single counterpart to the encryption in `upsertNode`: every read path in this file goes through `getNode`,
+   * `allNodes` or `findNodes`, and each of them ends here. A read path added elsewhere that calls the raw statement instead
+   * would return ciphertext to the ranking, which is why the three callers are named above rather than left implicit.
+   *
+   * A row whose text is NOT prefixed passes through unchanged, so a plaintext database opened with a key still reads, and a
+   * partially migrated one does too. A prefixed value that fails to authenticate RAISES -- served garbage would be ranked as
+   * memory, which is worse than a failure.
+   */
+  private decryptRow<T extends Record<string, unknown> | undefined>(row: T): T {
+    if (this.encryptionKey === undefined || row === undefined) return row;
+    const content = row.content;
+    if (typeof content !== "string") return row;
+    return { ...row, content: decryptText(content, this.encryptionKey) } as T;
+  }
+
   getNode(id: string): Record<string, unknown> | undefined {
     this.nodeSelect ??= this.db.prepare("SELECT * FROM memory_nodes WHERE id = ?");
-    return this.nodeSelect.get(id) as
-      | Record<string, unknown>
-      | undefined;
+    return this.decryptRow(
+      this.nodeSelect.get(id) as
+        | Record<string, unknown>
+        | undefined,
+    );
   }
 
   allNodes(includeInvalidated = true): Record<string, unknown>[] {
     const sql = includeInvalidated
       ? "SELECT * FROM memory_nodes ORDER BY id"
       : "SELECT * FROM memory_nodes WHERE invalidated_at IS NULL ORDER BY id";
-    return this.db.prepare(sql).all() as Record<string, unknown>[];
+    const rows = this.db.prepare(sql).all() as Record<string, unknown>[];
+    // This is the corpus read: `MemoryService.indexed` builds from it and every ranking in the product is served from the
+    // result. Decrypting here rather than in the engine keeps the engine unaware that encryption exists.
+    return this.encryptionKey === undefined ? rows : rows.map((row) => this.decryptRow(row));
   }
 
   deleteNode(id: string): void {

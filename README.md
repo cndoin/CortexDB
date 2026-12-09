@@ -1020,19 +1020,27 @@ corpus — how many facts, when they were written, what kinds, how they connect 
 
 See [docs/decisions/encryption-at-rest.md](docs/decisions/encryption-at-rest.md) for the reasoning and the gap this leaves.
 
-> **Status: the module is implemented and verified; it is not yet wired into the read/write path.** Two of the copies it
-> would have to cover are now removable — see below — so the remaining work is the encryption itself, not the plumbing.
+> **Status: wired.** Pass `encryptionKey` (32 bytes) and a fact's text is encrypted in the column it is stored in. What
+> follows is what that does and does not mean.
 >
-> **Reducing the copies first.** A fact's text is stored in `memory_nodes.content`, and two other places duplicate it. Both
-> can now be removed:
+> **What it covers, and it depends on two other options.** A fact's text is duplicated unless both of these are set:
 >
-> | option | removes | effect |
+> | option | removes | measured |
 > |---|---|---|
-> | `fullTextIndex: false` | the FTS table and its FTS5 shadow table | ranking is unchanged — measured, identical ids |
-> | `redactLedgerContent: true` | `content` in the ledger's **after**-images | replay reconstructs from the live row |
+> | `fullTextIndex: false` | the FTS table and its FTS5 shadow table | 33.5% of the file; ranking unchanged, identical ids |
+> | `redactLedgerContent: true` | `content` in the ledger's after-images | replay reconstructs from the live row |
 >
-> The ledger's **before**-images keep their text, because that is the only record of what a fact said before a write and
-> rollback cannot restore without it. Removing it would make undo silently restore the newer value — which is worse than an
-> undo that refuses.
+> With both set, an exhaustive scan of every table and column finds the text in exactly one place — `memory_nodes.content` —
+> and that is what encryption seals. Without them the primary column is encrypted and two readable copies sit beside it.
+> `service.encryptionCoverage()` reports which case a database is in, computed from the file rather than from the options,
+> so a caller cannot believe it is covered when it is not.
 >
-> With both options set, one copy of the text remains: `memory_nodes.content`, the one an encryption layer must cover.
+> **What it does not cover, stated because it matters.** Ids, timestamps, `memory_type`, `source`, `topic`, guard flags,
+> edges and embeddings are not encrypted — they are ranking inputs, and encrypting them means decrypting per candidate. The
+> ledger's before-images keep the pre-write text, because rollback cannot restore without it. The file is not encrypted as a
+> file: an attacker still learns the shape and timing of the corpus. Encrypting the file itself would cover all of that at
+> once and remains a packaging decision.
+>
+> **Failure behaviour.** A value that fails to authenticate raises. Opening a file that holds encrypted rows without a key
+> raises at open time rather than serving ciphertext to the ranking. A plaintext row in an encrypted database passes through
+> unchanged, so a partly migrated file still reads.

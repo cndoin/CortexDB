@@ -103,6 +103,17 @@ export interface ServiceOptions {
      * changing it silently would alter what an existing rollback restores.
      */
     redactLedgerContent?: boolean;
+    /**
+     * Encrypt a fact's text at rest. Default: no encryption.
+     *
+     * Pass a 32-byte key, or set `CORTEXDB_ENCRYPTION_KEY` (64 hex characters) or `CORTEXDB_KEY_FILE` and let
+     * `loadOrCreateKey` supply one. Passed straight to `Store`.
+     *
+     * WHAT THIS COVERS, and it depends on the other two options: the ONLY plaintext copy is `memory_nodes.content` once
+     * `fullTextIndex:false` and `redactLedgerContent:true` are also set. `encryptionCoverage()` reports whether that holds
+     * for a given database, so a caller cannot believe it is encrypted when two copies are still readable.
+     */
+    encryptionKey?: Buffer;
 }
 
 export interface UpsertInput {
@@ -230,7 +241,7 @@ export class MemoryService {
   };
 
   constructor(options: ServiceOptions) {
-    this.store = new Store({ path: options.dbPath, readonly: options.readonly, fullTextIndex: options.fullTextIndex });
+    this.store = new Store({ path: options.dbPath, readonly: options.readonly, fullTextIndex: options.fullTextIndex, encryptionKey: options.encryptionKey });
     this.config = { ...DEFAULT_CONFIG, now: Date.now(), ...options.config };
     this.fixedNow = options.config?.now;
     // Whether ledger row images drop `content`. See ServiceOptions.redactLedgerContent and `ledgerImage`.
@@ -1094,6 +1105,55 @@ export class MemoryService {
     return JSON.stringify(row);
   }
 
+
+  /**
+   * Whether this database's fact text is actually encrypted, and if not, where the other copies are.
+   *
+   * WHY THIS REPORT EXISTS RATHER THAN A BOOLEAN ON THE OPTIONS. Encryption covers exactly one column, `memory_nodes.content`.
+   * Two other places can hold the same text -- the FTS table (with its FTS5 shadow table) and the ledger's row images -- and
+   * each is removed by a DIFFERENT option. A caller who set `encryptionKey` and believed themselves covered, while leaving
+   * `fullTextIndex` at its default, would have an encrypted primary column and two plaintext copies beside it. That is the
+   * false assurance `docs/decisions/encryption-not-wired.md` is about, so the answer is computed from the FILE, not from the
+   * options.
+   *
+   * `complete: true` means every copy found was marked encrypted. It does not mean the encryption is adequate for a threat
+   * model -- ids, timestamps, topics and edges are still readable, as that ADR states at length.
+   */
+  encryptionCoverage(): {
+    complete: boolean;
+    encrypted: boolean;
+    copies: { where: string; encrypted: boolean; rows: number }[];
+    uncovered: string[];
+  } {
+    const db = this.store.db;
+    const key = this.store.encryptionKeyPresent;
+
+    const copies: { where: string; encrypted: boolean; rows: number }[] = [];
+
+    const countNodes = db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN content LIKE 'cdbe1:%' THEN 1 ELSE 0 END) AS enc FROM memory_nodes").get() as {
+      n: number;
+      enc: number | null;
+    };
+    copies.push({ where: "memory_nodes.content", encrypted: (countNodes.enc ?? 0) === countNodes.n && countNodes.n > 0, rows: countNodes.n });
+
+    // Only present if the caller left the FTS index on. Asked of the database, because `probeFts` is the authority.
+    try {
+      const fts = db.prepare("SELECT COUNT(*) AS n FROM memory_fts").get() as { n: number };
+      copies.push({ where: "memory_fts.content", encrypted: false, rows: fts.n });
+    } catch {
+      // No FTS table: nothing to report, which is the good case.
+    }
+
+    // Ledger images are JSON, so a redacted one still parses; an unredacted one carries `content` verbatim.
+    // AFTER-images only: before-images deliberately keep the pre-write text, because rollback cannot restore without it.
+    const ledger = db
+      .prepare("SELECT COUNT(*) AS n FROM commit_ops WHERE after_json IS NOT NULL AND after_json LIKE '%\"content\":%'")
+      .get() as { n: number };
+    copies.push({ where: "commit_ops.after_json", encrypted: false, rows: ledger.n });
+
+    const uncovered = copies.filter((copy) => copy.rows > 0 && !copy.encrypted).map((copy) => copy.where);
+    return { complete: uncovered.length === 0, encrypted: key, copies, uncovered };
+  }
 
   private withGuardrails(ranked: ScoredNode[], now: number): ScoredNode[] {
     const present = new Set(ranked.map((entry) => entry.node.id));
