@@ -315,6 +315,43 @@ export const verify: ToolHandler = async (input, { service, now }) => {
 
 // ---------------------------------------------------------------------------- memory_context
 
+/**
+ * One page of the facts a compile could not fit, with the content so the caller can actually read them.
+ *
+ * The `omitted` list in the main payload carries only ids and reasons, because including content there would defeat
+ * the budget it was computed under. This page is the escape hatch: it returns text, and its own token count so a
+ * caller can decide whether the next page fits before asking for it.
+ *
+ * `next_offset` is null at the end rather than the offset of a full page. A caller reading a full page and inferring
+ * "there may be more" would make one extra request every time; a caller reading a short page and inferring "done"
+ * would silently stop early when the total happened to be an exact multiple of the limit.
+ */
+function pageOmitted(
+  omitted: { id: string; content: string; score: number; reason: string }[],
+  options: { offset: number; limit: number; countTokens?: (text: string) => number },
+) {
+  const start = Math.min(options.offset, omitted.length);
+  const slice = omitted.slice(start, start + options.limit);
+  const next = start + slice.length;
+
+  return {
+    offset: start,
+    limit: options.limit,
+    total: omitted.length,
+    returned: slice.length,
+    // Content included here on purpose: this is the page a caller asked for, not the budgeted response.
+    items: slice.map((entry) => ({
+      id: entry.id,
+      content: entry.content,
+      score: Number(entry.score.toFixed(4)),
+      reason: entry.reason,
+    })),
+    page_tokens: options.countTokens
+      ? options.countTokens(slice.map((entry) => entry.content).join("\n"))
+      : slice.reduce((sum, entry) => sum + Math.ceil(entry.content.length / 3.6), 0),
+    next_offset: next < omitted.length ? next : null,
+  };
+}
 export const context: ToolHandler = async (input, { service, now, countTokens }) => {
   const query = requires(input, "query");
   const maxTokens = Number(input.max_tokens ?? 800);
@@ -337,6 +374,19 @@ export const context: ToolHandler = async (input, { service, now, countTokens })
 
   // Only the routed call carries a plan, so the two are computed separately and the plan is read from the
   // routed result rather than probed on a union.
+  // PAGED RETRIEVAL OF WHAT DID NOT FIT (module 13: "omitted content is retrievable in pages").
+  //
+  // WHY THIS EXISTS RATHER THAN "ASK AGAIN WITH A BIGGER BUDGET". The `omitted` list told a caller that ten facts
+  // did not fit and suggested a larger `max_tokens` -- which is advice, not a capability: a caller that has already
+  // spent its context window cannot take it, and a caller with a hard 200-token ceiling can never retrieve fact
+  // eleven. `omitted_offset` / `omitted_limit` let the same query be walked page by page, so the whole result set
+  // is reachable under any budget.
+  //
+  // The page is returned as `omitted_page` with its own token count, so a caller can decide whether the next page
+  // fits before asking for it.
+  const omittedOffset = Math.max(0, Number(input.omitted_offset ?? 0) || 0);
+  const omittedLimit = Math.max(1, Number(input.omitted_limit ?? 10) || 10);
+
   const routed = useRouter ? service.compileRouteForResponse(query, options) : null;
   const compiled = routed ?? service.compileForResponse(query, options);
 
@@ -351,6 +401,9 @@ export const context: ToolHandler = async (input, { service, now, countTokens })
     deficit: compiled.deficit > 0 ? compiled.deficit : undefined,
     omitted_count: compiled.omitted.length,
     omitted: compiled.omitted.map((entry) => ({ id: entry.id, reason: entry.reason })),
+    // The page itself, with enough metadata to walk the whole set: a caller reads `next_offset === null` to know it
+    // is done rather than guessing from a short page.
+    omitted_page: pageOmitted(compiled.omitted, { offset: omittedOffset, limit: omittedLimit, countTokens }),
     deduplicated_count: compiled.deduplicated.length,
     adjustments: compiled.adjustments,
     blocks: compiled.blocks,

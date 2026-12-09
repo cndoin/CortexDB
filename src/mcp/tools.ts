@@ -171,6 +171,16 @@ export const CORE_TOOLS: ToolDefinition[] = [
           description: "Ceiling for the entire response. Defaults to 800.",
         },
         top_k: { type: "number", description: "Candidate pool size before packing. Defaults to 20." },
+        omitted_offset: {
+          type: "number",
+          description:
+            "Start of the page of facts that did not fit the budget. Walk omitted_page.next_offset until it is null " +
+            "to read everything under any ceiling. Defaults to 0.",
+        },
+        omitted_limit: {
+          type: "number",
+          description: "How many omitted facts one page carries. Defaults to 10.",
+        },
         as_of: {
           type: "string",
           description: "ISO-8601 instant to answer as of. Omit for now.",

@@ -100,7 +100,10 @@ export interface BudgetedContext {
    * apply to their own request.
    */
   deficit: number;
-  omitted: { id: string; score: number; reason: string; tokens: number }[];
+  // `content` is carried so `memory_context` can page the facts that did not fit (module 13). Without it the
+  // omitted list is a set of ids a caller cannot read, and "ask again with a bigger budget" is advice rather than a
+  // capability -- a caller with a hard ceiling could never retrieve fact eleven.
+  omitted: { id: string; content: string; score: number; reason: string; tokens: number }[];
   deduplicated: string[];
   /** Which counter produced every token number here. */
   tokenizer: string;
@@ -165,6 +168,7 @@ export function compileForResponse(
       deficit: envelopeTokens - maxTokens,
       omitted: ranked.map((entry) => ({
         id: entry.node.id,
+        content: String(entry.node.content ?? ""),
         score: entry.score,
         reason: "the response envelope alone exceeds the budget",
         tokens: 0,
