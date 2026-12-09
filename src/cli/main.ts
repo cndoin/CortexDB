@@ -784,6 +784,79 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
   // `db-backup` copies the SQLite file, which is only readable by this engine. `db-export` writes a documented,
   // versioned JSON document that another tool can read, and `db-import` merges one into a store. Snapshot is for
   // self-recovery; export is for the user owning their data.
+  // MARKDOWN IS A REVIEW FORMAT, NOT A BACKUP. It exists so a person can read what an agent remembered, correct it
+  // in an editor, and put it back. Everything it cannot carry is printed on successful export, because a user who
+  // treats it as a backup would lose the transaction clock and every edge weight.
+  if (args.command === "md-export" || args.command === "md-import") {
+    const { MemoryService } = await import("../storage/service.js");
+    const { exportMarkdown, importMarkdown } = await import("../storage/markdown.js");
+    const { readFileSync, writeFileSync } = await import("node:fs");
+
+    if (args.command === "md-export") {
+      const [target] = args.positionals;
+      if (!target) fail("usage: cortexdb md-export <file.md> [--db <path>] [--current-only]");
+
+      const service = new MemoryService({ dbPath: database });
+      try {
+        const result = exportMarkdown(service.allNodesAsNodes(), {
+          includeHistorical: !args.flags.has("current-only"),
+        });
+        const destination = resolve(target.replace(/^~(?=$|[\\/])/, homedir()));
+        writeFileSync(destination, result.markdown, "utf8");
+        line(`Markdown export: ${result.exported} fact(s) -> ${destination}`);
+        line("");
+        line(dim("This format is for review and editing, not backup. It cannot carry:"));
+        for (const item of result.lossy) line(dim(`  - ${item}`));
+        line(dim("Use `cortexdb db-export` for a lossless copy."));
+      } finally {
+        service.close();
+      }
+      return;
+    }
+
+    const [file] = args.positionals;
+    if (!file || args.positionals.length !== 1) {
+      fail("usage: cortexdb md-import <file.md> [--db <path>] [--dry-run]");
+    }
+    const source = resolve(file.replace(/^~(?=$|[\\/])/, homedir()));
+    const parsed = importMarkdown(readFileSync(source, "utf8"));
+
+    // Warnings are printed on every path, including a successful import. A hand-edited file usually has something
+    // the parser could not use, and hiding that would make the import look cleaner than it was.
+    if (parsed.warnings.length > 0) {
+      line(dim(`${parsed.warnings.length} line(s) could not be used:`));
+      for (const warning of parsed.warnings) line(dim(`  - ${warning}`));
+      line("");
+    }
+
+    if (args.flags.has("dry-run")) {
+      line(JSON.stringify({ facts: parsed.facts.length, dry_run: true }, null, 2));
+      return;
+    }
+
+    const service = new MemoryService({ dbPath: database });
+    try {
+      let inserted = 0;
+      for (const fact of parsed.facts) {
+        // A fact with no id gets one assigned by the write path, which is correct for a hand-written line: the
+        // user did not claim an identity, so inventing a stable one would be wrong.
+        const result = service.upsert({
+          ...(fact.id === undefined ? {} : { id: fact.id }),
+          content: fact.content,
+          ...(fact.valid_from === undefined ? {} : { valid_from: fact.valid_from }),
+          ...(fact.source_authority === undefined
+            ? {}
+            : { source: fact.source_authority as "USER_STATED" | "AI_INFERRED" }),
+          ...(fact.is_guardrail === undefined ? {} : { is_guardrail: fact.is_guardrail }),
+        });
+        if (result.node.id) inserted++;
+      }
+      line(`imported ${inserted} fact(s) from ${source}`);
+    } finally {
+      service.close();
+    }
+    return;
+  }
   if (args.command === "db-export" || args.command === "db-import") {
     const { MemoryService } = await import("../storage/service.js");
     const { parseExport, parseJsonl, toJsonlLines, planImport } = await import("../storage/portability.js");
@@ -872,6 +945,8 @@ function helpCommand(): void {
   line(`  doctor       Check that the server, database and agent configs are in place`);
   line(`  db-check     Inspect database and audit log integrity`);
   line(`  db-checkpoint  Run a passive WAL checkpoint`);
+  line(`  md-export    Write an editable Markdown view of the memory`);
+  line(`  md-import    Import facts from an edited Markdown file`);
   line(`  db-export    Write a portable JSON/JSONL export of every fact and edge`);
   line(`  db-import    Merge an export into a database (--dry-run reports first)`);
   line(`  db-backup    Copy a live database to a new snapshot file`);
@@ -922,6 +997,8 @@ export async function run(argv: string[]): Promise<void> {
       return;
     case "db-check":
     case "db-checkpoint":
+    case "md-export":
+    case "md-import":
     case "db-export":
     case "db-import":
     case "db-backup":
