@@ -854,44 +854,41 @@ export interface SolveResult {
  * it, which is what keeps the vector L1-normalised to 1 across iterations. Dropping it
  * would shrink the total every iteration and make the convergence test meaningless.
  */
-export function solve(
-  plan: TransitionPlan,
-  seed: Map<string, number>,
-  nodeIds: string[],
-  config: SynPPRConfig = DEFAULT_CONFIG
-): SolveResult {
+/**
+ * The CSR matrix for one (transition plan, row numbering) pair, built once per pair.
+ *
+ * MEASURED AT 100,000 FACTS, and this is where the latency actually was: `solve` cost 7.14 ms with maxIterations=20 and
+ * 7.47 ms with maxIterations=1. Identical -- so the iteration was never the cost, and two earlier rounds that optimised the
+ * iteration loop moved nothing. This construction was the cost, and it does not depend on the query.
+ *
+ * THE KEY CARRIES BOTH IDENTITIES, AND THAT IS NOT DEFENSIVE PADDING. Keying on the plan alone broke
+ * `tests/path-comparison.test.ts` -- 8/9 against a 9/9 baseline, with the graph path failing to reach an answer it had
+ * reached before. A plan is a property of the corpus and the weights; the row NUMBERING is a property of the id array handed
+ * in. `retrieve` asks for a narrowed id array over the same plan on the local-subgraph path, so a plan-only key serves the
+ * full corpus's row order to a matrix that must be indexed by the narrowed one.
+ *
+ * Every invalidation test I had written passed while that answer was wrong, because none of them varied the id array. The
+ * regression surfaced in an unrelated suite -- which is the argument for keeping suites that test behaviour rather than only
+ * the thing just changed.
+ *
+ * A nested WeakMap would retain the inner map as long as the outer key lives, so the entry stores the id array it was built
+ * against and compares identity explicitly.
+ */
+interface CsrMatrix {
+  rowPtr: Int32Array;
+  colIdx: Int32Array;
+  values: Float64Array;
+  dangling: Uint8Array;
+  nnz: number;
+}
+
+const csrCache = new WeakMap<TransitionPlan, { nodeIds: readonly string[]; matrix: CsrMatrix }>();
+
+function csrFor(plan: TransitionPlan, nodeIds: readonly string[], index: Map<string, number>): CsrMatrix {
+  const cached = csrCache.get(plan);
+  if (cached !== undefined && cached.nodeIds === nodeIds) return cached.matrix;
+
   const n = nodeIds.length;
-
-  // The id -> row-position index, memoised on the array identity.
-  //
-  // MEASURED AT 100,000 FACTS: building this cost 3.84 ms of a 15.26 ms solve, on every query. It is now genuinely reusable
-  // because `retrieve` caches the id array itself -- caching this alone was the first attempt and made latency WORSE
-  // (35.71 ms against 30.93 ms), since the array was rebuilt every call and the lookup could never hit.
-  //
-  // Identity is the correct key rather than the contents: the index is only valid for an array holding exactly these
-  // elements, and array identity establishes that. The local-subgraph path passes a DIFFERENT, narrowed array, so it gets its
-  // own index and cannot be served the full corpus's numbering. A WeakMap bounds the cache to live arrays.
-  const index = indexFor(nodeIds);
-
-  const p = new Array<number>(n).fill(0);
-  for (const [id, value] of seed) {
-    const i = index.get(id);
-    if (i !== undefined) p[i] = value;
-  }
-
-  // ------------------------------------------------------------------ CSR construction
-  //
-  // The iteration runs over a compressed sparse row matrix rather than an array of arrays.
-  //
-  // The previous version allocated `new Array<number>(n).fill(0)` EVERY iteration and
-  // represented each row as `[number, number][]`. A 20-iteration solve over 6,500 nodes
-  // therefore created 20 fresh arrays of 6,500 boxed numbers. The measured effect was not a
-  // crash: latency was dominated by allocation and GC rather than arithmetic, and the p99
-  // tail moved between runs because GC did.
-  //
-  // CSR removes both: colIdx/values are built once, and the two work vectors are
-  // preallocated and swapped by reference rather than rebuilt. See src/engine/csr-graph.ts,
-  // which carries the equivalence test against a dense reference multiply.
 
   const rowCounts = new Int32Array(n);
   for (let i = 0; i < n; i++) rowCounts[i] = 0;
@@ -963,6 +960,56 @@ export function solve(
       values[b + 1] = valA;
     }
   }
+
+  const built: CsrMatrix = { rowPtr, colIdx, values, dangling, nnz };
+  csrCache.set(plan, { nodeIds, matrix: built });
+  return built;
+}
+
+export function solve(
+  plan: TransitionPlan,
+  seed: Map<string, number>,
+  nodeIds: string[],
+  config: SynPPRConfig = DEFAULT_CONFIG
+): SolveResult {
+  const n = nodeIds.length;
+
+  // The id -> row-position index, memoised on the array identity.
+  //
+  // MEASURED AT 100,000 FACTS: building this cost 3.84 ms of a 15.26 ms solve, on every query. It is now genuinely reusable
+  // because `retrieve` caches the id array itself -- caching this alone was the first attempt and made latency WORSE
+  // (35.71 ms against 30.93 ms), since the array was rebuilt every call and the lookup could never hit.
+  //
+  // Identity is the correct key rather than the contents: the index is only valid for an array holding exactly these
+  // elements, and array identity establishes that. The local-subgraph path passes a DIFFERENT, narrowed array, so it gets its
+  // own index and cannot be served the full corpus's numbering. A WeakMap bounds the cache to live arrays.
+  const index = indexFor(nodeIds);
+
+  // Cached on (plan, nodeIds): see csrFor. The construction was 7.1 ms of every 100k query while the iteration was under
+  // 0.4 ms for twenty passes.
+  const csr = csrFor(plan, nodeIds, index);
+
+  const p = new Array<number>(n).fill(0);
+  for (const [id, value] of seed) {
+    const i = index.get(id);
+    if (i !== undefined) p[i] = value;
+  }
+
+  // ------------------------------------------------------------------ CSR construction
+  //
+  // The iteration runs over a compressed sparse row matrix rather than an array of arrays.
+  //
+  // The previous version allocated `new Array<number>(n).fill(0)` EVERY iteration and
+  // represented each row as `[number, number][]`. A 20-iteration solve over 6,500 nodes
+  // therefore created 20 fresh arrays of 6,500 boxed numbers. The measured effect was not a
+  // crash: latency was dominated by allocation and GC rather than arithmetic, and the p99
+  // tail moved between runs because GC did.
+  //
+  // CSR removes both: colIdx/values are built once, and the two work vectors are
+  // preallocated and swapped by reference rather than rebuilt. See src/engine/csr-graph.ts,
+  // which carries the equivalence test against a dense reference multiply.
+
+  const { rowPtr, colIdx, values, dangling } = csr;
 
   // Teleport vector, L1-normalised.
   const teleport = new Float64Array(n);
