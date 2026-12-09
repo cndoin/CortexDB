@@ -50,8 +50,13 @@
 
 ### Verification
 
-- 541 automated tests pass, up from 271 at the frozen baseline `ecc6d6d`.
-- The 510-query benchmark reproduces the frozen baseline **exactly** across seven modules and two schema migrations: Recall@10 96.67%, NDCG@10 70.57%, MRR 0.619, rule Recall@10 75.00%, stale leakage 0%.
+- 674 automated tests pass, up from 261 at the frozen baseline `ecc6d6d`; 17 browser E2E tests pass from a clean clone with no manually started server.
+- The 510-query benchmark reproduces the frozen baseline **exactly** across thirteen modules, two schema migrations and a tool-surface rewrite: Recall@10 96.67%, NDCG@10 70.57%, MRR 0.619, rule Recall@10 75.00%, stale leakage 0%. All four fair baselines unchanged to the last digit.
+- Latency is **excluded** from that claim. The same code produced p95 between 12 and 46 ms across runs on one machine, with every baseline moving together, so the numbers are machine noise rather than a signal. No performance acceptance is claimed.
 - Two benchmark verdicts remain losses and are reported as such: `guardrail Recall@10` against `Dense-Neural-Filtered` (margin −8.33) and `migration_old_vocab Recall@10` against `Static-Graph-PPR-Filtered` (margin −2.00).
-- The ablation study's honest result is that only `φ` measurably contributes on this data model; confidence, temporal applicability and relevance are already applied at the node level. See `DEVELOPMENT_STATUS.md`.
+- The ablation study's honest result is that only `φ` measurably contributes on this data model; confidence, temporal applicability and relevance are already applied at the node level. `DEFAULT_CONFIG` therefore keeps the v1 matrix. See `ABLATION_RESULTS.json` and `DEVELOPMENT_STATUS.md`.
+- Chinese retrieval and temporal reasoning are covered by assertion suites with named negative cases, not by a leaderboard. Six external benchmark datasets are **not** integrated, and no stand-in was invented for them.
 
+### Known gaps
+
+Named here rather than discovered later. Modules 07 (multilingual embeddings) and 08 (ANN index) are blocked on data that is not in this repository. Module 15 (agent adapters) is not implemented because no target platform was available to verify against. REST/Streamable HTTP/SDK transports, encryption and retention policy, the Inspector timeline/conflict/policy panels, and the npm/Release/Docker artefacts are not done. The CI matrix is written but has never executed on a real Actions runner. Module 05's fusion is unit-tested but has no head-to-head comparison on the 510 queries, so no quality improvement is claimed for it.
