@@ -1443,19 +1443,42 @@ function jaccardOverlap(a: Set<string>, b: Set<string>): number {
  * The node's validation_count also rises, which lengthens its decay timescale -- so a fact
  * that keeps proving useful genuinely becomes harder to forget.
  */
+/**
+ * Reinforce what was confirmed, or weaken what led somewhere bad.
+ *
+ * `outcome` is the sign, not a separate mechanism. Both directions use the same Hebbian rule, so a fact
+ * cannot be weakened by a stronger force than the one that would strengthen it -- which is what keeps
+ * the two in equilibrium instead of letting negative feedback dominate after a single failure.
+ *
+ * NEGATIVE FEEDBACK LOWERS ACTIVITY AND EDGE WEIGHT. IT DOES NOT TOUCH `invalidated_at`.
+ *
+ * A fact that contributed to a failed action may still be true: "the timeout is 30s" can be accurate and
+ * still lead to a timeout. Inverting truth because an action failed would be the store learning the wrong
+ * lesson -- and worse, it would delete a correct fact on the strength of one bad outcome, which is exactly
+ * the failure mode a memory system is supposed to prevent.
+ */
 export function reinforce(
   corpus: IndexedCorpus,
   activatedIds: string[],
-  config: SynPPRConfig = DEFAULT_CONFIG
+  config: SynPPRConfig = DEFAULT_CONFIG,
+  options: { outcome?: "success" | "failure" } = {},
 ): { nodes: MemoryNode[]; edges: MemoryEdge[] } {
   const unique = [...new Set(activatedIds)].filter((id) => corpus.nodes.has(id));
+  const failure = options.outcome === "failure";
 
   const touchedNodes: MemoryNode[] = [];
   const nowIso = new Date(config.now).toISOString();
 
   for (const id of unique) {
     const node = corpus.nodes.get(id)!;
-    node.validation_count += 1;
+    if (failure) {
+      // Activity decays back toward the floor rather than being zeroed: a fact penalised once should be less
+      // likely to surface, not unreachable. `alpha` is bounded below by the config's floor so repeated
+      // failures cannot drive it to zero and make the fact permanently invisible.
+      node.alpha = Math.max(config.alphaFloor, node.alpha * (1 - config.validationBoost));
+    } else {
+      node.validation_count += 1;
+    }
     node.last_activated_at = nowIso;
     touchedNodes.push(node);
   }
@@ -1466,14 +1489,21 @@ export function reinforce(
   for (const edge of corpus.edges) {
     if (!activated.has(edge.from_id) || !activated.has(edge.to_id)) continue;
 
-    edge.coactivation_count += 1;
-    // Growth is proportional to the edge's own causal base weight, so a strong
-    // CONSTRAINED_BY pathway reinforces faster than a weak SUPPORTS one.
-    const base = EDGE_PHI[edge.kind] ?? 1.0;
-    edge.weight = Math.min(
-      config.maxEdgeWeight,
-      edge.weight + config.hebbianEta * base
-    );
+    if (failure) {
+      // Symmetric and bounded: an edge cannot be weakened below zero, and the decrement is proportional to
+      // the same causal base weight that governs growth.
+      const base = EDGE_PHI[edge.kind] ?? 1.0;
+      edge.weight = Math.max(0, edge.weight - config.hebbianEta * base);
+    } else {
+      edge.coactivation_count += 1;
+      // Growth is proportional to the edge's own causal base weight, so a strong
+      // CONSTRAINED_BY pathway reinforces faster than a weak SUPPORTS one.
+      const base = EDGE_PHI[edge.kind] ?? 1.0;
+      edge.weight = Math.min(
+        config.maxEdgeWeight,
+        edge.weight + config.hebbianEta * base
+      );
+    }
     touchedEdges.push(edge);
   }
 

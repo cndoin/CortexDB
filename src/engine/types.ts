@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Core domain types for CortexDB.
  *
  * The naming here follows the TC-SynPPR specification deliberately: `valid_from` /
@@ -116,6 +116,21 @@ export interface SynPPRConfig {
   topK: number;
   /** Hebbian step added to an edge weight on each co-activation. */
   hebbianEta: number;
+  /**
+   * Fraction of activity removed on negative feedback (`reinforce` with outcome "failure").
+   *
+   * Reuses the Hebbian step deliberately: growth and shrinkage must be the same magnitude, or a single
+   * failure would outweigh several confirmations and the store would lurch negative instead of converging.
+   */
+  validationBoost: number;
+  /**
+   * Lower bound on a node's activity, so repeated negative feedback cannot make a true fact unreachable.
+   *
+   * There has to be a floor. Without one, a fact that failed once in an unusual environment decays toward
+   * zero and stops surfacing even in the environment where it is correct -- and nothing brings it back,
+   * because it no longer appears in any result a user could correct.
+   */
+  alphaFloor: number;
   /** Upper bound on any single edge weight, so one reinforced edge cannot dominate. */
   maxEdgeWeight: number;
   /** Reference clock. Injected so tests and benchmarks are deterministic. */
@@ -180,6 +195,10 @@ export const DEFAULT_CONFIG: SynPPRConfig = {
   // Each verified co-activation adds 15% of the base weight. Ten of them roughly triple
   // an edge, which is the intended ceiling of "this pathway is genuinely well-worn".
   hebbianEta: 0.15,
+  // Matches hebbianEta so growth and shrinkage are symmetric.
+  validationBoost: 0.15,
+  // Well below the write default of 0.6 and above zero: a fact can become unlikely, never impossible.
+  alphaFloor: 0.05,
   maxEdgeWeight: 8.0,
   now: Date.now(),
 };

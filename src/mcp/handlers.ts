@@ -1,0 +1,480 @@
+/**
+ * The eight core tool handlers (module 16).
+ *
+ * WHY THE BODIES LIVE HERE RATHER THAN IN THE TRANSPORT FILE. `server.ts` owns the SDK transport, the
+ * read-only policy and the error envelope. The handlers own the semantics: what a search returns, what a
+ * verify verdict means, which fields a caller must read. Keeping both in one file meant the semantics
+ * could only be tested by launching an MCP client over stdio, so in practice they were tested by reading
+ * them.
+ *
+ * Every handler takes the raw payload and a context, and returns a plain object or throws. The transport
+ * decides how that becomes a response. That split is what lets these be exercised directly.
+ *
+ * EACH HANDLER'S JOB IS TO MAKE ITS RESULT HARD TO MISREAD. A `verdict: "UNDECIDED"` alone is ambiguous --
+ * it looks like a soft pass. So the payload carries an `interpretation` string that says what it means,
+ * because an agent that reads the JSON and stops there must still not conclude it was approved.
+ */
+
+import { BUILTIN_GUARDRAILS } from "../engine/guardrails.js";
+import { detectFactConflicts } from "../engine/conflict.js";
+import { evaluatePolicy, rulesFromMemories } from "../engine/policy.js";
+import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
+import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
+import type { MemoryService } from "../storage/service.js";
+
+export interface HandlerContext {
+  service: MemoryService;
+  now: number;
+  /** Whether a real tokenizer is available; recorded in the response so a caller knows what counted. */
+  countTokens?: (text: string) => number;
+}
+
+
+export type ToolHandler = (
+  input: Record<string, unknown>,
+  context: HandlerContext,
+) => Promise<Record<string, unknown>>;
+
+const requires = (input: Record<string, unknown>, field: string): string => {
+  const value = String(input[field] ?? "").trim();
+  if (value.length === 0) throw new Error(`${field} is required`);
+  return value;
+};
+
+const optionalInstant = (input: Record<string, unknown>, field: string): number | undefined => {
+  if (input[field] === undefined) return undefined;
+  const parsed = Date.parse(String(input[field]));
+  if (!Number.isFinite(parsed)) throw new Error(`${field} must be an ISO-8601 instant`);
+  return parsed;
+};
+
+const edgeKinds = (input: Record<string, unknown>, field = "kinds"): EdgeKind[] | undefined => {
+  if (!Array.isArray(input[field])) return undefined;
+  const kinds = input[field].map(String) as EdgeKind[];
+  const invalid = kinds.filter((kind) => !EDGE_KINDS.includes(kind));
+  if (invalid.length > 0) throw new Error(`${field} must be drawn from ${EDGE_KINDS.join(", ")}`);
+  return kinds;
+};
+
+// ---------------------------------------------------------------------------- memory_search
+
+/**
+ * Rank facts for a query.
+ *
+ * Deliberately does NOT compile a context. Merging the two made the cheap question expensive -- a caller
+ * who wanted ids paid for a token-budgeted envelope -- and hid the distinction that matters: search says
+ * what the store knows, context fits it into what you can afford.
+ */
+export const search: ToolHandler = async (input, { service, now, countTokens }) => {
+  const query = requires(input, "query");
+  const topK = Math.max(1, Math.trunc(Number(input.top_k ?? 20)) || 20);
+  const asOf = optionalInstant(input, "as_of") ?? now;
+  const mode = String(input.mode ?? "auto");
+  const latencyBudgetMs =
+    input.latency_budget_ms === undefined ? undefined : Number(input.latency_budget_ms);
+
+  const started = performance.now();
+  const { trace, plan } = service.routeQuery(query, {
+    topK,
+    now: asOf,
+    latencyBudgetMs,
+    // `mode` pins one path; `auto` leaves the router free. The plan records the choice either way, so the
+    // router's decision is auditable rather than invisible.
+    router: mode === "auto" ? undefined : { force: mode as "lexical" | "graph" | "semantic" | "hybrid" },
+  });
+  const tookMs = performance.now() - started;
+
+  const nodes = [...service.indexed.nodes.values()];
+  const answerability = assessAnswerability(
+    query,
+    trace.ranked.map((entry) => ({
+      id: entry.node.id,
+      score: entry.score,
+      contributions: [{ path: entry.via ?? "graph", rank: 0, contribution: entry.score }],
+    })),
+    { nodes: service.indexed.nodes, vocabulary: corpusVocabulary(nodes) },
+  );
+
+  return {
+    query,
+    as_of: new Date(asOf).toISOString(),
+    ranked: trace.ranked.map((entry) => ({
+      id: entry.node.id,
+      content: entry.node.content,
+      score: Number(entry.score.toFixed(6)),
+      via: entry.via ?? null,
+      valid_from: entry.node.valid_from,
+      memory_type: entry.node.memory_type || "SEMANTIC",
+    })),
+    // The verdict is here rather than buried because it changes what a caller should do with `ranked`:
+    // INSUFFICIENT means the top result is a coincidence, not an answer.
+    answerability: {
+      verdict: answerability.verdict,
+      summary: answerability.summary,
+      missing_terms: answerability.missing_terms,
+      signals: answerability.signals,
+    },
+    route: {
+      intent: plan.intent,
+      confidence: Number(plan.confidence.toFixed(2)),
+      paths: plan.paths.map((path) => path.path),
+      reasons: plan.reasons,
+    },
+    took_ms: Number(tookMs.toFixed(2)),
+    error_bound: trace.errorBound ?? null,
+    count_mode: countTokens ? "tokenizer" : "estimated",
+  };
+};
+
+
+// ---------------------------------------------------------------------------- memory_write
+
+export const write: ToolHandler = async (input, { service }) => {
+  const content = requires(input, "content");
+  const result = service.upsert({
+    content,
+    request_id: input.request_id === undefined ? undefined : String(input.request_id),
+    // An agent cannot upgrade its own write. The schema omits `source` for exactly this reason; hard-coding
+    // it means a client that sends one anyway is ignored rather than trusted.
+    source: "AI_INFERRED",
+    is_guardrail: Boolean(input.is_guardrail),
+    replaces: Array.isArray(input.replaces) ? input.replaces.map(String) : [],
+    links: Array.isArray(input.links)
+      ? (input.links as { to: string; kind: string }[]).map((link) => ({
+          to: String(link.to),
+          kind: link.kind as EdgeKind,
+        }))
+      : [],
+    topic: String(input.topic ?? ""),
+    session_id: String(input.session_id ?? ""),
+    valid_from: input.valid_from === undefined ? undefined : String(input.valid_from),
+    ...(input.memory_type === undefined ? {} : { memory_type: String(input.memory_type) }),
+  } as Parameters<MemoryService["upsert"]>[0]);
+
+  return {
+    id: result.node.id,
+    content: result.node.content,
+    valid_from: result.node.valid_from,
+    memory_type: result.node.memory_type || "SEMANTIC",
+    superseded: result.superseded,
+    source: result.node.source_authority,
+    commit: result.commit,
+  };
+};
+
+// ---------------------------------------------------------------------------- memory_link
+
+export const link: ToolHandler = async (input, { service }) => {
+  const from = requires(input, "from");
+  const to = requires(input, "to");
+  const kind = requires(input, "kind") as EdgeKind;
+  if (!EDGE_KINDS.includes(kind)) throw new Error(`kind must be one of ${EDGE_KINDS.join(", ")}`);
+
+  const result = service.recordCausal(from, to, kind, input.weight === undefined ? undefined : Number(input.weight));
+  return {
+    ...result,
+    interpretation: result.created
+      ? "the edge was created"
+      : "the edge already existed; nothing was duplicated",
+  };
+};
+
+// ---------------------------------------------------------------------------- memory_feedback
+
+/**
+ * Report whether an action worked.
+ *
+ * Negative feedback lowers activity; it does NOT invalidate. A fact that led to a bad outcome may still be
+ * true, and inverting truth because an action failed would be the store learning the wrong lesson.
+ */
+export const feedback: ToolHandler = async (input, { service }) => {
+  const ids = Array.isArray(input.node_ids) ? input.node_ids.map(String) : [];
+  if (ids.length === 0) throw new Error("node_ids is required");
+
+  const outcome = String(input.outcome ?? "success");
+  if (outcome !== "success" && outcome !== "failure") throw new Error("outcome must be success or failure");
+
+  const note = input.note === undefined ? "" : String(input.note);
+  const reinforced = service.reinforceNodes(ids, { outcome, note });
+
+  return {
+    ...reinforced,
+    outcome,
+    interpretation:
+      outcome === "success"
+        ? "activity raised for these facts. Reinforce on re-observation, not on every read: reinforcing on read makes a fact permanent."
+        : "activity lowered for these facts. Nothing was invalidated or deleted: a fact that contributed to a failure may still be true.",
+  };
+};
+
+// ---------------------------------------------------------------------------- memory_verify
+
+export const verify: ToolHandler = async (input, { service, now }) => {
+  const action = requires(input, "action");
+  const principal = input.principal === undefined ? undefined : String(input.principal);
+  const project = input.project === undefined ? undefined : String(input.project);
+  const environment = input.environment === undefined ? undefined : String(input.environment);
+
+  // The FULL rule set, not a retrieved subset. An earlier version searched for rules with a context query,
+  // so a rule that did not rank was not applied -- the failure this module exists to remove.
+  const builtinIds = new Set(BUILTIN_GUARDRAILS.map((rule) => rule.id));
+  const stored = rulesFromMemories(
+    [...service.indexed.nodes.values()].filter((node) => !builtinIds.has(node.id)),
+    now,
+  );
+
+  const decision = evaluatePolicy(
+    { action, principal, project, environment, now },
+    [...BUILTIN_GUARDRAILS.map((rule) => ({ ...rule, effect: "block" as const })), ...stored],
+  );
+
+  return {
+    verdict: decision.verdict,
+    // In the payload, not only the description: an agent that reads the JSON and stops there must still see
+    // what UNDECIDED means.
+    interpretation:
+      decision.verdict === "DENY"
+        ? "Do not run this. The fired rules name the violation and the matched text."
+        : decision.verdict === "REQUIRE_CONFIRMATION"
+          ? "A human must confirm this exact action. The token is bound to it: a token issued for one action cannot authorise another."
+          : decision.verdict === "UNDECIDED"
+            ? "NOT approved. A rule that could have prevented this action could not be evaluated mechanically."
+            : "No applicable rule fired. This is the absence of a match, not a proof of safety.",
+    summary: decision.summary,
+    confirmation: decision.confirmation,
+    fired: decision.fired,
+    applicable: decision.applicable,
+    skipped: decision.skipped,
+    evaluated: decision.evaluated,
+    action,
+    principal: principal ?? null,
+    project: project ?? null,
+    environment: environment ?? null,
+  };
+};
+
+// ---------------------------------------------------------------------------- memory_context
+
+export const context: ToolHandler = async (input, { service, now, countTokens }) => {
+  const query = requires(input, "query");
+  const maxTokens = Number(input.max_tokens ?? 800);
+  const topK = Number(input.top_k ?? 20);
+  const asOf = optionalInstant(input, "as_of");
+  const useRouter = input.route === undefined ? true : Boolean(input.route);
+
+  const budget = {
+    maxTokens: Number.isFinite(maxTokens) ? Math.max(1, maxTokens) : 800,
+    countTokens,
+    tokenizerName: countTokens ? "model tokenizer" : undefined,
+  };
+  const options = {
+    ...budget,
+    now: asOf,
+    topK: Number.isFinite(topK) ? topK : 20,
+    latencyBudgetMs:
+      input.latency_budget_ms === undefined ? undefined : Number(input.latency_budget_ms),
+  };
+
+  // Only the routed call carries a plan, so the two are computed separately and the plan is read from the
+  // routed result rather than probed on a union.
+  const routed = useRouter ? service.compileRouteForResponse(query, options) : null;
+  const compiled = routed ?? service.compileForResponse(query, options);
+
+  return {
+    context: compiled.text,
+    max_tokens: compiled.maxTokens,
+    response_tokens: compiled.responseTokens,
+    tokenizer: compiled.tokenizer,
+    // First field a caller should read: INFEASIBLE means the budget could not hold the rules that apply,
+    // which is a budget problem rather than an answer.
+    verdict: compiled.verdict,
+    deficit: compiled.deficit > 0 ? compiled.deficit : undefined,
+    omitted_count: compiled.omitted.length,
+    omitted: compiled.omitted.map((entry) => ({ id: entry.id, reason: entry.reason })),
+    deduplicated_count: compiled.deduplicated.length,
+    adjustments: compiled.adjustments,
+    blocks: compiled.blocks,
+    route: routed
+      ? {
+          intent: routed.plan.intent,
+          confidence: Number(routed.plan.confidence.toFixed(2)),
+          paths: routed.plan.paths.map((path) => path.path),
+          reasons: routed.plan.reasons,
+        }
+      : undefined,
+    now: asOf === undefined ? undefined : new Date(asOf).toISOString(),
+  };
+};
+
+// ---------------------------------------------------------------------------- memory_history
+
+export const history: ToolHandler = async (input, { service, now }) => {
+  const wantsCommits = Boolean(input.commits);
+
+  if (wantsCommits) {
+    const limit = Number(input.limit ?? 20);
+    if (!Number.isFinite(limit)) throw new Error("limit must be a number");
+    const since = optionalInstant(input, "since");
+    const commits = service.log(Math.min(200, Math.max(1, Math.trunc(limit))));
+    const filtered =
+      since === undefined
+        ? commits
+        : commits.filter((commit) => {
+            const at = Date.parse(String((commit as { created_at?: string }).created_at ?? ""));
+            return Number.isFinite(at) && at >= since;
+          });
+    return {
+      commits: filtered,
+      since: input.since ?? null,
+      interpretation:
+        "This is the store's own ledger: it says what was recorded, not whether the recorded fact was true. Use memory_manage op=conflicts for that.",
+    };
+  }
+
+  const id = input.id === undefined ? undefined : String(input.id);
+  if (id) {
+    // `service.history` already returns `{ versions, replacements, conflicts }`, so spreading it under a
+    // `versions` key produced `versions: { versions: [...] }`. A caller reading `versions[0]` would get the
+    // outer object's first element -- undefined -- and conclude the fact had no history.
+    const chain = service.history(id, { now, followReplacements: false });
+    return { id, ...chain };
+  }
+
+  const topic = input.topic === undefined ? undefined : String(input.topic);
+  const from = optionalInstant(input, "from");
+  const to = optionalInstant(input, "to");
+
+  const chains = service.topicTimelines({ now, ...(topic ? { topic } : {}) });
+
+  // Filtering on VALID time, not recorded time: "what was true between these instants" is about the world.
+  const filtered =
+    from === undefined && to === undefined
+      ? chains
+      : Object.fromEntries(
+          Object.entries(chains).map(([key, entries]) => [
+            key,
+            entries.filter((entry) => {
+              const start = Date.parse(entry.valid_from);
+              const end = entry.valid_to === null ? Number.POSITIVE_INFINITY : Date.parse(entry.valid_to);
+              if (from !== undefined && end <= from) return false;
+              if (to !== undefined && start >= to) return false;
+              return true;
+            }),
+          ]),
+        );
+
+  return { topic: topic ?? null, from: input.from ?? null, to: input.to ?? null, chains: filtered };
+};
+
+// ---------------------------------------------------------------------------- memory_manage
+
+export const manage: ToolHandler = async (input, { service, now }) => {
+  const op = requires(input, "op");
+
+  switch (op) {
+    case "stats": {
+      const stats = service.stats() as Record<string, unknown>;
+      if (!input.topics) return stats;
+      const byTopic: Record<string, number> = {};
+      for (const node of service.indexed.nodes.values()) {
+        byTopic[node.topic || "(none)"] = (byTopic[node.topic || "(none)"] ?? 0) + 1;
+      }
+      return { ...stats, by_topic: byTopic };
+    }
+
+    case "conflicts": {
+      const asOf = optionalInstant(input, "as_of") ?? now;
+      const topic = input.topic === undefined ? undefined : String(input.topic);
+      const report = detectFactConflicts(
+        service.allNodesAsNodes().filter((node) => topic === undefined || node.topic === topic),
+        asOf,
+      );
+
+      const minimum = String(input.severity ?? "all");
+      const order: Record<string, number> = { critical: 0, warning: 1, info: 2, all: 3 };
+      if (!(minimum in order)) throw new Error("severity must be critical, warning, info or all");
+      const conflicts =
+        minimum === "all"
+          ? report.conflicts
+          : report.conflicts.filter((conflict) => order[conflict.severity] <= order[minimum]);
+
+      return {
+        conflicts,
+        counts: report.counts,
+        undecided_pairs: report.undecided.length,
+        // A clean report is not a clean corpus: the extractor cannot parse everything, and the nodes it
+        // could not read are listed rather than dropped.
+        unparsed_count: report.unparsed.length,
+        unparsed: report.unparsed.slice(0, 50),
+        examined: report.examined,
+        interpretation:
+          report.conflicts.length === 0
+            ? report.unparsed.length > 0
+              ? `No conflict detected, but ${report.unparsed.length} of ${report.examined} facts yielded no assertion. A clean report here does not mean a consistent store.`
+              : "No conflict detected among the facts the extractor could read."
+            : `${report.counts.critical} critical, ${report.counts.warning} warning, ${report.counts.info} informational. Nothing has been resolved: each suggestion is a proposal.`,
+      };
+    }
+
+    case "related": {
+      const id = requires(input, "id");
+      if (!service.indexed.nodes.has(id)) throw new Error(`no such fact: ${id}`);
+      const direction = String(input.direction ?? "out");
+      if (!["out", "in", "both"].includes(direction)) throw new Error("direction must be out, in or both");
+
+      const result = service.related(id, {
+        direction: direction as "out" | "in" | "both",
+        depth: input.depth === undefined ? 2 : Number(input.depth),
+        kinds: edgeKinds(input),
+      });
+
+      return {
+        ...result,
+        interpretation:
+          result.nodes.length === 0
+            ? "No edge reached another fact within the requested depth and kinds. That is not evidence that no relationship exists: an indirect call the engine cannot resolve is absent from a static walk."
+            : result.truncated
+              ? "Stopped at the depth cap with facts still reachable. Ask again with a larger depth if the far side matters."
+              : `Reached ${result.nodes.length} fact(s).`,
+      };
+    }
+
+    case "rollback": {
+      const commitId = Number(input.commit_id);
+      if (!Number.isInteger(commitId)) throw new Error("commit_id must be an integer");
+      return service.rollback(commitId) as unknown as Record<string, unknown>;
+    }
+
+    case "rollback_preview": {
+      const commitId = Number(input.commit_id);
+      if (!Number.isInteger(commitId)) throw new Error("commit_id must be an integer");
+
+      const { affected, diff } = service.store.db.transaction(() => ({
+        affected: service.store.rollbackCandidates(commitId),
+        diff: service.diff(commitId),
+      }))();
+
+      return {
+        would_revert_commits: affected.length,
+        commits: affected.map((entry) => ({ id: entry.id, message: entry.message })),
+        changes_in_target_commit: diff.changes,
+        note: "Nothing was changed. Rollback replays these operations in reverse.",
+      };
+    }
+
+    default:
+      throw new Error(`unknown op: ${op}`);
+  }
+};
+
+/** The dispatch table, so the transport has no switch and a new tool cannot be half-wired. */
+export const HANDLERS: Record<string, ToolHandler> = {
+  memory_search: search,
+  memory_write: write,
+  memory_context: context,
+  memory_history: history,
+  memory_link: link,
+  memory_feedback: feedback,
+  memory_verify: verify,
+  memory_manage: manage,
+};

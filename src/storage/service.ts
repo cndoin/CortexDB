@@ -1,4 +1,4 @@
-﻿/**
+/**
  * The memory service: the single entry point that the MCP server and the Web Inspector
  * both call.
  *
@@ -321,7 +321,17 @@ export class MemoryService {
       const content = String(input.content ?? "").trim();
       if (!content) throw new Error("content is required");
 
-      const now = new Date().toISOString();
+      // THE WRITE CLOCK IS THE INJECTED ONE WHEN THERE IS ONE.
+      //
+      // This read `new Date()` unconditionally, which made every write non-deterministic: a caller that had
+      // pinned `refresh(now)` for a reproducible run still got `valid_from` set to the wall clock, so a
+      // subsequent `asOf(pinned)` could not see its own writes and a stored rule appeared not-yet-in-force.
+      // That is the bug a handler test caught -- a guardrail written at 2026-12-09 was invisible to a query
+      // pinned at 2026-06-01, and the verifier returned ALLOW while a "never deploy on a Friday" rule sat in
+      // the store.
+      //
+      // An explicit `valid_from` still wins, which is what a future-dated fact uses.
+      const now = new Date(this.fixedNow ?? Date.now()).toISOString();
       const source: SourceAuthority =
         input.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
       const requestedId = input.id?.trim() || undefined;
@@ -520,7 +530,19 @@ export class MemoryService {
     return result;
   }
 
-  recordCausal(from: string, to: string, kind: EdgeKind): { id: number; created: boolean } {
+  /**
+   * Create one typed causal edge.
+   *
+   * `weight` overrides the kind's default. It exists because `memory_link` exposes it, and a tool that
+   * offers a parameter the service silently ignores is worse than one that omits it: the caller would
+   * believe the edge carries their weight, and the transition matrix would use `φ` instead.
+   */
+  recordCausal(
+    from: string,
+    to: string,
+    kind: EdgeKind,
+    weight?: number,
+  ): { id: number; created: boolean } {
     const result = this.store.db.transaction(() => {
       if (!this.store.getNode(from)) throw new Error(`no node ${from}`);
       if (!this.store.getNode(to)) throw new Error(`no node ${to}`);
@@ -534,7 +556,12 @@ export class MemoryService {
       }
 
       const commit = this.store.beginCommit(`edge ${from} -[${kind}]-> ${to}`);
-      const inserted = this.store.recordEdgeInsert(commit, { from_id: from, to_id: to, kind });
+      const inserted = this.store.recordEdgeInsert(commit, {
+        from_id: from,
+        to_id: to,
+        kind,
+        ...(weight === undefined ? {} : { weight }),
+      });
 
       if (kind === "REPLACED_BY" && inserted.created) {
         const target = this.store.getNode(to)!;
@@ -559,9 +586,27 @@ export class MemoryService {
    * genuinely successful task from the model's claim that it succeeded, which is why the
    * MCP tool description says so explicitly rather than implying the engine knows.
    */
-  reinforceNodes(ids: string[]): { nodes: number; edges: number; commit: { id: number; hash: string } } {
+  /**
+   * Record that these facts were confirmed again -- or, with `outcome: "failure"`, that they led somewhere bad.
+   *
+   * ONE METHOD FOR BOTH DIRECTIONS, because they are the same operation with an opposite sign and splitting
+   * them would let one drift. The engine's `reinforce` raises activity; negative feedback lowers it by the
+   * same mechanism rather than inventing an invalidation.
+   *
+   * NEGATIVE FEEDBACK DOES NOT INVALIDATE. A fact that contributed to a failed action may still be true --
+   * "the timeout is 30s" can be accurate and still lead to a timeout. Inverting truth because an action
+   * failed would be the store learning the wrong lesson, which is worse than learning nothing.
+   */
+  reinforceNodes(
+    ids: string[],
+    options: { outcome?: "success" | "failure"; note?: string } = {},
+  ): { nodes: number; edges: number; commit: { id: number; hash: string }; outcome: "success" | "failure" } {
+    const outcome = options.outcome ?? "success";
+    const note = options.note?.trim();
     const result = this.store.db.transaction(() => {
-      const commit = this.store.beginCommit(`reinforce ${ids.length} node(s)`);
+      const commit = this.store.beginCommit(
+        `${outcome === "failure" ? "weaken" : "reinforce"} ${ids.length} node(s)${note ? `: ${note}` : ""}`,
+      );
 
       const before = new Map<string, NodeRow>();
       for (const id of ids) {
@@ -574,7 +619,12 @@ export class MemoryService {
         edgeBefore.set(Number(row.id), row);
       }
 
-      const result = reinforce(this.indexed, ids, { ...this.config, now: this.fixedNow ?? Date.now() });
+      const result = reinforce(
+        this.indexed,
+        ids,
+        { ...this.config, now: this.fixedNow ?? Date.now() },
+        { outcome },
+      );
 
       for (const node of result.nodes) {
         const previous = before.get(node.id);
@@ -622,6 +672,7 @@ export class MemoryService {
         nodes: result.nodes.length,
         edges: result.edges.length,
         commit: { id: commit.commitId, hash: commit.hash },
+        outcome,
       };
     }).immediate();
     this.corpus = undefined;

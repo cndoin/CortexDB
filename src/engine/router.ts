@@ -1,4 +1,4 @@
-/**
+﻿/**
  * CortexRouter: deterministic query routing (module 06).
  *
  * THE PROBLEM. Retrieval has become several distinct problems wearing one interface. "What is the
@@ -318,6 +318,17 @@ export interface RouterOptions {
   candidateLimit?: number;
   /** Default latency ceiling for the degrade decision. */
   latencyBudgetMs?: number;
+  /**
+   * Pin retrieval to one path, ignoring the classifier's plan.
+   *
+   * A CALLER-SELECTED MODE MUST ACTUALLY WORK, or it is worse than not offering it: a client that asks for
+   * `lexical` and silently receives the adaptive plan has no way to tell, and will conclude the lexical
+   * path performs like the fused one. So this replaces the planned paths outright rather than reordering
+   * them, and the plan's reasons say it was forced.
+   *
+   * The guardrail path is still appended, because rule visibility is not a ranking decision (see below).
+   */
+  force?: "lexical" | "graph" | "semantic" | "hybrid";
 }
 
 interface PlannedPaths {
@@ -430,14 +441,14 @@ export function route(
   context: RouteContext,
   options: RouterOptions = {},
 ): RoutePlan {
-  const resolved: Required<RouterOptions> = {
+  const resolved: Required<Omit<RouterOptions, "force">> = {
     fullWalkNodeLimit: options.fullWalkNodeLimit ?? 20_000,
     candidateLimit: options.candidateLimit ?? 30,
     latencyBudgetMs: options.latencyBudgetMs ?? 0,
   };
 
   const classified = classify(query, context.now);
-  const planned = INTENT_PATHS[classified.intent](context, resolved);
+  const planned = INTENT_PATHS[classified.intent](context, resolved as Required<RouterOptions>);
   const reasons = [...classified.reasons];
 
   let paths = [...planned.paths];
@@ -445,11 +456,61 @@ export function route(
   let maxHops = planned.maxHops;
   let local = planned.local;
 
+  // A FORCED MODE REPLACES THE PLAN, it does not reorder it.
+  //
+  // Reordering would leave the other paths in place, so a caller asking for `lexical` would still receive a
+  // fused ranking and have no way to know. Replacing is the only reading under which "compare the paths"
+  // means anything -- and the forced plan says so in `reasons`, so an inspection of the plan is not
+  // misleading either.
+  if (options.force) {
+    const weight = 1.0;
+    const limit = resolved.candidateLimit;
+    switch (options.force) {
+      case "lexical":
+        paths = [
+          { path: "lexical", weight, limit },
+          { path: "entity", weight: 0.8, limit },
+        ];
+        nodeBudget = 0;
+        maxHops = 0;
+        local = false;
+        break;
+      case "graph":
+        paths = [{ path: "graph", weight, limit }];
+        nodeBudget = resolved.fullWalkNodeLimit;
+        maxHops = 3;
+        local = false;
+        break;
+      case "semantic":
+        // Without an encoder there is no semantic path to force. Saying so beats returning an empty ranking
+        // that looks like a retrieval failure.
+        paths = context.hasEmbedder ? [{ path: "vector", weight, limit }] : [];
+        nodeBudget = 0;
+        maxHops = 0;
+        local = false;
+        if (!context.hasEmbedder) {
+          reasons.push("mode=semantic was requested but no dense encoder is loaded: no path can run");
+        }
+        break;
+      case "hybrid":
+        paths = [
+          { path: "lexical", weight, limit },
+          { path: "graph", weight, limit },
+          ...(context.hasEmbedder ? [{ path: "vector" as const, weight, limit }] : []),
+        ];
+        nodeBudget = resolved.fullWalkNodeLimit;
+        maxHops = 3;
+        local = false;
+        break;
+    }
+    reasons.push(`retrieval forced to "${options.force}" by the caller: the classifier's plan was replaced`);
+  }
+
   // A vector path with no encoder produces an empty candidate list and looks like a retrieval failure.
-  if (context.hasEmbedder) {
+  if (!options.force && context.hasEmbedder) {
     paths.push({ path: "vector", weight: 0.7, limit: resolved.candidateLimit });
     reasons.push("dense encoder available: vector path added");
-  } else {
+  } else if (!options.force) {
     reasons.push("no dense encoder loaded: vector path omitted");
   }
 
