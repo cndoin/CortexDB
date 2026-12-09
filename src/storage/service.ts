@@ -28,6 +28,11 @@ import {
   type CompilerOptions,
 } from "../engine/compiler.js";
 import {
+  compileForResponse as compileResponseBudget,
+  type BudgetedContext,
+  type CompilerV2Options,
+} from "../engine/compiler-v2.js";
+import {
   DEFAULT_CONFIG,
   EDGE_PHI,
   type EdgeKind,
@@ -855,6 +860,39 @@ export class MemoryService {
     };
 
     return retrieve(this.indexed, text, { config });
+  }
+
+  /**
+   * Compile a context against a budget for the WHOLE response (module 13).
+   *
+   * `compileContext` returns the memory block and applies the ceiling to that block alone. This method is
+   * what an MCP client should call: the ceiling applies to the serialised response, so a caller asking for
+   * 2,000 tokens cannot receive 3,400 because the provenance metadata was not counted.
+   */
+  compileForResponse(
+    text: string,
+    options: CompilerV2Options & { now?: number; topK?: number },
+  ): BudgetedContext & { trace: RetrievalTrace } {
+    const trace = this.query(text, {
+      topK: options.topK ?? Math.max(options.maxTokens, 50),
+      now: options.now,
+    });
+    const compiled = compileResponseBudget(trace.ranked, options);
+    return { ...compiled, trace };
+  }
+
+  /** The same, through the router, so the plan and the budget apply together. */
+  compileRouteForResponse(
+    text: string,
+    options: CompilerV2Options & { now?: number; latencyBudgetMs?: number; router?: RouterOptions },
+  ): BudgetedContext & { trace: RetrievalTrace; plan: RoutePlan } {
+    const { trace, plan } = this.routeQuery(text, {
+      topK: Math.max(options.maxTokens, 50),
+      now: options.now,
+      latencyBudgetMs: options.latencyBudgetMs,
+      router: options.router,
+    });
+    return { ...compileResponseBudget(trace.ranked, options), trace, plan };
   }
 
   compileContext(

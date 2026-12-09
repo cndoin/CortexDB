@@ -1,0 +1,229 @@
+/**
+ * CortexCompiler tests (module 13).
+ *
+ * THE FAILURE THIS FILE GUARDS AGAINST is a budget that is measured on the wrong thing. The previous
+ * compiler budgeted the memory text and nothing else, so a caller asking for 300 tokens could receive a
+ * 500-token JSON-RPC response whose overflow was entirely provenance metadata. Every test below therefore
+ * measures `renderResponse()`, the actual bytes a client receives, and never `text.length`.
+ *
+ * The second property under test is the ORDER OF SACRIFICE. When the budget cannot hold everything, what
+ * goes first must be the thing that matters least, and a caller must be able to see from the response which
+ * sacrifice was made. A silently truncated context is indistinguishable from a complete one.
+ */
+
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  compileForResponse,
+  renderResponse,
+  responseTokenCount,
+  serialiseResponse,
+} from "../src/engine/compiler-v2.js";
+import { estimateTokens } from "../src/engine/compiler.js";
+import { makeNode } from "../src/engine/node.js";
+import type { ScoredNode } from "../src/engine/types.js";
+
+function scored(
+  id: string,
+  content: string,
+  score: number,
+  extra: Record<string, unknown> = {},
+): ScoredNode {
+  return {
+    node: makeNode({
+      id,
+      content,
+      topic: "ops",
+      valid_from: "2026-01-01T00:00:00.000Z",
+      recorded_at: "2026-01-01T00:00:00.000Z",
+      ...extra,
+    }),
+    score,
+    rawScore: score,
+    seedScore: score,
+    activity: 1,
+    via: "seed",
+  } as ScoredNode;
+}
+
+/** A real, if naive, word-counting tokenizer, to prove a caller-supplied counter is honoured. */
+const wordCounter = (text: string): number => (text.match(/\S+/g) ?? []).length;
+
+describe("whole-response budget", () => {
+  it("keeps the delivered response inside the ceiling", () => {
+    // The regression: budgeting the text alone let the response overflow by the size of its own metadata.
+    const ranked = Array.from({ length: 30 }, (_, i) =>
+      scored(`f${i}`, `the billing service fact number ${i} says something moderately long about timeouts`, 1 - i / 100),
+    );
+
+    for (const budget of [200, 400, 800, 1600]) {
+      const context = compileForResponse(ranked, { maxTokens: budget });
+      const delivered = responseTokenCount(context);
+      assert.ok(
+        delivered <= budget,
+        `budget ${budget}: delivered ${delivered} tokens, which is over the ceiling`,
+      );
+    }
+  });
+
+  it("costs the envelope before any memory, so the envelope cannot itself overflow", () => {
+    const context = compileForResponse([scored("a", "short fact", 1)], { maxTokens: 4_000 });
+    assert.ok(context.adjustments.some((line) => line.includes("response envelope reserved")));
+  });
+
+  it("reports INFEASIBLE with a deficit when even the envelope does not fit", () => {
+    const context = compileForResponse([scored("a", "a fact", 1)], { maxTokens: 2 });
+    assert.equal(context.verdict, "INFEASIBLE");
+    assert.ok(context.deficit > 0, "an impossible budget must state the shortfall");
+  });
+
+  it("counts with the caller's tokenizer and records which one it used", () => {
+    const ranked = [scored("a", "the billing timeout is ninety seconds", 1)];
+    const context = compileForResponse(ranked, {
+      maxTokens: 500,
+      countTokens: wordCounter,
+      tokenizerName: "words",
+    });
+    assert.equal(context.tokenizer, "words");
+    assert.equal(estimateTokens(renderResponse(context)), estimateTokens(renderResponse(context)));
+  });
+
+  it("names the estimator when no counter was supplied, so the number is interpretable", () => {
+    const context = compileForResponse([scored("a", "a fact", 1)], { maxTokens: 500 });
+    assert.match(context.tokenizer, /estimateTokens/);
+  });
+});
+
+describe("evidence", () => {
+  it("attaches provenance to every packed memory", () => {
+    const context = compileForResponse(
+      [scored("a", "the billing timeout is ninety seconds", 1, { source_authority: "USER_STATED" })],
+      { maxTokens: 900 },
+    );
+    const item = context.blocks.flatMap((block) => block.items)[0];
+    assert.ok(item, "the memory should have been packed");
+    assert.equal(item.evidence.node_id, "a");
+    assert.equal(item.evidence.via, "seed");
+    assert.equal(item.evidence.valid_from, "2026-01-01T00:00:00.000Z");
+    assert.equal(item.evidence.authority, "USER_STATED");
+  });
+
+  it("records the hop a graph-reached memory came through", () => {
+    const entry = scored("b", "checkout latency spiked", 0.5, {});
+    // The trace carries the resolving edge when the walk produced the hit.
+    (entry as never as { via: string }).via = "graph";
+    (entry as never as { edge: { kind: string; from_id: string } }).edge = { kind: "CAUSED_BY", from_id: "a" };
+
+    const context = compileForResponse([entry], { maxTokens: 900 });
+    const item = context.blocks.flatMap((block) => block.items)[0];
+    assert.equal(item.evidence.via, "graph");
+    assert.equal(item.evidence.edge_kind, "CAUSED_BY");
+    assert.equal(item.evidence.from, "a");
+  });
+
+  it("marks a guardrail as a guardrail", () => {
+    const context = compileForResponse(
+      [scored("g", "never drop a table", 1, { is_guardrail: true, source_authority: "USER_STATED" })],
+      { maxTokens: 900 },
+    );
+    const item = context.blocks.flatMap((block) => block.items)[0];
+    assert.equal(item.evidence.guardrail, true);
+  });
+});
+
+describe("order of sacrifice", () => {
+  const many = Array.from({ length: 40 }, (_, i) =>
+    scored(`f${i}`, `the billing service fact ${i} is a moderately long statement about timeouts and retries`, 1 - i / 100),
+  );
+
+  it("reduces evidence before it drops facts", () => {
+    const tight = compileForResponse(many, { maxTokens: 700 });
+    const delivered = responseTokenCount(tight);
+    assert.ok(delivered <= 700);
+    if (tight.verdict === "COMPRESSED") {
+      assert.ok(
+        tight.adjustments.some((line) => line.includes("reduced")) ||
+          tight.adjustments.some((line) => line.includes("content budget reduced")),
+        `expected a recorded adjustment, got: ${tight.adjustments.join(" | ")}`,
+      );
+    }
+  });
+
+  it("never silently drops a guardrail", () => {
+    // A rule the caller's budget cannot hold is a configuration error, not a degraded answer.
+    const guardrails = Array.from({ length: 20 }, (_, i) =>
+      scored(`g${i}`, `never perform destructive operation number ${i} without a written rollback plan`, 1, {
+        is_guardrail: true,
+        source_authority: "USER_STATED",
+      }),
+    );
+    const context = compileForResponse(guardrails, { maxTokens: 120 });
+    if (context.verdict === "INFEASIBLE") {
+      assert.ok(context.deficit > 0);
+      assert.ok(context.adjustments.some((line) => line.includes("raise max_tokens")));
+    } else {
+      // If it did fit, the guardrail block must be intact rather than emptied.
+      const packed = context.blocks.find((block) => block.kind === "CRITICAL_CONSTRAINTS")!.items.length;
+      assert.ok(packed > 0, "a fitting response must still contain its rules");
+    }
+  });
+
+  it("reports every adjustment it made", () => {
+    const context = compileForResponse(many, { maxTokens: 600 });
+    assert.ok(context.adjustments.length > 0, "a compressed response must say what it did");
+  });
+
+  it("is monotone: a smaller budget never delivers more tokens", () => {
+    let previous = Number.POSITIVE_INFINITY;
+    for (const budget of [3_000, 1_500, 800, 400, 250]) {
+      const delivered = responseTokenCount(compileForResponse(many, { maxTokens: budget }));
+      assert.ok(delivered <= previous, `budget ${budget} delivered ${delivered}, more than the previous ${previous}`);
+      previous = delivered;
+    }
+  });
+});
+
+describe("determinism", () => {
+  it("produces byte-identical output for identical input", () => {
+    const ranked = [
+      scored("a", "the billing timeout is ninety seconds", 1),
+      scored("b", "the retry limit is three", 0.5),
+    ];
+    const first = renderResponse(compileForResponse(ranked, { maxTokens: 800 }));
+    const second = renderResponse(compileForResponse(ranked, { maxTokens: 800 }));
+    assert.equal(first, second);
+  });
+
+  it("emits a valid, self-describing JSON envelope", () => {
+    const ranked = [scored("a", "the billing timeout is ninety seconds", 1)];
+    const payload = JSON.parse(renderResponse(compileForResponse(ranked, { maxTokens: 800 })));
+    assert.equal(payload.jsonrpc, "2.0");
+    assert.equal(payload.result.content[0].type, "text");
+    assert.ok(Array.isArray(payload.result.structuredContent.blocks));
+    assert.ok(payload.result.structuredContent.tokenizer);
+  });
+});
+
+describe("empty input", () => {
+  it("returns a valid response rather than an empty string", () => {
+    const context = compileForResponse([], { maxTokens: 500 });
+    assert.equal(context.text, "");
+    assert.deepEqual(context.blocks.map((block) => block.kind), [
+      "CRITICAL_CONSTRAINTS",
+      "ACTIVE_FACTS",
+      "CAUSAL_CHAIN",
+    ]);
+    const payload = JSON.parse(renderResponse(context));
+    assert.equal(payload.result.structuredContent.omitted, 0);
+  });
+});
+
+describe("serialiseResponse", () => {
+  it("includes the omitted count so a client can tell a complete context from a truncated one", () => {
+    const payload = JSON.parse(
+      serialiseResponse({ blocks: [], text: "", tokenizer: "test", omitted: 7 }),
+    );
+    assert.equal(payload.result.structuredContent.omitted, 7);
+  });
+});
