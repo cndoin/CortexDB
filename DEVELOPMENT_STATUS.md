@@ -77,7 +77,7 @@
 - **未实现 模块 17（性能与资源验收）**：无固定机器重复采样。延迟数字不参与任何结论。
 - **部分完成 模块 18**：彻底删除与双时钟语义已完成；加密、保留策略、备份生命周期未实现，且删除**明确不覆盖备份文件**，报告里如实列出。
 - **部分完成 模块 19（Inspector）**：既有面板与 **20 项** E2E 通过；**冲突面板已接入**（基于语义检测器，区分冲突与时间重叠）。**策略面板与证据面板未接入**。
-- **部分完成 模块 20**：674 项单元/集成测试、17 项 E2E、五平台 CI 矩阵与 SBOM 步骤已写好，但**CI workflow 从未在真实 Actions runner 上执行过**——本机只能验证 YAML 结构与作业定义。npm 包、GitHub Release、Docker/GHCR 镜像均未发布。
+- **部分完成 模块 20**：**771 项**单元/集成测试、20 项 E2E、覆盖率脚本、五平台 CI 矩阵、SBOM、贡献指南与模板。**npm 包已实测可打包、可安装、可导入**（tarball 装入独立目录后 `import("cortexdb")` 与 `npx cortexdb --version` 均通过）。**CI 与 Release workflow 从未在真实 Actions runner 上执行过**，本机只验证了 YAML 结构与作业定义。**Docker 镜像从未构建过**——本机 Docker daemon 未运行，`docker build` 在第一条指令前即失败；Dockerfile 仅做静态检查（三阶段、非 root、tini、VOLUME、dist 与 models 拷贝）。npm 与 GHCR 均未实际发布。
 - **EXPERIMENTAL 模块 05（混合检索）**：RRF 融合与无答案判定已单测，**未**在 510 条查询上与单路径做对照实验，因此不声称质量提升。
 - **EXPERIMENTAL 模块 10/11（自动捕获与可验证经验）**：候选区、证据封闭集、过期拒绝与置信度上限已实现并测试。但增量文件监听、Git 导入、敏感信息过滤、周期性整合、跨 Agent 共享**未实现**，也没有任何真实使用数据。
 - **外部数据集评测（LongMemEval、LoCoMo、BEAM、PersonaMem、MemoryAgentBench、HaluMem）未接入**：这些是数据集，仓库内没有，也不做替代品。伪造一个替身会产出看起来像测量、实际无意义的数字。
