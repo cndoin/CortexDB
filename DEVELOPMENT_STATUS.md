@@ -4,11 +4,32 @@
 
 ## 当前状态（本机实测）
 
-- 分支 `next/cortexdb-v2`，自 `ecc6d6d` 起 55 个提交。`main` 未改动，仍在 `ba6d7fd`。未使用强制推送。
-- 自动化测试 **890 项全部通过**；浏览器 E2E **20 项全部通过**（干净克隆、无残留服务、无预置数据）。
+- 分支 `next/cortexdb-v2`，自 `ecc6d6d` 起 61 个提交。`main` 未改动，仍在 `ba6d7fd`。未使用强制推送。
+- 自动化测试 **907 项全部通过**；浏览器 E2E **20 项全部通过**（干净克隆、无残留服务、无预置数据）。
 - `tsc --noEmit` 干净。`npm run build` 与 `npm run build:cli` 均成功。
 - 环境：Windows 11、Node v26.13.1、npm 11.20.0、无 MSVC（依赖以 `--ignore-scripts` 安装，better-sqlite3 使用随包预编译二进制）。
 
+## 本轮审计方法：从 import 图找「写了但没人调用」
+
+上一轮的教训是「表存在但求解器不读」。本轮把同样的怀疑系统化：从 `src/mcp` 与 `src/storage` 出发遍历
+`import` 图，列出**不可达的引擎模块**。结果只有两个，但都重要：
+
+| 模块 | 状态 | 处置 |
+|---|---|---|
+| `csr-graph.ts` | 不可达，但**被 400+ 行测试覆盖**，且是模块 03 要求的全量精确参考实现 | 补交叉验证测试：dense 与迭代**逐位相同**（diff 0.000e+0），残差一致，概率和为 1 |
+| `learning.ts` | 不可达且**无任何调用方** | 接入为 `op=capture` / `op=promote` |
+
+同样的怀疑也用在文档上：README 的每个 JSON 示例都实际跑过。查出三处不实——
+
+- 工具表 **7/8 行是旧工具名**（已修）
+- `memory_verify` 段落描述的是一套**不存在的 API**（`proposed_code_or_command`、`violations`、`enforced`、`BLOCKED`）（已修为实测输出）
+- guardrail 的 `anti_pattern_regex` 等三个**字段根本不存在**，正则写在规则文本里；且裁决有**五种**不是四种（`REQUIRE_CONFIRMATION` 被我漏掉，写测试时才发现）
+
+还有一处示例传了 `verify` 会**忽略**的 `context` 参数，暗示验证是上下文相关的——恰恰是本模块要消除的行为。
+
+**一并记录的真实局限**：`require:` 语义是「任何动作都必须匹配 X」，因此对无关动作也 DENY（实测
+`Always regenerate the lockfile. require: /npm\s+(?:install|ci)/` 对「reorder the imports」返回 DENY）。没有条件形式，
+所以它只适用于真正对所有动作都成立的约束。README 之前把它当条件规则展示，是会被人照抄的形状。
 ## 模块 13：省略内容现在可以分页取回
 
 **缺口**：编译器报告 `omitted` 列表并建议「用更大的 `max_tokens` 再检索」。这是**建议而非能力**：已经把上下文
@@ -163,7 +184,7 @@
 - **未实现 模块 17（性能与资源验收）**：无固定机器重复采样。延迟数字不参与任何结论。
 - **部分完成 模块 18**：彻底删除、双时钟语义、**保留策略（规划器）**、**JSON/JSONL 与 Markdown 导入导出**已完成。Markdown 面向人工复核与编辑：按 (topic, id) 稳定排序使 diff 可读，且**在两处声明损失内容**——API 返回 `lossy` 列表、渲染文本写明「not for backup」、CLI 每次成功导出都打印清单。导出携带**两个时钟**与**边的存储权重**——只带 `content` 与 `created_at` 的文件无法恢复 `asOf` 答案，只带边类型会让 Hebbian 强化过的路径悄悄回落到基准强度。导入按**版本号拒绝**它不认识的格式而非猜测；默认碰撞策略是 `skip` 而非 `replace`，因为导入到有数据的库通常是合并，用过期副本覆盖活跃事实是合并绝不能有的失效。刻意**不导出**提交台账与向量缓存：commit id 是本地概念，重放外来台账会破坏回滚；缓存可由内容加模型推导，带上会把文件绑定到单一模型版本。保留策略只**规划**不执行：`op=retention` 回答「这条策略会删掉什么」，返回 `applied: false` 并注明未改动任何数据。两处结构性保护写进代码而非文档：**guardrail 永不因年龄退役**，**有效期仍开放的事实永不被归档**。策略解析遇到未知类型、缺失或负的时长、未知动作时**拒绝而非丢弃**——静默丢弃意味着运维以为数据在按计划删除、实际被保留。**加密、归档落地、备份生命周期未实现**，且删除**明确不覆盖备份文件**，报告里如实列出。
 - **部分完成 模块 19（Inspector）**：既有面板与 **20 项** E2E 通过；**冲突面板已接入**（基于语义检测器，区分冲突与时间重叠）。**策略面板与证据面板未接入**。
-- **部分完成 模块 20**：**890 项**单元/集成测试、20 项 E2E、覆盖率脚本、五平台 CI 矩阵、SBOM、贡献指南与模板。**npm 包已实测可打包、可安装、可导入**（tarball 装入独立目录后 `import("cortexdb")` 与 `npx cortexdb --version` 均通过）。**CI 与 Release workflow 从未在真实 Actions runner 上执行过**，本机只验证了 YAML 结构与作业定义。**Docker 镜像从未构建过**——本机 Docker daemon 未运行，`docker build` 在第一条指令前即失败；Dockerfile 仅做静态检查（三阶段、非 root、tini、VOLUME、dist 与 models 拷贝）。npm 与 GHCR 均未实际发布。
+- **部分完成 模块 20**：**907 项**单元/集成测试、20 项 E2E、覆盖率脚本、五平台 CI 矩阵、SBOM、贡献指南与模板。**npm 包已实测可打包、可安装、可导入**（tarball 装入独立目录后 `import("cortexdb")` 与 `npx cortexdb --version` 均通过）。**CI 与 Release workflow 从未在真实 Actions runner 上执行过**，本机只验证了 YAML 结构与作业定义。**Docker 镜像从未构建过**——本机 Docker daemon 未运行，`docker build` 在第一条指令前即失败；Dockerfile 仅做静态检查（三阶段、非 root、tini、VOLUME、dist 与 models 拷贝）。npm 与 GHCR 均未实际发布。
 - **EXPERIMENTAL 模块 05（混合检索）**：RRF 融合与无答案判定已单测，并已在**必然分歧**的语料上做过路径对照（见上）：`graph` 能通过重定向找回词汇不重叠的答案，`lexical` 不能，而 **`auto` 在此形状的问题上会丢失该答案**。这既是保留路由器的实测依据，也是它的已知局限。**510 条查询无法区分路径**（五种模式逐位相同），因此仍不声称总体质量提升。
 - **部分完成 模块 10/11（自动捕获与可验证经验 / CortexLearn）**：两道门禁已实现并**通过 `memory_manage op=capture` / `op=promote` 真正可调用**——此前 `learning.ts` 在 import 图上**完全不可达**，是一份没人能调用的严谨代码（七项创新之一）。候选区不写入任何数据（载荷里 `stored: 0` 并明说不可检索），提升必须提供 `{test, commit, user, runtime}` 之一的证据且**每次拒绝都给出理由**，提升后的 alpha 上限 0.58 低于用户陈述的 0.6。
 
