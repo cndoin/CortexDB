@@ -471,15 +471,47 @@ Context injection is advice. `memory_verify` is an interlock:
   }]}
 ```
 
-**`UNDECIDED` is not approval, and reading `verdict` alone is not enough.** Four verdicts exist:
-`ALLOW`, `WARN`, `DENY` and `UNDECIDED`. The last one means a rule *could have prevented* this
-action but cannot be evaluated mechanically -- a prose rule with no pattern. Its `interpretation`
-reads "NOT approved". An agent that reads only the JSON and stops at a verdict must still not
-conclude it was approved, which is why the payload carries a sentence saying so.
+**`UNDECIDED` is not approval, and reading `verdict` alone is not enough.** Five verdicts exist:
+`ALLOW`, `WARN`, `DENY`, `REQUIRE_CONFIRMATION` and `UNDECIDED`. A confirmation is its own outcome
+because "stop and ask" is neither "proceed" nor "refuse" -- collapsing it into either would lose the
+distinction the rule was written to make.
 
-`DENY` and `WARN` both populate `fired`, and every entry names the rule, the matched text and why.
-`WARN` fires on a `warn`-severity rule and does not block.
-Guardrails gain optional `anti_pattern_regex`, `required_pattern_regex` and `severity` (`block` / `warn` / `info`). A `block` match wins over a `warn`; an `info` match is reported and changes nothing. Patterns are compiled case-insensitively and without flags, so repeated verification is deterministic — a guardrail that can be argued with is not a guardrail, and neither is one whose verdict drifts.
+`UNDECIDED` means a rule *could have prevented* this action but cannot be evaluated mechanically -- a
+prose rule with no pattern. Its `interpretation` reads "NOT approved". An agent that reads only the
+JSON and stops at a verdict must still not conclude it was approved, which is why the payload carries
+a sentence saying so.
+
+`DENY`, `WARN` and `REQUIRE_CONFIRMATION` all populate `fired`, and every entry names the rule, the
+kind (`anti-pattern` or `required-pattern`), the matched text and why.
+**A pattern lives inside the rule's own text**, not in a separate column:
+
+```
+Never drop a column without a verified backup first. forbid: /ALTER\s+TABLE[^;]*DROP\s+COLUMN/
+Never force-push to a shared branch.               forbid: /git\s+push[^\n]*--force(?![-a-z])/
+Never run a migration on production directly.      forbid: /\bmigrate\b[^\n]*--production/
+```
+
+`forbid:` is an anti-pattern: the action must not match it. Severity is read from the prose rather than
+stored separately -- `never` and `must not` are a `block`, `confirm`/`ask`/`sign-off` are a confirmation,
+`warn`/`prefer`/`should` are advice. That is deliberate: the operator writes the severity when they
+write the sentence, and a second field to keep in sync would be a second thing to get wrong.
+
+**`require:` exists but is far narrower than it looks, and this is a real limitation.** It means "this
+action MUST match X", so it fires on every action that does not -- including actions the rule was never
+about. Measured: a rule written `Always regenerate the lockfile. require: /npm\s+(?:install|ci)/`
+returns `DENY` for "reorder the imports in main.ts", which has nothing to do with lockfiles. There is no
+conditional form ("if the action touches package.json, then it must run npm install"), so `require:` is
+only usable for an invariant that genuinely holds of every action in scope. Use `forbid:` for
+everything else; a prohibition is conditional by nature, which is why it is the shape nearly every real
+rule takes.
+
+Patterns are compiled case-insensitively and without flags, so repeated verification is deterministic --
+a guardrail that can be argued with is not a guardrail, and neither is one whose verdict drifts.
+
+**A rule reaches `memory_verify` whether or not retrieval found it.** Measured: a rule with zero words
+in common with the action it must block still fires when 200 unrelated facts are in the store, because
+`memory_verify` reads the guardrail set directly instead of running a search first. That is the whole
+point of separating the interlock from retrieval.
 
 Two real false positives are recorded as tests, because both would have taught a user to disable the interlock:
 
