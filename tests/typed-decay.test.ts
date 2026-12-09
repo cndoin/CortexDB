@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { MemoryService } from "../src/storage/service.js";
 import { activityWeight, seedWeight } from "../src/engine/tc-synppr.js";
 import { DEFAULT_CONFIG } from "../src/engine/types.js";
-import { TYPE_PROFILES, typeOf, profileOf } from "../src/engine/memory-types.js";
+import { TYPE_PROFILES, typeOf, profileOf, typedActivity } from "../src/engine/memory-types.js";
 import { makeNode } from "../src/engine/node.js";
 
 const NOW = Date.parse("2026-06-01T12:00:00.000Z");
@@ -233,5 +233,60 @@ describe("seedWeight follows the same profile", () => {
     const later = NOW + DAY;
     const supersededSeed = seedWeight(service.store.getNode("mem_v1") as never, { ...DEFAULT_CONFIG, now: later });
     assert.ok(supersededSeed > 0, "a superseded fact must remain seedable or the redirect can never fire");
+  });
+});
+
+describe("the two decay formulas are documented as divergent, not silently unified", () => {
+  it("records that decayFor and the solver disagree, with the measured numbers", () => {
+    // A FUTURE READER WILL TRY TO "FIX" THIS. `memory-types.ts` exports `typedActivity`, which looks like the
+    // obviously-correct per-type decay, and the solver uses something else. Unifying them would either zero a
+    // WORKING fact at the floor (losing a fact that is still findable) or remove the CONSTRAINT's 1.2 type weight.
+    //
+    // This test exists so the divergence is a DECISION with numbers attached rather than a bug someone tidies away.
+    // If it starts failing, someone changed one formula -- and then they must change the annotation too.
+    const thirtyDays = 30 * 86_400;
+    const constraint = makeNode({
+      id: "mem_c",
+      content: "a rule",
+      memory_type: "CONSTRAINT",
+      last_activated_at: new Date(NOW - thirtyDays * 1000).toISOString(),
+    });
+    const working = makeNode({
+      id: "mem_w",
+      content: "scratch",
+      memory_type: "WORKING",
+      last_activated_at: new Date(NOW - thirtyDays * 1000).toISOString(),
+    });
+
+    // The typed helper: alpha * profile.weight, with a CONSTRAINT at 1.2 and WORKING at a half-life so short it is
+    // effectively zero at thirty days -- measured as 6.5e-218, not exactly 0. Asserting `< 1e-200` rather than `=== 0`
+    // because the exact value is a float artefact and pinning it would make the test fail on an unrelated change.
+    assert.equal(typedActivity(constraint, thirtyDays), 0.72);
+    assert.ok(
+      typedActivity(working, thirtyDays) < 1e-200,
+      `WORKING should be effectively zero, was ${typedActivity(working, thirtyDays)}`,
+    );
+
+    // The solver's formula: alpha for a non-decaying type, and a floor that keeps a working note findable.
+    assert.equal(activityWeight(constraint, { ...DEFAULT_CONFIG, now: NOW }), 0.6);
+    assert.ok(activityWeight(working, { ...DEFAULT_CONFIG, now: NOW }) > 0);
+  });
+
+  it("keeps a very old WORKING fact findable, which is why the floor exists", () => {
+    // The behavioural reason the solver does not use `typedActivity`. A scratch note that vanishes at a floor is a
+    // fact the user cannot retrieve even by naming it exactly -- and "I know I wrote that down" returning nothing
+    // is the failure mode this engine is built to avoid.
+    service.upsert({
+      id: "mem_scratch_old",
+      content: "the migration checklist for the events bucket",
+      memory_type: "WORKING",
+      topic: "events bucket",
+    });
+    const muchLater = NOW + 365 * DAY;
+    const { trace } = service.routeQuery("events bucket migration checklist", { topK: 5, now: muchLater });
+    assert.ok(
+      trace.ranked.some((entry) => entry.node.id === "mem_scratch_old"),
+      "a year-old working note must still be retrievable when asked for by name",
+    );
   });
 });

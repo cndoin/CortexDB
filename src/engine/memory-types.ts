@@ -139,7 +139,23 @@ export function decayFor(node: MemoryNode, ageSeconds: number): number {
   return Math.pow(0.5, ageSeconds / profile.halfLifeSeconds);
 }
 
-/** Effective activity: the node's own activity, decayed and weighted by its type. */
+/**
+ * Effective activity: the node's own activity, decayed and weighted by its type.
+ *
+ * NOT THE FUNCTION THE SOLVER USES, AND THE TWO DISAGREE. Measured: for a CONSTRAINT at thirty days this returns
+ * `alpha * 1 * 1.2 = 0.72`, while `tc-synppr.ts`'s `decayWeight` returns `alpha = 0.60`. For a WORKING fact this
+ * returns 0 at the floor while the solver returns 0.09 and keeps the fact findable.
+ *
+ * `decayWeight` is authoritative: it is what the ranking actually reads, and it deliberately keeps a floor so an
+ * old working note stays findable rather than vanishing. This function is a typed WEIGHT for a caller that wants
+ * one -- it is used by the type tests and by nothing in the retrieval path.
+ *
+ * Kept rather than deleted because removing it would leave `decayFor` with no consumer at all, and the type
+ * profiles' `weight` multiplier (CONSTRAINT 1.2, WORKING 0.6) would then be unreachable. Kept with this warning
+ * because a future reader who reached for "the decay function in memory-types" would otherwise get numbers that do
+ * not match the ranking and conclude the ranking was broken.
+ */
+
 export function typedActivity(node: MemoryNode, ageSeconds: number): number {
   return node.alpha * decayFor(node, ageSeconds) * profileOf(node).weight;
 }
