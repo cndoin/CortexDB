@@ -109,14 +109,16 @@ describe("the routes are the same handlers the tools use", () => {
   it("runs independent lexical, vector and graph paths through REST and fuses their candidates", async () => {
     service.upsert({ id: "symptom", content: "Nebula timeout followed the deployment" });
     service.upsert({ id: "cause", content: "An exhausted connection pool blocked the workers" });
-    service.upsert({ id: "semantic", content: "Starfield requests expired" });
+    service.upsert({ id: "semantic", content: "Starfield requests expired", topic: "astral workflows" });
     service.bulkLink([{ from: "symptom", to: "cause", kind: "CAUSED_BY" }]);
     const query = "Why did Nebula timeout?";
+    let rejectQueryEmbedding = false;
     await service.useEmbedder({
       model: "rest-route-fixture",
       dimensions: 2,
       isNeural: true,
       async embed(texts) {
+        if (rejectQueryEmbedding && texts.includes(query)) throw new Error("encoder unavailable");
         return texts.map((text) => new Float32Array(text === query || text.includes("Starfield")
           ? [1, 0]
           : text.includes("Nebula") ? [0.6, 0.8] : [0, 1]));
@@ -152,6 +154,17 @@ describe("the routes are the same handlers the tools use", () => {
     assert.ok(!bounded.route.execution.some(({ path }) => path === "graph"));
     assert.ok(!bounded.ranked.some(({ id }) => id === "cause"));
     assert.equal((await call(base, "POST", "/v1/search", { query, mode: "unknown" })).status, 400);
+
+    const topic = await call(base, "POST", "/v1/search", { mode: "lexical", query: "astral workflows" });
+    assert.equal(topic.status, 200);
+    const topicMatch = (topic.body.result as { ranked: { id: string; via: string }[] }).ranked
+      .find(({ id }) => id === "semantic");
+    assert.equal(topicMatch?.via, "entity");
+
+    rejectQueryEmbedding = true;
+    const fallback = await search("routed");
+    assert.equal(fallback.route.execution.find(({ path }) => path === "vector")?.status, "failed");
+    assert.ok(fallback.ranked.some(({ id }) => id === "cause"));
   });
 
   it("compiles routed results while still reserving context for relevant live policies", async () => {
