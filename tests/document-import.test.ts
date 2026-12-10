@@ -138,6 +138,51 @@ describe("listDocuments", () => {
 });
 
 describe("importDocuments", () => {
+  it("extracts Chinese and mixed-language release notes with source and confidence", () => {
+    const dir = mkdtempSync(join(tmpdir(), "docs-zh-"));
+    try {
+      const file = join(dir, "migration.md");
+      const expected = [
+        "数据库使用SQLite。",
+        "billing API 超时设为 2.5 秒。",
+        "团队决定将索引按项目拆分。",
+        "由于上游限流，队列积压了 500 条。",
+        "生产环境严禁跳过人工审批。",
+        "审计服务部署在 Osaka。",
+        "The cache endpoint is exposed only on loopback.",
+      ];
+      writeFileSync(file, [
+        "# 数据库使用说明",
+        `- ${expected[0]}${expected[1]}`,
+        ...expected.slice(2).map((sentence) => `- ${sentence}`),
+        "- 数据库使用 PostgreSQL 吗？",
+        "- 请问缓存必须失效吗?",
+        "- 待确认：数据库迁移到 PostgreSQL。",
+        "- 示例：超时设为 999 秒。",
+        "- 感谢大家参与讨论！",
+        "```text",
+        "数据库使用 MariaDB。",
+        "```",
+      ].join("\r\n"));
+      const result = importDocuments({ paths: [file], now: NOW });
+      assert.equal(result.read.length, 1);
+      assert.deepEqual(
+        result.candidates.map(({ content, provenance }) => {
+          assert.ok(provenance.endsWith("migration.md"));
+          return content.slice(provenance.length + 2);
+        }).sort(),
+        expected.sort(),
+      );
+      for (const candidate of result.candidates) {
+        assert.equal(candidate.state, "candidate");
+        assert.deepEqual(candidate.established_by, []);
+        assert.ok(candidate.confidence > 0 && candidate.confidence < 1);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("prefixes each candidate with its source file", () => {
     // The same reason the git import prefixes the sha: a reviewer must be able to open the source, and promotion must be able to
     // cite it.

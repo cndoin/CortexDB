@@ -112,14 +112,41 @@ const SIGNALS: { pattern: RegExp; confidence: number; because: string }[] = [
     confidence: 0.6,
     because: "a configuration value",
   },
+  {
+    pattern: /(?:数据库|服务|接口|系统|项目|环境|实例|索引|任务|队列|缓存|端口|版本|超时|重试|模型)[\p{Script=Han}]{0,10}(?:使用|采用|迁移到|切换到|部署在|支持|设为|配置为|默认为|为|是)\s*[\p{L}\p{N}]/u,
+    confidence: 0.5,
+    because: "Chinese technical statement",
+  },
+  {
+    pattern: /(?:监听端口|端口|主机|地址|超时|重试次数|版本号|版本|阈值)\s*(?:[:：=]|设为|配置为|默认为|为|是)\s*[\p{L}\p{N}]/u,
+    confidence: 0.6,
+    because: "Chinese configuration value",
+  },
+  {
+    pattern: /(?:决定|一致同意|已确认|已选定|最终选用)[\s：:]*[\p{L}\p{N}]/u,
+    confidence: 0.65,
+    because: "Chinese decision statement",
+  },
+  {
+    pattern: /(?:由于|因此|根因(?:是|为)|原因(?:是|为)|导致)[\s：:]*[\p{L}\p{N}]/u,
+    confidence: 0.6,
+    because: "Chinese causal claim",
+  },
+  {
+    pattern: /(?:必须|严禁|禁止|不得)[\s：:]*[\p{L}\p{N}]/u,
+    confidence: 0.65,
+    because: "Chinese requirement or prohibition",
+  },
 ];
 
 /** Sentences that look like content but are not worth storing. */
 const NOISE: RegExp[] = [
   /^\s*(?:thanks?|please|ok|okay|sure|got it|sounds good)\b/i,
   /^\s*(?:can you|could you|would you|let's|let me)\b/i,
-  /\?\s*$/,
+  /[?？][”’"'）】]*\s*$/u,
   /^\s*(?:hi|hello|hey)\b/i,
+  /^#{1,6}(?:\s|$)/u,
+  /^(?:请问|请帮|请检查|请说明|能否|可否|是否|如何|为什么|怎么|待确认|待定|示例|假设|例如)[\s：:，,]*(?=.)/u,
 ];
 
 /**
@@ -142,9 +169,11 @@ export function extractCandidates(
   // Sentence splitting that keeps abbreviations and decimals intact: splitting on every period would turn
   // "the timeout is 2.5 seconds" into two fragments and lose the value.
   const sentences = String(text ?? "")
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9])|\n{2,}/)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length >= 12 && sentence.length <= 400);
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9])|(?<=[。！？])|\r?\n[ \t]*\r?\n|\r?\n(?=[ \t]*(?:#{1,6}\s|[-*+]\s|\d+[.)、]\s*))/u)
+    .flatMap((paragraph) => /\p{Script=Han}/u.test(paragraph) ? paragraph.split(/\r?\n/) : [paragraph])
+    .map((sentence) => sentence.trim().replace(/^(?:[-*+]\s+|\d+[.)、]\s*)/u, ""))
+    .filter((sentence) => sentence.length <= 400 &&
+      (sentence.length >= 12 || /(?:\p{Script=Han}.*){4}/u.test(sentence)));
 
   for (const sentence of sentences) {
     if (NOISE.some((pattern) => pattern.test(sentence))) continue;
