@@ -37,7 +37,7 @@
  * agrees, and `signals` reports each one so a caller can see which fired.
  */
 
-import { buildTermCounts, cosine, lexicalTokens, porterStem, weigh } from "./text.js";
+import { buildTermCounts, cosine, lexicalTokens, porterStem, tokenize, weigh } from "./text.js";
 import type { MemoryNode, ScoredNode, SynPPRConfig } from "./types.js";
 import { configForPlan, type RoutePlan, type RoutePath } from "./router.js";
 import { LEXICAL_BASELINE, retrieve, termPostings, type IndexedCorpus } from "./tc-synppr.js";
@@ -342,6 +342,23 @@ export function runPlan(
   };
 }
 
+const topicIndexes = new WeakMap<Map<string, MemoryNode>, Map<string, string[]>>();
+
+function exactTopics(nodes: Map<string, MemoryNode>) {
+  let index = topicIndexes.get(nodes);
+  if (index) return index;
+  index = new Map<string, string[]>();
+  for (const node of nodes.values()) {
+    const topic = lexicalTokens(node.topic).join(" ");
+    if (topic.length === 0) continue;
+    const ids = index.get(topic) ?? [];
+    ids.push(node.id);
+    index.set(topic, ids);
+  }
+  topicIndexes.set(nodes, index);
+  return index;
+}
+
 /** Execute the plan against the same immutable corpus used to classify it. */
 export function executeRetrievalPlan(
   corpus: IndexedCorpus,
@@ -356,13 +373,18 @@ export function executeRetrievalPlan(
     items.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   const getLexical = () => {
     if (lexical) return lexical;
-    const ids = new Set<string>();
+    const dots = new Map<string, number>();
     const postings = termPostings(corpus);
-    for (const term of queryVector.terms.keys()) {
-      for (const id of postings.get(term) ?? []) ids.add(id);
+    for (const [term, value] of queryVector.terms) {
+      for (const id of postings.get(term) ?? []) {
+        const weight = corpus.vectors.get(id)!.terms.get(term)!;
+        dots.set(id, (dots.get(id) ?? 0) + weight * value);
+      }
     }
-    lexical = rank([...ids].map((id) => ({ id, score: cosine(queryVector, corpus.vectors.get(id)!) })))
-      .filter(({ score }) => score > 0);
+    lexical = rank([...dots].map(([id, dot]) => ({
+      id,
+      score: Math.min(1, dot / (queryVector.norm * corpus.vectors.get(id)!.norm)),
+    }))).filter(({ score }) => score > 0);
     return lexical;
   };
   const isLive = (id: string) => isTrueAt(corpus.nodes.get(id)!, config.now);
@@ -387,12 +409,19 @@ export function executeRetrievalPlan(
       case "entity": {
         const phrase = lexicalTokens(query).join(" ");
         if (phrase.length > 0) {
-          hits = getLexical().filter(({ id }) => {
-            const node = corpus.nodes.get(id)!;
-            return isCandidate(id) &&
-              (lexicalTokens(node.topic).join(" ") === phrase ||
-                ` ${lexicalTokens(node.content).join(" ")} `.includes(` ${phrase} `));
-          }).slice(0, limit);
+          const matches = new Set(exactTopics(corpus.nodes).get(phrase));
+          const postings = termPostings(corpus);
+          let smallest: string[] | undefined;
+          for (const token of tokenize(query)) {
+            const posting = postings.get(`w:${token}`) ?? [];
+            if (!smallest || posting.length < smallest.length) smallest = posting;
+          }
+          for (const id of smallest ?? []) {
+            if (` ${lexicalTokens(corpus.nodes.get(id)!.content).join(" ")} `.includes(` ${phrase} `)) matches.add(id);
+          }
+          hits = rank([...matches].filter(isCandidate).map((id) => ({
+            id, score: 1 + cosine(queryVector, corpus.vectors.get(id)!),
+          }))).slice(0, limit);
         }
         break;
       }
@@ -405,10 +434,12 @@ export function executeRetrievalPlan(
         break;
       case "graph": {
         const graphConfig = configForPlan(plan, { ...config, topK: limit });
-        hits = retrieve(corpus, query, {
-          config: graphConfig,
-          fuseGuardrails: false,
-        }).ranked.map(({ node, score }) => ({ id: node.id, score }));
+        const graphOptions = { config: graphConfig, fuseGuardrails: false };
+        const graph = retrieve(corpus, query, { ...graphOptions, queryEmbedding: options.queryEmbedding });
+        const ranking = options.queryEmbedding && graph.seeds.length === 0
+          ? retrieve(corpus, query, graphOptions).ranked
+          : graph.ranked;
+        hits = ranking.map(({ node, score }) => ({ id: node.id, score }));
         break;
       }
       case "vector": {
