@@ -387,6 +387,23 @@ async function main() {
     // The factory returns the ALREADY-CONFIGURED server. Handlers close over the shared `service`, so each
     // session gets its own protocol instance over one store -- which is what makes cross-agent sharing work.
     const running = await startHttpTransport(() => server, httpOptions);
+    let closing = false;
+    const shutdown = async () => {
+      if (closing) return;
+      closing = true;
+      try {
+        await running.close();
+        service.close();
+        process.exit(0);
+      } catch (error) {
+        process.stderr.write(`cortexdb mcp shutdown failed: ${error}\n`);
+        process.exit(1);
+      }
+    };
+    process.on("SIGINT", () => void shutdown());
+    process.on("SIGTERM", () => void shutdown());
+
+    // Supervisors can send SIGTERM as soon as they see this line.
     // stderr, not stdout: a client that spawned this expecting stdio would read a URL on stdout as a protocol
     // frame and fail with a framing error rather than a configuration error.
     process.stderr.write(
@@ -394,12 +411,6 @@ async function main() {
         `(db: ${DB_PATH}, auth: ${running.token ? "bearer" : "none, loopback only"})\n`,
     );
 
-    const shutdown = async () => {
-      await running.close();
-      process.exit(0);
-    };
-    process.on("SIGINT", () => void shutdown());
-    process.on("SIGTERM", () => void shutdown());
     return;
   }
 

@@ -95,10 +95,20 @@ async function startServer(extraEnv: Record<string, string> = {}): Promise<Start
 
 /** Wait for exit, or report that it is still running. */
 async function exitWithin(child: ReturnType<typeof spawn>, ms: number): Promise<string> {
-  return Promise.race([
-    new Promise<string>((resolve) => child.on("exit", (code, signal) => resolve(`code=${code} signal=${signal}`))),
-    new Promise<string>((resolve) => setTimeout(() => resolve("STILL RUNNING"), ms)),
-  ]);
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return `code=${child.exitCode} signal=${child.signalCode}`;
+  }
+  return new Promise((resolve) => {
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      clearTimeout(timer);
+      resolve(`code=${code} signal=${signal}`);
+    };
+    const timer = setTimeout(() => {
+      child.off("exit", onExit);
+      resolve("STILL RUNNING");
+    }, ms);
+    child.once("exit", onExit);
+  });
 }
 
 describe("the server entrypoint as a real process", () => {
