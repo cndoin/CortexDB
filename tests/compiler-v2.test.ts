@@ -73,6 +73,10 @@ describe("whole-response budget", () => {
   });
 
   it("reports INFEASIBLE with a deficit when even the envelope does not fit", () => {
+    const context = compileForResponse([scored("a", "a fact", 1)], { maxTokens: 2 });
+    assert.equal(context.verdict, "INFEASIBLE");
+    assert.ok(context.deficit > 0, "an impossible budget must state the shortfall");
+  });
 
   it("reports a deficit that RESPONDS TO THE RULES, not a constant", () => {
     // MEASURED DEFECT this guards against. The previous implementation computed
@@ -190,10 +194,6 @@ describe("whole-response budget", () => {
     assert.notEqual(context.verdict, "INFEASIBLE", "rules that fit must compile");
     assert.equal(context.deficit, 0, "no deficit when there is room");
     assert.ok(context.blocks.some((block) => block.items.length > 0), "and the rules are actually delivered");
-  });
-    const context = compileForResponse([scored("a", "a fact", 1)], { maxTokens: 2 });
-    assert.equal(context.verdict, "INFEASIBLE");
-    assert.ok(context.deficit > 0, "an impossible budget must state the shortfall");
   });
 
   it("counts with the caller's tokenizer and records which one it used", () => {

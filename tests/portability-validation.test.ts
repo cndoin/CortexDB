@@ -146,7 +146,10 @@ describe("planImport reports collisions before anything is written", () => {
   });
 
   it("reports every id as insertable against an empty store", () => {
-
+    const plan = planImport(document(), new Set());
+    assert.equal(plan.toInsert, 1);
+    assert.deepEqual(plan.collisions, []);
+  });
   it("counts a partial overlap correctly", () => {
     // The middle case, and the one an operator actually hits: a backup from an earlier state, where some ids exist and
     // some do not. `toInsert` must be the difference rather than either bound, and every collision must be NAMED so the
@@ -179,10 +182,6 @@ describe("planImport reports collisions before anything is written", () => {
     const plan = planImport(withEdge, new Set(["mem_a", "mem_b"]));
     assert.equal(plan.toInsert, 0);
     assert.equal(plan.edges, 1, "the edge count is independent of the collision count");
-  });
-    const plan = planImport(document(), new Set());
-    assert.equal(plan.toInsert, 1);
-    assert.deepEqual(plan.collisions, []);
   });
 });
 
