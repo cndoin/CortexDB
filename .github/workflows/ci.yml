@@ -81,14 +81,14 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
 
-      - name: Unit tests
-        run: npm test
-
       # Proves the installer's own claim: dist/cli.js exists and the MCP server it points agents at is a real
       # file. A `doctor` that cannot find its own server is the bug that reaches users as "MCP server failed
-      # to start".
+      # to start". The server-process tests also launch this compiled entry point.
       - name: Build CLI and MCP bundle
         run: npm run build:cli
+
+      - name: Unit tests
+        run: npm test
 
       - name: CLI smoke test
         shell: bash

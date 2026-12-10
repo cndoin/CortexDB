@@ -37,8 +37,8 @@ jobs:
 
       - run: npm ci --ignore-scripts
       - run: npx tsc --noEmit
-      - run: npm test
       - run: npm run build:cli
+      - run: npm test
 
       # The version in package.json must match the tag, or npm publishes a version nobody can find by tag.
       - name: Tag matches package version
