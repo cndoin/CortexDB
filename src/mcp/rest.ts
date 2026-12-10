@@ -34,7 +34,7 @@ import { createHash } from "node:crypto";
 import { normaliseInput } from "./handlers.js";
 import { commitEvent, type WebhookDispatcher } from "./webhooks.js";
 import { CORE_TOOLS } from "./tools.js";
-import { permitsProjectTool, type TenantAccess } from "./tenancy.js";
+import type { TenantAccess } from "./tenancy.js";
 import type { HandlerContext } from "./handlers.js";
 
 /** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
@@ -506,16 +506,21 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     // The SAME input guard the MCP path uses. A REST client sending `null` gets the same clear refusal rather than
     // a TypeError from a property read, which is the defect `normaliseInput` exists to prevent.
     const input = normaliseInput(parsed);
-    if (grant && !permitsProjectTool(grant.role, match.tool, input)) {
+    const invoke = async () => {
+      const now = options.clock?.() ?? options.context?.now ?? Date.now();
+      const context = grant
+        ? { service: await options.tenancy!.service(grant), now }
+        : { ...options.context!, now };
+      if (grant || options.clock !== undefined) context.service.pinClock(context.now);
+      return handler(input, context);
+    };
+    const outcome = grant
+      ? await options.tenancy!.runTool(grant, "rest", match.tool, input, invoke)
+      : { allowed: true, result: await invoke() };
+    if (!outcome.allowed) {
       send(res, 403, { error: "Project operation denied" });
       return;
     }
-    const now = options.clock?.() ?? options.context?.now ?? Date.now();
-    const context = grant
-      ? { service: await options.tenancy!.service(grant), now }
-      : { ...options.context!, now };
-    if (grant || options.clock !== undefined) context.service.pinClock(context.now);
-    const result = await handler(input, context);
 
     // ------------------------------------------------------------------ notifications, after the fact
     //
@@ -531,7 +536,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
 
       // The handler's result shape is tool-specific. Rather than reach into it, the commit is read back from the ledger the
       // handler just wrote -- which is also the only way to report a truthful id and hash.
-      const latest = context.service.log(1)[0];
+      const latest = options.context!.service.log(1)[0];
       if (latest === undefined) return;
 
       const rolledBack = match.tool === "memory_manage" && (input as { op?: string }).op === "rollback";
@@ -552,7 +557,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       );
     };
 
-    send(res, 200, { result });
+    send(res, 200, { result: outcome.result });
     notify();
   }
 

@@ -373,6 +373,9 @@ See the [technical whitepaper](WHITEPAPER.md), the [architecture decision record
 [Chinese README](README.zh-CN.md), [roadmap](ROADMAP.md), [validation status](DEVELOPMENT_STATUS.md), and
 [changelog](CHANGELOG.md).
 
+For continuous document capture, periodic consolidation and metadata-only project audit, see
+[local operations](docs/local-operations.md) and [project isolation](docs/project-isolation.md).
+
 The decision records are where the reasoning behind the shape of this system lives: why there are two clocks, why the
 guardrail block is injected rather than ranked, why erasure is a separate operation from invalidation. Each one names what
 was rejected and what test holds it true — `tests/decisions.test.ts` fails the build if a record cites evidence that no

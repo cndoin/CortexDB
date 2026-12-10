@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { startHttpTransport } from "../src/mcp/http.js";
 import { loadTenancy, TenantAccess, type ProjectRole } from "../src/mcp/tenancy.js";
 
 function credential(role: ProjectRole) {
@@ -26,6 +28,7 @@ function fixture(t: TestContext) {
   const otherTenant = credential("admin");
   const config = {
     root: "./stores",
+    auditLog: "./audit.jsonl",
     projects: [
       { tenant: "north", project: "search", tokens: [writer.config, reader.config, admin.config] },
       { tenant: "north", project: "web", tokens: [otherProject.config] },
@@ -162,6 +165,74 @@ test("CLI REST and MCP share a project and enforce tenant, project, role and ses
   assert.ok(existsSync(join(f.root, "tenant-north", "project-search", "memory.db")));
   assert.ok(existsSync(join(f.root, "tenant-north", "project-web", "memory.db")));
   assert.ok(existsSync(join(f.root, "tenant-south", "project-search", "memory.db")));
+
+  const auditText = readFileSync(join(f.dir, f.config.auditLog), "utf8");
+  assert.ok(!auditText.includes(content) && !auditText.includes(otherContent));
+  assert.ok(!auditText.includes(f.writer.token) && !auditText.includes(f.writer.config.sha256));
+  const events = auditText.trim().split("\n").map((line) => JSON.parse(line));
+  const restWrite = events.find((event) =>
+    event.transport === "rest" && event.operation === "memory_write" && event.stage === "started");
+  assert.ok(restWrite);
+  assert.equal(restWrite.tenant, "north");
+  assert.equal(restWrite.project, "search");
+  assert.equal(restWrite.role, "writer");
+  assert.ok(events.some((event) => event.request_id === restWrite.request_id && event.stage === "returned"));
+  assert.ok(events.some((event) =>
+    event.tenant === "south" && event.transport === "mcp" && event.operation === "memory_write" && event.stage === "returned"));
+  assert.ok(events.some((event) =>
+    event.role === "reader" && event.transport === "mcp" && event.operation === "rollback" && event.stage === "denied"));
+  assert.ok(events.some((event) => event.operation === "write_constraint" && event.role === "writer" && event.stage === "denied"));
+  assert.ok(!events.some((event) => event.operation === "memory_search"));
+});
+
+test("an unavailable opted-in audit log stops project mutations before opening the store", async (t) => {
+  const f = fixture(t);
+  t.after(f.remove);
+  mkdirSync(join(f.dir, f.config.auditLog));
+  const tenancy = new TenantAccess(f.file, {});
+  t.after(() => tenancy.close());
+  const grant = tenancy.authenticate({ authorization: `Bearer ${f.writer.token}` })!;
+  await assert.rejects(tenancy.runTool(grant, "rest", "memory_write", {}, () => tenancy.service(grant)), /audit log unavailable/);
+  assert.equal(existsSync(f.root), false);
+});
+
+test("MCP HTTP charges scoped credentials independently and allows an exhausted owner to close its session", async (t) => {
+  const f = fixture(t);
+  const tenancy = new TenantAccess(f.file, {});
+  const running = await startHttpTransport(() => new Server({ name: "test", version: "1" }), {
+    port: 0, tenancy, rateLimit: { requestsPerWindow: 1, windowMs: 60_000 },
+  });
+  t.after(async () => { await running.close(); await tenancy.close(); f.remove(); });
+  const endpoint = `http://127.0.0.1:${running.port}${running.path}`;
+  const headers = (token: string) => ({
+    authorization: `Bearer ${token}`,
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+  });
+  const initialize = (token: string) => fetch(endpoint, {
+    method: "POST", headers: headers(token),
+    body: JSON.stringify({
+      jsonrpc: "2.0", method: "initialize", id: 1,
+      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+    }),
+  });
+  const first = await initialize(f.writer.token);
+  assert.equal(first.status, 200);
+  const sessionId = first.headers.get("mcp-session-id");
+  assert.ok(sessionId);
+  await first.text();
+  const denied = await initialize(f.writer.token);
+  assert.equal(denied.status, 429);
+  assert.ok(Number(denied.headers.get("retry-after")) > 0);
+  await denied.text();
+  const second = await initialize(f.reader.token);
+  assert.equal(second.status, 200);
+  await second.text();
+  const closed = await fetch(endpoint, {
+    method: "DELETE", headers: { ...headers(f.writer.token), "mcp-session-id": sessionId },
+  });
+  assert.equal(closed.status, 200);
+  await closed.text();
 });
 
 test("tenancy configuration fails closed for duplicate credentials, unsafe IDs and legacy overrides", (t) => {

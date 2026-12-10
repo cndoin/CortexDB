@@ -1,5 +1,11 @@
 # V2 验证状态
 
+## 2026-12-10 捕获、整合和项目审计
+
+- Windows 上通过 1,471 项 Node 测试、17 项 Python SDK 测试、类型检查和 CLI 构建。新增测试覆盖文件原子替换、缺失目录的定期补扫、日志聚合、PDF/DOCX 本地提取、整合预览及归档、双入口项目审计和 MCP 按凭证限流。
+- 本机 Docker Desktop 已恢复。用缓存的 Node 24 基础镜像验证了 MCP 握手、项目 REST 写入和检索、SQLite 挂载目录。默认 Node 22 镜像仍由新增 Linux amd64/arm64 CI 检查覆盖，正式镜像发布另行验收。
+- [本地运维命令](docs/local-operations.md) · [项目审计和凭证限流](docs/project-isolation.md)
+
 ## 2026-12-10 开发分支预览版
 
 - Windows x64、Node 26.13.1、npm 11.20.0 上从干净源码验证安装和 CLI 构建。在独立 npm 项目安装打包产物，验证 CLI 版本、TypeScript SDK 导入、MCP stdio、REST、Inspector 首次构建以及随包附带的 510 条查询评测数据。

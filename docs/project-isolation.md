@@ -60,4 +60,12 @@ Send `Authorization: Bearer <project-token>` to REST at `http://127.0.0.1:7333` 
 
 The services return HTTP 401 for missing or invalid credentials. REST returns HTTP 403 for denied operations. MCP returns a tool error for denied calls. REST `GET /health` is available without credentials and reports liveness.
 
+Set `CORTEXDB_HTTP_RATE_LIMIT` and optionally `CORTEXDB_HTTP_RATE_WINDOW_MS` to limit requests per credential. REST and MCP enforce separate budgets. MCP counts protocol requests such as initialization and allows an authenticated owner to close a session even when its budget is exhausted.
+
 Existing standalone databases continue to use their current settings in single-project mode. Tenancy uses its own storage roots and credentials. The network endpoints in tenancy mode exclude server-side file and Git imports and shared webhooks. Use the trusted local CLI with an explicit project database path for filesystem operations. For text encryption, configure the same pre-provisioned `CORTEXDB_ENCRYPTION_KEY` or existing `CORTEXDB_KEY_FILE` for both services. At-rest protection for vector data requires an encrypted volume.
+
+## Project audit
+
+Set `"auditLog": "./audit.jsonl"` alongside `root` in the tenancy file to audit authenticated mutation attempts over REST and MCP. Give the server write access to the log's parent directory. Both services append to the same log when they share the configuration. Only trusted operators should read or rotate this file because it contains metadata across projects.
+
+Each event records the time, tenant, project, role, transport, operation and a pseudonymous credential identifier. The request ID links the `started` event to `returned` or `failed`. Permission refusals for known mutations appear as `denied`. Request bodies, fact contents and tokens are excluded. `returned` means the handler returned a result, which may be a no-op. If the log cannot accept a `started` event, the mutation stops before reaching the database. A process exit or disk failure can leave an unmatched `started` event. For retention and independent preservation, manage the log through your existing local logging system.

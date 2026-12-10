@@ -12,8 +12,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  # A manual run publishes a dry run only: it exercises every step without pushing. That is the way to find a
-  # broken release workflow without spending a version number.
+  # Manual runs build and verify the package and container without publishing.
   workflow_dispatch:
 
 concurrency:
@@ -24,6 +23,9 @@ permissions:
   contents: read
 
 jobs:
+  container:
+    uses: ./.github/workflows/container-smoke.yml
+
   verify:
     name: Verify before publishing
     runs-on: ubuntu-latest
@@ -42,6 +44,7 @@ jobs:
 
       # The version in package.json must match the tag, or npm publishes a version nobody can find by tag.
       - name: Tag matches package version
+        if: github.event_name == 'push'
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME#v}"
@@ -75,8 +78,8 @@ jobs:
 
   publish-npm:
     name: Publish to npm
-    needs: verify
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, container]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -101,8 +104,8 @@ jobs:
 
   publish-image:
     name: Publish container image
-    needs: verify
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, container]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -110,6 +113,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
@@ -138,6 +144,8 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          sbom: true
+          provenance: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -148,18 +156,10 @@ jobs:
       - name: Smoke-test the published image
         run: |
           set -euo pipefail
-          IMAGE="$(echo '${{ steps.meta.outputs.tags }}' | head -1)"
-          docker run --rm -d --name cortex-smoke \
-            -e CORTEXDB_HTTP_PORT=7777 \
-            -e CORTEXDB_HTTP_TOKEN=smoke \
-            -p 7777:7777 "$IMAGE"
-          for i in $(seq 1 30); do
-            if docker logs cortex-smoke 2>&1 | grep -q "server ready"; then break; fi
-            sleep 1
-          done
-          docker logs cortex-smoke 2>&1 | tail -5
-          docker logs cortex-smoke 2>&1 | grep -q "server ready" || { echo "image never became ready"; exit 1; }
-          docker stop cortex-smoke > /dev/null
+          IMAGE="${IMAGE_TAGS%%$'\n'*}"
+          bash scripts/smoke-container.sh "$IMAGE"
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
 
   github-release:
     name: GitHub Release

@@ -37,6 +37,9 @@ permissions:
   contents: read
 
 jobs:
+  container:
+    uses: ./.github/workflows/container-smoke.yml
+
   # The core gate, on every platform the README claims support for.
   test:
     name: Node ${{ matrix.node }} on ${{ matrix.os }}

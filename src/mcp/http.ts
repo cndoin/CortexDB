@@ -20,11 +20,12 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { timingSafeEqual, randomBytes } from "node:crypto";
+import { createHash, timingSafeEqual, randomBytes } from "node:crypto";
 
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { ProjectGrant, TenantAccess } from "./tenancy.js";
+import { RateLimiter, rateLimitFromEnv, type RateLimitOptions } from "./rate-limit.js";
 
 export interface HttpTransportOptions {
   /** Port to listen on. 0 asks the OS for a free one, which is what the tests use. */
@@ -43,6 +44,7 @@ export interface HttpTransportOptions {
   path?: string;
   /** Body size cap in bytes. A memory write is text; 1 MiB is generous and bounds a hostile request. */
   maxBodyBytes?: number;
+  rateLimit?: RateLimitOptions;
 }
 
 export interface RunningHttpTransport {
@@ -99,6 +101,8 @@ export async function startHttpTransport(
   // A loopback bind with a token still enforces it; a loopback bind without one is the local-development case
   // and is left open on purpose, because requiring a token there would push people to hardcode one.
   const expected = token === undefined ? undefined : Buffer.from(token);
+  const limiter = new RateLimiter(options.rateLimit);
+  const legacyLimitKey = token === undefined ? "anonymous" : createHash("sha256").update(token).digest("hex");
 
   // Session id -> transport. Bounded by the number of live clients, and cleaned up on close.
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; credential?: string }>();
@@ -141,6 +145,24 @@ export async function startHttpTransport(
         timingSafeEqual(presented, expected);
       if (!ok) {
         res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="cortexdb"' }).end();
+        return;
+      }
+    }
+
+    // Session termination must remain possible even if the client's request allowance is spent.
+    if (limiter.enabled && req.method !== "DELETE") {
+      const now = Date.now();
+      limiter.prune(now);
+      const decision = limiter.take(grant?.credential ?? legacyLimitKey, now);
+      res.setHeader("x-ratelimit-limit", decision.limit);
+      res.setHeader("x-ratelimit-remaining", decision.remaining);
+      if (!decision.allowed) {
+        res.writeHead(429, {
+          "content-type": "application/json",
+          "retry-after": String(Math.ceil(decision.retryAfterMs / 1000)),
+        }).end(JSON.stringify({
+          jsonrpc: "2.0", error: { code: -32000, message: "Rate limited" }, id: null,
+        }));
         return;
       }
     }
@@ -338,6 +360,7 @@ export function httpOptionsFromEnv(
   return {
     port,
     host: env.CORTEXDB_HTTP_HOST ?? "127.0.0.1",
+    rateLimit: rateLimitFromEnv(env),
     ...(env.CORTEXDB_HTTP_TOKEN === undefined ? {} : { token: env.CORTEXDB_HTTP_TOKEN }),
     ...(env.CORTEXDB_HTTP_PATH === undefined ? {} : { path: env.CORTEXDB_HTTP_PATH }),
   };

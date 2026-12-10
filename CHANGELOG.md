@@ -5,6 +5,8 @@
 ### Added
 
 - Opt-in multi-tenant REST and MCP HTTP with a SQLite store per project, reader/writer/admin credentials, and MCP sessions bound to their initiating credential.
+- Metadata-only project mutation audit for REST and MCP, local incremental document and error-log capture, PDF/DOCX candidate import, and periodic consolidation with an explicit archive option.
+- Native amd64 and arm64 container smoke checks before publication, plus a non-publishing release verification path.
 
 - Routed retrieval protects graph-supported ranking, follows effective replacements for retired vocabulary, and narrows adaptive candidate scoring using distinctive query terms.
 - Opt-in adaptive retrieval in MCP and REST search and context compilation. Search reports the execution status and candidate count for each planned path. The paired benchmark compares the production path with TC-SynPPR Blended using the bundled neural model.

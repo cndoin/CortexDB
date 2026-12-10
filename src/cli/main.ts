@@ -627,6 +627,81 @@ function doctorCommand(args: ParsedArgs): void {
   line();
 }
 
+// ---------------------------------------------------------------------------- local capture
+
+async function captureFileCommand(args: ParsedArgs): Promise<void> {
+  if (!args.positionals.length) fail("usage: cortexdb capture-file <path...>");
+  const { captureFiles } = await import("../ingest/rich.js");
+  line(JSON.stringify(await captureFiles(args.positionals)));
+}
+
+async function captureWatchCommand(args: ParsedArgs): Promise<void> {
+  if (!args.positionals.length) {
+    fail("usage: cortexdb capture-watch <path...> [--once] [--interval-ms 30000] [--max-files 500]");
+  }
+  const boundedInteger = (name: string, fallback: number, min: number, max: number): number => {
+    const option = args.flags.get(name);
+    const value = option === undefined ? fallback : typeof option === "string" && /^\d+$/.test(option) ? Number(option) : NaN;
+    if (!Number.isInteger(value) || value < min || value > max) fail(`--${name} must be an integer between ${min} and ${max}`);
+    return value;
+  };
+  const intervalMs = boundedInteger("interval-ms", 30_000, 250, 3_600_000);
+  const maxFiles = boundedInteger("max-files", 500, 1, 5_000);
+  const paths = args.positionals.map((path) => resolve(path));
+  const { createCaptureScanner, watchCapture } = await import("../ingest/watch.js");
+  const emit = (data: import("../ingest/watch.js").CaptureScan) => line(JSON.stringify(data));
+  if (args.flags.has("once")) {
+    emit(createCaptureScanner(paths, maxFiles)());
+    return;
+  }
+  const stop = watchCapture(paths, { intervalMs, maxFiles }, emit);
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+
+async function consolidateCommand(args: ParsedArgs): Promise<void> {
+  if (!flagString(args.flags, "db")?.trim() && !process.env.CORTEXDB_PATH?.trim()) {
+    fail("db-consolidate requires an explicit --db path or CORTEXDB_PATH");
+  }
+  const rawInterval = args.flags.get("interval-ms");
+  const interval = rawInterval === undefined ? undefined : Number(rawInterval);
+  if (interval !== undefined && (!Number.isInteger(interval) || interval < 60_000 || interval > 86_400_000)) {
+    fail("--interval-ms must be an integer between 60000 and 86400000");
+  }
+  if (args.flags.has("policy") && flagString(args.flags, "policy") === undefined) fail("--policy requires a retention policy");
+  const archive = args.flags.get("archive");
+  if (typeof archive === "string") fail("--archive is a standalone flag");
+  const { parseRetentionPolicy } = await import("../storage/retention.js");
+  const policy = parseRetentionPolicy(flagString(args.flags, "policy") ?? process.env.CORTEXDB_RETENTION);
+  const { consolidateMemories } = await import("../storage/consolidation.js");
+  const path = resolvedDbPath(args.flags);
+  if (!existsSync(path)) fail("db-consolidate requires an existing database");
+  const service = await openService(path, args.flags);
+  const publish = () => {
+    line(JSON.stringify(consolidateMemories(service, policy, { now: Date.now(), archive: archive === true })));
+  };
+  try {
+    publish();
+  } catch (error) {
+    service.close();
+    throw error;
+  }
+  if (interval === undefined) {
+    service.close();
+    return;
+  }
+  const timer = setInterval(() => {
+    try {
+      publish();
+    } catch (error) {
+      warn(error instanceof Error ? error.message : String(error));
+    }
+  }, interval);
+  const stop = () => { clearInterval(timer); service.close(); };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+
 // ---------------------------------------------------------------------------- mcp
 
 async function mcpCommand(args: ParsedArgs): Promise<void> {
@@ -1131,6 +1206,9 @@ function helpCommand(): void {
   line(`  serve        Run the REST API (--port, --host, --token, --openapi)`);
   line(`               rate limiting: CORTEXDB_HTTP_RATE_LIMIT and CORTEXDB_HTTP_RATE_WINDOW_MS`);
   line(`  doctor       Check that the server, database and agent configs are in place`);
+  line(`  capture-watch  Emit document candidates as JSON Lines (<path...>, --once, --interval-ms, --max-files)`);
+  line(`  capture-file   Extract candidates from local text, PDF and DOCX files (<path...>)`);
+  line(`  db-consolidate  Report duplicates and retention actions (--db, --policy, --archive, --interval-ms)`);
   line(`  db-check     Inspect database and audit log integrity`);
   line(`  db-checkpoint  Run a passive WAL checkpoint`);
   line(`  md-export    Write an editable Markdown view of the memory`);
@@ -1189,6 +1267,15 @@ export async function run(argv: string[]): Promise<void> {
       return;
     case "serve":
       await serveCommand(args);
+      return;
+    case "capture-watch":
+      await captureWatchCommand(args);
+      return;
+    case "capture-file":
+      await captureFileCommand(args);
+      return;
+    case "db-consolidate":
+      await consolidateCommand(args);
       return;
     case "db-check":
     case "db-checkpoint":

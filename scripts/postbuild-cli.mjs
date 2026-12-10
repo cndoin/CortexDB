@@ -44,6 +44,7 @@ const required = [
   join(dist, "cli", "config-writer.js"),
   join(dist, "cli", "rules.js"),
   join(dist, "mcp", "server.js"),
+  join(dist, "ingest", "rich-worker.js"),
 ];
 
 let missing = 0;

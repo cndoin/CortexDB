@@ -18,11 +18,12 @@
  * than the user expects; the cap reports the skip rather than silently truncating, because a silent truncation looks like the
  * file was small.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 
 import { extractCandidates, type CapturedCandidate } from "../engine/learning.js";
 import { screenForStorage } from "../engine/redact.js";
+import { extractLogCandidates } from "./logs.js";
 
 /** Extensions read as text. Anything else is skipped and reported. */
 const TEXT_EXTENSIONS = new Set([
@@ -30,6 +31,7 @@ const TEXT_EXTENSIONS = new Set([
   ".markdown",
   ".mdx",
   ".txt",
+  ".log",
   ".rst",
   ".adoc",
   ".org",
@@ -74,6 +76,11 @@ export interface DocumentImportOptions {
   maxFiles?: number;
   /** Clock for `captured_at`. */
   now?: number;
+}
+
+export function isRichDocument(path: string): boolean {
+  const extension = extname(path).toLowerCase();
+  return extension === ".pdf" || extension === ".docx";
 }
 
 export interface SkippedFile {
@@ -125,7 +132,7 @@ const DEFAULT_SKIP = ["node_modules", ".git", "dist", "build", ".next", "coverag
  * needs, and what a user pointing at a directory actually wants to know first.
  */
 export function listDocuments(
-  options: Pick<DocumentImportOptions, "paths" | "skipDirectories" | "maxFiles">,
+  options: Pick<DocumentImportOptions, "paths" | "skipDirectories" | "maxFiles"> & { includeRich?: boolean },
 ): { files: string[]; skipped: SkippedFile[] } {
   const skip = new Set(options.skipDirectories ?? DEFAULT_SKIP);
   const maxFiles = Math.max(1, options.maxFiles ?? 500);
@@ -134,7 +141,7 @@ export function listDocuments(
 
   const consider = (path: string): void => {
     const extension = extname(path).toLowerCase();
-    if (!TEXT_EXTENSIONS.has(extension)) {
+    if (!TEXT_EXTENSIONS.has(extension) && !(options.includeRich && isRichDocument(path))) {
       skipped.push({ path, reason: `not a text format (${extension || "no extension"})` });
       return;
     }
@@ -154,9 +161,13 @@ export function listDocuments(
     }
     let info;
     try {
-      info = statSync(path);
+      info = lstatSync(path);
     } catch {
       skipped.push({ path, reason: "does not exist or cannot be read" });
+      return;
+    }
+    if (info.isSymbolicLink()) {
+      skipped.push({ path, reason: "symlink, not followed" });
       return;
     }
     if (info.isDirectory()) {
@@ -186,6 +197,24 @@ export function listDocuments(
   return { files, skipped };
 }
 
+export function extractFileCandidates(
+  text: string, label: string, now: number, format?: "log", seen = new Set<string>(),
+): CapturedCandidate[] {
+  const extracted = format === "log"
+    ? extractLogCandidates(text, label, now)
+    : extractCandidates(stripFencedCode(text), label, { now });
+  const candidates: CapturedCandidate[] = [];
+  for (const candidate of extracted) {
+    const screened = screenForStorage(candidate.content);
+    if (screened.refuse) continue;
+    const key = screened.content.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push({ ...candidate, content: `${label}: ${screened.content}` });
+  }
+  return candidates;
+}
+
 /**
  * Read the listed documents and extract candidates.
  *
@@ -208,7 +237,12 @@ export function importDocuments(options: DocumentImportOptions): DocumentImportR
   for (const path of files) {
     let bytes: number;
     try {
-      bytes = statSync(path).size;
+      const entry = lstatSync(path);
+      if (!entry.isFile()) {
+        skipped.push({ path, reason: "not a regular file" });
+        continue;
+      }
+      bytes = entry.size;
     } catch {
       skipped.push({ path, reason: "vanished between listing and reading" });
       continue;
@@ -242,17 +276,8 @@ export function importDocuments(options: DocumentImportOptions): DocumentImportR
     // Stripped rather than the whole file skipped: a document that is 90% prose with one code block should still yield its prose.
     // Indented code blocks are left alone, because a four-space indent is also how nested lists are written and guessing wrong
     // would delete real content.
-    const prose = stripFencedCode(text);
-
-    for (const candidate of extractCandidates(prose, label, { now })) {
-      // The same screener the write path and the git import use, so there is one answer to "is this safe to store".
-      const screened = screenForStorage(candidate.content);
-      if (screened.refuse) continue;
-      const key = screened.content.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      candidates.push({ ...candidate, content: `${label}: ${screened.content}` });
-    }
+    const format = extname(path).toLowerCase() === ".log" ? "log" : undefined;
+    candidates.push(...extractFileCandidates(text, label, now, format, seen));
   }
 
   return {

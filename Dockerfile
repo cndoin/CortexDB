@@ -48,7 +48,6 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
-    CORTEXDB_PATH=/data/cortexdb.db \
     CORTEXDB_HTTP_PORT=7777 \
     CORTEXDB_HTTP_HOST=0.0.0.0
 
@@ -80,5 +79,6 @@ EXPOSE 7399
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "const net=require('node:net'); const ports=[Number(process.env.CORTEXDB_HTTP_PORT),7399].filter(Boolean); Promise.any(ports.map(port=>new Promise((ok,fail)=>{const s=net.connect(port,'127.0.0.1',()=>{s.end();ok()});s.on('error',fail)}))).then(()=>process.exit(0),()=>process.exit(1))"
 
-ENTRYPOINT ["/usr/bin/tini", "--"]
+# The mounted volume is the legacy default. Scoped deployments choose their paths through the config.
+ENTRYPOINT ["/usr/bin/tini", "--", "sh", "-c", "if [ -z \"${CORTEXDB_TENANCY_FILE+x}\" ] && [ -z \"${CORTEXDB_PATH:-}\" ] && [ -z \"${CORTEXDB_NAMESPACE+x}\" ]; then export CORTEXDB_PATH=/data/cortexdb.db; fi; exec \"$@\"", "cortexdb"]
 CMD ["node", "dist/cli.js", "mcp"]

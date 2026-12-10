@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { MemoryService } from "../storage/service.js";
 import { ENCRYPTION_IMPLIED_OPTIONS, resolveEncryption } from "../storage/encryption-policy.js";
 import { loadLocalModel, memoiseWithReset, seedModeFromEnv, shouldPrepareModel } from "./bootstrap.js";
+import { ProjectAudit, projectMutation } from "./project-audit.js";
 
 export type ProjectRole = "reader" | "writer" | "admin";
 export interface ProjectGrant {
@@ -56,6 +57,7 @@ export class TenantAccess {
   private readonly stores = new Map<string, Promise<MemoryService>>();
   private readonly model;
   private readonly root: string;
+  private readonly audit: ProjectAudit | undefined;
   private closing = false;
 
   constructor(file: string, private readonly env: Record<string, string | undefined> = process.env) {
@@ -65,6 +67,14 @@ export class TenantAccess {
       throw new Error("Tenancy configuration requires a storage root and at least one project");
     }
     this.root = resolve(dirname(filename), config.root);
+    if (config.auditLog !== undefined) {
+      if (typeof config.auditLog !== "string" || !config.auditLog.toLowerCase().endsWith(".jsonl")) {
+        throw new Error("Tenancy auditLog must name a JSON Lines file");
+      }
+      const auditFile = resolve(dirname(filename), config.auditLog);
+      if (auditFile.toLowerCase() === filename.toLowerCase()) throw new Error("The audit log must be separate from the tenancy file");
+      this.audit = new ProjectAudit(auditFile);
+    }
     const projects = new Set<string>();
     for (const rawProject of config.projects) {
       const { tenant, project, tokens } = object(rawProject);
@@ -97,6 +107,20 @@ export class TenantAccess {
     const tenant = headers["x-cortexdb-tenant"];
     const project = headers["x-cortexdb-project"];
     return (tenant === undefined || tenant === grant.tenant) && (project === undefined || project === grant.project);
+  }
+
+  async runTool<T>(
+    grant: ProjectGrant,
+    transport: "rest" | "mcp",
+    tool: string,
+    input: Record<string, unknown>,
+    invoke: () => Promise<T>,
+  ): Promise<{ allowed: boolean; result?: T }> {
+    const allowed = permitsProjectTool(grant.role, tool, input);
+    const result = this.audit
+      ? await this.audit.run(grant, transport, projectMutation(tool, input), allowed, invoke)
+      : allowed ? await invoke() : undefined;
+    return { allowed, result };
   }
 
   service(grant: ProjectGrant): Promise<MemoryService> {

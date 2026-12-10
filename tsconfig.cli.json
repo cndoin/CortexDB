@@ -15,7 +15,7 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["src/cli-entry.ts", "src/cli/**/*.ts", "src/engine/**/*.ts", "src/storage/**/*.ts", "src/mcp/**/*.ts", "src/sdk/**/*.ts"],
+  "include": ["src/cli-entry.ts", "src/cli/**/*.ts", "src/engine/**/*.ts", "src/ingest/**/*.ts", "src/storage/**/*.ts", "src/mcp/**/*.ts", "src/sdk/**/*.ts"],
   "exclude": [
     "node_modules",
     "src/benchmark/**",

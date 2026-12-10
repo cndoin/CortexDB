@@ -1,5 +1,5 @@
 /**
- * Request rate limiting for the REST surface (module 16, and module 14's resource-exhaustion defence).
+ * Request rate limiting for REST and MCP HTTP (modules 14 and 16).
  *
  * WHY THIS AND NOT A LIBRARY. A token bucket is a dozen lines; `express-rate-limit` would bring a framework and its
  * transitive tree into a project whose entire premise is that it runs locally with no heavy dependencies. The module
@@ -52,9 +52,7 @@ interface Bucket {
 /**
  * A token-bucket limiter with an injected clock.
  *
- * NOT SHARED ACROSS PROCESSES, deliberately: the unit of protection is one server process, and a second process means a
- * second store anyway. A cross-process limiter would need shared state, which would mean a dependency this project is
- * avoiding for a guarantee nobody asked for.
+ * Each server process has its own buckets. REST and MCP can share a database while enforcing separate request limits.
  */
 export class RateLimiter {
   private readonly buckets = new Map<string, Bucket>();

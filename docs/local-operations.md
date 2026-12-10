@@ -1,0 +1,33 @@
+# Local capture and consolidation
+
+## Capture document changes
+
+```sh
+cortexdb capture-watch ./docs ./runtime-logs
+cortexdb capture-watch ./docs --once
+cortexdb capture-file ./report.pdf ./decisions.docx
+```
+
+The first scan emits a JSON Lines record with source paths, skipped paths and extracted candidates. Later records reflect changed files or confirmed removals. The command uses filesystem notifications and rescans every 30 seconds to catch missed events. Adjust the interval with `--interval-ms` and the per-scan file limit with `--max-files`. A restart begins with a fresh scan.
+
+Text documents use the existing candidate extractor and redaction. For `.log` files, capture groups repeated `ERROR`, `FATAL` and `CRITICAL` lines, records the first line and reports the count in that file snapshot. The result describes an observation. Review candidates and supply supporting evidence before promoting them through `memory_manage`. The watcher has no database connection. Keep redirected JSONL output outside the watched directories to avoid feeding its own output back into capture.
+
+`capture-file` is the local batch command for PDF and DOCX as well as plain text. PDF capture requires Node.js 22.13 or later in the 22.x series, or Node.js 24 and later. The parsers run in workers with a time limit and extract text without rendering HTML or loading remote resources. The binary-document cap is 10 MiB per file and the PDF page cap is 250. Scanned PDFs need OCR before capture. The watcher handles text formats, and regular REST/MCP document import uses the existing text parser.
+
+## Consolidate project memories
+
+```sh
+cortexdb db-consolidate --db ./memory.db --policy 'archive-idle:2592000000'
+cortexdb db-consolidate --db ./memory.db --policy 'archive-idle:2592000000' --interval-ms 3600000 --archive
+```
+
+The first command previews duplicate groups and retention decisions. The second evaluates the policy at startup and hourly, and applies archive decisions for expired memories. Guardrails and constraints are excluded. Duplicate facts remain available for review. Erasure is always a recommendation in consolidation and requires a separate explicit operation. You can restore an archived fact with `memory_manage`, `op=archive`, `archived=false` and its ID.
+
+## Verify a local container build
+
+```sh
+docker build -t cortexdb:local .
+bash scripts/smoke-container.sh cortexdb:local
+```
+
+The smoke test connects to MCP HTTP, then starts project-scoped REST and verifies an authenticated write and search. CI runs the same checks on Linux amd64 and arm64. A release-tag push runs these checks before npm and GHCR publication. Manual release workflow runs build and verify without publishing.

@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { httpOptionsFromEnv, startHttpTransport } from "./http.js";
-import { loadTenancy, permitsProjectTool, type ProjectGrant } from "./tenancy.js";
+import { loadTenancy, permitsProjectTool, type ProjectGrant, type TenantAccess } from "./tenancy.js";
 import {
   type CallToolRequest,
   CallToolRequestSchema,
@@ -307,24 +307,25 @@ function remapLegacy(name: string, input: Record<string, unknown>): Record<strin
 }
 
 type ServiceProvider = () => Promise<MemoryService>;
+type ProjectConnection = { tenancy: TenantAccess; grant: ProjectGrant };
 
-function createProtocolServer(getService: ServiceProvider, grant?: ProjectGrant): Server {
+function createProtocolServer(getService: ServiceProvider, project?: ProjectConnection): Server {
   const server = new Server(
     { name: "cortexdb", version: "0.1.0" },
     { capabilities: { tools: {} } },
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: ALL_TOOLS.filter((tool) => {
-      if (!grant) return !readOnly || !tool.writes;
+      if (!project) return !readOnly || !tool.writes;
       return tool.name === "memory_manage" ||
-        permitsProjectTool(grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] });
+        permitsProjectTool(project.grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] });
     }),
   }));
-  server.setRequestHandler(CallToolRequestSchema, (request) => handleTool(request, getService, grant));
+  server.setRequestHandler(CallToolRequestSchema, (request) => handleTool(request, getService, project));
   return server;
 }
 
-async function handleTool(request: CallToolRequest, getService: ServiceProvider, grant?: ProjectGrant) {
+async function handleTool(request: CallToolRequest, getService: ServiceProvider, project?: ProjectConnection) {
   const { name: requestedName, arguments: args } = request.params;
   const rawInput = (args ?? {}) as Record<string, unknown>;
 
@@ -353,40 +354,29 @@ async function handleTool(request: CallToolRequest, getService: ServiceProvider,
   try {
     if (readOnly && writeTools.has(name)) return fail("This CortexDB connection is read-only");
     const input = normaliseInput(payload);
-    if (grant && !permitsProjectTool(grant.role, name, input)) return fail("Project role does not permit this operation");
 
     // THE DISPATCH IS A TABLE LOOKUP, not a switch. A switch invites a new tool to be added to the catalogue
     // and forgotten here, which surfaces as an unknown-tool error only when a user tries it. A table plus a
     // test that every catalogue entry has a handler makes that impossible.
     const handler = HANDLERS[name];
-    if (!handler) return fail(`unknown tool: ${name}`);
+    if (!Object.hasOwn(HANDLERS, name)) return fail(`unknown tool: ${name}`);
 
-    const [service, countTokens] = await Promise.all([
-      getService().catch((error: unknown) => {
-        if (grant) throw new Error("Project store unavailable");
-        throw error;
-      }),
-      prepareTokenizer(),
-    ]);
-
-    // THE SERVICE CLOCK IS PINNED PER REQUEST, and this is load-bearing rather than tidy.
-    //
-    // `now` was in the handler context but never reached the service, so the two disagreed about what time
-    // it was. The visible symptom: `upsert` stamped `valid_from` with the wall clock, so a fact written during
-    // a pinned run carried a timestamp the pinned run could not see, and a guardrail came back ALLOW from the
-    // verifier while sitting in the store. Pinning here means every handler in a request agrees with the
-    // service, and a test that fixes the clock gets reproducible output.
-    const now = Date.now();
-    service.pinClock(now);
-
-    // Normalised before dispatch, so a null or array payload becomes a message about the request rather
-    // than a TypeError naming a JavaScript property.
-    const result = await handler(input, {
-      service,
-      now,
-      countTokens: countTokens ?? undefined,
-    });
-    return ok(result);
+    const invoke = async () => {
+      const [service, countTokens] = await Promise.all([
+        getService().catch((error: unknown) => {
+          if (project) throw new Error("Project store unavailable");
+          throw error;
+        }),
+        prepareTokenizer(),
+      ]);
+      // The handler and service use the same clock for reads and writes.
+      const now = Date.now();
+      service.pinClock(now);
+      return handler(input, { service, now, countTokens: countTokens ?? undefined });
+    };
+    if (!project) return ok(await invoke());
+    const outcome = await project.tenancy.runTool(project.grant, "mcp", name, input, invoke);
+    return outcome.allowed ? ok(outcome.result) : fail("Project role does not permit this operation");
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
@@ -403,7 +393,7 @@ async function main() {
 
   if (httpOptions) {
     const running = await startHttpTransport((grant) => {
-      if (tenancy && grant) return createProtocolServer(() => tenancy.service(grant), grant);
+      if (tenancy && grant) return createProtocolServer(() => tenancy.service(grant), { tenancy, grant });
       if (!getLegacyService) throw new Error("Project credential required");
       return createProtocolServer(getLegacyService);
     }, { ...httpOptions, tenancy });
