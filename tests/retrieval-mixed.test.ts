@@ -101,8 +101,10 @@ describe("fusion", () => {
       pathResult("vector", 1, ["related", "symptom"]),
     ];
     assert.deepEqual(fuse(paths, { limit: 2 }).map(({ id }) => id), ["symptom", "related"]);
-    assert.deepEqual(fuse(paths, { limit: 2, protectedIds: new Set(["symptom", "cause"]) })
+    assert.deepEqual(fuse(paths, { limit: 2, protectedOrder: ["symptom", "cause"] })
       .map(({ id }) => id), ["symptom", "cause"]);
+    assert.deepEqual(fuse(paths, { limit: 2, protectedOrder: ["cause", "symptom"] })
+      .map(({ id }) => id), ["cause", "symptom"]);
   });
 
   it("records which path produced each contribution", () => {

@@ -193,6 +193,16 @@ describe("the routes are the same handlers the tools use", () => {
     assert.deepEqual(routed.ranked.map(({ id }) => id), ["current"]);
     assert.match(routed.ranked[0].via, /redirect/);
     assert.ok(routed.route.execution.some(({ path, candidates }) => path === "redirect" && candidates === 1));
+
+    service.upsert({ id: "scheduled", content: "Atlas generates statements", valid_from: "2027-01-01", replaces: ["current"] });
+    const before = await call(base, "POST", "/v1/search", { query: "Polaris archive", mode: "routed", top_k: 1 });
+    const after = await call(base, "POST", "/v1/search", {
+      query: "Polaris archive", mode: "routed", as_of: "2027-01-01T00:00:00Z", top_k: 1,
+    });
+    assert.equal(before.status, 200);
+    assert.equal(after.status, 200);
+    assert.equal((before.body.result as typeof routed).ranked[0].id, "current");
+    assert.equal((after.body.result as typeof routed).ranked[0].id, "scheduled");
   });
 
   it("verifies an action through REST and gets the real verdict", async () => {
