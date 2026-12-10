@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { loadTenancy, TenantAccess, type ProjectRole } from "../src/mcp/tenancy.js";
+
+function credential(role: ProjectRole) {
+  const token = randomBytes(32).toString("base64url");
+  return { token, config: { role, sha256: createHash("sha256").update(token).digest("hex") } };
+}
+
+function fixture(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "cortexdb-scopes-"));
+  const file = join(dir, "tenancy.json");
+  const root = join(dir, "stores");
+  const writer = credential("writer");
+  const reader = credential("reader");
+  const admin = credential("admin");
+  const otherProject = credential("admin");
+  const otherTenant = credential("admin");
+  const config = {
+    root: "./stores",
+    projects: [
+      { tenant: "north", project: "search", tokens: [writer.config, reader.config, admin.config] },
+      { tenant: "north", project: "web", tokens: [otherProject.config] },
+      { tenant: "south", project: "search", tokens: [otherTenant.config] },
+    ],
+  };
+  writeFileSync(file, JSON.stringify(config));
+  return { dir, file, root, config, writer, reader, admin, otherProject, otherTenant,
+    remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+async function launch(t: TestContext, args: string[], file: string, ready: RegExp) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("CORTEXDB_")));
+  const child = spawn(process.execPath, ["dist/cli.js", ...args], {
+    env: { ...env, NODE_ENV: "test", CORTEXDB_TENANCY_FILE: file, CORTEXDB_HTTP_PORT: "0" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const closed = once(child, "close");
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await closed;
+  });
+  let output = "";
+  return new Promise<string>((resolve, reject) => {
+    const deadline = setTimeout(() => reject(new Error(`Timed out waiting for ${args[0]}: ${output}`)), 15_000);
+    child.once("error", (error) => { clearTimeout(deadline); reject(error); });
+    child.once("close", () => { clearTimeout(deadline); reject(new Error(`${args[0]} exited: ${output}`)); });
+    const onOutput = (chunk: Buffer) => {
+      output += chunk.toString();
+      const match = ready.exec(output);
+      if (match) {
+        clearTimeout(deadline);
+        resolve(match[1]);
+      }
+    };
+    child.stdout.on("data", onOutput);
+    child.stderr.on("data", onOutput);
+  });
+}
+
+test("CLI REST and MCP share a project and enforce tenant, project, role and session boundaries", { timeout: 35_000 }, async (t) => {
+  const f = fixture(t);
+  const rest = await launch(t, ["serve", "--port", "0"], f.file, /(http:\/\/127\.0\.0\.1:\d+)/);
+  const mcp = await launch(t, ["mcp"], f.file, /(http:\/\/127\.0\.0\.1:\d+\/mcp)/);
+  const clients: Client[] = [];
+  t.after(async () => {
+    await Promise.all(clients.map((client) => client.close()));
+    f.remove();
+  });
+  const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+  const post = async (route: string, body: object, token?: string, scope: Record<string, string> = {}, status = 200) => {
+    const response = await fetch(`${rest}/v1/${route}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(token ? auth(token) : {}), ...scope },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.text();
+    assert.equal(response.status, status, `${route}: ${payload}`);
+    return payload ? JSON.parse(payload).result : undefined;
+  };
+  const connect = async (token: string) => {
+    const client = new Client({ name: "tenancy-test", version: "1.0.0" });
+    clients.push(client);
+    const transport = new StreamableHTTPClientTransport(new URL(mcp), { requestInit: { headers: auth(token) } });
+    await client.connect(transport);
+    return { client, transport };
+  };
+
+  assert.equal((await fetch(`${rest}/health`)).status, 200);
+  assert.equal((await fetch(mcp)).status, 401);
+  await post("manage", { op: "stats" }, undefined, {}, 401);
+  await post("manage", { op: "stats" }, randomBytes(32).toString("base64url"), {}, 401);
+  await post("write", { content: "Denied", role: "admin" }, f.reader.token, {}, 403);
+  await post("write", { content: "Denied", is_guardrail: true }, f.writer.token, {}, 403);
+  await post("write", { content: "Denied", memory_type: "CONSTRAINT" }, f.writer.token, {}, 403);
+  for (const op of ["erase", "rollback", "archive"]) await post("manage", { op }, f.writer.token, {}, 403);
+  for (const op of ["import-docs", "import-git"]) await post("manage", { op }, f.admin.token, {}, 403);
+  await post("manage", { op: "stats" }, f.otherProject.token, { "x-cortexdb-project": "search" }, 403);
+  assert.equal(existsSync(f.root), false);
+
+  const content = "The zircon observatory uses a copper telescope.";
+  const written = await post("write", { content, request_id: "same", tenant: "south", project: "web" }, f.writer.token, {
+    "x-cortexdb-tenant": "north", "x-cortexdb-project": "search",
+  });
+  assert.equal(written.content, content);
+  assert.ok(await post("write", { content: "Never disclose the north telescope coordinates.", is_guardrail: true }, f.admin.token));
+  const sameProject = await post("search", { query: "zircon observatory telescope" }, f.reader.token);
+  assert.ok(JSON.stringify(sameProject).includes(content));
+  for (const { token } of [f.otherProject, f.otherTenant]) {
+    const search = await post("search", { query: "zircon observatory telescope" }, token);
+    assert.ok(!JSON.stringify(search).includes(content));
+    assert.deepEqual((await post("history", { commits: true }, token)).commits, []);
+  }
+
+  const writer = await connect(f.writer.token);
+  const reader = await connect(f.reader.token);
+  const other = await connect(f.otherTenant.token);
+  const tools = (await reader.client.listTools()).tools;
+  assert.ok(tools.some(({ name }) => name === "memory_search"));
+  assert.ok(!tools.some(({ name }) => name === "memory_write" || name === "memory_rollback"));
+  for (const name of ["memory_write", "memory_upsert", "memory_rollback"]) {
+    const denied = await reader.client.callTool({ name, arguments: { content, commit_id: 1 } });
+    assert.equal(denied.isError, true);
+    assert.match(JSON.stringify(denied.content), /Project role does not permit/);
+  }
+  const sessionId = writer.transport.sessionId;
+  assert.ok(sessionId);
+  for (const token of [f.reader.token, f.otherTenant.token]) {
+    const rejected: Response = await fetch(mcp, {
+      method: "DELETE",
+      headers: { ...auth(token), "mcp-session-id": sessionId },
+    });
+    assert.equal(rejected.status, 404);
+  }
+  assert.equal((await fetch(mcp, {
+    headers: { ...auth(f.writer.token), "x-cortexdb-tenant": "south" },
+  })).status, 403);
+  const searchTool = { name: "memory_search", arguments: { query: "zircon observatory telescope" } };
+  assert.ok(JSON.stringify((await reader.client.callTool(searchTool)).content).includes(content));
+  assert.ok(!JSON.stringify((await other.client.callTool(searchTool)).content).includes(content));
+
+  // Reuse the idempotency key across tenants, then read through REST's already opened connection.
+  const otherContent = "The southern observatory uses a sapphire telescope.";
+  const otherWrite = await other.client.callTool({
+    name: "memory_write", arguments: { content: otherContent, request_id: "same" },
+  });
+  assert.ok(!otherWrite.isError, JSON.stringify(otherWrite.content));
+  const southernResults = await post("search", { query: "southern observatory sapphire telescope" }, f.otherTenant.token);
+  assert.ok(JSON.stringify(southernResults).includes(otherContent));
+  assert.ok(!JSON.stringify(await post("search", { query: "southern observatory sapphire telescope" }, f.reader.token)).includes(otherContent));
+  assert.equal((await post("manage", { op: "archive", id: written.id }, f.otherTenant.token)).archived, 0);
+  assert.equal((await post("manage", { op: "archive", id: written.id }, f.admin.token)).archived, 1);
+  assert.ok(JSON.stringify(await post("search", { query: "southern observatory sapphire telescope" }, f.otherTenant.token)).includes(otherContent));
+  assert.ok(existsSync(join(f.root, "tenant-north", "project-search", "memory.db")));
+  assert.ok(existsSync(join(f.root, "tenant-north", "project-web", "memory.db")));
+  assert.ok(existsSync(join(f.root, "tenant-south", "project-search", "memory.db")));
+});
+
+test("tenancy configuration fails closed for duplicate credentials, unsafe IDs and legacy overrides", (t) => {
+  const f = fixture(t);
+  t.after(f.remove);
+  assert.throws(() => loadTenancy({ CORTEXDB_TENANCY_FILE: f.file, CORTEXDB_HTTP_TOKEN: "legacy" }), /remove legacy/);
+  assert.throws(() => loadTenancy({ CORTEXDB_TENANCY_FILE: f.file, CORTEXDB_ENCRYPT: "1" }), /pre-provisioned/);
+  f.config.projects[1].tokens[0] = f.writer.config;
+  writeFileSync(f.file, JSON.stringify(f.config));
+  assert.throws(() => new TenantAccess(f.file, {}), /Duplicate tenancy token digest/);
+  f.config.projects[1].project = "../search";
+  writeFileSync(f.file, JSON.stringify(f.config));
+  assert.throws(() => new TenantAccess(f.file, {}), /valid tenant and project/);
+});
+
+test("project storage refuses files hard-linked to another project", async (t) => {
+  const f = fixture(t);
+  const tenancy = new TenantAccess(f.file, {});
+  t.after(async () => { await tenancy.close(); f.remove(); });
+  const writer = tenancy.authenticate({ authorization: `Bearer ${f.writer.token}` })!;
+  await tenancy.service(writer);
+  const otherDir = join(f.root, "tenant-north", "project-web");
+  mkdirSync(otherDir);
+  linkSync(join(f.root, "tenant-north", "project-search", "memory.db"), join(otherDir, "memory.db"));
+  const other = tenancy.authenticate({ authorization: `Bearer ${f.otherProject.token}` })!;
+  await assert.rejects(tenancy.service(other), /Invalid project database file/);
+});

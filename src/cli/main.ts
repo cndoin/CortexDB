@@ -630,7 +630,11 @@ function doctorCommand(args: ParsedArgs): void {
 // ---------------------------------------------------------------------------- mcp
 
 async function mcpCommand(args: ParsedArgs): Promise<void> {
-  process.env.CORTEXDB_PATH = resolvedDbPath(args.flags);
+  if (process.env.CORTEXDB_TENANCY_FILE === undefined) {
+    process.env.CORTEXDB_PATH = resolvedDbPath(args.flags);
+  } else if (args.flags.has("db") || args.flags.has("token") || args.flags.has("encrypt")) {
+    fail("Tenancy uses its configuration file. Provide CORTEXDB_ENCRYPTION_KEY or CORTEXDB_KEY_FILE to enable text encryption.");
+  }
 
   // Lazy: `install` must work before dependencies are installed, and importing the server
   // pulls in better-sqlite3 (a native module) and the MCP SDK.
@@ -666,6 +670,7 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
   const { startRestServer, openApiDocument } = await import("../mcp/rest.js");
   const { rateLimitFromEnv } = await import("../mcp/rate-limit.js");
   const { loadLocalModel, shouldPrepareModel } = await import("../mcp/bootstrap.js");
+  const { loadTenancy } = await import("../mcp/tenancy.js");
 
   // `--openapi` prints the document and exits, so a client generator can run without starting a server. Writing the
   // spec to stdout rather than to a file keeps the command usable in a pipeline.
@@ -674,7 +679,16 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
     return;
   }
 
-  const service = await openService(database, args.flags);
+  if (process.env.CORTEXDB_TENANCY_FILE !== undefined &&
+      (args.flags.has("db") || args.flags.has("token") || args.flags.has("encrypt"))) {
+    fail("Tenancy uses its configuration file. Provide CORTEXDB_ENCRYPTION_KEY or CORTEXDB_KEY_FILE to enable text encryption.");
+  }
+  const tenancy = loadTenancy();
+  const service = tenancy ? undefined : await openService(database, args.flags);
+  const closeStores = async () => {
+    service?.close();
+    await tenancy?.close();
+  };
 
   // Parse the limiter settings BEFORE binding, so a typo is a startup error naming the variable rather than a server
   // that starts and silently ignores the configuration.
@@ -683,18 +697,18 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
     rateLimit = rateLimitFromEnv();
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
-    service.close();
+    await closeStores();
     return;
   }
 
   let rest;
   try {
-    if (shouldPrepareModel(process.env, false)) await service.useEmbedder(await loadLocalModel(process.env));
+    if (service && shouldPrepareModel(process.env, false)) await service.useEmbedder(await loadLocalModel(process.env));
     rest = await startRestServer({
       host,
       port,
       ...(token === undefined ? {} : { token }),
-      context: { service, now: Date.now() },
+      ...(tenancy ? { tenancy } : { context: { service: service!, now: Date.now() } }),
       clock: Date.now,
       version: "0.1.0",
       ...(rateLimit === undefined ? {} : { rateLimit }),
@@ -702,15 +716,17 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
   } catch (error) {
     // The refusal for a non-loopback bind without a token is the important one to surface verbatim: it explains the
     // exact risk and the two ways to fix it.
-    service.close();
+    await closeStores();
     fail(error instanceof Error ? error.message : String(error));
     return;
   }
 
   line(`${bold("cortexdb serve")} ${dim("->")} http://${rest.host}:${rest.port}`);
-  line(dim(`  database: ${database}`));
+  line(dim(tenancy ? "  database: isolated project stores" : `  database: ${database}`));
   line(dim(`  routes:   GET /health, POST /v1/{search,write,context,history,link,feedback,verify,manage}`));
-  if (token === undefined) {
+  if (tenancy) {
+    line(dim("  auth:     project-scoped bearer credentials"));
+  } else if (token === undefined) {
     line(dim(`  auth:     none (loopback bind). Set CORTEXDB_HTTP_TOKEN to require a bearer token.`));
   } else {
     line(dim(`  auth:     bearer token required`));
@@ -731,7 +747,7 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
 
   const shutdown = async () => {
     await rest.close();
-    service.close();
+    await closeStores();
     process.exit(0);
   };
   process.once("SIGINT", () => void shutdown());

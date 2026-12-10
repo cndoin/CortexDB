@@ -23,9 +23,6 @@
  *   4. ERRORS ARE TYPED, NOT 500. A handler that throws because the caller sent a bad field is a 400 with the
  *      message. Only an unexpected throw is a 500, and it does not echo the stack to the client.
  *
- * WHAT IS DELIBERATELY ABSENT: authentication beyond a bearer token, rate limiting, and multi-tenancy. Those are
- * named in the module list and none of them can be honestly implemented and tested in this round, so the README says
- * they are absent rather than shipping a stub that looks like a feature.
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -37,6 +34,8 @@ import { createHash } from "node:crypto";
 import { normaliseInput } from "./handlers.js";
 import { commitEvent, type WebhookDispatcher } from "./webhooks.js";
 import { CORE_TOOLS } from "./tools.js";
+import { permitsProjectTool, type TenantAccess } from "./tenancy.js";
+import type { HandlerContext } from "./handlers.js";
 
 /** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
 export const REST_ROUTES = [
@@ -199,7 +198,7 @@ export function negotiateApiVersion(
   return { ok: false, requested, supported: SUPPORTED_API_VERSIONS };
 }
 
-export interface RestServerOptions {
+export type RestServerOptions = {
   host?: string;
   port?: number;
   token?: string;
@@ -207,8 +206,6 @@ export interface RestServerOptions {
   maxBodyBytes?: number;
   /** Per-request deadline. A handler that never returns must not hold a socket open forever. */
   requestTimeoutMs?: number;
-  /** Anything the caller must supply to the handlers, injected so tests can pin the clock. */
-  context: Parameters<(typeof HANDLERS)[keyof typeof HANDLERS]>[1];
   /** Optional request clock for long-running servers. Embedded callers may pin context.now. */
   clock?: () => number;
   /** Reported by /health so a client can tell which build it reached. */
@@ -227,7 +224,7 @@ export interface RestServerOptions {
    * loopback every client shares one address.
    */
   rateLimit?: RateLimitOptions;
-}
+} & ({ context: HandlerContext; tenancy?: never } | { tenancy: TenantAccess; context?: never });
 
 export interface RunningRestServer {
   server: Server;
@@ -325,7 +322,10 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
   const maxBody = options.maxBodyBytes ?? 1024 * 1024;
   const timeoutMs = options.requestTimeoutMs ?? 30_000;
 
-  if (!isLoopback(host) && !options.token) {
+  if (options.tenancy && (options.token !== undefined || options.webhooks !== undefined || options.context !== undefined)) {
+    throw new Error("Scoped REST cannot use a shared bearer token, context or webhook dispatcher");
+  }
+  if (!isLoopback(host) && !options.token && !options.tenancy) {
     throw new Error(
       `refusing to bind ${host} without a token: this API can write to the store, and a shared memory database ` +
         `reachable from the network without authentication is a write target. Set CORTEXDB_HTTP_TOKEN, or bind ` +
@@ -387,7 +387,8 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     // was actually served rather than inferring it from the shape of the body.
     res.setHeader("x-api-version", negotiated.version);
 
-    const authenticated = (() => {
+    const grant = options.tenancy?.authenticate(req.headers);
+    const authenticated = options.tenancy ? grant !== undefined : (() => {
       if (expected === undefined) return true;
       const header = req.headers.authorization ?? "";
       const presented = header.startsWith("Bearer ") ? Buffer.from(header.slice(7)) : Buffer.alloc(0);
@@ -420,6 +421,10 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="cortexdb"' }).end();
       return;
     }
+    if (grant && !options.tenancy!.matchesScope(grant, req.headers)) {
+      send(res, 403, { error: "Project access denied" });
+      return;
+    }
 
     // Rate limiting, keyed on the credential so one agent cannot starve the others (see src/mcp/rate-limit.ts).
     //
@@ -434,7 +439,8 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       // untestable in the way that matters.
       const nowMs = Date.now();
       limiter.prune(nowMs);
-      const key = options.token === undefined ? "anonymous" : createHash("sha256").update(options.token).digest("hex");
+      const key = grant?.credential ??
+        (options.token === undefined ? "anonymous" : createHash("sha256").update(options.token).digest("hex"));
       const decision = limiter.take(key, nowMs);
       if (!decision.allowed) {
         // Retry-After is required by the usual conventions and is the difference between a client that backs off and
@@ -500,8 +506,15 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     // The SAME input guard the MCP path uses. A REST client sending `null` gets the same clear refusal rather than
     // a TypeError from a property read, which is the defect `normaliseInput` exists to prevent.
     const input = normaliseInput(parsed);
-    const context = options.clock === undefined ? options.context : { ...options.context, now: options.clock() };
-    if (options.clock !== undefined) context.service.pinClock(context.now);
+    if (grant && !permitsProjectTool(grant.role, match.tool, input)) {
+      send(res, 403, { error: "Project operation denied" });
+      return;
+    }
+    const now = options.clock?.() ?? options.context?.now ?? Date.now();
+    const context = grant
+      ? { service: await options.tenancy!.service(grant), now }
+      : { ...options.context!, now };
+    if (grant || options.clock !== undefined) context.service.pinClock(context.now);
     const result = await handler(input, context);
 
     // ------------------------------------------------------------------ notifications, after the fact
@@ -518,7 +531,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
 
       // The handler's result shape is tool-specific. Rather than reach into it, the commit is read back from the ledger the
       // handler just wrote -- which is also the only way to report a truthful id and hash.
-      const latest = options.context.service.log(1)[0];
+      const latest = context.service.log(1)[0];
       if (latest === undefined) return;
 
       const rolledBack = match.tool === "memory_manage" && (input as { op?: string }).op === "rollback";

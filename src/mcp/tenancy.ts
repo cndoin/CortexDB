@@ -1,0 +1,169 @@
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import type { IncomingHttpHeaders } from "node:http";
+import { dirname, join, resolve } from "node:path";
+import { MemoryService } from "../storage/service.js";
+import { ENCRYPTION_IMPLIED_OPTIONS, resolveEncryption } from "../storage/encryption-policy.js";
+import { loadLocalModel, memoiseWithReset, seedModeFromEnv, shouldPrepareModel } from "./bootstrap.js";
+
+export type ProjectRole = "reader" | "writer" | "admin";
+export interface ProjectGrant {
+  readonly tenant: string;
+  readonly project: string;
+  readonly role: ProjectRole;
+  /** Hash of the credential, also used to bind MCP sessions and rate limits. */
+  readonly credential: string;
+}
+
+const identifier = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+const roles = new Set(["reader", "writer", "admin"]);
+const readerTools = new Set(["memory_search", "memory_context", "memory_history", "memory_verify"]);
+const writerTools = new Set(["memory_write", "memory_link", "memory_feedback"]);
+const readerOps = new Set(["stats", "capture", "retention", "conflicts", "related", "rollback_preview"]);
+const adminOps = new Set(["archive", "rollback", "erase"]);
+
+/** Explicit allowlist. Host-file ingestion is reserved for the local operator. */
+export function permitsProjectTool(role: ProjectRole, tool: string, input: Record<string, unknown>): boolean {
+  if (readerTools.has(tool)) return true;
+  if (writerTools.has(tool)) {
+    if (role === "admin") return true;
+    if (role !== "writer") return false;
+    return tool !== "memory_write" || (!input.is_guardrail && String(input.memory_type) !== "CONSTRAINT");
+  }
+  if (tool !== "memory_manage" || typeof input.op !== "string") return false;
+  return readerOps.has(input.op) || (role !== "reader" && input.op === "promote") ||
+    (role === "admin" && adminOps.has(input.op));
+}
+
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid tenancy configuration object");
+  return value as Record<string, unknown>;
+}
+
+function checkedDirectory(path: string, recursive = false): void {
+  if (!lstatSync(path, { throwIfNoEntry: false })) {
+    try {
+      mkdirSync(path, { recursive, mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  if (!lstatSync(path).isDirectory()) throw new Error("Tenant storage directory must be a real directory");
+}
+
+export class TenantAccess {
+  private readonly credentials = new Map<string, ProjectGrant>();
+  private readonly stores = new Map<string, Promise<MemoryService>>();
+  private readonly model;
+  private readonly root: string;
+  private closing = false;
+
+  constructor(file: string, private readonly env: Record<string, string | undefined> = process.env) {
+    const filename = resolve(file);
+    const config = object(JSON.parse(readFileSync(filename, "utf8")));
+    if (typeof config.root !== "string" || !config.root.trim() || !Array.isArray(config.projects) || !config.projects.length) {
+      throw new Error("Tenancy configuration requires a storage root and at least one project");
+    }
+    this.root = resolve(dirname(filename), config.root);
+    const projects = new Set<string>();
+    for (const rawProject of config.projects) {
+      const { tenant, project, tokens } = object(rawProject);
+      if (typeof tenant !== "string" || typeof project !== "string" ||
+          !identifier.test(tenant) || !identifier.test(project) || !Array.isArray(tokens) || !tokens.length) {
+        throw new Error("Each tenancy project requires valid tenant and project identifiers and at least one token");
+      }
+      const scope = `${tenant}/${project}`;
+      if (projects.has(scope)) throw new Error("Duplicate tenancy project");
+      projects.add(scope);
+      for (const rawToken of tokens) {
+        const { sha256, role } = object(rawToken);
+        if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) || typeof role !== "string" || !roles.has(role)) {
+          throw new Error("Each tenancy token requires a lowercase SHA-256 digest and a reader, writer or admin role");
+        }
+        if (this.credentials.has(sha256)) throw new Error("Duplicate tenancy token digest");
+        this.credentials.set(sha256, Object.freeze({ tenant, project, role: role as ProjectRole, credential: sha256 }));
+      }
+    }
+    this.model = shouldPrepareModel(env, false) ? memoiseWithReset(() => loadLocalModel(env)) : undefined;
+  }
+
+  authenticate(headers: IncomingHttpHeaders): ProjectGrant | undefined {
+    const header = headers.authorization;
+    if (!header?.startsWith("Bearer ") || header.length === 7) return undefined;
+    return this.credentials.get(createHash("sha256").update(header.slice(7)).digest("hex"));
+  }
+
+  matchesScope(grant: ProjectGrant, headers: IncomingHttpHeaders): boolean {
+    const tenant = headers["x-cortexdb-tenant"];
+    const project = headers["x-cortexdb-project"];
+    return (tenant === undefined || tenant === grant.tenant) && (project === undefined || project === grant.project);
+  }
+
+  service(grant: ProjectGrant): Promise<MemoryService> {
+    if (this.closing || this.credentials.get(grant.credential) !== grant) throw new Error("Project service unavailable");
+    const scope = `${grant.tenant}/${grant.project}`;
+    let pending = this.stores.get(scope);
+    if (!pending) {
+      pending = this.open(grant).catch((error: unknown) => {
+        this.stores.delete(scope);
+        throw error;
+      });
+      this.stores.set(scope, pending);
+    }
+    return pending;
+  }
+
+  private async open({ tenant, project }: ProjectGrant): Promise<MemoryService> {
+    checkedDirectory(this.root, true);
+    const tenantDirectory = join(this.root, `tenant-${tenant}`);
+    checkedDirectory(tenantDirectory);
+    const projectDirectory = join(tenantDirectory, `project-${project}`);
+    checkedDirectory(projectDirectory);
+    const dbPath = join(projectDirectory, "memory.db");
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      const entry = lstatSync(dbPath + suffix, { throwIfNoEntry: false });
+      if (entry && (!entry.isFile() || entry.nlink !== 1)) throw new Error("Invalid project database file");
+    }
+    const encryption = resolveEncryption(dbPath, { env: this.env, requested: this.env.CORTEXDB_ENCRYPT === "1" || undefined });
+    const service = new MemoryService({
+      dbPath,
+      encryptionKey: encryption.key,
+      ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
+      config: { seedMode: seedModeFromEnv(this.env) },
+    });
+    try {
+      if (this.model) await service.useEmbedder(await this.model());
+      return service;
+    } catch (error) {
+      service.close();
+      throw error;
+    }
+  }
+
+  async close(): Promise<void> {
+    this.closing = true;
+    const stores = [...this.stores.values()];
+    this.stores.clear();
+    await Promise.allSettled(stores.map(async (pending) => (await pending).close()));
+  }
+}
+
+export function loadTenancy(env: Record<string, string | undefined> = process.env): TenantAccess | undefined {
+  const file = env.CORTEXDB_TENANCY_FILE;
+  if (file === undefined) return undefined;
+  if (!file.trim()) throw new Error("CORTEXDB_TENANCY_FILE must name a configuration file");
+  if (env.CORTEXDB_PATH !== undefined || env.CORTEXDB_NAMESPACE !== undefined || env.CORTEXDB_HTTP_TOKEN !== undefined ||
+      env.CORTEXDB_READ_ONLY === "1") {
+    throw new Error("Tenancy requires project credentials and a project root; remove legacy database, token and read-only settings");
+  }
+  if (env.CORTEXDB_ENCRYPTION_KEY !== undefined && !/^[a-fA-F0-9]{64}$/.test(env.CORTEXDB_ENCRYPTION_KEY)) {
+    throw new Error("CORTEXDB_ENCRYPTION_KEY must contain 64 hexadecimal characters");
+  }
+  if (env.CORTEXDB_ENCRYPT === "1" && env.CORTEXDB_ENCRYPTION_KEY === undefined && env.CORTEXDB_KEY_FILE === undefined) {
+    throw new Error("Encrypted tenancy requires a pre-provisioned CORTEXDB_ENCRYPTION_KEY or CORTEXDB_KEY_FILE");
+  }
+  if (env.CORTEXDB_KEY_FILE !== undefined && !lstatSync(resolve(env.CORTEXDB_KEY_FILE), { throwIfNoEntry: false })?.isFile()) {
+    throw new Error("CORTEXDB_KEY_FILE must be an existing regular key file in tenancy mode");
+  }
+  return new TenantAccess(file, env);
+}

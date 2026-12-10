@@ -653,11 +653,9 @@ request never arrived. `ProtocolError` means the response was not a valid JSON-R
 version mismatch, not a transient failure.
 
 **The HTTP transport** is opt-in and stdio remains the default, because a desktop agent spawns
-its server and one process per store is what it expects. HTTP exists for the case stdio cannot
-serve: several agents on one machine sharing one memory. It refuses a non-loopback bind without
-a token, compares the token in constant time, and caps the request body. The token is one shared
-secret, not an identity — there is no per-user attribution, so this is a local or single-team
-transport rather than a multi-tenant service.
+its server. HTTP lets agents share a project across processes and caps request bodies. Non-loopback
+bindings require authentication. Set `CORTEXDB_TENANCY_FILE` to grant each client a project-scoped
+reader, writer or admin credential. The same configuration works with REST. [Multi-tenant setup](docs/project-isolation.md)
 
 ---
 ## Rate limiting is keyed on the credential, not the address
@@ -773,12 +771,12 @@ can otherwise leak a path or a query.
 |---|---|
 | 400 | The body or a field was invalid; the message says which |
 | 401 | A token is required and was missing or wrong |
+| 403 | The project's credential does not allow the requested scope or operation |
 | 404 / 405 | No such route / wrong method for an existing route |
 | 413 | Body over the 1 MB ceiling, enforced while reading |
 | 503 | The per-request deadline expired |
 
-**Not implemented, and named rather than stubbed:** rate limiting, multi-tenancy, webhooks and a Python
-SDK. Each is in the module list and none of them can be honestly built and tested in this round.
+REST can use project credentials and per-credential rate limiting. [Multi-tenant setup](docs/project-isolation.md)
 ## The Inspector
 
 Six panels, each reading real engine state — nothing is fabricated at render time.
@@ -897,7 +895,7 @@ e2e   17 · pass 17 · fail 0
   latency does not enter any quality conclusion here. `npm run measure:scan` and `npx tsx scripts/profile-scale.ts --sizes 100000`
   reproduce the numbers.- **The benchmark is synthetic.** It measures behaviour on a problem with known properties, not on anyone's real memory. A real distribution would have messier chains, ambiguous subjects, and facts that are partly true — none of which are modelled.
 - **SQLite is single-writer.** WAL helps concurrent readers, but this is not a distributed system and does not pretend to be.
-- **The HTTP transport authenticates with a shared token, not identities.** `CORTEXDB_HTTP_PORT` starts a Streamable HTTP endpoint so several agents can share one store, and it refuses a non-loopback bind without a token. But the token is one secret for every caller: there is no per-user identity, no per-caller rate limit, and no way to attribute a write to the agent that made it. It is a local or single-team transport, not a multi-tenant service. The REST endpoints used by the Inspector bind loopback and are meant for local inspection.
+- **Agent credentials grant project access.** REST and MCP HTTP can isolate tenant/project pairs into separate databases with role-based access. The project bearer model has no per-user identity provider or credential-level attribution in the commit ledger. [Multi-tenant setup](docs/project-isolation.md)
 - **The installer edits files it does not own, and that cannot be made risk-free.** A `~/.claude.json` may hold history, preferences and other MCP servers. The mitigations are real — timestamped backup first, textual splice instead of parse-and-reserialise for TOML, refusal to touch a file that will not parse, atomic rename — but a config format that changes shape will break this before it breaks anything else. `--dry-run` exists for that reason.
 - **Agent detection is a path check, not a guarantee.** Six agents and their standard locations are covered; an agent installed somewhere unusual, or a config at a non-standard path, will be reported as not found. The manual snippets above exist for exactly that case, and `install` never silently decides you do not want an agent you named explicitly.
 - **`init-rules` depends on the agent reading the file.** `AGENTS.md` and `CLAUDE.md` are conventions, not a protocol. An agent that ignores its instruction file will ignore this block too; the rules reduce the chance of the agent forgetting the tools, they do not enforce it. Only `memory_verify` enforces anything, and only rules with patterns.

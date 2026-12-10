@@ -16,7 +16,9 @@ import { resolve } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { httpOptionsFromEnv, startHttpTransport } from "./http.js";
+import { loadTenancy, permitsProjectTool, type ProjectGrant } from "./tenancy.js";
 import {
+  type CallToolRequest,
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -25,9 +27,6 @@ import { databasePath } from "../storage/location.js";
 import { resolveEncryption, ENCRYPTION_IMPLIED_OPTIONS } from "../storage/encryption-policy.js";
 import { MemoryService } from "../storage/service.js";
 import { EDGE_KINDS } from "../engine/types.js";
-import { BUILTIN_GUARDRAILS, verifyAction, type GuardrailRule } from "../engine/guardrails.js";
-import { detectFactConflicts } from "../engine/conflict.js";
-import { evaluatePolicy, rulesFromMemories } from "../engine/policy.js";
 import { ALL_TOOLS, LEGACY_OP, resolveTool } from "./tools.js";
 import { HANDLERS, normaliseInput } from "./handlers.js";
 import {
@@ -45,32 +44,35 @@ const readOnly = readOnlyFromEnv(process.env);
 
 // Encryption is opt-in per run: CORTEXDB_ENCRYPTION_KEY or CORTEXDB_KEY_FILE. Resolving it here rather than inside the
 // service keeps the decision in one place, and keeps a key out of every module that constructs a service.
-const encryption = resolveEncryption(DB_PATH, {
-  requested: process.env.CORTEXDB_ENCRYPT === "1" || undefined,
-  env: process.env,
-});
-// Written to stderr, never stdout: this runs over a stdio transport where stdout is the MCP protocol stream, and a log line
-// there would corrupt it. It is also the only chance to tell a user where a newly created key went.
-if (encryption.key !== undefined) process.stderr.write(`cortexdb: encryption ${encryption.created ? "enabled, key created" : "enabled"}: ${encryption.detail}\n`);
+function openLegacyStore(): MemoryService {
+  const encryption = resolveEncryption(DB_PATH, {
+    requested: process.env.CORTEXDB_ENCRYPT === "1" || undefined,
+    env: process.env,
+  });
+  if (encryption.key !== undefined) {
+    process.stderr.write(`cortexdb: encryption ${encryption.created ? "enabled, key created" : "enabled"}: ${encryption.detail}\n`);
+  }
 
-const service = new MemoryService({
-  dbPath: DB_PATH,
-  readonly: readOnly,
-  encryptionKey: encryption.key,
-  ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
-  config: { seedMode: seedModeFromEnv(process.env) },
-});
+  return new MemoryService({
+    dbPath: DB_PATH,
+    readonly: readOnly,
+    encryptionKey: encryption.key,
+    ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
+    config: { seedMode: seedModeFromEnv(process.env) },
+  });
+}
 
 // The startup decisions and the memoisation live in ./bootstrap.ts, so they can be tested without importing this module --
 // importing it opens a database and installs signal handlers. See that file's header for the behaviour that was untested
 // because it was unreachable from a test here.
-const loadModelOnce = memoiseWithReset(() =>
-  loadLocalModel(process.env).then((embedder) => service.useEmbedder(embedder)),
-);
-
-function prepareModel(): Promise<unknown> | undefined {
-  if (!shouldPrepareModel(process.env, readOnly)) return undefined;
-  return loadModelOnce();
+function legacyProvider(service: MemoryService): ServiceProvider {
+  const prepareModel = memoiseWithReset(() =>
+    loadLocalModel(process.env).then((embedder) => service.useEmbedder(embedder)),
+  );
+  return async () => {
+    if (shouldPrepareModel(process.env, readOnly)) await prepareModel();
+    return service;
+  };
 }
 
 const loadTokenizerOnce = memoiseCounter(() =>
@@ -86,11 +88,6 @@ function prepareTokenizer(): Promise<(text: string) => number> | undefined {
   if (!process.env.CORTEXDB_TOKENIZER_PATH) return undefined;
   return loadTokenizerOnce();
 }
-
-const server = new Server(
-  { name: "cortexdb", version: "0.1.0" },
-  { capabilities: { tools: {} } }
-);
 
 /**
  * Tool catalogue.
@@ -309,14 +306,25 @@ function remapLegacy(name: string, input: Record<string, unknown>): Record<strin
   }
 }
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  // The catalogue lives in tools.ts so it can be tested without a transport. Legacy names are listed after
-  // the core ones and each forwards to a core tool; see tools.ts for the mapping and for why two
-  // implementations would be a mistake.
-  tools: readOnly ? ALL_TOOLS.filter((tool) => !tool.writes) : ALL_TOOLS,
-}));
+type ServiceProvider = () => Promise<MemoryService>;
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+function createProtocolServer(getService: ServiceProvider, grant?: ProjectGrant): Server {
+  const server = new Server(
+    { name: "cortexdb", version: "0.1.0" },
+    { capabilities: { tools: {} } },
+  );
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: ALL_TOOLS.filter((tool) => {
+      if (!grant) return !readOnly || !tool.writes;
+      return tool.name === "memory_manage" ||
+        permitsProjectTool(grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] });
+    }),
+  }));
+  server.setRequestHandler(CallToolRequestSchema, (request) => handleTool(request, getService, grant));
+  return server;
+}
+
+async function handleTool(request: CallToolRequest, getService: ServiceProvider, grant?: ProjectGrant) {
   const { name: requestedName, arguments: args } = request.params;
   const rawInput = (args ?? {}) as Record<string, unknown>;
 
@@ -342,10 +350,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     payload = remapLegacy(requestedName, rawInput);
   }
 
-  const input = payload;
-
   try {
     if (readOnly && writeTools.has(name)) return fail("This CortexDB connection is read-only");
+    const input = normaliseInput(payload);
+    if (grant && !permitsProjectTool(grant.role, name, input)) return fail("Project role does not permit this operation");
 
     // THE DISPATCH IS A TABLE LOOKUP, not a switch. A switch invites a new tool to be added to the catalogue
     // and forgotten here, which surfaces as an unknown-tool error only when a user tries it. A table plus a
@@ -353,7 +361,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const handler = HANDLERS[name];
     if (!handler) return fail(`unknown tool: ${name}`);
 
-    const [, countTokens] = await Promise.all([prepareModel(), prepareTokenizer()]);
+    const [service, countTokens] = await Promise.all([
+      getService().catch((error: unknown) => {
+        if (grant) throw new Error("Project store unavailable");
+        throw error;
+      }),
+      prepareTokenizer(),
+    ]);
 
     // THE SERVICE CLOCK IS PINNED PER REQUEST, and this is load-bearing rather than tidy.
     //
@@ -367,7 +381,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
     // Normalised before dispatch, so a null or array payload becomes a message about the request rather
     // than a TypeError naming a JavaScript property.
-    const result = await handler(normaliseInput(input), {
+    const result = await handler(input, {
       service,
       now,
       countTokens: countTokens ?? undefined,
@@ -376,24 +390,31 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
-});
+}
 
 async function main() {
   // HTTP IS OPT-IN AND STDIO IS THE DEFAULT. A stdio server is spawned per client, which is what a desktop
   // agent expects; the HTTP transport exists for the case stdio cannot serve -- several agents sharing one store.
   const httpOptions = httpOptionsFromEnv();
+  const tenancy = loadTenancy();
+  if (tenancy && !httpOptions) throw new Error("CORTEXDB_TENANCY_FILE requires MCP HTTP via CORTEXDB_HTTP_PORT");
+  const service = tenancy ? undefined : openLegacyStore();
+  const getLegacyService = service && legacyProvider(service);
 
   if (httpOptions) {
-    // The factory returns the ALREADY-CONFIGURED server. Handlers close over the shared `service`, so each
-    // session gets its own protocol instance over one store -- which is what makes cross-agent sharing work.
-    const running = await startHttpTransport(() => server, httpOptions);
+    const running = await startHttpTransport((grant) => {
+      if (tenancy && grant) return createProtocolServer(() => tenancy.service(grant), grant);
+      if (!getLegacyService) throw new Error("Project credential required");
+      return createProtocolServer(getLegacyService);
+    }, { ...httpOptions, tenancy });
     let closing = false;
     const shutdown = async () => {
       if (closing) return;
       closing = true;
       try {
         await running.close();
-        service.close();
+        await tenancy?.close();
+        service?.close();
         process.exit(0);
       } catch (error) {
         process.stderr.write(`cortexdb mcp shutdown failed: ${error}\n`);
@@ -408,14 +429,16 @@ async function main() {
     // frame and fail with a framing error rather than a configuration error.
     process.stderr.write(
       `cortexdb mcp server ready on http://${running.host}:${running.port}${running.path} ` +
-        `(db: ${DB_PATH}, auth: ${running.token ? "bearer" : "none, loopback only"})\n`,
+        (tenancy ? "(isolated project stores, auth: project bearer)\n" :
+          `(db: ${DB_PATH}, auth: ${running.token ? "bearer" : "none, loopback only"})\n`),
     );
 
     return;
   }
 
   const transport = new StdioServerTransport();
-  await server.connect(transport);
+  if (!getLegacyService) throw new Error("Database unavailable");
+  await createProtocolServer(getLegacyService).connect(transport);
 
   // stdout is the protocol channel: a stray console.log here corrupts the MCP stream.
   // Diagnostics go to stderr, where the client can log them without breaking framing.

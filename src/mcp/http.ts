@@ -16,9 +16,7 @@
  *   3. Refuses to start rather than starting insecurely. A warning in a log is not a control: the operator who
  *      needed to see it has already scrolled past.
  *
- * WHAT IT DOES NOT DO. It does not implement authentication beyond a shared bearer token, so it is not a
- * multi-tenant service and the docs say so. Per-user identity, rate limiting per caller and audit attribution
- * belong to a deployment, not to this process.
+ * With tenancy enabled, a project credential selects the isolated store and owns the session.
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -26,14 +24,16 @@ import { timingSafeEqual, randomBytes } from "node:crypto";
 
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import type { ProjectGrant, TenantAccess } from "./tenancy.js";
 
 export interface HttpTransportOptions {
   /** Port to listen on. 0 asks the OS for a free one, which is what the tests use. */
   port: number;
-  /** Interface to bind. Defaults to loopback; a non-loopback host requires `token`. */
+  /** Interface to bind. Defaults to loopback; a non-loopback host requires authentication. */
   host?: string;
   /** Bearer token required for every request when set. */
   token?: string;
+  tenancy?: TenantAccess;
   /**
    * Path the endpoint answers on.
    *
@@ -49,7 +49,7 @@ export interface RunningHttpTransport {
   port: number;
   host: string;
   path: string;
-  /** The token actually in use. Generated when a non-loopback bind was requested without one. */
+  /** Shared token in legacy mode, if configured. */
   token: string | undefined;
   close(): Promise<void>;
 }
@@ -79,15 +79,16 @@ export async function startHttpTransport(
    * A factory is the only shape that works: one `Server` per session, each with its own transport, all
    * writing to the same store.
    */
-  serverFactory: () => Server,
+  serverFactory: (grant?: ProjectGrant) => Server,
   options: HttpTransportOptions,
 ): Promise<RunningHttpTransport> {
   const host = options.host ?? "127.0.0.1";
   const path = options.path ?? "/mcp";
   const maxBody = options.maxBodyBytes ?? 1024 * 1024;
 
-  let token = options.token;
-  if (!isLoopback(host) && !token) {
+  const token = options.token;
+  if (options.tenancy && token !== undefined) throw new Error("Scoped MCP cannot use a shared bearer token");
+  if (!isLoopback(host) && !token && !options.tenancy) {
     throw new Error(
       `refusing to bind ${host} without a token: this transport can write to the store, and a shared memory ` +
         `database reachable from the network without authentication is a write target. Set CORTEXDB_HTTP_TOKEN, ` +
@@ -100,10 +101,13 @@ export async function startHttpTransport(
   const expected = token === undefined ? undefined : Buffer.from(token);
 
   // Session id -> transport. Bounded by the number of live clients, and cleaned up on close.
-  const sessions = new Map<string, StreamableHTTPServerTransport>();
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; credential?: string }>();
 
   const httpServer = createServer((req, res) => {
-    void handle(req, res);
+    void handle(req, res).catch(() => {
+      if (!res.headersSent) res.writeHead(500).end();
+      else if (!res.writableEnded) res.destroy();
+    });
   });
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -115,7 +119,18 @@ export async function startHttpTransport(
       return;
     }
 
-    if (expected !== undefined) {
+    const grant = options.tenancy?.authenticate(req.headers);
+    if (options.tenancy) {
+      res.setHeader("cache-control", "no-store");
+      if (!grant) {
+        res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="cortexdb"' }).end();
+        return;
+      }
+      if (!options.tenancy.matchesScope(grant, req.headers)) {
+        res.writeHead(403).end();
+        return;
+      }
+    } else if (expected !== undefined) {
       const header = req.headers.authorization ?? "";
       const presented = header.startsWith("Bearer ") ? Buffer.from(header.slice(7)) : Buffer.alloc(0);
       // Constant-time comparison: a length check first because `timingSafeEqual` throws on mismatched lengths,
@@ -137,8 +152,7 @@ export async function startHttpTransport(
     // state; a fresh transport per request answered every subsequent `tools/list` with "Server not initialized",
     // because the new instance had never been initialized. Measured: 400 on every call after the handshake.
     //
-    // So the session id is the key. A request without one, or with an unknown one, starts a session -- which is
-    // what `initialize` does. A request carrying a known id is routed to the transport that owns it.
+    // A request without a session ID can initialize a session. An existing session has one owning transport.
     // A GET WITH NO SESSION CANNOT BE SERVED. Checked BEFORE any transport is created, because creating one
     // first and then rejecting left the socket held: measured at 307 SECONDS in the test suite, which in
     // production is a client hanging with no diagnostic rather than an error it can act on.
@@ -158,35 +172,33 @@ export async function startHttpTransport(
     }
     const sessionId = req.headers["mcp-session-id"];
     const key = typeof sessionId === "string" ? sessionId : undefined;
-    let transport = key === undefined ? undefined : sessions.get(key);
-
-    if (transport === undefined) {
-      transport = new StreamableHTTPServerTransport({
+    const session = key === undefined ? undefined : sessions.get(key);
+    if (sessionId !== undefined && (!session || session.credential !== grant?.credential)) {
+      res.writeHead(404).end();
+      return;
+    }
+    let transport = session?.transport;
+    if (!transport) {
+      const created = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomBytes(16).toString("hex"),
         enableJsonResponse: true,
+        onsessioninitialized: (id) => {
+          sessions.set(id, { transport: created, credential: grant?.credential });
+        },
+        onsessionclosed: (id) => { sessions.delete(id); },
       });
-      const created = transport;
       created.onclose = () => {
         // Cleanup on the transport's own close, so a dropped session cannot leak an entry.
         const id = created.sessionId;
         if (id !== undefined) sessions.delete(id);
       };
       // One Server per session, because a Server can only ever be connected to one transport.
-      await serverFactory().connect(created);
+      await serverFactory(grant).connect(created);
+      transport = created;
     }
-
 
     try {
       await transport.handleRequest(req, res, await readBody(req, maxBody));
-      // REGISTERED AFTER THE REQUEST, not before, and this ordering is the whole fix.
-      //
-      // `sessionId` is assigned by the transport DURING `handleRequest` (on `initialize`), so reading it
-      // beforehand always gave undefined and the map was never populated -- every follow-up request therefore
-      // created another uninitialized session and answered "Server not initialized". Measured: 400 on
-      // `tools/list` after a successful handshake.
-      if (transport.sessionId !== undefined && !sessions.has(transport.sessionId)) {
-        sessions.set(transport.sessionId, transport);
-      }
     } catch (error) {
       if (!res.headersSent) {
         // ------------------------------------------------------------------ client faults are not server faults
@@ -251,7 +263,7 @@ export async function startHttpTransport(
     close: async () => {
       // Sessions first, then the listener: a transport still handling a request when the socket closes
       // would surface as a client-side reset rather than a clean shutdown.
-      await Promise.all([...sessions.values()].map((transport) => transport.close().catch(() => undefined)));
+      await Promise.all([...sessions.values()].map(({ transport }) => transport.close().catch(() => undefined)));
       sessions.clear();
       await new Promise<void>((resolve, reject) => {
         httpServer.close((error) => (error ? reject(error) : resolve()));
