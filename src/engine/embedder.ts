@@ -23,6 +23,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { resolve, sep } from "node:path";
 
 /** Model identity. Anything that changes the vectors must be reflected here. */
 export const EMBEDDING_MODEL = "Xenova/all-MiniLM-L6-v2";
@@ -126,6 +127,8 @@ export interface ModelEmbedderOptions {
   cacheDir?: string;
   /** Allow fetching from huggingface.co when the cache is cold. */
   allowRemote?: boolean;
+  /** Directory containing unpacked model directories. */
+  localModelDir?: string;
   /** Progress callback, for the CLI. */
   onProgress?: (message: string) => void;
 }
@@ -147,6 +150,7 @@ export async function loadNeuralEmbedder(
 
   env.cacheDir = cacheDir;
   env.allowRemoteModels = allowRemote;
+  if (options.localModelDir) env.localModelPath = resolve(options.localModelDir) + sep;
   // Single-threaded so embeddings are byte-identical across runs: intra-op parallelism
   // changes floating point summation order and therefore the last bits of every vector.
   //

@@ -206,6 +206,8 @@ export interface RunOptions {
   neural?: boolean;
   /** Where the ONNX weights live. */
   modelDir?: string;
+  /** Require the bundled neural model and disable remote fetch and sparse fallback. */
+  localNeural?: boolean;
   seedMode?: SynPPRConfig["seedMode"];
 }
 
@@ -217,6 +219,19 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
     dbPath: options.dbPath ?? ":memory:",
   });
 
+  try {
+    return await runWithService(service, corpus, noiseRecords, options);
+  } finally {
+    service.close();
+  }
+}
+
+async function runWithService(
+  service: MemoryService,
+  corpus: ReturnType<typeof generateCorpus>,
+  noiseRecords: number,
+  options: RunOptions,
+): Promise<BenchmarkReport> {
   // Load the corpus through the real storage layer, but in bulk: `upsert()` reindexes on
   // every call and would be quadratic over thousands of rows. bulkLoad writes one commit
   // and indexes once, which is what a seeder should do.
@@ -317,13 +332,14 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
     ms: 0,
   };
 
-  if (options.neural !== false) {
+  if (options.localNeural || options.neural !== false) {
     const started = performance.now();
 
     try {
       embedder = await loadNeuralEmbedder({
         cacheDir: options.modelDir ?? "./models",
-        allowRemote: true,
+        allowRemote: !options.localNeural,
+        localModelDir: options.localNeural ? options.modelDir ?? "./models" : undefined,
         onProgress: (message: string) => {
           if (options.verbose) console.log(`  ${message}`);
         },
@@ -406,6 +422,7 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
         );
       }
     } catch (error) {
+      if (options.localNeural) throw error;
       // Say so, loudly, and continue with the sparse path. A benchmark that refuses to run
       // without a model is less useful than one that runs and labels itself.
       console.warn(
@@ -713,8 +730,6 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
   }
 
   const kindCounts: Record<string, number> = queryCounts(corpus);
-
-  service.close();
 
   return {
     generated_at: new Date().toISOString(),

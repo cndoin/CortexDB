@@ -9,13 +9,47 @@
  *      `npm run benchmark -- --noise 1000`
  */
 
-import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpus, release, totalmem } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBenchmark, type BenchmarkReport, type SystemSummary } from "./run-benchmark.js";
+import { EMBEDDING_MODEL } from "../engine/embedder.js";
+import { renderSuites, runAllSuites } from "./suite-run.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
+
+function gitValue(args: string[]): string | null {
+  try {
+    return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function environment() {
+  const status = gitValue(["status", "--porcelain"]);
+  const lockfile = resolve(root, "package-lock.json");
+  return {
+    git_commit: gitValue(["rev-parse", "HEAD"]),
+    git_dirty: status === null ? null : status.length > 0,
+    node: process.version,
+    platform: process.platform,
+    os_release: release(),
+    arch: process.arch,
+    cpu: cpus()[0]?.model,
+    logical_cpus: cpus().length,
+    ram_bytes: totalmem(),
+    package_lock_sha256: existsSync(lockfile) ? sha256(lockfile) : null,
+  };
+}
+
+function sha256(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
 
 function argValue(name: string, fallback?: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);
@@ -227,15 +261,43 @@ export function renderMarkdown(report: BenchmarkReport): string {
 
 async function main() {
   const noise = Number(argValue("noise", "5000"));
-  const outSuffix = argValue("suffix", "");
+  if (!Number.isSafeInteger(noise) || noise < 0) throw new Error("--noise must be a nonnegative integer");
+  const outSuffix = argValue("suffix") ?? "";
+  if (!/^[a-z0-9_-]*$/i.test(outSuffix)) throw new Error("--suffix may only contain letters, numbers, underscores and hyphens");
+  const destination = resolve(argValue("output-dir") ?? root);
+  const localNeural = process.argv.includes("--local-neural");
+  const neural = !process.argv.includes("--no-neural");
+  if (localNeural && !neural) throw new Error("--local-neural and --no-neural cannot be combined");
+  const provenance = environment();
+  mkdirSync(destination, { recursive: true });
+
+  if (process.argv.includes("--suites")) {
+    const suites = runAllSuites();
+    const path = resolve(destination, `BENCHMARK_SUITES${outSuffix}.json`);
+    writeFileSync(path, JSON.stringify({ provenance, ...suites }, null, 2), "utf8");
+    console.log(renderSuites(suites));
+    console.log(`wrote ${path}`);
+    if (suites.reports.some((suite) => suite.passed !== suite.total)) process.exitCode = 1;
+    return;
+  }
+
   const seedMode = process.argv.includes("--hybrid") ? "hybrid" : "blended";
+  if (!neural && seedMode === "hybrid") throw new Error("--hybrid requires a neural model");
+  const modelDir = resolve(root, "models");
+  const modelHashes = localNeural
+    ? Object.fromEntries(["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_quantized.onnx"]
+        .map((file) => [file, sha256(resolve(modelDir, EMBEDDING_MODEL, file))]))
+    : null;
 
   console.log("CortexDB benchmark");
   console.log(`  distractors: ${noise}`);
   console.log(`  seed mode: ${seedMode}`);
 
   const started = Date.now();
-  const report = await runBenchmark({ noiseRecords: noise, seedMode, neural: !process.argv.includes("--no-neural") });
+  const report = await runBenchmark({ noiseRecords: noise, seedMode, neural, localNeural, modelDir });
+  if (seedMode === "hybrid" && !report.embedding_model) {
+    throw new Error("--hybrid requires a loaded neural model. Use --local-neural to verify the bundled model offline.");
+  }
 
   console.log(`  benchmark completed in ${Date.now() - started}ms`);
   console.log("");
@@ -291,10 +353,10 @@ async function main() {
     );
   }
 
-  const jsonPath = resolve(root, `BENCHMARK_RESULTS${outSuffix}.json`);
-  const mdPath = resolve(root, `BENCHMARK_RESULTS${outSuffix}.md`);
+  const jsonPath = resolve(destination, `BENCHMARK_RESULTS${outSuffix}.json`);
+  const mdPath = resolve(destination, `BENCHMARK_RESULTS${outSuffix}.md`);
 
-  writeFileSync(jsonPath, JSON.stringify(report, null, 2), "utf8");
+  writeFileSync(jsonPath, JSON.stringify({ ...report, provenance: { ...provenance, local_neural: localNeural, model_sha256: modelHashes } }, null, 2), "utf8");
   writeFileSync(mdPath, renderMarkdown(report), "utf8");
 
   console.log("");
