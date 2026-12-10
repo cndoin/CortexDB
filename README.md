@@ -1036,34 +1036,12 @@ See [docs/decisions/encryption-at-rest.md](docs/decisions/encryption-at-rest.md)
 > so a caller cannot believe it is covered when it is not.
 >
 > **What it does not cover, stated because it matters.** Ids, timestamps, `memory_type`, `source`, `topic`, guard flags,
-> edges and embeddings are not encrypted — they are ranking inputs, and encrypting them means decrypting per candidate. The
-> ledger's before-images keep the pre-write text, because rollback cannot restore without it. The file is not encrypted as a
-> file: an attacker still learns the shape and timing of the corpus. Encrypting the file itself would cover all of that at
-> once and remains a packaging decision.
+> edges and **embeddings** are not encrypted — they are ranking inputs, and a vector leaks semantics without the text. The file
+> is not encrypted as a file: an attacker still learns the shape and timing of the corpus. Encrypting the file itself would
+> cover all of that at once and remains a packaging decision.
 >
-> **Failure behaviour.** A value that fails to authenticate raises. Opening a file that holds encrypted rows without a key
-> raises at open time rather than serving ciphertext to the ranking. A plaintext row in an encrypted database passes through
-> unchanged, so a partly migrated file still reads.
->
-> **Turning it on.** `cortexdb <command> --encrypt`, or set `CORTEXDB_ENCRYPTION_KEY` (64 hex characters) /
-> `CORTEXDB_KEY_FILE`. On first use a key is generated under `~/.cortexdb/keys/` and its path is printed to stderr — back it
-> up, because the database cannot be read without it. A key file that merely exists does not enable encryption: an existing
-> installation is never sealed without being asked.
->
-> **`--encrypt` implies the other two options**, and that is deliberate rather than convenient. Sealing only the main column
-> while leaving the FTS index and the ledger after-images in place would print `encryption: enabled` over a database with two
-> readable copies — the false assurance these ADRs exist to prevent, produced by our own flag. The cost is real and stated: the
-> benchmark baseline stops working on that file (`reindex()` rebuilds the index if you want it back), and a ledger after-image
-> loses its text. Both are recoverable; a silent plaintext copy is not.
->
-> **`cortexdb db-check` verifies it.** On a sealed database it reports `ok` with the text in one place; it also reports
->
-> **Rotating the key.** `cortexdb db-rotate-key [--dry-run] [--new-key-file <path>]`. The old key comes from the same
-> variables above; the new one is generated and written to `<database>.rotated.key` beside the file unless you supply it.
-> It **verifies every encrypted row decrypts under the old key first**, then rewrites in one transaction — so a wrong key or a
-> file holding two keys is refused with the offending rows named, and nothing is written. Afterwards the old key no longer
-> opens the database, which is what makes rotating worth doing. `--dry-run` reports the counts and touches nothing.
->
-> It does not encrypt `commit_ops.before_json`, embeddings, ids or timestamps — see the ADR for why each is excluded — and it
-> cannot help if the old key is already lost.
-> `encrypted`/`complete` via `service.encryptionCoverage()`, which is computed from the file rather than from the options.
+> **The ledger's history is sealed, not kept readable.** The pre-write text of a fact is the only record of what it said
+> before an update, so it cannot be dropped — rollback would restore the wrong value. It is encrypted instead, and rollback
+> decrypts it on the way back in. An earlier version of this file said that copy had to remain readable; that was true only
+> while no key existed. Measured: with a key, neither the current nor the previous text appears in the database bytes, and
+> undo still restores the exact previous value.

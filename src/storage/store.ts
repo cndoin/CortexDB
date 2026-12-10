@@ -484,6 +484,17 @@ export class Store {
   get encryptionKeyPresent(): boolean {
     return this.encryptionKey !== undefined;
   }
+
+  /**
+   * The key, for a caller that has to seal a value the STORE does not own -- the commit ledger writes JSON images in
+   * `MemoryService`, and those carry the pre-write text of the same facts this class encrypts.
+   *
+   * A getter rather than a public field, and deliberately narrow: the coverage report uses `encryptionKeyPresent` above so it
+   * never holds key material, and this one exists only because an image is a whole row rather than a string this class writes.
+   */
+  get encryptionKeyForLedger(): Buffer | undefined {
+    return this.encryptionKey;
+  }
   private ftsDelete?: Database.Statement;
   private ftsInsert?: Database.Statement;
 
@@ -763,6 +774,10 @@ export class Store {
                 //
                 // The text is taken from the live row, which is the value the image described. If the row is gone there is
                 // nothing to restore and the honest answer is to raise rather than write a fact with empty content.
+                // TWO WAYS AN IMAGE CAN LACK READABLE TEXT, and both are handled:
+                //   - no `content` key at all   -> redacted after-image; the live row is the only source.
+                //   - `content` is a sealed string -> encrypted before-image; decrypt it, because writing it back verbatim
+                //     would put ciphertext into `memory_nodes` and the next read would decrypt it a second time.
                 if (before.content === undefined) {
                   const live = this.getNode(String(before.id));
                   if (live === undefined) {
@@ -772,6 +787,8 @@ export class Store {
                     );
                   }
                   before.content = live.content;
+                } else if (this.encryptionKey !== undefined && typeof before.content === "string" && isEncrypted(before.content)) {
+                  before.content = decryptText(before.content, this.encryptionKey);
                 }
                 this.upsertNode(before);
               } else {

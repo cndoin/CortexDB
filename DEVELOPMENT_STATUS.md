@@ -2983,3 +2983,180 @@ server.ts
  分支覆盖 55%；
 模块 07 第二模型与 08 神经稠密 ANN 为 BLOCKED；Docker 未构建；CI/Release 未在真实 runner 跑过；
 文档站点、模块 19 剩余 UI、保留与备份策略、库内多租户、2026-07 MCP 规范评估均未做。
+
+## 2026-12-10 (二十一) — 纠正：ledger 的历史正文是加密的，不是「必须保持可读」
+
+本轮**纠正两轮前的一个说法**，而这个纠正本身就是内容。
+
+### 之前说过什么，为什么错了
+
+`
+ledger-redaction-asymmetry.md
+`
+ 论证过 
+`
+before_json.content
+`
+ 必须保持可读：
+
+> 
+`
+before_json
+`
+ 描述的状态在写入落地时就不存在了。它的正文是「之前是什么」的唯一记录，
+> 所以脱敏它不只是移除副本——会让回滚恢复错误的值。
+
+**推理成立，结论仍然错——因为它描述的是一个没有密钥的世界。** 存在三条出路，而那份 ADR 只考虑了一条：
+
+| 选择 | 后果 |
+|---|---|
+| 丢掉字段 | 回滚丢失旧值——那个被测量过两次的失败 |
+| 保持可读 | 每条事实的写入前正文永久躺在明文里 |
+| **加密它** | 回滚在写回时解密，而读文件的人看到密文 |
+
+**第三条在密钥存在的那一刻就可用了。** 那份文档本该说「这份副本不受 
+`
+redactLedgerContent
+`
+ 覆盖」，而不是「这份副本无法移除」。
+
+### 改动
+
+`
+ledgerImageBefore
+`
+ 在有密钥时写入 
+`
+encryptText(content, key)
+`
+，
+同一个 JSON 对象、同一个 
+`
+content
+`
+ 键名——所以每个既有读取者都继续工作，唯一差别是值是密文而非可读文本。
+
+`
+Store.rollback
+`
+ 在复原前解密。**这一步是承重的，不是防御性的**：把密文原样写回去会把密文放进 
+`
+memory_nodes
+`
+，而下一次读取会再解密一次。
+
+### 写测试之前先测量
+
+用密钥、
+`
+fullTextIndex:false
+`
+、
+`
+redactLedgerContent:true
+`
+，把 
+`
+"the region is Osaka"
+`
+ 更新为 
+`
+"the region is Kyoto"
+`
+：
+
+```
+Osaka (pre-write) in raw file: false
+Kyoto (current)   in raw file: false
+before_json.content sealed: true
+rollback undone=1, restored="the region is Osaka", correct=true
+```
+
+**两个字符串都不在字节里，而 undo 仍然精确。** 这三件事中的任意两件都可以通过破坏第三件来满足，
+所以测试把三件一起断言。
+
+### 覆盖率报告也必须改
+
+`
+encryptionCoverage()
+`
+ 原本只统计 after 镜像。已加密的 before 镜像**是被覆盖的副本**，漏掉它会低估结果；
+更糟的是，一个带可读 
+`
+content
+`
+ 的镜像根本不会被报为未覆盖。现在两者**分开报告**，
+因为两种镜像由**不同机制**覆盖：
+
+| 镜像 | 机制 | 为什么 |
+|---|---|---|
+| 
+`
+after_json
+`
+ | 脱敏——移除 
+`
+content
+`
+ 键 | 活行仍持有该文本 |
+| 
+`
+before_json
+`
+ | 加密——
+`
+content
+`
+ 是密文 | 该文本不存在于别处 |
+
+把两者并成一行会掩盖「半加密的 ledger」。现在报告是 
+`
+complete=true uncovered=[]
+`
+，
+`
+before_json
+`
+ 显示 
+`
+encrypted=true
+`
+。
+
+### 仍未覆盖
+
+**向量**（即使没有文本，向量也泄露语义）；**id、时间戳、
+`
+memory_type
+`
+、source、topic、守卫标志、边**
+（它们是排序输入）；**文件本身未整体加密**——攻击者仍能看出语料的形状与时间。
+本轮缩小了缺口，没有关闭它。
+
+### 验证
+
+`
+tests/ledger-history-sealed.test.ts
+`
+（4 项）。**已验证可失败**：跳过写回时的解密，「回滚恢复旧值」那项失败
+——正是区分「已加密」与「已丢失」的那条断言。
+
+记录一个 fixture 缺陷：第一项测试忘了 
+`
+service.close()
+`
+，Windows 于是拒绝删除目录并报 
+`
+EPERM
+`
+——**失败的是清理，不是断言**。另外三项本来就先关闭再清理。
+
+### 仍如实标注
+
+1M p95 112–119 ms 对目标 100 ms；1M 内存 ~12.8 GB；168 小时稳定性未做；
+`
+server.ts
+`
+ 分支覆盖 55%；
+模块 07 第二模型与 08 神经稠密 ANN 为 BLOCKED；Docker 未构建；CI/Release 未在真实 runner 跑过；
+文档站点、模块 19 剩余 UI、保留与备份策略、库内多租户、2026-07 MCP 规范评估均未做。

@@ -23,6 +23,7 @@ import {
   activityWeight,
   type IndexedCorpus,
 } from "../engine/tc-synppr.js";
+import { encryptText } from "./encryption.js";
 import {
   compile,
   type CompiledContext,
@@ -1087,22 +1088,25 @@ export class MemoryService {
   }
 
   /**
-   * The PRE-write image, which is NOT redacted, and the asymmetry is deliberate.
+   * The PRE-write image. Its text is ENCRYPTED rather than dropped, and the distinction is the whole point.
    *
-   * `after_json` describes a state the live row still holds, so dropping its `content` loses nothing: the text is one lookup away
-   * and the replay path above reconstructs it. `before_json` describes a state that NO LONGER EXISTS once the write lands. Its
-   * text is the only record of what was there before, so redacting it does not merely remove a copy -- it makes rollback restore
-   * the wrong value.
+   * `before_json` describes a state that stops existing when the write lands, so its `content` is the only record of what was
+   * there before. Dropping it (which `redactLedgerContent` does to after-images) would make rollback restore the wrong value --
+   * measured twice: first `Missing named parameter "content"`, then `undone: 1` with the row still holding the NEW text.
    *
-   * MEASURED, TWICE. Rolling back a redacted ledger first raised `Missing named parameter "content"`, and after that was
-   * repaired by filling `content` from the live row, the rollback reported `undone: 1` and left the row holding the NEW text.
-   * Both failures came from treating the two images as interchangeable; they are not.
+   * AN EARLIER VERSION OF THIS COMMENT SAID THE TEXT HAD TO STAY READABLE, and that was true only while no key existed. A key
+   * does exist here, so the honest choice is neither "keep plaintext" nor "lose undo": it is to seal the field. Rollback
+   * decrypts it on the way back in, so undo restores exactly what was there, and a reader of the database file sees ciphertext.
    *
-   * So `redactLedgerContent` removes one copy and keeps one, which is honest: the ledger still holds the pre-write text because
-   * undo is impossible without it. A caller who wants that gone too needs retention or a privacy erase, not this option.
+   * The value stays under the same key name in the same JSON object, so every existing reader keeps working: the only difference
+   * is that `content` is a sealed string rather than readable text.
    */
   private ledgerImageBefore(row: Record<string, unknown> | NodeRow | Partial<MemoryNode>): string {
-    return JSON.stringify(row);
+    const key = this.store.encryptionKeyForLedger;
+    if (key === undefined) return JSON.stringify(row);
+    const record = row as Record<string, unknown>;
+    if (typeof record.content !== "string") return JSON.stringify(row);
+    return JSON.stringify({ ...record, content: encryptText(record.content, key) });
   }
 
 
@@ -1145,11 +1149,24 @@ export class MemoryService {
     }
 
     // Ledger images are JSON, so a redacted one still parses; an unredacted one carries `content` verbatim.
-    // AFTER-images only: before-images deliberately keep the pre-write text, because rollback cannot restore without it.
+    //
+    // AFTER-images are redacted, not encrypted: `redactLedgerContent` removes the key entirely, and the replay path reconstructs
+    // from the live row. So an after-image that still HAS a `content` key is an uncovered copy.
     const ledger = db
       .prepare("SELECT COUNT(*) AS n FROM commit_ops WHERE after_json IS NOT NULL AND after_json LIKE '%\"content\":%'")
       .get() as { n: number };
     copies.push({ where: "commit_ops.after_json", encrypted: false, rows: ledger.n });
+
+    // BEFORE-images cannot be redacted -- they are the only record of the previous value -- so they are SEALED instead. Reported
+    // separately because the two images are covered by different mechanisms, and lumping them would hide a half-sealed ledger:
+    // an image with a `content` key that is not ciphertext is a readable copy whether the option was on or a rotation ran.
+    const before = db
+      .prepare(
+        "SELECT COUNT(*) AS n, SUM(CASE WHEN before_json LIKE '%\"content\":\"cdbe1:%' THEN 1 ELSE 0 END) AS sealed " +
+          "FROM commit_ops WHERE before_json IS NOT NULL AND before_json LIKE '%\"content\":%'",
+      )
+      .get() as { n: number; sealed: number | null };
+    copies.push({ where: "commit_ops.before_json", encrypted: before.n === 0 || (before.sealed ?? 0) === before.n, rows: before.n });
 
     const uncovered = copies.filter((copy) => copy.rows > 0 && !copy.encrypted).map((copy) => copy.where);
     return { complete: uncovered.length === 0, encrypted: key, copies, uncovered };
