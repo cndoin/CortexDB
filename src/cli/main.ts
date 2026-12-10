@@ -1056,7 +1056,43 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
     }
     return;
   }
+  // ---- backup and restore -------------------------------------------------------------------------------------------
+  //
+  // `db-backup` WITHOUT A PATH NOW ROTATES. Passing a path still writes exactly that file, because a script that names its own
+  // snapshot must not have it renamed underneath. Omitting the path means "take a timestamped snapshot and enforce the policy",
+  // which is the form that can run from a scheduler without filling a disk.
   const [file] = args.positionals;
+  if (args.command === "db-backup" && file === undefined) {
+    const { listSnapshots, planPrune, applyPrune, snapshotName } = await import("../storage/backup-retention.js");
+    const keep = args.flags.has("keep") ? Number(flagString(args.flags, "keep")) : undefined;
+    const target = resolve(dirname(database), snapshotName(database, Date.now()));
+
+    // ORDER MATTERS AND IS THE POINT: write the new snapshot first, then prune. Pruning first would delete the old ones and
+    // leave nothing if the copy then failed -- and the moment a copy fails is the moment the old snapshots matter most.
+    await copyDatabase(database, target);
+    const plan = planPrune(listSnapshots(database), { keep });
+    if (plan.refused !== undefined) {
+      // The snapshot was still written; only the prune is refused. Reported on stderr so stdout stays parseable.
+      process.stderr.write(`snapshot written: ${target}\nretention refused: ${plan.refused}\n`);
+      return;
+    }
+    const dryRun = args.flags.get("dry-run") === true;
+    const applied = dryRun ? plan : applyPrune(plan);
+    line(
+      JSON.stringify(
+        {
+          snapshot: target,
+          kept: applied.kept.length,
+          removed: applied.removed.map((entry) => entry.path),
+          wouldRemove: applied.wouldRemove.map((entry) => entry.path),
+          dryRun,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
   if (!file || args.positionals.length !== 1) {
     fail(`usage: cortexdb ${args.command} <snapshot-path> [--db <path>]`);
   }
@@ -1090,6 +1126,7 @@ function helpCommand(): void {
   line(`  db-export    Write a portable JSON/JSONL export of every fact and edge`);
   line(`  db-import    Merge an export into a database (--dry-run reports first)`);
   line(`  db-backup    Copy a live database to a new snapshot file`);
+  line(`               with no path it rotates: writes a timestamped snapshot and keeps the newest 7 (--keep N)`);
   line(`  db-restore   Restore a snapshot to a new database file`);
   line(`  db-rotate-key  Re-encrypt every fact under a new key (--dry-run reports first)`);
   line(`               old key: CORTEXDB_ENCRYPTION_KEY or CORTEXDB_KEY_FILE; new key: --new-key-file, else generated`);
@@ -1136,7 +1173,7 @@ export async function run(argv: string[]): Promise<void> {
       await uiCommand(args);
       return;
     case "mcp":
-      await mcpCommand(args);
+      await mcpCommand(args);
     case "serve":
       await serveCommand(args);
       return;
