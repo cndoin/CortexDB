@@ -330,7 +330,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote", "import-git"],
+          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote", "import-git", "import-docs"],
           description: "Which maintenance operation.",
         },
         id: { type: "string", description: "op=related: the fact to walk from." },
@@ -370,7 +370,9 @@ export const CORE_TOOLS: ToolDefinition[] = [
             "pass archived: false to restore. A guardrail is never archived, because hiding a safety rule from retrieval " +
             "disables it. " +
             "op=import-git: extract candidate memories from a local git log. Nothing is written; promote a candidate " +
-            "with op=promote. cwd, limit, range and paths narrow the read.",
+            "with op=promote. cwd, limit, range and paths narrow the read. " +
+            "op=import-docs: extract candidate memories from files or directories (Markdown, text, source). Fenced code " +
+            "is stripped first. Nothing is written; promote with op=promote. Pass dry_run: true to list what would be read.",
         },
         policy: {
           type: "string",

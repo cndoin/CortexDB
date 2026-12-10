@@ -23,6 +23,7 @@ import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
 import { eraseFacts } from "../storage/erase.js";
 import { canPromote, extractCandidates, promotedAlpha } from "../engine/learning.js";
 import { importGitHistory } from "../ingest/git.js";
+import { importDocuments, listDocuments } from "../ingest/documents.js";
 import { parseRetentionPolicy } from "../storage/retention.js";
 import type { MemoryService } from "../storage/service.js";
 
@@ -497,6 +498,46 @@ export const manage: ToolHandler = async (input, { service, now }) => {
       return { ...stats, by_topic: byTopic };
     }
 
+      case "import-docs": {
+        // MODULE 10's bulk document half. Like `capture` and `import-git`, this returns CANDIDATES and writes nothing.
+        //
+        // `dryRun` lists what WOULD be read without reading it. A user pointing at a directory wants to know the file count
+        // before the extraction runs, and a preview is the only way to answer that without paying for it.
+        const paths = Array.isArray(input.paths)
+          ? input.paths.map(String)
+          : input.path === undefined
+            ? []
+            : [String(input.path)];
+        if (paths.length === 0) throw new Error("paths is required for op=import-docs");
+
+        if (input.dry_run === true) {
+          const listing = listDocuments({ paths, maxFiles: input.max_files === undefined ? undefined : Number(input.max_files) });
+          return {
+            dryRun: true,
+            files: listing.files.map((path) => path.replace(`${process.cwd()}/`, "").replace(`${process.cwd()}\\`, "")),
+            skipped: listing.skipped,
+            note: `${listing.files.length} file(s) would be read. Nothing was read and nothing was written.`,
+          };
+        }
+
+        const imported = importDocuments({
+          paths,
+          maxFiles: input.max_files === undefined ? undefined : Number(input.max_files),
+          maxFileBytes: input.max_file_bytes === undefined ? undefined : Number(input.max_file_bytes),
+          now,
+        });
+        if (imported.error !== undefined) return { read: 0, candidates: [], error: imported.error };
+        return {
+          read: imported.read.length,
+          skipped: imported.skipped,
+          candidates: imported.candidates,
+          note:
+            imported.candidates.length === 0
+              ? "No candidates were extracted. Nothing was written."
+              : `Extracted ${imported.candidates.length} candidate(s) from ${imported.read.length} file(s). Nothing was written. ` +
+                `Promote one with memory_manage op=promote, citing its source file as evidence.`,
+        };
+      }
       case "import-git": {
         // MODULE 10's git half. Like `capture`, this returns CANDIDATES and writes nothing: a commit subject is a note to
         // oneself, not a verified statement, and promoting it stays a separate evidenced act.

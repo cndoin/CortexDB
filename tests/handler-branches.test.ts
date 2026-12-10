@@ -12,7 +12,7 @@
 
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -175,6 +175,54 @@ describe("manage: commit operations", () => {
     assert.equal(service.allNodesAsNodes().length, before, "a plan must not delete");
     assert.ok(plan.decisions.some((decision) => decision.id === old.node.id));
     assert.equal(plan.decisions.some((decision) => decision.id === live.id), false);
+  });
+
+  it("op=import-docs returns candidates and writes nothing", async () => {
+    // Through the handler, not the module, for the same reason as op=archive and op=import-git: this project has shipped a
+    // service-layer feature with no entry point more than once.
+    const dir = mkdtempSync(join(tmpdir(), "docs-handler-"));
+    try {
+      writeFileSync(
+        join(dir, "notes.md"),
+        "The billing timeout is 28571 milliseconds because the proxy buffers responses.\n",
+      );
+      const before = service.allNodesAsNodes().length;
+      const result = (await HANDLERS.memory_manage({ op: "import-docs", paths: [dir] }, ctx)) as {
+        read: number;
+        candidates: unknown[];
+        note: string;
+      };
+
+      assert.equal(result.read, 1, `read ${result.read} files from a one-file directory`);
+      assert.ok(result.candidates.length > 0, "no candidates came back from a factual document");
+      assert.equal(
+        service.allNodesAsNodes().length,
+        before,
+        "op=import-docs wrote facts. Extraction must produce candidates only.",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("op=import-docs dry run lists files without reading them", async () => {
+    // A user pointing at a large directory wants the count before paying for the extraction.
+    const dir = mkdtempSync(join(tmpdir(), "docs-dry-"));
+    try {
+      writeFileSync(join(dir, "a.md"), "The region is Osaka because the datacentre is there.\n");
+      writeFileSync(join(dir, "b.md"), "The retry limit is 5 because the upstream throttles.\n");
+      const result = (await HANDLERS.memory_manage({ op: "import-docs", paths: [dir], dry_run: true }, ctx)) as {
+        dryRun: boolean;
+        files: string[];
+        skipped: unknown[];
+        note: string;
+      };
+      assert.equal(result.dryRun, true);
+      assert.equal(result.files.length, 2);
+      assert.match(result.note, /Nothing was read and nothing was written/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("op=import-git returns candidates and writes nothing", async () => {
