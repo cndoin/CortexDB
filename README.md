@@ -355,6 +355,9 @@ build prepares the CLI and Inspector. Run `node dist/cli.js ui` to open the Insp
 or `node dist/cli.js serve` to start REST. Run `node dist/cli.js install` when ready
 to write MCP configuration for the detected agents.
 
+For an installed npm package, `npx cortexdb init-rules` adds the memory instructions
+to the current project. From the source checkout, use `node dist/cli.js init-rules`.
+
 For the engine itself:
 
 ```bash
