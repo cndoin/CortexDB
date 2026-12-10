@@ -330,7 +330,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote"],
+          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote", "import-git"],
           description: "Which maintenance operation.",
         },
         id: { type: "string", description: "op=related: the fact to walk from." },
@@ -368,7 +368,9 @@ export const CORE_TOOLS: ToolDefinition[] = [
             "database, so it requires confirm: true. " +
             "op=archive: facts to hide from retrieval while keeping them readable. Unlike erase this is reversible: " +
             "pass archived: false to restore. A guardrail is never archived, because hiding a safety rule from retrieval " +
-            "disables it.",
+            "disables it. " +
+            "op=import-git: extract candidate memories from a local git log. Nothing is written; promote a candidate " +
+            "with op=promote. cwd, limit, range and paths narrow the read.",
         },
         policy: {
           type: "string",

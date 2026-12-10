@@ -22,6 +22,7 @@ import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed
 import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
 import { eraseFacts } from "../storage/erase.js";
 import { canPromote, extractCandidates, promotedAlpha } from "../engine/learning.js";
+import { importGitHistory } from "../ingest/git.js";
 import { parseRetentionPolicy } from "../storage/retention.js";
 import type { MemoryService } from "../storage/service.js";
 
@@ -496,7 +497,36 @@ export const manage: ToolHandler = async (input, { service, now }) => {
       return { ...stats, by_topic: byTopic };
     }
 
-    case "capture": {
+      case "import-git": {
+        // MODULE 10's git half. Like `capture`, this returns CANDIDATES and writes nothing: a commit subject is a note to
+        // oneself, not a verified statement, and promoting it stays a separate evidenced act.
+        //
+        // `now` is the clock the candidates are stamped with, NOT the commits' own dates -- those become the text's
+        // provenance (the sha) and are reported in `commits`, so a reviewer can tell when a fact was authored from when it
+        // was read.
+        const imported = importGitHistory({
+          cwd: input.cwd === undefined ? undefined : String(input.cwd),
+          limit: input.limit === undefined ? undefined : Number(input.limit),
+          range: input.range === undefined ? undefined : String(input.range),
+          paths: Array.isArray(input.paths) ? input.paths.map(String) : undefined,
+          now,
+        });
+        if (imported.error !== undefined) {
+          // Returned rather than thrown: "this directory is not a git repository" is an answer a caller can act on, and a
+          // thrown error over MCP loses the distinction between that and a malformed request.
+          return { commits: 0, candidates: [], error: imported.error };
+        }
+        return {
+          commits: imported.commits.length,
+          candidates: imported.candidates,
+          note:
+            imported.candidates.length === 0
+              ? "No candidates were extracted. Nothing was written: a commit message often says \"fix bug\" and nothing more."
+              : `Extracted ${imported.candidates.length} candidate(s) from ${imported.commits.length} commit(s). Nothing was ` +
+                `written. Promote one with memory_manage op=promote, citing its commit as evidence.`,
+        };
+      }
+      case "capture": {
       // MODULE 10's capture half, exposed rather than left as a library nobody calls.
       //
       // WHAT IT RETURNS AND WHAT IT REFUSES TO DO. Extraction produces CANDIDATES with a confidence and the reason

@@ -177,6 +177,40 @@ describe("manage: commit operations", () => {
     assert.equal(plan.decisions.some((decision) => decision.id === live.id), false);
   });
 
+  it("op=import-git returns candidates and writes nothing", async () => {
+    // Reached through the handler, not the module: this project has shipped a service-layer feature with no entry point
+    // more than once, and an import is exactly the kind of thing that would only be exercised by its own unit tests.
+    const before = service.allNodesAsNodes().length;
+    const result = (await HANDLERS.memory_manage({ op: "import-git", limit: 5 }, ctx)) as {
+      commits: number;
+      candidates: unknown[];
+      note: string;
+      error?: string;
+    };
+
+    // No git history in some environments is legitimate; the assertion that matters is that NOTHING WAS WRITTEN.
+    if (result.error === undefined) {
+      assert.ok(result.commits > 0, "import-git reported success but read no commits");
+    }
+    assert.equal(
+      service.allNodesAsNodes().length,
+      before,
+      "op=import-git wrote facts. Extraction must produce candidates only -- a commit message is not a verified statement.",
+    );
+  });
+
+  it("op=import-git reports a non-repository rather than throwing", async () => {
+    // The common mistake is running it in the wrong directory. A thrown error over MCP loses the distinction between that and
+    // a malformed request, so the failure comes back in the payload.
+    const dir = mkdtempSync(join(tmpdir(), "notgit-handler-"));
+    try {
+      const result = (await HANDLERS.memory_manage({ op: "import-git", cwd: dir }, ctx)) as { error?: string };
+      assert.ok(result.error !== undefined, "a plain directory was read as a repository");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("op=archive hides a fact from retrieval and can be undone", async () => {
     // The op exists so the retention report's `archive` advice has a mechanism a human can invoke. Reaching it through the
     // handler, not the service, is the point: this project has twice shipped a feature that worked at the service layer and
