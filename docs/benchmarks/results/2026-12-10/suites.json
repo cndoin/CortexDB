@@ -1,0 +1,161 @@
+{
+  "provenance": {
+    "git_commit": "643192c780d68a2e67af79e487c69b7db74ce3b6",
+    "git_dirty": false,
+    "node": "v26.13.1",
+    "platform": "win32",
+    "os_release": "10.0.26300",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-14700KF",
+    "logical_cpus": 28,
+    "ram_bytes": 34175897600,
+    "package_lock_sha256": "c870ae754c706fa8322f95a9b53efec3721690a15d9344017e3d3a5db8588e46"
+  },
+  "reports": [
+    {
+      "name": "CortexDB Chinese Bench",
+      "measures": "character-level lexical retrieval in Chinese, including one case where the correct answer is silence",
+      "passed": 9,
+      "total": 9,
+      "outcomes": [
+        {
+          "case": "计费超时",
+          "passed": true,
+          "detail": "found zh_timeout",
+          "because": "shares the compound 计费超时 with the fact"
+        },
+        {
+          "case": "缓存清除",
+          "passed": true,
+          "detail": "found zh_cache",
+          "because": "shares 缓存 and 清除"
+        },
+        {
+          "case": "周五部署",
+          "passed": true,
+          "detail": "found zh_deploy",
+          "because": "shares 周五 and 部署"
+        },
+        {
+          "case": "账本副本",
+          "passed": true,
+          "detail": "found zh_replica",
+          "because": "shares 账本 and 副本"
+        },
+        {
+          "case": "队列深度",
+          "passed": true,
+          "detail": "found zh_queue",
+          "because": "shares 队列 and 深度"
+        },
+        {
+          "case": "重试次数",
+          "passed": true,
+          "detail": "found zh_retry",
+          "because": "shares 重试 and 次数"
+        },
+        {
+          "case": "主区域",
+          "passed": true,
+          "detail": "found zh_region",
+          "because": "shares 主区域 exactly"
+        },
+        {
+          "case": "审计保留",
+          "passed": true,
+          "detail": "found zh_audit",
+          "because": "shares 审计 and 保留 with the fact"
+        },
+        {
+          "case": "网络交换机",
+          "passed": true,
+          "detail": "returned nothing",
+          "because": "no fact mentions 网络 or 交换机, so the correct answer is nothing rather than a guess"
+        }
+      ]
+    },
+    {
+      "name": "CortexDB Mixed-language Bench",
+      "measures": "a bilingual query must reach both languages' facts; dropping one half is a wrong answer",
+      "passed": 2,
+      "total": 2,
+      "outcomes": [
+        {
+          "case": "billing 超时",
+          "passed": true,
+          "detail": "found both: en_timeout, zh_timeout",
+          "because": "each half matches one language's fact; both should appear"
+        },
+        {
+          "case": "cache 清除",
+          "passed": true,
+          "detail": "found both: en_cache, zh_cache",
+          "because": "same shape, different vocabulary"
+        }
+      ]
+    },
+    {
+      "name": "CortexDB Temporal Bench",
+      "measures": "point-in-time answers and change detection: a fact must not be answerable at an instant where it was already false, and a retroactive correction must apply to the period it names",
+      "passed": 9,
+      "total": 9,
+      "outcomes": [
+        {
+          "case": "as_of 2025-04-01T00:00:00.000Z",
+          "passed": true,
+          "detail": "2 answerable, 2 correctly absent",
+          "because": "in April 2025 the project used PostgreSQL and was in Tokyo"
+        },
+        {
+          "case": "as_of 2025-10-01T00:00:00.000Z",
+          "passed": true,
+          "detail": "2 answerable, 2 correctly absent",
+          "because": "by October 2025 both had changed"
+        },
+        {
+          "case": "as_of 2025-06-30T23:59:59.999Z",
+          "passed": true,
+          "detail": "1 answerable, 1 correctly absent",
+          "because": "one millisecond before the migration instant, PostgreSQL is still the answer"
+        },
+        {
+          "case": "as_of 2025-07-01T00:00:00.000Z",
+          "passed": true,
+          "detail": "1 answerable, 1 correctly absent",
+          "because": "the interval is half-open, so the successor owns the boundary instant"
+        },
+        {
+          "case": "changed_between 2025-06-01T00:00:00.000Z -> 2025-08-01T00:00:00.000Z",
+          "passed": true,
+          "detail": "1 fact(s) newly answerable, 0 correctly excluded",
+          "because": "the database changed inside this window"
+        },
+        {
+          "case": "as_of 2024-12-01T00:00:00.000Z",
+          "passed": true,
+          "detail": "0 answerable, 2 correctly absent",
+          "because": "before the earliest fact, nothing is answerable"
+        },
+        {
+          "case": "retroactive valid-time 2025-05-01T00:00:00.000Z",
+          "passed": true,
+          "detail": "the fact is answerable in May although it was not yet known",
+          "because": "a fact that became true in April was true in May regardless of when anyone learned it"
+        },
+        {
+          "case": "retroactive transaction-time 2025-05-01T00:00:00.000Z",
+          "passed": true,
+          "detail": "correctly excluded: it was true in May but not yet recorded",
+          "because": "asking what the system believed in May must give a different answer from asking what was true in May"
+        },
+        {
+          "case": "retroactive both-clocks 2025-09-01T00:00:00.000Z",
+          "passed": true,
+          "detail": "present on both clocks",
+          "because": "a fact that was true and known must appear, or the clocks exclude too much"
+        }
+      ]
+    }
+  ],
+  "facts": 23
+}

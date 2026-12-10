@@ -410,16 +410,17 @@ historical benchmark files in this repository preserve the original published ru
 | Run | Recall@10 | NDCG@10 | Rule Recall@10 | Stale-fact leakage |
 |---|---:|---:|---:|---:|
 | Original code, `ba6d7fd` | 96.67% | 71.98% | 75.00% | 0% |
-| Development branch, blended seeds | 95.69% | 70.09% | 75.00% | 0% |
-| Development branch, experimental hybrid | 93.14% | 64.05% | 88.33% | 0% |
+| Reproduced blended seeds, `643192c` | 95.69% | 70.09% | 66.67% | 0% |
+| Reproduced experimental hybrid, `643192c` | 93.14% | 63.98% | 88.33% | 0% |
 
-The blended run held recall and lost 1.41 points of NDCG@10 after the replacement
-chain change. Independent candidate fusion improved rule recall and reduced overall
-recall, so it remains opt-in. These measurements cover 6,820 synthetic memories.
+In the paired run, Hybrid improved rule recall by 21.7 percentage points and lowered
+overall recall by 2.55 points, so it remains opt-in. Both modes used the same 510 queries
+and 6,820 synthetic memories. See the [reproduction details and raw results](docs/benchmarks/retrieval-2026-12-10.md).
 
 ```bash
-npm run benchmark -- --suffix .v2
-npm run benchmark -- --hybrid --suffix .hybrid
+npm run benchmark -- --local-neural --suffix .blended --output-dir data/benchmarks
+npm run benchmark -- --local-neural --hybrid --suffix .hybrid --output-dir data/benchmarks
+npm run benchmark -- --suites --output-dir data/benchmarks
 ```
 
 ### Use it as an MCP server

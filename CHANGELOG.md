@@ -4,6 +4,9 @@
 
 ### Added
 
+- Reproducible local neural benchmark mode with Git and model provenance, paired seed-mode raw reports, and a command to score the Chinese, mixed-language, and temporal suites.
+- Chinese and mixed-language technical statements in candidate capture and Markdown import, with regression coverage for questions, tentative notes, and fenced examples.
+
 **Time-aware engine (Phase 2)**
 
 - Bi-temporal storage: `valid_from`/`valid_to` (when a fact was true) separated from `recorded_at`/`invalidated_at` (when the store learned it). Half-open intervals, retroactive corrections, future-dated facts, and `asOf` / `history` / `timeline` queries. Schema version 2.
@@ -112,4 +115,4 @@ Named here rather than discovered later, and not softened.
 
 **Measured and below target.** Core-module branch coverage is 89.34% against a 90% goal. The `auto` router returns nothing on a question phrased entirely in a superseded fact's vocabulary, while the graph path finds the answer.
 
-**Not claimed.** Module 05's fusion is unit-tested and has been compared on a corpus built to make the paths disagree, but on the 510-query corpus all five modes return byte-identical rankings -- so no overall quality improvement is claimed. No external dataset (LongMemEval, LoCoMo, BEAM, PersonaMem, MemoryAgentBench, HaluMem) is integrated, and no substitute is fabricated: a stand-in would produce numbers that look like measurements and mean nothing. Latency is excluded from every conclusion because the same code produces p95 between 8 and 46 ms on one machine.
+**Retrieval evaluation.** The [paired 510-query run](docs/benchmarks/retrieval-2026-12-10.md) covers the TC-SynPPR seed modes. Adaptive multi-path fusion still needs service integration and its own benchmark. LongMemEval, LoCoMo, BEAM, PersonaMem, MemoryAgentBench and HaluMem remain pending.

@@ -94,5 +94,5 @@ candidates over facts, at the same ratio as the git import's 216 from 20 commits
   explicit about what it accepts.
 - **Incremental cursor / file watching** — every call re-reads. Module 10 lists "incremental file watching" separately and it
   remains unimplemented.
-- **Language detection** — the extractor's patterns are English. A Chinese document yields few or no candidates, and that is not
-  currently reported as a limitation in the output.
+- **Language coverage** — the extractor handles common Chinese and mixed-language technical statements alongside English.
+  Corpus-wide extraction accuracy and broader language coverage remain to be measured.
