@@ -381,8 +381,25 @@ export function executeRetrievalPlan(
   let earlyLexicalMs = 0;
   const rank = <T extends { id: string; score: number }>(items: T[]): T[] =>
     items.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  // Keep the graph seeder's document-frequency cutoff. Word postings establish a
+  // vocabulary neighbourhood; shared trigrams still contribute to cosine scoring.
+  const shortlist = new Set<string>();
+  if (options.adaptive) {
+    const postings = termPostings(corpus);
+    for (const token of tokenize(query)) {
+      const posting = postings.get(`w:${token}`);
+      if (!posting || posting.length > corpus.nodes.size * 0.05) continue;
+      for (const id of posting) shortlist.add(id);
+    }
+  }
   const getLexical = () => {
     if (lexical) return lexical;
+    if (shortlist.size > 0) {
+      lexical = rank([...shortlist].map((id) => ({
+        id, score: cosine(queryVector, corpus.vectors.get(id)!),
+      }))).filter(({ score }) => score > 0);
+      return lexical;
+    }
     const dots = new Map<string, number>();
     const postings = termPostings(corpus);
     for (const [term, value] of queryVector.terms) {
@@ -407,6 +424,7 @@ export function executeRetrievalPlan(
   };
   const hasTemporalPath = plan.paths.some(({ path }) => path === "temporal");
   const isCandidate = options.historical && !hasTemporalPath ? atHistory : isLive;
+  if (shortlist.size > 0) plan.reasons.push("distinctive word postings narrow the lexical candidate pool");
   let redirected: { id: string; score: number } | undefined;
   // Resolve a strong old-vocabulary match even when the question has no temporal words.
   // This uses the captured graph and only promotes a destination that is live at the query clock.
@@ -488,12 +506,19 @@ export function executeRetrievalPlan(
         }
         const dense: typeof hits = [];
         let best = 0;
-        for (const [id, vector] of corpus.embeddings) {
+        const liveShortlist = [...shortlist].filter(isCandidate);
+        const narrow = liveShortlist.length >= config.topK;
+        const vectors = narrow
+          ? liveShortlist.map((id) => [id, corpus.embeddings!.get(id)] as const)
+          : corpus.embeddings;
+        for (const [id, vector] of vectors) {
+          if (!vector) continue;
           const score = cosineSimilarity(embedding, vector);
           if (!Number.isFinite(score) || score < LEXICAL_BASELINE || !isCandidate(id)) continue;
           best = Math.max(score, best);
           dense.push({ id, score });
         }
+        if (narrow) plan.reasons.push("vector path scored the live vocabulary shortlist");
         hits = rank(dense.filter(({ score }) => score >= best * 0.75)).slice(0, limit);
         break;
       }
