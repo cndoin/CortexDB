@@ -1044,3 +1044,17 @@ See [docs/decisions/encryption-at-rest.md](docs/decisions/encryption-at-rest.md)
 > **Failure behaviour.** A value that fails to authenticate raises. Opening a file that holds encrypted rows without a key
 > raises at open time rather than serving ciphertext to the ranking. A plaintext row in an encrypted database passes through
 > unchanged, so a partly migrated file still reads.
+>
+> **Turning it on.** `cortexdb <command> --encrypt`, or set `CORTEXDB_ENCRYPTION_KEY` (64 hex characters) /
+> `CORTEXDB_KEY_FILE`. On first use a key is generated under `~/.cortexdb/keys/` and its path is printed to stderr — back it
+> up, because the database cannot be read without it. A key file that merely exists does not enable encryption: an existing
+> installation is never sealed without being asked.
+>
+> **`--encrypt` implies the other two options**, and that is deliberate rather than convenient. Sealing only the main column
+> while leaving the FTS index and the ledger after-images in place would print `encryption: enabled` over a database with two
+> readable copies — the false assurance these ADRs exist to prevent, produced by our own flag. The cost is real and stated: the
+> benchmark baseline stops working on that file (`reindex()` rebuilds the index if you want it back), and a ledger after-image
+> loses its text. Both are recoverable; a silent plaintext copy is not.
+>
+> **`cortexdb db-check` verifies it.** On a sealed database it reports `ok` with the text in one place; it also reports
+> `encrypted`/`complete` via `service.encryptionCoverage()`, which is computed from the file rather than from the options.

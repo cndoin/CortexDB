@@ -22,6 +22,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 import { databasePath } from "../storage/location.js";
+import { resolveEncryption, ENCRYPTION_IMPLIED_OPTIONS } from "../storage/encryption-policy.js";
 import { MemoryService } from "../storage/service.js";
 import { loadNeuralEmbedder } from "../engine/embedder.js";
 import { EDGE_KINDS } from "../engine/types.js";
@@ -41,9 +42,22 @@ import {
 const DB_PATH = databasePath("./data/cortexdb.db");
 
 const readOnly = readOnlyFromEnv(process.env);
+
+// Encryption is opt-in per run: CORTEXDB_ENCRYPTION_KEY or CORTEXDB_KEY_FILE. Resolving it here rather than inside the
+// service keeps the decision in one place, and keeps a key out of every module that constructs a service.
+const encryption = resolveEncryption(DB_PATH, {
+  requested: process.env.CORTEXDB_ENCRYPT === "1" || undefined,
+  env: process.env,
+});
+// Written to stderr, never stdout: this runs over a stdio transport where stdout is the MCP protocol stream, and a log line
+// there would corrupt it. It is also the only chance to tell a user where a newly created key went.
+if (encryption.key !== undefined) process.stderr.write(`cortexdb: encryption ${encryption.created ? "enabled, key created" : "enabled"}: ${encryption.detail}\n`);
+
 const service = new MemoryService({
   dbPath: DB_PATH,
   readonly: readOnly,
+  encryptionKey: encryption.key,
+  ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
   config: { seedMode: seedModeFromEnv(process.env) },
 });
 

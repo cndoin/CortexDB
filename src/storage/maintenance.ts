@@ -14,24 +14,33 @@ export function inspectDatabase(path: string) {
         if (row.integrity_check !== "ok") issues.push(row.integrity_check);
       }
 
+      // FOUR REQUIRED TABLES, NOT FIVE. `memory_fts` is created by the schema but is removable by `fullTextIndex:false`,
+      // so counting it as required made a legitimately FTS-free database fail its own integrity check. Found by running
+      // `db-check` against a database that `--encrypt` had sealed, which is now the intended shape of an encrypted file.
       const tables = db.prepare(
-        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('memory_nodes','memory_edges','memory_fts','memory_commits','commit_ops')"
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('memory_nodes','memory_edges','memory_commits','commit_ops')"
       ).get() as { count: number };
-      if (tables.count !== 5) issues.push("CortexDB schema is missing required tables");
+      if (tables.count !== 4) issues.push("CortexDB schema is missing required tables");
       if (issues.length > 0) return { ok: false, schemaVersion, issues };
 
       if ((db.pragma("foreign_key_check") as unknown[]).length > 0) issues.push("Foreign key check failed");
-      const fts = db.prepare(`
-        SELECT COUNT(*) AS total, COUNT(DISTINCT id) AS unique_ids,
-               (SELECT COUNT(*) FROM memory_nodes) AS nodes FROM memory_fts
-      `).get() as { total: number; unique_ids: number; nodes: number };
-      if (fts.total !== fts.nodes || fts.unique_ids !== fts.nodes) {
-        issues.push("A memory has missing or duplicate FTS entries");
+      // Only when the index exists. Absent is a legitimate configuration now, not damage.
+      const hasFts =
+        (db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='memory_fts'").get() as { n: number })
+          .n > 0;
+      if (hasFts) {
+        const fts = db.prepare(`
+          SELECT COUNT(*) AS total, COUNT(DISTINCT id) AS unique_ids,
+                 (SELECT COUNT(*) FROM memory_nodes) AS nodes FROM memory_fts
+        `).get() as { total: number; unique_ids: number; nodes: number };
+        if (fts.total !== fts.nodes || fts.unique_ids !== fts.nodes) {
+          issues.push("A memory has missing or duplicate FTS entries");
+        }
+        if (db.prepare(`
+          SELECT 1 FROM memory_fts f LEFT JOIN memory_nodes n ON n.id = f.id
+          WHERE n.id IS NULL LIMIT 1
+        `).get()) issues.push("FTS contains an orphaned entry");
       }
-      if (db.prepare(`
-        SELECT 1 FROM memory_fts f LEFT JOIN memory_nodes n ON n.id = f.id
-        WHERE n.id IS NULL LIMIT 1
-      `).get()) issues.push("FTS contains an orphaned entry");
       if (db.prepare(`
         SELECT 1 FROM (
           SELECT id, parent_id, LAG(id) OVER (ORDER BY id) AS previous FROM memory_commits

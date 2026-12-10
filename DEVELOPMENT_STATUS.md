@@ -2681,3 +2681,173 @@ server.ts
  分支覆盖 55%；
 模块 07 第二模型与 08 神经稠密 ANN 为 BLOCKED；Docker 未构建；CI/Release 未在真实 runner 跑过；
 文档站点、模块 19 剩余 UI、保留与备份策略、库内多租户、2026-07 MCP 规范评估均未做。
+
+## 2026-12-10 (十九) — 加密之前只存在于测试里：CLI 与 MCP 从未传入密钥
+
+上一轮把加密接进了 
+`
+Store
+`
+ 与 
+`
+MemoryService
+`
+，测试通过并已提交。
+**但每个入口都用 
+`
+dbPath
+`
+ 单独构造服务**——功能是真的，用户却打不开它。
+服务层的测试看不见这一点，这正是本轮改动的理由。
+
+### 修复：一个决策函数，而不是七处复制
+
+新增 
+`
+src/storage/encryption-policy.ts
+`
+，CLI 与 MCP 都调用同一个 
+`
+resolveEncryption()
+`
+。CLI 原本有 **6 处** 直接构造，全部改为经由一个 
+`
+openService()
+`
+ 辅助。
+
+**决策点不是「有没有 key」，而是「用户有没有要求」**。读到环境里恰好存在的 key 就加密，会把从未要求加密的库锁上，
+用户下次不带该变量运行时便无法打开自己的数据。所以：
+
+- 
+`
+--encrypt
+`
+、
+`
+CORTEXDB_ENCRYPTION_KEY
+`
+、
+`
+CORTEXDB_KEY_FILE
+`
+ 算作明确请求；
+- **仅存在一个 key 文件不算请求**——现有安装不会被悄悄密封。
+
+### 第一个真实缺陷：`--encrypt` 只加密主列
+
+接入后立刻跑了端到端：导出 → 
+`
+--encrypt
+`
+ 导入 → 读原始字节。结果是 
+`
+hunter2 in raw file: true
+`
+。
+定位后确认主列**已加密**（
+`
+cdbe1:
+`
+ 前缀），残留来自 
+`
+commit_ops.after_json
+`
+ 与 FTS——因为那个标志只带了 key，没开另两项。
+
+**这正是前几轮 ADR 反复警告的虚假保证，而它是由我们自己的标志产生的。**
+修法：
+`
+resolveEncryption
+`
+ 返回 
+`
+seal
+`
+，CLI 与 MCP 据它开启 
+`
+ENCRYPTION_IMPLIED_OPTIONS
+`
+。
+
+代价写明白了：该库上的基准基线不再可用（
+`
+reindex()
+`
+ 可重建），ledger after 镜像失去文本。
+**两者都可恢复；而一份安静的明文副本不可恢复。**
+
+复验：同一流程，
+`
+hunter2 in raw file: false
+`
+，
+`
+coverage.complete: true
+`
+，
+`
+uncovered: []
+`
+。
+
+### 第二个真实缺陷：`db-check` 在合法库上误报
+
+密封后的库跑 
+`
+db-check
+`
+ 报 
+`
+"CortexDB schema is missing required tables"
+`
+。查清后确认这是真缺陷：
+它把 
+`
+memory_fts
+`
+ 算作 **5 张必需表之一**，而 
+`
+fullTextIndex:false
+`
+ 已让该表合法缺失——**`--encrypt` 产出的正是这种形态**。
+另有两条 FTS 一致性查询无条件执行，会在一个「报告健康」的命令里抛错。
+
+修法不是放宽检查：**始终存在的四张表仍然必需**，FTS 检查在表存在时仍然执行。改变的是「缺失」从损坏变成了配置。
+
+**第三项测试专门守住这一点**：删掉 
+`
+memory_commits
+`
+ 后 
+`
+db-check
+`
+ 必须仍然失败。不能失败的检查不算检查。
+
+### 验证
+
+- 
+`
+tests/encryption-policy.test.ts
+`
+（6 项）：未请求则无 key、**仅存在 key 文件不加密**、
+  flag/变量触发、错误 key 报错且给出出路、驱动真实服务对比密文与明文；
+- 
+`
+tests/db-check-optional-fts.test.ts
+`
+（3 项，含上面的反向守门）。
+
+两处都做了端到端复验，不只跑单测。全套件 1386 项全绿。
+
+### 仍如实标注
+
+1M p95 112–119 ms 对目标 100 ms；1M 内存 ~12.8 GB；168 小时稳定性未做；
+`
+server.ts
+`
+ 分支覆盖 55%；
+模块 07 第二模型与 08 神经稠密 ANN 为 BLOCKED；Docker 未构建；CI/Release 未在真实 runner 跑过；
+文档站点、模块 19 剩余 UI、保留与备份策略、库内多租户、2026-07 MCP 规范评估均未做；
+**密钥轮换（在线换钥重加密）未做**。

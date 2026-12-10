@@ -191,6 +191,37 @@ function resolvedDbPath(flags: Map<string, string | true>): string {
 }
 
 /**
+ * Open the service every CLI command uses.
+ *
+ * THERE WAS NO SUCH FUNCTION, AND THAT WAS THE BUG. The call sites each wrote `new MemoryService({ dbPath })`, so the
+ * encryption options added to the service reached none of them: the feature worked in tests and no user could switch it on.
+ * One constructor means the next option is threaded in one place instead of several.
+ *
+ * What counts as an explicit request: `--encrypt`, `CORTEXDB_ENCRYPTION_KEY`, or `CORTEXDB_KEY_FILE`. A key file that merely
+ * exists does NOT count on its own, so an existing installation is never sealed without being asked.
+ */
+async function openService(
+  dbPath: string,
+  flags: Map<string, string | true>,
+): Promise<InstanceType<(typeof import("../storage/service.js"))["MemoryService"]>> {
+  const { MemoryService } = await import("../storage/service.js");
+  const { resolveEncryption, ENCRYPTION_IMPLIED_OPTIONS } = await import("../storage/encryption-policy.js");
+  const encryption = resolveEncryption(dbPath, { requested: flags.has("encrypt") || undefined });
+  if (encryption.key !== undefined) {
+    // stderr, so it never mixes with command output. Always when a key was CREATED: that is the only moment the user can be
+    // told a file now exists that they must back up.
+    process.stderr.write(`encryption: ${encryption.detail}\n`);
+  }
+  // `seal` is mapped onto the two options that remove the other copies, so the reassurance printed above is true: one
+  // encrypted column with nothing readable beside it. See ENCRYPTION_IMPLIED_OPTIONS for why the flag implies them.
+  return new MemoryService({
+    dbPath,
+    encryptionKey: encryption.key,
+    ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
+  });
+}
+
+/**
  * Build the server entry an agent should run.
  *
  * `env` carries the database path so the agent does not depend on the installer's working
@@ -641,7 +672,7 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
     return;
   }
 
-  const service = new MemoryService({ dbPath: database });
+  const service = await openService(database, args.flags);
   const now = Date.now();
   service.refresh(now);
 
@@ -886,7 +917,7 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
       const [target] = args.positionals;
       if (!target) fail("usage: cortexdb md-export <file.md> [--db <path>] [--current-only]");
 
-      const service = new MemoryService({ dbPath: database });
+      const service = await openService(database, args.flags);
       try {
         const result = exportMarkdown(service.allNodesAsNodes(), {
           includeHistorical: !args.flags.has("current-only"),
@@ -924,7 +955,7 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
       return;
     }
 
-    const service = new MemoryService({ dbPath: database });
+    const service = await openService(database, args.flags);
     try {
       let inserted = 0;
       for (const fact of parsed.facts) {
@@ -956,7 +987,7 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
       const [target] = args.positionals;
       if (!target) fail("usage: cortexdb db-export <file.json|file.jsonl> [--db <path>]");
 
-      const service = new MemoryService({ dbPath: database });
+      const service = await openService(database, args.flags);
       try {
         const document = service.exportStore();
         const destination = resolve(target.replace(/^~(?=$|[\\/])/, homedir()));
@@ -987,7 +1018,7 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
     // A dry run reports what WOULD happen without writing. Importing into a populated store is exactly the
     // operation where a caller wants to know the collisions first.
     if (args.flags.has("dry-run")) {
-      const service = new MemoryService({ dbPath: database });
+      const service = await openService(database, args.flags);
       try {
         const plan = planImport(document, new Set(service.allNodesAsNodes().map((node) => String(node.id))));
         line(JSON.stringify({ ...plan, dry_run: true }, null, 2));
@@ -997,7 +1028,7 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
       return;
     }
 
-    const service = new MemoryService({ dbPath: database });
+    const service = await openService(database, args.flags);
     try {
       const report = service.importStore(document, { onCollision: args.flags.has("replace") ? "replace" : "skip" });
       line(

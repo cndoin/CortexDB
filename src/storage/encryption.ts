@@ -99,10 +99,19 @@ function keyFromEnv(env: Record<string, string | undefined>): Buffer | undefined
  * Load the key, creating one on first use. Returns the key and whether it was created, so the caller can tell the user where it
  * is -- a key the user cannot find is a database they cannot recover, and that must not be a silent surprise.
  */
+/** What `loadOrCreateKey` produced, and enough for a caller to tell the user where the key is. */
+export interface KeyLoadResult {
+  key: Buffer;
+  /** True when this call created the key file, which the caller must report: an unrecoverable key is a lost database. */
+  created: boolean;
+  /** Where the key lives. Empty when it came from the environment rather than a file. */
+  path: string;
+}
+
 export function loadOrCreateKey(
   dbPath: string,
   env: Record<string, string | undefined> = process.env,
-): { key: Buffer; created: boolean; path: string } {
+): KeyLoadResult {
   const fromEnv = keyFromEnv(env);
   if (fromEnv) return { key: fromEnv, created: false, path: "" };
 
