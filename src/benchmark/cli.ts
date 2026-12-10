@@ -263,7 +263,7 @@ async function main() {
   const noise = Number(argValue("noise", "5000"));
   if (!Number.isSafeInteger(noise) || noise < 0) throw new Error("--noise must be a nonnegative integer");
   const outSuffix = argValue("suffix") ?? "";
-  if (!/^[a-z0-9_-]*$/i.test(outSuffix)) throw new Error("--suffix may only contain letters, numbers, underscores and hyphens");
+  if (!/^[a-z0-9_.-]*$/i.test(outSuffix)) throw new Error("--suffix may only contain letters, numbers, periods, underscores and hyphens");
   const destination = resolve(argValue("output-dir") ?? root);
   const localNeural = process.argv.includes("--local-neural");
   const neural = !process.argv.includes("--no-neural");
