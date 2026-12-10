@@ -661,9 +661,9 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
 
   if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be an integer between 0 and 65535");
 
-  const { MemoryService } = await import("../storage/service.js");
   const { startRestServer, openApiDocument } = await import("../mcp/rest.js");
   const { rateLimitFromEnv } = await import("../mcp/rate-limit.js");
+  const { loadLocalModel, shouldPrepareModel } = await import("../mcp/bootstrap.js");
 
   // `--openapi` prints the document and exits, so a client generator can run without starting a server. Writing the
   // spec to stdout rather than to a file keeps the command usable in a pipeline.
@@ -673,8 +673,6 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
   }
 
   const service = await openService(database, args.flags);
-  const now = Date.now();
-  service.refresh(now);
 
   // Parse the limiter settings BEFORE binding, so a typo is a startup error naming the variable rather than a server
   // that starts and silently ignores the configuration.
@@ -689,17 +687,20 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
 
   let rest;
   try {
+    if (shouldPrepareModel(process.env, false)) await service.useEmbedder(await loadLocalModel(process.env));
     rest = await startRestServer({
       host,
       port,
       ...(token === undefined ? {} : { token }),
-      context: { service, now },
+      context: { service, now: Date.now() },
+      clock: Date.now,
       version: "0.1.0",
       ...(rateLimit === undefined ? {} : { rateLimit }),
     });
   } catch (error) {
     // The refusal for a non-loopback bind without a token is the important one to surface verbatim: it explains the
     // exact risk and the two ways to fix it.
+    service.close();
     fail(error instanceof Error ? error.message : String(error));
     return;
   }

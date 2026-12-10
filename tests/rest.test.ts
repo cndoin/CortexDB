@@ -106,6 +106,66 @@ describe("the routes are the same handlers the tools use", () => {
     assert.ok(ids.includes(id), `the written fact must be findable over REST; got ${ids.join(",") || "nothing"}`);
   });
 
+  it("runs independent lexical, vector and graph paths through REST and fuses their candidates", async () => {
+    service.upsert({ id: "symptom", content: "Nebula timeout followed the deployment" });
+    service.upsert({ id: "cause", content: "An exhausted connection pool blocked the workers" });
+    service.upsert({ id: "semantic", content: "Starfield requests expired" });
+    service.bulkLink([{ from: "symptom", to: "cause", kind: "CAUSED_BY" }]);
+    const query = "Why did Nebula timeout?";
+    await service.useEmbedder({
+      model: "rest-route-fixture",
+      dimensions: 2,
+      isNeural: true,
+      async embed(texts) {
+        return texts.map((text) => new Float32Array(text === query || text.includes("Starfield")
+          ? [1, 0]
+          : text.includes("Nebula") ? [0.6, 0.8] : [0, 1]));
+      },
+    });
+    const base = await start();
+    const search = async (mode: string, latency_budget_ms?: number) => {
+      const { status, body } = await call(base, "POST", "/v1/search", { query, mode, latency_budget_ms });
+      assert.equal(status, 200, JSON.stringify(body));
+      return body.result as {
+        ranked: { id: string; via: string }[];
+        route: { execution: { path: string; status: string; candidates: number }[] };
+      };
+    };
+    const lexical = await search("lexical");
+    assert.deepEqual(lexical.ranked.map(({ id }) => id), ["symptom"]);
+    const semantic = await search("semantic");
+    assert.deepEqual(semantic.ranked.map(({ id }) => id), ["semantic"]);
+
+    const fused = await search("routed");
+    const executed = new Map(fused.route.execution.map((path) => [path.path, path]));
+    for (const path of ["lexical", "vector", "graph"]) {
+      assert.equal(executed.get(path)?.status, "executed");
+      assert.ok(executed.get(path)!.candidates > 0, JSON.stringify(fused.route.execution));
+    }
+    const byId = new Map(fused.ranked.map((entry) => [entry.id, entry.via]));
+    assert.equal(byId.size, fused.ranked.length);
+    assert.match(byId.get("symptom") ?? "", /lexical/);
+    assert.match(byId.get("semantic") ?? "", /vector/);
+    assert.match(byId.get("cause") ?? "", /graph/);
+
+    const bounded = await search("routed", 1);
+    assert.ok(!bounded.route.execution.some(({ path }) => path === "graph"));
+    assert.ok(!bounded.ranked.some(({ id }) => id === "cause"));
+    assert.equal((await call(base, "POST", "/v1/search", { query, mode: "unknown" })).status, 400);
+  });
+
+  it("compiles routed results while still reserving context for relevant live policies", async () => {
+    service.upsert({ id: "fact", content: "The invoice service runs in Osaka" });
+    service.upsert({ id: "rule", content: "Never drop an audit table", is_guardrail: true });
+    const base = await start();
+    const result = await call(base, "POST", "/v1/context", { query: "invoice service", mode: "routed", max_tokens: 800 });
+    assert.equal(result.status, 200);
+    const { context, route } = result.body.result as { context: string; route: { execution: { path: string }[] } };
+    assert.match(context, /Osaka/);
+    assert.match(context, /audit table/);
+    assert.ok(route.execution.some(({ path }) => path === "lexical"));
+  });
+
   it("verifies an action through REST and gets the real verdict", async () => {
     // `memory_verify` on a fresh store still has the builtin rules, so this exercises the guardrail path rather
     // than an empty one.

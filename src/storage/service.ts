@@ -71,6 +71,7 @@ import {
   type RoutePlan,
   type RouterOptions,
 } from "../engine/router.js";
+import { executeRetrievalPlan, toScoredNodes, type PathExecution } from "../engine/retrieval-mixed.js";
 
 export interface ServiceOptions {
   dbPath: string;
@@ -210,9 +211,17 @@ interface CorpusRows {
 }
 
 interface EmbeddedSnapshot {
-  embeddings: Map<string, Float32Array>;
+  corpus: IndexedCorpus;
   computed: number;
   cached: number;
+}
+
+interface RouteExecutionOptions {
+  topK?: number;
+  now?: number;
+  asOf?: number;
+  latencyBudgetMs?: number;
+  router?: RouterOptions;
 }
 
 export class MemoryService {
@@ -340,14 +349,18 @@ export class MemoryService {
 
     const embeddings = new Map<string, Float32Array>();
     for (const [id, hash] of hashesByNode) embeddings.set(id, vectorsByHash.get(hash)!);
-    return { embeddings, computed: missing.length, cached: keys.length - missing.length };
+    return {
+      corpus: { ...corpus, embeddings, embeddingModel: embedder.model },
+      computed: missing.length,
+      cached: keys.length - missing.length,
+    };
   }
 
   disableEmbedder(): void {
     this.neural = undefined;
   }
 
-  async queryAsync(text: string, options?: { topK?: number; now?: number }): Promise<RetrievalTrace> {
+  async queryAsync(text: string, options?: { topK?: number; now?: number; seedMode?: SynPPRConfig["seedMode"] }): Promise<RetrievalTrace> {
     const neural = this.neural;
     if (!neural) return this.query(text, options);
 
@@ -358,7 +371,13 @@ export class MemoryService {
       ...this.config,
       now: options?.now ?? this.fixedNow ?? Date.now(),
       topK: options?.topK ?? this.config.topK,
+      seedMode: options?.seedMode ?? this.config.seedMode,
     };
+    const encoded = await this.encodeQuery(corpus, text, neural);
+    return retrieve(encoded.corpus, text, { config, queryEmbedding: encoded.queryEmbedding });
+  }
+
+  private async encodeQuery(corpus: IndexedCorpus, text: string, neural: NonNullable<MemoryService["neural"]>) {
     let snapshot = neural.snapshots.get(corpus);
     if (!snapshot) {
       snapshot = this.embedSnapshot(corpus, neural.embedder).catch((error) => {
@@ -368,16 +387,16 @@ export class MemoryService {
       neural.snapshots.set(corpus, snapshot);
     }
 
-    const { embeddings } = await snapshot;
+    const embedded = await snapshot;
     const [queryEmbedding] = await neural.embedder.embed([text]);
     if (queryEmbedding?.length !== neural.embedder.dimensions) {
       throw new Error(`Invalid query embedding from ${neural.embedder.model}`);
     }
-    return retrieve(
-      { ...corpus, embeddings, embeddingModel: neural.embedder.model },
-      text,
-      { config, queryEmbedding },
-    );
+    return { corpus: embedded.corpus, queryEmbedding };
+  }
+
+  pinClock(now: number): void {
+    this.fixedNow = now;
   }
 
   refresh(now?: number): void {
@@ -1044,6 +1063,52 @@ export class MemoryService {
     };
   }
 
+  async executeRoute(
+    text: string,
+    options: RouteExecutionOptions = {},
+  ) {
+    const now = this.clock(options.now);
+    const original = this.indexed;
+    const neural = this.neural;
+    const topK = Math.max(1, Math.trunc(options.topK ?? this.config.topK));
+    const plan = route(text, {
+      nodeCount: original.nodes.size,
+      edgeCount: original.edges.length,
+      now,
+      hasEmbedder: neural !== undefined,
+      latencyBudgetMs: options.latencyBudgetMs,
+    }, { candidateLimit: Math.max(30, topK), ...options.router });
+    if (!plan.local && plan.nodeBudget > 0 && original.nodes.size > plan.nodeBudget) {
+      plan.local = true;
+      plan.reasons.push(`graph walk limited to the planned ${plan.nodeBudget} nodes`);
+    }
+
+    const effectiveTime = options.asOf ?? plan.temporal?.at;
+    const config = { ...this.config, now: effectiveTime ?? now, topK, seedMode: "blended" as const };
+    let corpus = original;
+    let queryEmbedding: Float32Array | undefined;
+    let embeddingFailed = false;
+    if (neural && plan.paths.some(({ path }) => path === "vector")) {
+      try {
+        ({ corpus, queryEmbedding } = await this.encodeQuery(original, text, neural));
+      } catch {
+        embeddingFailed = true;
+        plan.reasons.push("dense encoding failed: remaining paths are still available");
+      }
+    }
+
+    const result = executeRetrievalPlan(corpus, text, plan, config, {
+      historical: effectiveTime !== undefined && effectiveTime < now,
+      queryEmbedding,
+      embeddingFailed,
+    });
+    const fused = result.fused.slice(0, topK);
+    const execution: PathExecution[] = result.paths.map(({ path, weight, status, candidates, tookMs }) => ({
+      path, weight, status: status ?? "executed", candidates: candidates.length, tookMs,
+    }));
+    return { ranked: toScoredNodes(fused, original.nodes), fused, plan, execution, now: config.now, nodes: original.nodes };
+  }
+
   /**
    * Retrieval, PURE. This returns what the query reached, and nothing else.
    *
@@ -1183,9 +1248,9 @@ export class MemoryService {
     return { complete: uncovered.length === 0, encrypted: key, copies, uncovered };
   }
 
-  private withGuardrails(ranked: ScoredNode[], now: number): ScoredNode[] {
+  private withGuardrails(ranked: ScoredNode[], now: number, nodes = this.indexed.nodes): ScoredNode[] {
     const present = new Set(ranked.map((entry) => entry.node.id));
-    const missing = liveGuardrails(this.indexed.nodes.values(), now).filter((node) => !present.has(node.id));
+    const missing = liveGuardrails(nodes.values(), now).filter((node) => !present.has(node.id));
     if (missing.length === 0) return ranked;
 
     return [
@@ -1234,6 +1299,28 @@ export class MemoryService {
       router: options.router,
     });
     return { ...compileResponseBudget(trace.ranked, options), trace, plan };
+  }
+
+  async compilePlanForResponse(
+    text: string,
+    options: CompilerV2Options & RouteExecutionOptions,
+  ) {
+    const routed = await this.executeRoute(text, options);
+    const policyNow = this.clock(options.now);
+    const live = new Set(liveGuardrails(routed.nodes.values(), policyNow).map(({ id }) => id));
+    const ranked = routed.ranked.filter(({ node }) => !node.is_guardrail || live.has(node.id));
+    return {
+      ...compileResponseBudget(this.withGuardrails(ranked, policyNow, routed.nodes), options),
+      plan: routed.plan,
+      execution: routed.execution,
+    };
+  }
+
+  async compileBlendedForResponse(text: string, options: CompilerV2Options & { now?: number; topK?: number }) {
+    const now = this.clock(options.now);
+    const nodes = this.indexed.nodes;
+    const trace = await this.queryAsync(text, { now, topK: options.topK, seedMode: "blended" });
+    return compileResponseBudget(this.withGuardrails(trace.ranked, now, nodes), options);
   }
 
   compileContext(

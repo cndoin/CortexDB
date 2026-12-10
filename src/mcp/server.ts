@@ -24,7 +24,6 @@ import {
 import { databasePath } from "../storage/location.js";
 import { resolveEncryption, ENCRYPTION_IMPLIED_OPTIONS } from "../storage/encryption-policy.js";
 import { MemoryService } from "../storage/service.js";
-import { loadNeuralEmbedder } from "../engine/embedder.js";
 import { EDGE_KINDS } from "../engine/types.js";
 import { BUILTIN_GUARDRAILS, verifyAction, type GuardrailRule } from "../engine/guardrails.js";
 import { detectFactConflicts } from "../engine/conflict.js";
@@ -34,6 +33,7 @@ import { HANDLERS, normaliseInput } from "./handlers.js";
 import {
   memoiseCounter,
   memoiseWithReset,
+  loadLocalModel,
   readOnlyFromEnv,
   seedModeFromEnv,
   shouldPrepareModel,
@@ -65,10 +65,7 @@ const service = new MemoryService({
 // importing it opens a database and installs signal handlers. See that file's header for the behaviour that was untested
 // because it was unreachable from a test here.
 const loadModelOnce = memoiseWithReset(() =>
-  loadNeuralEmbedder({
-    cacheDir: process.env.CORTEXDB_MODEL_DIR,
-    allowRemote: false,
-  }).then((embedder) => service.useEmbedder(embedder)),
+  loadLocalModel(process.env).then((embedder) => service.useEmbedder(embedder)),
 );
 
 function prepareModel(): Promise<unknown> | undefined {
@@ -366,7 +363,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     // verifier while sitting in the store. Pinning here means every handler in a request agrees with the
     // service, and a test that fixes the clock gets reproducible output.
     const now = Date.now();
-    service.refresh(now);
+    service.pinClock(now);
 
     // Normalised before dispatch, so a null or array payload becomes a message about the request rather
     // than a TypeError naming a JavaScript property.

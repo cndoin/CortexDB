@@ -37,9 +37,12 @@
  * agrees, and `signals` reports each one so a caller can see which fired.
  */
 
-import { lexicalTokens, porterStem } from "./text.js";
-import type { MemoryNode, ScoredNode } from "./types.js";
-import type { RoutePlan, RoutePath } from "./router.js";
+import { buildTermCounts, cosine, lexicalTokens, porterStem, weigh } from "./text.js";
+import type { MemoryNode, ScoredNode, SynPPRConfig } from "./types.js";
+import { configForPlan, type RoutePlan, type RoutePath } from "./router.js";
+import { LEXICAL_BASELINE, retrieve, termPostings, type IndexedCorpus } from "./tc-synppr.js";
+import { cosineSimilarity } from "./embedder.js";
+import { isAnswerableAt, isTrueAt } from "./temporal.js";
 
 export interface RankedCandidate {
   id: string;
@@ -53,6 +56,15 @@ export interface PathResult {
   weight: number;
   candidates: RankedCandidate[];
   /** Milliseconds this path consumed, for the latency report. */
+  tookMs: number;
+  status?: "skipped" | "failed";
+}
+
+export interface PathExecution {
+  path: string;
+  weight: number;
+  status: "executed" | "skipped" | "failed";
+  candidates: number;
   tookMs: number;
 }
 
@@ -280,14 +292,12 @@ export interface MixedRetrievalOptions {
 }
 
 /** A path implementation: given a query variant, produce ranked candidates. */
-export type PathRunner = (query: string, limit: number, path: string) => PathResult;
+export type PathRunner = (query: string, limit: number, path: RoutePath["path"]) => PathResult;
 
 /**
  * Run a plan and fuse the results.
  *
- * The plan's paths are executed in the order the plan states, and a path that throws does not abort the run:
- * its absence is recorded as an empty result rather than losing the other paths' work. A partially successful
- * retrieval is more useful than a failed one, and the missing path shows up in `paths` with zero candidates.
+ * The plan's paths are executed in order. A failed path is recorded so the other paths can still contribute.
  */
 export function runPlan(
   query: string,
@@ -311,14 +321,15 @@ export function runPlan(
     rewrites.push({ text: variant.text, kind: variant.kind });
 
     for (const path of options.plan.paths as RoutePath[]) {
+      const startedPath = performance.now();
       try {
         const result = run(variant.text, Math.min(limit, path.limit), path.path);
         results.push({ ...result, weight: path.weight });
       } catch {
-        // A path that fails is reported as empty rather than aborting the run. The failure is visible because
-        // the path appears with no candidates, which is distinguishable from a path that ran and found nothing
-        // only by the path's own error log -- which is why the runner is expected to log it.
-        results.push({ path: path.path, weight: path.weight, candidates: [], tookMs: 0 });
+        results.push({
+          path: path.path, weight: path.weight, candidates: [],
+          tookMs: performance.now() - startedPath, status: "failed",
+        });
       }
     }
   }
@@ -331,23 +342,123 @@ export function runPlan(
   };
 }
 
+/** Execute the plan against the same immutable corpus used to classify it. */
+export function executeRetrievalPlan(
+  corpus: IndexedCorpus,
+  query: string,
+  plan: RoutePlan,
+  config: SynPPRConfig,
+  options: { historical: boolean; queryEmbedding?: Float32Array; embeddingFailed?: boolean },
+) {
+  const queryVector = weigh(buildTermCounts(query), corpus.idf);
+  let lexical: { id: string; score: number }[] | undefined;
+  const rank = <T extends { id: string; score: number }>(items: T[]): T[] =>
+    items.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  const getLexical = () => {
+    if (lexical) return lexical;
+    const ids = new Set<string>();
+    const postings = termPostings(corpus);
+    for (const term of queryVector.terms.keys()) {
+      for (const id of postings.get(term) ?? []) ids.add(id);
+    }
+    lexical = rank([...ids].map((id) => ({ id, score: cosine(queryVector, corpus.vectors.get(id)!) })))
+      .filter(({ score }) => score > 0);
+    return lexical;
+  };
+  const isLive = (id: string) => isTrueAt(corpus.nodes.get(id)!, config.now);
+  const atHistory = (id: string) => {
+    const node = corpus.nodes.get(id)!;
+    return isAnswerableAt(node, {
+      validTime: config.now,
+      transactionTime: plan.temporal?.transactionTime,
+    }) && (node.valid_to !== null || isLive(id));
+  };
+  const hasTemporalPath = plan.paths.some(({ path }) => path === "temporal");
+  const isCandidate = options.historical && !hasTemporalPath ? atHistory : isLive;
+
+  return runPlan(query, (_text, limit, path) => {
+    const started = performance.now();
+    let hits: { id: string; score: number }[] = [];
+    let status: PathResult["status"];
+    switch (path) {
+      case "lexical":
+        hits = getLexical().filter(({ id }) => isCandidate(id)).slice(0, limit);
+        break;
+      case "entity": {
+        const phrase = lexicalTokens(query).join(" ");
+        if (phrase.length > 0) {
+          hits = getLexical().filter(({ id }) => {
+            const node = corpus.nodes.get(id)!;
+            return isCandidate(id) &&
+              (lexicalTokens(node.topic).join(" ") === phrase ||
+                ` ${lexicalTokens(node.content).join(" ")} `.includes(` ${phrase} `));
+          }).slice(0, limit);
+        }
+        break;
+      }
+      case "temporal":
+        if (options.historical) {
+          hits = getLexical().filter(({ id }) => !isLive(id) && atHistory(id)).slice(0, limit);
+        } else {
+          status = "skipped";
+        }
+        break;
+      case "graph": {
+        const graphConfig = configForPlan(plan, { ...config, topK: limit });
+        hits = retrieve(corpus, query, {
+          config: graphConfig,
+          fuseGuardrails: false,
+        }).ranked.map(({ node, score }) => ({ id: node.id, score }));
+        break;
+      }
+      case "vector": {
+        const embedding = options.queryEmbedding;
+        if (!embedding || !corpus.embeddings) {
+          status = options.embeddingFailed ? "failed" : "skipped";
+          break;
+        }
+        const dense: typeof hits = [];
+        let best = 0;
+        for (const [id, vector] of corpus.embeddings) {
+          const score = cosineSimilarity(embedding, vector);
+          if (!Number.isFinite(score) || score < LEXICAL_BASELINE || !isCandidate(id)) continue;
+          best = Math.max(score, best);
+          dense.push({ id, score });
+        }
+        hits = rank(dense.filter(({ score }) => score >= best * 0.75)).slice(0, limit);
+        break;
+      }
+      case "guardrail":
+        if (plan.intent === "constraint" || plan.intent === "composite") {
+          hits = getLexical().filter(({ id }) => isLive(id) && corpus.nodes.get(id)!.is_guardrail).slice(0, limit);
+        } else {
+          status = "skipped";
+        }
+        break;
+    }
+    return {
+      path,
+      weight: 0, // runPlan applies the configured weight.
+      candidates: hits.map((hit) => ({ ...hit, path })),
+      tookMs: performance.now() - started,
+      status,
+    };
+  }, { plan, limit: config.topK > 30 ? config.topK : 30 });
+}
+
 /** Convert fused candidates back to the shape the compiler consumes. */
 export function toScoredNodes(fused: FusedCandidate[], nodes: Map<string, MemoryNode>): ScoredNode[] {
   const out: ScoredNode[] = [];
   for (const candidate of fused) {
     const node = nodes.get(candidate.id);
     if (!node) continue;
-    const best = candidate.contributions.reduce(
-      (top, entry) => (entry.rank < top.rank ? entry : top),
-      candidate.contributions[0],
-    );
     out.push({
       node,
       score: candidate.score,
       rawScore: candidate.score,
       seedScore: 0,
       activity: node.alpha,
-      via: best.path,
+      via: [...new Set(candidate.contributions.map(({ path }) => path))].join("+"),
     } as ScoredNode);
   }
   return out;

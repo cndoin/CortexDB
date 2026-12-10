@@ -19,6 +19,7 @@ import { BUILTIN_GUARDRAILS } from "../engine/guardrails.js";
 import { detectFactConflicts } from "../engine/conflict.js";
 import { evaluatePolicy, rulesFromMemories } from "../engine/policy.js";
 import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
+import { RETRIEVAL_MODES, type RetrievalMode } from "../engine/router.js";
 import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
 import { eraseFacts } from "../storage/erase.js";
 import { canPromote, extractCandidates, promotedAlpha } from "../engine/learning.js";
@@ -108,6 +109,18 @@ const edgeKinds = (input: Record<string, unknown>, field = "kinds"): EdgeKind[] 
 
 // ---------------------------------------------------------------------------- memory_search
 
+function retrievalMode(input: Record<string, unknown>): RetrievalMode {
+  const mode = (input.mode ?? "auto") as RetrievalMode;
+  if (!RETRIEVAL_MODES.includes(mode)) {
+    throw new Error(`mode must be one of: ${RETRIEVAL_MODES.join(", ")}`);
+  }
+  return mode;
+}
+
+function routeForce(mode: RetrievalMode) {
+  return mode === "auto" || mode === "blended" || mode === "routed" ? undefined : { force: mode };
+}
+
 /**
  * Rank facts for a query.
  *
@@ -118,37 +131,38 @@ const edgeKinds = (input: Record<string, unknown>, field = "kinds"): EdgeKind[] 
 export const search: ToolHandler = async (input, { service, now, countTokens }) => {
   const query = requires(input, "query");
   const topK = Math.max(1, Math.trunc(Number(input.top_k ?? 20)) || 20);
-  const asOf = optionalInstant(input, "as_of") ?? now;
-  const mode = String(input.mode ?? "auto");
+  const asOf = optionalInstant(input, "as_of");
+  const mode = retrievalMode(input);
   const latencyBudgetMs =
     input.latency_budget_ms === undefined ? undefined : Number(input.latency_budget_ms);
 
   const started = performance.now();
-  const { trace, plan } = service.routeQuery(query, {
-    topK,
-    now: asOf,
-    latencyBudgetMs,
-    // `mode` pins one path; `auto` leaves the router free. The plan records the choice either way, so the
-    // router's decision is auditable rather than invisible.
-    router: mode === "auto" ? undefined : { force: mode as "lexical" | "graph" | "semantic" | "hybrid" },
-  });
+  const usePaths = mode !== "auto" && mode !== "blended";
+  const routed = usePaths
+    ? await service.executeRoute(query, { topK, now, asOf, latencyBudgetMs, router: routeForce(mode) })
+    : undefined;
+  const legacy = mode === "auto" ? service.routeQuery(query, { topK, now: asOf ?? now, latencyBudgetMs }) : undefined;
+  const trace = routed ? undefined : legacy?.trace ??
+    await service.queryAsync(query, { topK, now: asOf ?? now, seedMode: "blended" });
+  const plan = routed?.plan ?? legacy?.plan;
+  const ranked = routed?.ranked ?? trace!.ranked;
   const tookMs = performance.now() - started;
 
-  const nodes = [...service.indexed.nodes.values()];
+  const nodes = routed?.nodes ?? service.indexed.nodes;
   const answerability = assessAnswerability(
     query,
-    trace.ranked.map((entry) => ({
+    routed?.fused ?? ranked.map((entry) => ({
       id: entry.node.id,
       score: entry.score,
       contributions: [{ path: entry.via ?? "graph", rank: 0, contribution: entry.score }],
     })),
-    { nodes: service.indexed.nodes, vocabulary: corpusVocabulary(nodes) },
+    { nodes, vocabulary: corpusVocabulary(nodes.values()) },
   );
 
   return {
     query,
-    as_of: new Date(asOf).toISOString(),
-    ranked: trace.ranked.map((entry) => ({
+    as_of: new Date(routed?.now ?? asOf ?? now).toISOString(),
+    ranked: ranked.map((entry) => ({
       id: entry.node.id,
       content: entry.node.content,
       score: Number(entry.score.toFixed(6)),
@@ -164,14 +178,16 @@ export const search: ToolHandler = async (input, { service, now, countTokens }) 
       missing_terms: answerability.missing_terms,
       signals: answerability.signals,
     },
-    route: {
+    retrieval_mode: mode,
+    route: plan && {
       intent: plan.intent,
       confidence: Number(plan.confidence.toFixed(2)),
       paths: plan.paths.map((path) => path.path),
       reasons: plan.reasons,
+      ...(routed ? { execution: routed.execution } : {}),
     },
     took_ms: Number(tookMs.toFixed(2)),
-    error_bound: trace.errorBound ?? null,
+    error_bound: trace?.errorBound ?? null,
     count_mode: countTokens ? "tokenizer" : "estimated",
   };
 };
@@ -361,6 +377,8 @@ export const context: ToolHandler = async (input, { service, now, countTokens })
   const topK = Number(input.top_k ?? 20);
   const asOf = optionalInstant(input, "as_of");
   const useRouter = input.route === undefined ? true : Boolean(input.route);
+  const mode = retrievalMode(input);
+  if (!useRouter && mode !== "auto") throw new Error("mode must be auto when route is false");
 
   const budget = {
     maxTokens: Number.isFinite(maxTokens) ? Math.max(1, maxTokens) : 800,
@@ -369,7 +387,7 @@ export const context: ToolHandler = async (input, { service, now, countTokens })
   };
   const options = {
     ...budget,
-    now: asOf,
+    now: asOf ?? now,
     topK: Number.isFinite(topK) ? topK : 20,
     latencyBudgetMs:
       input.latency_budget_ms === undefined ? undefined : Number(input.latency_budget_ms),
@@ -390,8 +408,14 @@ export const context: ToolHandler = async (input, { service, now, countTokens })
   const omittedOffset = Math.max(0, Number(input.omitted_offset ?? 0) || 0);
   const omittedLimit = Math.max(1, Number(input.omitted_limit ?? 10) || 10);
 
-  const routed = useRouter ? service.compileRouteForResponse(query, options) : null;
-  const compiled = routed ?? service.compileForResponse(query, options);
+  const resolved = useRouter && mode !== "auto" && mode !== "blended"
+    ? await service.compilePlanForResponse(query, { ...options, now, asOf, router: routeForce(mode) })
+    : undefined;
+  const routed = useRouter && mode === "auto" ? service.compileRouteForResponse(query, options) : undefined;
+  const compiled = resolved ?? routed ?? (mode === "blended"
+    ? await service.compileBlendedForResponse(query, options)
+    : service.compileForResponse(query, options));
+  const plan = resolved?.plan ?? routed?.plan;
 
   return {
     context: compiled.text,
@@ -410,12 +434,13 @@ export const context: ToolHandler = async (input, { service, now, countTokens })
     deduplicated_count: compiled.deduplicated.length,
     adjustments: compiled.adjustments,
     blocks: compiled.blocks,
-    route: routed
+    route: plan
       ? {
-          intent: routed.plan.intent,
-          confidence: Number(routed.plan.confidence.toFixed(2)),
-          paths: routed.plan.paths.map((path) => path.path),
-          reasons: routed.plan.reasons,
+          intent: plan.intent,
+          confidence: Number(plan.confidence.toFixed(2)),
+          paths: plan.paths.map((path) => path.path),
+          reasons: plan.reasons,
+          ...(resolved ? { execution: resolved.execution } : {}),
         }
       : undefined,
     now: asOf === undefined ? undefined : new Date(asOf).toISOString(),

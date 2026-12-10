@@ -419,7 +419,7 @@ export function buildSeedVector(
   let candidateIds: string[];
 
   {
-    const index = corpus.inverted ?? buildInvertedIndex(corpus);
+    const index = termPostings(corpus);
     const touched = new Set<string>();
 
     // SKIP UNINFORMATIVE TERMS.
@@ -621,7 +621,8 @@ function cosineOfUnit(a: Float32Array, b: Float32Array): number {
  * are disjoint is EXACTLY zero, so skipping those nodes cannot change the ranking. The
  * benchmark's recall numbers are identical with and without it; only the time differs.
  */
-function buildInvertedIndex(corpus: IndexedCorpus): Map<string, string[]> {
+export function termPostings(corpus: IndexedCorpus): Map<string, string[]> {
+  if (corpus.inverted) return corpus.inverted;
   const index = new Map<string, string[]>();
 
   for (const [id, vector] of corpus.vectors) {

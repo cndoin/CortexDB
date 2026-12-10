@@ -14,6 +14,9 @@
  * the operator believes is read-only, and whether it silently skips the model the operator asked for.
  */
 
+import { fileURLToPath } from "node:url";
+import { loadNeuralEmbedder } from "../engine/embedder.js";
+
 /**
  * The embedding seed mode, from the environment.
  *
@@ -39,6 +42,11 @@ export function readOnlyFromEnv(env: Record<string, string | undefined>): boolea
  */
 export function shouldPrepareModel(env: Record<string, string | undefined>, readOnly: boolean): boolean {
   return !readOnly && env.CORTEXDB_NEURAL === "1";
+}
+
+export function loadLocalModel(env: Record<string, string | undefined>) {
+  const modelDir = env.CORTEXDB_MODEL_DIR ?? fileURLToPath(new URL("../../models/", import.meta.url));
+  return loadNeuralEmbedder({ cacheDir: modelDir, localModelDir: modelDir, allowRemote: false });
 }
 
 /**

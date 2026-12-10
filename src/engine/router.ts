@@ -331,6 +331,9 @@ export interface RouterOptions {
   force?: "lexical" | "graph" | "semantic" | "hybrid";
 }
 
+export const RETRIEVAL_MODES = ["auto", "blended", "routed", "lexical", "graph", "semantic", "hybrid"] as const;
+export type RetrievalMode = typeof RETRIEVAL_MODES[number];
+
 interface PlannedPaths {
   paths: RoutePath[];
   nodeBudget: number;

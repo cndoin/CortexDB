@@ -44,6 +44,7 @@ import {
   type BenchmarkQuery,
 } from "./corpus.js";
 import { DEFAULT_CONFIG, type SynPPRConfig } from "../engine/types.js";
+import type { PathExecution } from "../engine/retrieval-mixed.js";
 import {
   embeddingKey,
   loadNeuralEmbedder,
@@ -64,6 +65,7 @@ export interface PerQueryMetrics {
   stale_leak: number;
   stale_share: number;
   ms: number;
+  paths?: PathExecution[];
 }
 
 export interface PerQueryResult {
@@ -209,6 +211,7 @@ export interface RunOptions {
   /** Require the bundled neural model and disable remote fetch and sparse fallback. */
   localNeural?: boolean;
   seedMode?: SynPPRConfig["seedMode"];
+  compareRouted?: boolean;
 }
 
 export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkReport> {
@@ -217,6 +220,7 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
   const corpus = generateCorpus({ noiseRecords });
   const service = new MemoryService({
     dbPath: options.dbPath ?? ":memory:",
+    config: { trace: false, seedMode: options.seedMode },
   });
 
   try {
@@ -346,12 +350,13 @@ async function runWithService(
       });
 
       embeddingModel = embedder.model;
+      const modelKey = `${embedder.model}:${embedder.dimensions}`;
 
       // Deduplicate by content: the corpus has repeated phrasings, and embedding the same
       // sentence twice would be wasted work and would produce two cache rows for one vector.
       const unique = new Map<string, string[]>();
       for (const fact of corpus.facts) {
-        const hash = embeddingKey(embedder.model, fact.content);
+        const hash = embeddingKey(modelKey, fact.content);
         const ids = unique.get(hash) ?? [];
         ids.push(fact.content);
         unique.set(hash, ids);
@@ -408,7 +413,7 @@ async function runWithService(
       for (const [index, fact] of corpus.facts.entries()) {
         const id = indexById.get(index);
         if (!id) continue;
-        const hash = embeddingKey(embedder.model, fact.content);
+        const hash = embeddingKey(modelKey, fact.content);
         const vector = embeddings.get(hash);
         if (vector) byNodeId.set(id, vector);
       }
@@ -455,6 +460,50 @@ async function runWithService(
     }
   }
 
+  if (options.compareRouted && embedder) await service.useEmbedder(embedder);
+
+  type Trial = { hits: RankedHit[]; paths?: PathExecution[] };
+  const competitors = retrievers.map((retriever): Pick<RetrieverInterface, "name" | "description" | "tier"> & {
+    run: (text: string) => Promise<Trial>;
+  } => {
+    const searchable = retriever as RetrieverInterface & {
+      searchAsync?: (q: string, k: number) => Promise<RankedHit[]>;
+    };
+    return {
+      name: retriever.name,
+      description: retriever.description,
+      tier: retriever.tier,
+      async run(text) {
+        if (options.compareRouted && retriever instanceof TCSynPPRRetriever) {
+          const trace = await service.queryAsync(text, { now: clock, topK: K, seedMode: "blended" });
+          return { hits: trace.ranked.map(({ node, score }) => ({ id: node.id, score })) };
+        }
+        const hits = searchable.searchAsync ? await searchable.searchAsync(text, K) : searchable.search(text, K);
+        return { hits };
+      },
+    };
+  });
+  const blendedPosition = competitors.findIndex(({ name }) => name === "TC-SynPPR");
+  if (options.compareRouted) {
+    competitors.splice(blendedPosition + 1, 0, {
+      name: "CortexRouter-RRF",
+      description: "Production adaptive plan with distinct per-path candidates and weighted reciprocal rank fusion.",
+      tier: "ours",
+      async run(text) {
+        const result = await service.executeRoute(text, { now: clock, topK: K });
+        return {
+          hits: result.ranked.map(({ node, score }) => ({ id: node.id, score })),
+          paths: result.execution,
+        };
+      },
+    });
+  }
+  const reversed = [...competitors];
+  if (options.compareRouted) {
+    [reversed[blendedPosition], reversed[blendedPosition + 1]] =
+      [reversed[blendedPosition + 1], reversed[blendedPosition]];
+  }
+
   // Remap the corpus' indices to real node ids for grading.
   const gradedQueries = corpus.queries.map((query) => ({
     ...query,
@@ -477,21 +526,14 @@ async function runWithService(
   const perQuery: PerQueryResult[] = [];
   const timings = new Map<string, number[]>();
 
-  for (const retriever of retrievers) timings.set(retriever.name, []);
+  for (const retriever of competitors) timings.set(retriever.name, []);
 
-  for (const query of gradedQueries) {
+  for (const [index, query] of gradedQueries.entries()) {
     const perSystem: PerQueryResult["per_system"] = {};
 
-    for (const retriever of retrievers) {
+    for (const retriever of index % 2 === 0 ? competitors : reversed) {
       const started = performance.now();
-      // ASYNC path: the neural systems encode the query first, the lexical ones just
-      // return immediately because their searchAsync falls through to search.
-      const searchable = retriever as RetrieverInterface & {
-        searchAsync?: (q: string, k: number) => Promise<RankedHit[]>;
-      };
-      const hits: RankedHit[] = searchable.searchAsync
-        ? await searchable.searchAsync(query.text, K)
-        : retriever.search(query.text, K);
+      const { hits, paths } = await retriever.run(query.text);
       const ms = performance.now() - started;
 
       const ids = hits.map((hit) => hit.id);
@@ -505,6 +547,7 @@ async function runWithService(
         stale_leak: round(staleLeakage(ids, query.stale, K)),
         stale_share: round(staleShareOfWindow(ids, query.stale, K)),
         ms: round(ms, 2),
+        paths,
       };
     }
 
@@ -520,7 +563,7 @@ async function runWithService(
   }
 
   // Aggregate per system.
-  const systems: SystemSummary[] = retrievers.map((retriever) => {
+  const systems: SystemSummary[] = competitors.map((retriever) => {
     const rows = perQuery.map((result) => result.per_system[retriever.name]);
     const times = timings.get(retriever.name)!;
 

@@ -37,6 +37,15 @@
  */
 
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { RETRIEVAL_MODES } from "../engine/router.js";
+
+const retrievalModeSchema = {
+  type: "string",
+  enum: RETRIEVAL_MODES,
+  description:
+    "auto keeps the existing default. blended uses one TC-SynPPR solve. routed executes the adaptive plan and fuses candidates. " +
+    "lexical, graph and semantic select an individual retrieval strategy; hybrid explicitly combines lexical, graph and available vectors.",
+};
 
 export interface ToolDefinition {
   name: string;
@@ -76,16 +85,10 @@ export const CORE_TOOLS: ToolDefinition[] = [
             "ISO-8601 instant to answer as of. Omit for now. A past instant returns what was true then, " +
             "including facts since superseded.",
         },
-        mode: {
-          type: "string",
-          enum: ["auto", "lexical", "graph", "semantic", "hybrid"],
-          description:
-            "How to retrieve. `auto` (default) lets the router choose and reports why; the others force " +
-            "one path, which is what you want when comparing them or when the router's choice is wrong.",
-        },
+        mode: retrievalModeSchema,
         latency_budget_ms: {
           type: "number",
-          description: "Drop paths that cannot finish in this time. Omit for no ceiling.",
+          description: "Estimated graph-work budget in milliseconds. Omit to keep the planned graph path.",
         },
       },
       required: ["query"],
@@ -191,9 +194,10 @@ export const CORE_TOOLS: ToolDefinition[] = [
             "Let the router choose the retrieval strategy. Defaults to true. The plan, with its reasons, " +
             "is returned so you can see what ran.",
         },
+        mode: retrievalModeSchema,
         latency_budget_ms: {
           type: "number",
-          description: "Drop expensive paths that cannot finish in this time. Omit for no ceiling.",
+          description: "Estimated graph-work budget in milliseconds. Omit to keep the planned graph path.",
         },
       },
       required: ["query"],

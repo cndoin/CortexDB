@@ -243,6 +243,20 @@ it("loads advisory rules without a context query over the MCP stdio transport", 
     const payload = JSON.stringify(response.content);
     assert.match(payload, /current-rule/);
     assert.doesNotMatch(payload, /old-rule/);
+
+    const search = await client.callTool({
+      name: "memory_search",
+      arguments: { query: "copy of invoices", mode: "routed" },
+    });
+    assert.notEqual(search.isError, true);
+    const [responseText] = search.content as { type: string; text: string }[];
+    const structured = JSON.parse(responseText.text) as {
+      ranked: { id: string }[];
+      route: { execution: { path: string; status: string; candidates: number }[] };
+    };
+    assert.ok(structured.ranked.some(({ id }) => id === "current-rule"));
+    assert.ok(structured.route.execution.some(({ path, status, candidates }) =>
+      path === "lexical" && status === "executed" && candidates > 0));
   } finally {
     await client.close();
     writer.close();

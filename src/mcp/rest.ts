@@ -36,6 +36,7 @@ import { RateLimiter, type RateLimitOptions } from "./rate-limit.js";
 import { createHash } from "node:crypto";
 import { normaliseInput } from "./handlers.js";
 import { commitEvent, type WebhookDispatcher } from "./webhooks.js";
+import { CORE_TOOLS } from "./tools.js";
 
 /** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
 export const REST_ROUTES = [
@@ -61,6 +62,9 @@ export function openApiDocument(options: { version?: string } = {}): Record<stri
   const paths: Record<string, unknown> = {};
   for (const route of REST_ROUTES) {
     const entry = (paths[route.path] ?? {}) as Record<string, unknown>;
+    const schema = route.tool === "memory_search" || route.tool === "memory_context"
+      ? CORE_TOOLS.find(({ name }) => name === route.tool)!.inputSchema
+      : { type: "object", additionalProperties: true };
     entry[route.method.toLowerCase()] = {
       summary: route.description,
       ...(route.tool === null
@@ -68,7 +72,7 @@ export function openApiDocument(options: { version?: string } = {}): Record<stri
         : {
             requestBody: {
               required: false,
-              content: { "application/json": { schema: { type: "object", additionalProperties: true } } },
+              content: { "application/json": { schema } },
             },
             responses: {
               "200": {
@@ -205,6 +209,8 @@ export interface RestServerOptions {
   requestTimeoutMs?: number;
   /** Anything the caller must supply to the handlers, injected so tests can pin the clock. */
   context: Parameters<(typeof HANDLERS)[keyof typeof HANDLERS]>[1];
+  /** Optional request clock for long-running servers. Embedded callers may pin context.now. */
+  clock?: () => number;
   /** Reported by /health so a client can tell which build it reached. */
   version?: string;
   /**
@@ -494,7 +500,9 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     // The SAME input guard the MCP path uses. A REST client sending `null` gets the same clear refusal rather than
     // a TypeError from a property read, which is the defect `normaliseInput` exists to prevent.
     const input = normaliseInput(parsed);
-    const result = await handler(input, options.context);
+    const context = options.clock === undefined ? options.context : { ...options.context, now: options.clock() };
+    if (options.clock !== undefined) context.service.pinClock(context.now);
+    const result = await handler(input, context);
 
     // ------------------------------------------------------------------ notifications, after the fact
     //

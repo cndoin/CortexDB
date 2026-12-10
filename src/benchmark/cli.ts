@@ -72,6 +72,7 @@ export function renderMarkdown(report: BenchmarkReport): string {
 
   const fair = report.systems.filter((s) => s.tier === "fair");
   const ours = report.systems.find((s) => s.name === "TC-SynPPR")!;
+  const routed = report.systems.find((s) => s.name === "CortexRouter-RRF");
   const unfiltered = report.systems.filter((s) => s.tier === "unfiltered");
 
   lines.push("# Benchmark results");
@@ -136,7 +137,7 @@ export function renderMarkdown(report: BenchmarkReport): string {
       "the filter would manufacture a win rather than demonstrate one."
   );
   lines.push("");
-  table([...fair, ours].filter((s, i, a) => a.findIndex((x) => x.name === s.name) === i));
+  table([...fair, ours, ...(routed ? [routed] : [])]);
   lines.push("");
 
   if (unfiltered.length > 0) {
@@ -247,6 +248,7 @@ export function renderMarkdown(report: BenchmarkReport): string {
   lines.push("npm run benchmark                    # 5,000 distractors (the numbers above)");
   lines.push("npm run benchmark -- --noise 0       # no distractors, to see the effect of stress");
   lines.push("npm run benchmark -- --noise 20000   # heavier");
+  if (routed) lines.push("npm run benchmark -- --local-neural --compare-routed --output-dir data/benchmarks");
   lines.push("```");
   lines.push("");
   lines.push(
@@ -282,6 +284,8 @@ async function main() {
   }
 
   const seedMode = process.argv.includes("--hybrid") ? "hybrid" : "blended";
+  const compareRouted = process.argv.includes("--compare-routed");
+  if (compareRouted && seedMode === "hybrid") throw new Error("--compare-routed uses Blended as its control");
   if (!neural && seedMode === "hybrid") throw new Error("--hybrid requires a neural model");
   const modelDir = resolve(root, "models");
   const modelHashes = localNeural
@@ -294,7 +298,7 @@ async function main() {
   console.log(`  seed mode: ${seedMode}`);
 
   const started = Date.now();
-  const report = await runBenchmark({ noiseRecords: noise, seedMode, neural, localNeural, modelDir });
+  const report = await runBenchmark({ noiseRecords: noise, seedMode, neural, localNeural, modelDir, compareRouted });
   if (seedMode === "hybrid" && !report.embedding_model) {
     throw new Error("--hybrid requires a loaded neural model. Use --local-neural to verify the bundled model offline.");
   }
