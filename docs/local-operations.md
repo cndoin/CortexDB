@@ -31,3 +31,12 @@ bash scripts/smoke-container.sh cortexdb:local
 ```
 
 The smoke test connects to MCP HTTP, then starts project-scoped REST and verifies an authenticated write and search. CI runs the same checks on Linux amd64 and arm64. A release-tag push runs these checks before npm and GHCR publication. Manual release workflow runs build and verify without publishing.
+
+## Run the REST stability probe
+
+```sh
+npm run build:cli
+node scripts/soak-rest.mjs --duration-seconds 604800 --interval-ms 1000 > soak.jsonl
+```
+
+The probe starts REST with a temporary SQLite database and repeatedly checks liveness, idempotent writes and search. Use `--scratch-dir` to select an existing directory for the temporary database. The probe emits hourly progress with peak process RSS and checks database integrity and fact count at shutdown. A completed run ends with a `passed` event. An interrupted run ends with `interrupted`; an unexpected gap between cycles fails the probe. Keep the JSON Lines report as the evidence for the duration that actually ran.

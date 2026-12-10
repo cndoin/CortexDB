@@ -2,8 +2,9 @@
 
 ## 2026-12-10 捕获、整合和项目审计
 
-- Windows 上通过 1,471 项 Node 测试、17 项 Python SDK 测试、类型检查和 CLI 构建。新增测试覆盖文件原子替换、缺失目录的定期补扫、日志聚合、PDF/DOCX 本地提取、整合预览及归档、双入口项目审计和 MCP 按凭证限流。
-- 本机 Docker Desktop 已恢复。用缓存的 Node 24 基础镜像验证了 MCP 握手、项目 REST 写入和检索、SQLite 挂载目录。默认 Node 22 镜像仍由新增 Linux amd64/arm64 CI 检查覆盖，正式镜像发布另行验收。
+- Windows 上通过 1,471 项 Node 测试、17 项 Python SDK 测试、25 项 Chromium E2E、类型检查、CLI 和生产构建。新增测试覆盖文件原子替换、缺失目录的定期补扫、日志聚合、PDF/DOCX 本地提取、整合预览及归档、双入口项目审计和 MCP 按凭证限流。
+- 默认 Node 22 容器在 GitHub Linux amd64 和 arm64 原生 runner 上均成功构建，并通过 MCP 握手、项目 REST 写入和检索以及 SQLite 挂载目录验证。[Actions 结果](https://github.com/cndoin/CortexDB/actions/runs/48584578956)
+- REST 稳定性探针完成 45 秒短跑，125 轮读写与搜索、幂等验证和 SQLite 完整性检查通过。168 小时结果以正式长跑报告为准。
 - [本地运维命令](docs/local-operations.md) · [项目审计和凭证限流](docs/project-isolation.md)
 
 ## 2026-12-10 开发分支预览版

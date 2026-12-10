@@ -93,6 +93,10 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Exercise the REST stability probe
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: node scripts/soak-rest.mjs --duration-seconds 3 --interval-ms 500
+
       - name: CLI smoke test
         shell: bash
         run: |
