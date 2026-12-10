@@ -68,11 +68,7 @@ describe("Chinese retrieval", () => {
       if (probe.expect === "") {
         // The negative case: an unanswerable query. Returning a confident wrong fact is the failure mode that
         // matters, because a user cannot tell it from a correct answer.
-        assert.equal(
-          ids.length === 0 || !ZH_FACTS.some((fact) => fact.id === ids[0] && fact.content.includes("网络")),
-          true,
-          `"${probe.query}" returned ${ids[0] ?? "nothing"}, but no fact mentions it`,
-        );
+        assert.deepEqual(ids, [], `"${probe.query}" has no matching fact`);
         return;
       }
 
