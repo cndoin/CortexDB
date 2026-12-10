@@ -73,13 +73,10 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
-      # `npm ci` runs `prepare`, which compiles the CLI/MCP bundle, so a broken prepare fails here before any
-      # test runs -- the failure that would otherwise surface only for someone running `npx github:cndoin/...`.
-      #
-      # `--ignore-scripts` is NOT used here. It is used locally on machines without a C toolchain to skip
-      # better-sqlite3's build, which masks exactly the failure CI should catch. A runner has the toolchain.
+      # npm can invoke node-gyp despite the bundled SQLite prebuild. Install the
+      # platform binaries and verify them through the tests and explicit CLI build.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Typecheck
         run: npx tsc --noEmit
@@ -139,7 +136,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build
         run: npm run build
@@ -179,7 +176,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # `--omit=dev` because a vulnerability in a test-only dependency is not a reason to block a release,
       # while one in a shipped dependency is. Two separate reports, so the distinction stays visible.

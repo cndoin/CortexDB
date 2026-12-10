@@ -24,34 +24,34 @@
     "start": "next start -p 3100",
     "e2e": "playwright test",
     "build:cli": "tsc -p tsconfig.cli.json && node scripts/postbuild-cli.mjs",
-    "build:web": "next build",
+    "build:web": "next build --webpack",
     "prepare": "npm run build:cli",
     "prepublishOnly": "npm run build:cli"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "better-sqlite3": "^13.2.0",
-    "lucide-react": "^1.87.0",
-    "next": "^16.5.0",
-    "react": "19.1.0",
-    "react-dom": "19.1.0"
-  },
-  "devDependencies": {
-    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.11",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.1",
-    "autoprefixer": "^10.4.21",
+    "better-sqlite3": "13.2.0",
+    "lucide-react": "^1.87.0",
+    "next": "^16.5.0",
     "postcss": "^8.5.6",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
     "tailwindcss": "^4.3.5",
-    "tsx": "^4.20.6",
     "typescript": "^5.9.3"
   },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "autoprefixer": "^10.4.21",
+    "tsx": "^4.20.6"
+  },
   "allowScripts": {
-    "better-sqlite3@12.11.1": true,
+    "better-sqlite3@13.2.0": false,
     "esbuild@0.28.2": true,
     "sharp@0.34.5": true,
     "onnxruntime-node@1.30.0": true,
@@ -75,13 +75,13 @@
     "src",
     "app",
     "next.config.mjs",
-    "tailwind.config.ts",
     "postcss.config.mjs",
     "scripts/postbuild-cli.mjs",
     "tsconfig.json",
     "tsconfig.cli.json",
     "models",
     "README.md",
+    "BENCHMARK_RESULTS.json",
     "BENCHMARK_RESULTS.md"
   ]
 }

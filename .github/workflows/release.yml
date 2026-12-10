@@ -35,7 +35,7 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npx tsc --noEmit
       - run: npm test
       - run: npm run build:cli
@@ -64,7 +64,7 @@ jobs:
           TARBALL="$(cat /tmp/tarball.txt | tail -1)"
           mkdir -p /tmp/consumer && cd /tmp/consumer
           npm init -y > /dev/null
-          npm install --no-audit --no-fund "/github/workspace/$TARBALL" > /dev/null
+          npm install --ignore-scripts --no-audit --no-fund "$GITHUB_WORKSPACE/$TARBALL" > /dev/null
           node -e "import('cortexdb').then(m => {
             const names = Object.keys(m);
             if (!names.includes('CortexClient')) { console.error('CortexClient missing:', names); process.exit(1); }
@@ -90,7 +90,7 @@ jobs:
           cache: npm
           registry-url: "https://registry.npmjs.org"
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run build:cli
 
       # `--provenance` publishes a signed attestation linking the tarball to this workflow run and commit. It is

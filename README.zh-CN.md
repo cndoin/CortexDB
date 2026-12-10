@@ -217,13 +217,20 @@ schema 迁移是**按列存在性**驱动的，不是按版本号：它读取 `t
 ## 开发与评测
 
 ```bash
-npm ci
-npm test              # 1329 项
-npm run typecheck     # tsc --noEmit
-npm run e2e           # 20 项浏览器 E2E
+git clone --branch next/cortexdb-v2 https://github.com/cndoin/CortexDB.git
+cd CortexDB
+npm ci --ignore-scripts
+npm run build
+npm test
+npm run typecheck
+npm run e2e
 npm run coverage      # 覆盖率（核心模块分支 89.50%）
 npm run benchmark     # 510 条查询 + 公平基线
 ```
+
+安装使用随依赖提供的 SQLite 预编译文件。显式构建完成后，可用
+`node dist/cli.js ui` 打开 Inspector，或用 `node dist/cli.js serve` 启动 REST。
+`node dist/cli.js install --dry-run` 可以预览 Agent 配置。
 
 ### 最新 510 条查询对照
 

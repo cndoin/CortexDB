@@ -18,6 +18,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 
@@ -747,16 +748,11 @@ async function serveCommand(args: ParsedArgs): Promise<void> {
  * being true the moment it is installed as a dependency of something else.
  */
 function resolveNextBin(packageRoot: string): string | null {
-  const candidates = [
-    join(packageRoot, "node_modules", "next", "dist", "bin", "next"),
-    join(packageRoot, "node_modules", "next", "dist", "bin", "next.js"),
-  ];
-
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+  try {
+    return createRequire(join(packageRoot, "package.json")).resolve("next/dist/bin/next");
+  } catch {
+    return null;
   }
-
-  return null;
 }
 
 /**
@@ -835,13 +831,11 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
     );
   }
 
-  const nextDir = join(packageRoot, ".next");
-
-  if (!existsSync(nextDir)) {
+  if (!existsSync(join(packageRoot, ".next", "BUILD_ID"))) {
     line(dim("  no .next build found; building the inspector (this takes a minute)"));
     line();
 
-    const built = spawnSync(process.execPath, [nextBin, "build"], {
+    const built = spawnSync(process.execPath, [nextBin, "build", "--webpack"], {
       cwd: packageRoot,
       stdio: "inherit",
       env: { ...process.env, NODE_ENV: "production" },

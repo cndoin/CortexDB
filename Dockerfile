@@ -6,9 +6,8 @@
 #
 # THREE DECISIONS WORTH STATING, because each is a place a container usually goes wrong:
 #
-#   1. THREE STAGES. `deps` installs with a toolchain so better-sqlite3 can compile if no prebuilt binary
-#      matches; `build` compiles TypeScript; `runtime` copies only the compiled output and production
-#      dependencies. A single-stage image ships the compiler, the headers and the npm cache.
+#   1. THREE STAGES. `deps` installs production dependencies with bundled native
+#      binaries; `build` compiles TypeScript; `runtime` copies the output and dependencies.
 #
 #   2. NON-ROOT. The image runs as `node` (uid 1000, which the official image already provides). A memory
 #      database owned by root cannot be read back by the user who mounted the volume, and a write endpoint
@@ -23,21 +22,12 @@ FROM node:22-bookworm-slim AS deps
 
 WORKDIR /app
 
-# A toolchain is installed because better-sqlite3 needs to compile when no prebuilt binary matches the
-# platform. `--ignore-scripts` is deliberately NOT used: skipping the native build is what makes an image
-# that starts and then fails on the first query.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund \
+ && node -e "const db = new (require('better-sqlite3'))(':memory:'); db.close()"
 
 # ---------------------------------------------------------------- build
 FROM deps AS build
-
-# The dev dependencies are needed only here: tsc and the Next.js toolchain.
-RUN npm ci --no-audit --no-fund
 
 COPY tsconfig.json tsconfig.cli.json ./
 COPY scripts ./scripts
@@ -84,11 +74,11 @@ EXPOSE 7777
 #
 #   docker run -p 7399:7399 IMAGE node dist/cli.js serve --host 0.0.0.0 --port 7399
 #
-# The token is then required (a non-loopback bind refuses to start without one), and the probe below still works
-# because /health is exempt. Set CORTEXDB_HTTP_TOKEN to your own value.
+# Set CORTEXDB_HTTP_TOKEN when binding beyond loopback. The probe checks the listener
+# for the default MCP or REST command.
 EXPOSE 7399
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:7399/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "const net=require('node:net'); const ports=[Number(process.env.CORTEXDB_HTTP_PORT),7399].filter(Boolean); Promise.any(ports.map(port=>new Promise((ok,fail)=>{const s=net.connect(port,'127.0.0.1',()=>{s.end();ok()});s.on('error',fail)}))).then(()=>process.exit(0),()=>process.exit(1))"
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "dist/cli.js", "mcp"]

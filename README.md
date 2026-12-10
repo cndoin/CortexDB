@@ -339,14 +339,21 @@ Stated plainly, because a benchmark that only reports wins is marketing:
 - **NDCG@10 of 70.09% is only 5.3 points above Static-PPR** despite 9.4 points of recall advantage: the walk finds the right fact, but intermediates on the chain carry real mass too, so it often sits at position 2 or 3. Reported, not smoothed.
 - **The neural encoder does not help multi-hop, and the diagnostics say why.** The correct root-cause fact ranks ~1,504th of 1,820 by neural similarity to the symptom question — it is semantically unlike the symptom by construction, because "no shared vocabulary" also means "no shared meaning" to a sentence encoder. Multi-hop is reached by *walking edges*, not by embedding similarity. The encoder earns its place on migration and guardrail wording, not here.
 
-## Quick start
+## Quick start from source
 
 ```bash
-npm install
+git clone --branch next/cortexdb-v2 https://github.com/cndoin/CortexDB.git
+cd CortexDB
+npm ci --ignore-scripts
 npm run build          # dist/cli.js + dist/mcp/server.js + the inspector
-npx cortexdb install   # wires yourself into every agent it can find
-npx cortexdb init-rules
+node dist/cli.js install --dry-run
 ```
+
+The install uses SQLite binaries bundled with the pinned dependency. Skipping
+dependency lifecycle scripts avoids npm's implicit C++ build, then the explicit
+build prepares the CLI and Inspector. Run `node dist/cli.js ui` to open the Inspector
+or `node dist/cli.js serve` to start REST. Run `node dist/cli.js install` when ready
+to write MCP configuration for the detected agents.
 
 For the engine itself:
 
