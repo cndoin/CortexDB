@@ -606,7 +606,35 @@ export const manage: ToolHandler = async (input, { service, now }) => {
         note: `Promoted with alpha ${alpha}, which is capped below the 0.6 a user statement receives. Evidence made this a fact; it did not make it a user's word.`,
       };
     }
-    case "retention": {
+      case "archive": {
+        // THE MECHANISM `retention` ONLY ADVISED. `op=retention` reports what a policy WOULD do and refuses to act, which is
+        // correct for an automatic rule. This op is the human decision that follows: a named set of facts, archived now,
+        // reversibly.
+        //
+        // `archived: false` restores. One op rather than two, because archiving and restoring are the same edit and separate
+        // ops would drift.
+        const ids = Array.isArray(input.ids)
+          ? input.ids.map(String)
+          : input.id === undefined
+            ? []
+            : [String(input.id)];
+        if (ids.length === 0) throw new Error("ids is required for op=archive");
+        const result = service.archive(ids, {
+          archived: input.archived === false ? false : true,
+          at: now,
+        });
+        return {
+          ...result,
+          // The refusals are reported, not thrown: a batch caller needs to know which rows were skipped and why, and the two
+          // reasons (guardrail, already archived) are not errors.
+          note:
+            result.archived + result.restored === 0
+              ? "Nothing changed. See `skipped` for why each id was left alone."
+              : "Archiving hides a fact from retrieval. It stays readable through memory_history and export, and can be undone " +
+                "with archived: false.",
+        };
+      }
+      case "retention": {
       // A PLAN, not an application. `memory_manage op=retention` answers "what would this policy remove",
       // because the question an operator needs answered before approving a deletion schedule is exactly that.
       // Applying it is not implemented, deliberately: an automated `erase` needs the same explicit confirmation

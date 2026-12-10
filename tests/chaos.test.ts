@@ -141,26 +141,53 @@ describe("chaos: a damaged database", () => {
       bytes[target] = bytes[target] ^ 0xff;
       writeFileSync(dbPath, bytes);
 
-      const reopened = new MemoryService({ dbPath });
+      // THREE WAYS DAMAGE CAN BE VISIBLE, and which one occurs depends on WHERE the flipped byte lands, which in turn
+      // depends on the schema layout. An earlier version of this test assumed the file would always open and the damage
+      // would show up in `integrity_check` or a read; adding a column moved the byte into a region SQLite rejects at open
+      // time, and the test failed while the engine was behaving correctly.
+      //
+      //  1. opening throws -- SQLITE_CORRUPT or SQLITE_NOTADB. The strongest form: nothing is served at all.
+      //  2. `integrity_check` reports damage.
+      //  3. a read throws.
+      //
+      // What must NOT happen is the file opening cleanly, checking clean, reading clean, and returning correct-looking rows.
+      // That is the silent-corruption case this test exists to prevent, so the assertion below is written as a disjunction
+      // over the three, not as a requirement of one specific mechanism.
+      let visible = false;
+      let how = "";
+      let reopened: MemoryService | undefined;
       try {
-        const verdict = reopened.store.db.pragma("integrity_check", { simple: true });
-        // Either the check reports damage, or reading throws. Silently returning correct-looking rows would be
-        // the failure this test exists to prevent.
-        const damaged = verdict !== "ok";
-        let readFailed = false;
+        reopened = new MemoryService({ dbPath });
+      } catch (error) {
+        visible = true;
+        how = `open refused the file: ${(error as Error).message.slice(0, 80)}`;
+      }
+
+      if (reopened !== undefined) {
         try {
-          reopened.allNodesAsNodes();
-        } catch {
-          readFailed = true;
-        }
-        assert.ok(damaged || readFailed, "a corrupted page must be visible, not silently tolerated");
-      } finally {
-        try {
-          reopened.close();
-        } catch {
-          // A damaged file may refuse to close cleanly; that is the expected outcome, not a test failure.
+          const verdict = reopened.store.db.pragma("integrity_check", { simple: true });
+          if (verdict !== "ok") {
+            visible = true;
+            how = `integrity_check reported: ${String(verdict).slice(0, 80)}`;
+          } else {
+            try {
+              reopened.allNodesAsNodes();
+            } catch (error) {
+              visible = true;
+              how = `read threw: ${(error as Error).message.slice(0, 80)}`;
+            }
+          }
+        } finally {
+          try {
+            reopened.close();
+          } catch {
+            // Closing a damaged handle is allowed to fail; the verdict above is what this test is about.
+          }
         }
       }
+
+      assert.ok(visible, "a corrupted page was silently tolerated: the file opened, checked clean and read clean");
+      void how;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

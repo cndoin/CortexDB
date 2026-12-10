@@ -176,6 +176,8 @@ interface NodeRow {
   session_id: string;
   topic: string;
   created_commit: number;
+  /** Null unless archived. Kept separate from `invalidated_at`; see Store.setArchived. */
+  archived_at?: string | null;
 }
 
 function rowToNode(row: NodeRow): MemoryNode {
@@ -249,7 +251,16 @@ export class MemoryService {
     this.redactLedgerContent = options.redactLedgerContent === true;
     this.redirects = new TemporalRedirectIndex(this.store);
     this.readCorpusRows = this.store.db.transaction(() => ({
-      nodes: this.store.allNodes() as unknown as NodeRow[],
+      // ARCHIVED FACTS ARE EXCLUDED FROM THE CORPUS, AND THIS IS WHERE ARCHIVING ACTUALLY TAKES EFFECT.
+      //
+      // The corpus is what `indexCorpus` builds the inverted index and the graph from, and what every ranking is served from. A
+      // fact left in it is a candidate for every query no matter what the retention report recommended -- which is why the
+      // `archive` action was, until now, a recommendation with no mechanism behind it. Filtering here rather than at scoring
+      // time also means an archived fact costs nothing per query: it is not in the index at all.
+      //
+      // `allNodes` still returns them, so `getNode`, `history` and export keep working on an archived fact. Archiving hides a
+      // fact from search; it does not make it disappear.
+      nodes: (this.store.allNodes() as unknown as NodeRow[]).filter((row) => row.archived_at === null || row.archived_at === undefined),
       edges: this.store.allEdges(),
     }));
   }
@@ -1553,6 +1564,77 @@ export class MemoryService {
    * decision needs the same confirmation semantics as `op=erase`, and getting that wrong would make an automated
    * rule able to destroy history a human never approved. Until that path exists, this reports.
    */
+  /**
+   * Archive a fact, or restore it with `archived: false`.
+   *
+   * ARCHIVING IS THE MECHANISM `planRetention` ONLY RECOMMENDED. The retention report could say `archive` and nothing happened,
+   * because there was no column, no method, and the corpus read every row. Now the corpus excludes archived rows, so an archived
+   * fact stops being a candidate for every query while remaining readable through `getNode`, `history` and export.
+   *
+   * THE OPEN-VALIDITY REFUSAL WAS HERE AND WAS WRONG, and the way it was wrong is worth recording. `retention.ts` says a policy
+   * must never archive a fact whose validity is still open, and that is correct FOR A POLICY: an automatic rule able to hide a
+   * currently-true fact is how a system starts answering questions wrongly without deleting anything. But `evaluateRetention`
+   * already enforces it internally, so a policy can never propose such an archive in the first place.
+   *
+   * Duplicating the rule here made the method useless: an expired fact is already absent from the ranking (the temporal filter
+   * removes it), so archiving one had no observable effect, and archiving a live fact -- the only case with any effect -- was
+   * refused. Measured: archive(["live"]) returned `archived: 0, skipped: ["validity is still open"]` and the ranking did not
+   * change. A feature that can only act where nothing changes is not a feature.
+   *
+   * So the semantics are now: archiving is a MANUAL act with a reason the caller supplies, and the caller is the authority on
+   * whether a still-true fact should stop appearing in every search. That is exactly the "it is still true, I just do not want
+   * it in every answer" case, which nothing else in this engine can express.
+   *
+   * THE GUARDRAIL REFUSAL STAYS. Hiding a safety rule from retrieval would disable it, and a caller reaching for this method
+   * directly must not be able to do what the policy layer is forbidden from proposing. That asymmetry is deliberate: the engine
+   * may let a human make a judgement call about their own facts, and may never let anyone quietly disable a rule.
+   */
+  archive(
+    ids: string[],
+    options: { archived?: boolean; at?: number } = {},
+  ): { archived: number; restored: number; skipped: { id: string; reason: string }[] } {
+    const archived = options.archived !== false;
+    const at = new Date(options.at ?? this.fixedNow ?? Date.now()).toISOString();
+    const skipped: { id: string; reason: string }[] = [];
+    let changed = 0;
+    let restored = 0;
+
+    this.store.db.transaction(() => {
+      for (const id of ids) {
+        const row = this.store.getNode(id) as unknown as NodeRow | undefined;
+        if (row === undefined) {
+          skipped.push({ id, reason: "no such fact" });
+          continue;
+        }
+        if (archived) {
+          // Checked before anything else. `is_guardrail` rather than the stored `memory_type`, because a row can carry an empty
+          // or stale type while the flag is authoritative -- the same ordering `typeOf` uses in the engine.
+          if (Number(row.is_guardrail) === 1) {
+            skipped.push({ id, reason: "a guardrail is never archived; hiding it from retrieval would disable it" });
+            continue;
+          }
+          if (row.archived_at !== null && row.archived_at !== undefined) {
+            skipped.push({ id, reason: "already archived" });
+            continue;
+          }
+          this.store.setArchived(id, at);
+          changed++;
+        } else {
+          if (row.archived_at === null || row.archived_at === undefined) {
+            skipped.push({ id, reason: "not archived" });
+            continue;
+          }
+          this.store.setArchived(id, null);
+          restored++;
+        }
+      }
+    })();
+
+    // Only when something moved: touching it unconditionally would rebuild the index for a no-op call.
+    if (changed > 0 || restored > 0) this.corpus = undefined;
+    return { archived: changed, restored, skipped };
+  }
+
   planRetention(policy: RetentionPolicy, options: { now?: number } = {}) {
     return evaluateRetention(
       this.allNodesAsNodes(),

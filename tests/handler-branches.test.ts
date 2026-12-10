@@ -177,6 +177,54 @@ describe("manage: commit operations", () => {
     assert.equal(plan.decisions.some((decision) => decision.id === live.id), false);
   });
 
+  it("op=archive hides a fact from retrieval and can be undone", async () => {
+    // The op exists so the retention report's `archive` advice has a mechanism a human can invoke. Reaching it through the
+    // handler, not the service, is the point: this project has twice shipped a feature that worked at the service layer and
+    // was unreachable from every entry point.
+    const written = (await HANDLERS.memory_write(
+      { content: "the billing timeout is 28571 milliseconds", topic: "ops" },
+      ctx,
+    )) as { id: string };
+
+    const archived = (await HANDLERS.memory_manage({ op: "archive", id: written.id }, ctx)) as {
+      archived: number;
+      restored: number;
+      skipped: { id: string; reason: string }[];
+      note: string;
+    };
+    assert.equal(archived.archived, 1, `archive skipped: ${JSON.stringify(archived.skipped)}`);
+    assert.equal(archived.restored, 0);
+    assert.match(archived.note, /hides a fact from retrieval/);
+
+    // And the reversal, through the same op, because two ops for one edit would drift.
+    const restored = (await HANDLERS.memory_manage({ op: "archive", id: written.id, archived: false }, ctx)) as {
+      restored: number;
+    };
+    assert.equal(restored.restored, 1);
+  });
+
+  it("op=archive refuses a guardrail and says so in the payload", async () => {
+    // A guardrail is a standing instruction. Archiving one would remove it from the ranking, and the compiler injects
+    // guardrails by reading them from the store rather than by ranking -- so the refusal has to be at the op, and the
+    // reason has to be readable without the docs.
+    const rule = (await HANDLERS.memory_write(
+      { content: "never delete production data", is_guardrail: true },
+      ctx,
+    )) as { id: string };
+
+    const result = (await HANDLERS.memory_manage({ op: "archive", ids: [rule.id] }, ctx)) as {
+      archived: number;
+      skipped: { id: string; reason: string }[];
+      note: string;
+    };
+    assert.equal(result.archived, 0, "a guardrail was archived through the MCP op");
+    assert.ok(
+      result.skipped.some((entry) => entry.id === rule.id && entry.reason.includes("guardrail")),
+      `the refusal did not name the guardrail: ${JSON.stringify(result.skipped)}`,
+    );
+    assert.match(result.note, /Nothing changed/);
+  });
+
   it("reports nothing matched rather than an empty success", async () => {
     // An empty decision list with no explanation reads as "the policy ran and found nothing", which is right --
     // but a caller must be told the store was untouched, not left to infer it.

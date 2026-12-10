@@ -330,7 +330,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "capture", "promote"],
+          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote"],
           description: "Which maintenance operation.",
         },
         id: { type: "string", description: "op=related: the fact to walk from." },
@@ -365,7 +365,10 @@ export const CORE_TOOLS: ToolDefinition[] = [
           items: { type: "string" },
           description:
             "op=erase: facts to erase permanently. Unlike invalidation this removes every copy in this " +
-            "database, so it requires confirm: true.",
+            "database, so it requires confirm: true. " +
+            "op=archive: facts to hide from retrieval while keeping them readable. Unlike erase this is reversible: " +
+            "pass archived: false to restore. A guardrail is never archived, because hiding a safety rule from retrieval " +
+            "disables it.",
         },
         policy: {
           type: "string",

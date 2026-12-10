@@ -107,6 +107,10 @@ CREATE TABLE IF NOT EXISTS memory_nodes (
   topic             TEXT NOT NULL DEFAULT '',
   -- Module 09: the lifecycle profile. Empty means the row predates typing and reads as SEMANTIC.
   memory_type       TEXT NOT NULL DEFAULT '',
+  -- Module 18: archived facts stay true and stay readable, but stop being candidates for retrieval. Deliberately
+  -- NOT invalidated_at: invalidation says the fact stopped being true, archiving says it is still true and we simply
+  -- no longer want it in every search. Collapsing the two would make history unable to explain which happened.
+  archived_at       TEXT,
   created_commit    INTEGER NOT NULL DEFAULT 0
 );
 
@@ -382,6 +386,11 @@ export class Store {
           if (!nodeColumns.includes("memory_type")) {
             this.db.exec("ALTER TABLE memory_nodes ADD COLUMN memory_type TEXT NOT NULL DEFAULT ''");
           }
+          // Module 18: the same conditional shape, because a fresh database gets the column from SCHEMA and only an older
+          // file needs the ALTER. NULL means not archived, which is what every existing row is.
+          if (!nodeColumns.includes("archived_at")) {
+            this.db.exec("ALTER TABLE memory_nodes ADD COLUMN archived_at TEXT");
+          }
           this.db.exec(MIGRATE_V2_BACKFILL);
           this.db.exec(MIGRATE_V2_INDEXES);
           this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
@@ -560,6 +569,25 @@ export class Store {
     this.db
       .prepare("UPDATE memory_nodes SET invalidated_at = ? WHERE id = ?")
       .run(invalidatedAt, id);
+  }
+
+  /**
+   * Set or clear a fact's archive marker.
+   *
+   * ARCHIVING IS NOT INVALIDATION, and this is the whole reason the column exists separately. An invalidated fact stopped being
+   * true; an archived one is still true and still listed by `history` and `getNode`, it simply stops being a candidate for
+   * retrieval. Merging the two would leave `history` unable to say which of the two happened to a fact.
+   *
+   * `null` un-archives, which is why the parameter is nullable rather than there being a second method: restoring a fact to the
+   * search surface must not need a different code path from archiving it, or the two drift.
+   */
+  setArchived(id: string, archivedAt: string | null): void {
+    this.db.prepare("UPDATE memory_nodes SET archived_at = ? WHERE id = ?").run(archivedAt, id);
+  }
+
+  /** How many facts are archived, for a report that must not guess. */
+  archivedCount(): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM memory_nodes WHERE archived_at IS NOT NULL").get() as { n: number }).n;
   }
 
   /**
