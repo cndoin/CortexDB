@@ -183,6 +183,12 @@ if (check.verdict === "DENY") throw new Error(check.interpretation);
 | `memory_verify` | 安全策略验证 |
 | `memory_manage` | 授权后的管理操作 |
 
+在 MCP `memory_search` 或 REST `POST /v1/search` 传入
+`{"query":"为什么部署失败？","mode":"routed"}` 即可启用多路检索。返回的
+`route.execution` 列出各路径的执行状态、候选数和耗时。两个入口的上下文编译
+接口同样支持该模式。使用 `CORTEXDB_NEURAL=1` 加载本地模型后，路由可运行稠密向量路径。
+省略 `mode` 会沿用原有默认配置。[510 条查询对照与复现](docs/benchmarks/routed-retrieval-2026-12-10.md)。
+
 15 个旧工具名保留为**转发别名**，每个都带 `forwardsTo`，所以旧配置不会静默失效。
 
 `memory_verify` 的四种裁决里，`UNDECIDED` **不是通过**。它专用于「可能阻止了某个动作」的散装规则——

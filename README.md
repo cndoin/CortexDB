@@ -397,10 +397,10 @@ stored text. New batch commits record each change, and rollback rejects older co
 whose logs do not contain enough information to restore nodes and links exactly.
 Keep a database backup if you need to restore a point before one of those commits.
 
-| MCP setting | Behavior |
+| Setting | Behavior |
 |---|---|
-| `CORTEXDB_NEURAL=1` | Loads the bundled MiniLM encoder locally for context retrieval. The default uses sparse retrieval. |
-| `CORTEXDB_MODEL_DIR` | Locates the MiniLM cache. Use an absolute path if the client starts MCP outside the repo. The default is `./models`. |
+| `CORTEXDB_NEURAL=1` | Loads the bundled MiniLM encoder locally for MCP and REST. Enables the vector path and neural Blended retrieval when requested. |
+| `CORTEXDB_MODEL_DIR` | Overrides the bundled MiniLM directory. Use an absolute path for a custom directory when the client starts outside the repo. |
 | `CORTEXDB_TOKENIZER_PATH` | Loads the target generation model’s tokenizer from a local directory and counts the rendered context fragment. MCP reports `estimated` when this setting is absent. |
 | `CORTEXDB_HYBRID=1` | Enables experimental dense and lexical candidate fusion when neural retrieval is enabled. |
 
@@ -445,8 +445,6 @@ way to check that it starts on a machine where the paths are still unknown.
 
 | Tool | What it does |
 |---|---|
-| Tool | What it does |
-|---|---|
 | `memory_search` | Unified retrieval across lexical, entity, graph and (if loaded) dense paths |
 | `memory_write` | Store a fact; `replaces` closes predecessors and wires `REPLACED_BY` |
 | `memory_context` | Compile a task context under a whole-response token ceiling |
@@ -455,6 +453,15 @@ way to check that it starts on a machine where the paths are still unknown.
 | `memory_feedback` | Record an execution outcome; reinforces only what verifiably succeeded |
 | `memory_verify` | Check a proposed command against stored guardrails **before** running it |
 | `memory_manage` | Authorised maintenance: stats, conflicts, related, rollback, erase, retention, capture, promote |
+
+Use `{"query":"Why did the deployment fail?", "mode":"routed"}` with MCP
+`memory_search` or HTTP `POST /v1/search` to execute the adaptive plan. The response
+lists the planned paths and reports their execution status, candidate count and time.
+`memory_context` and `POST /v1/context` accept the same mode before compiling the
+ranked results. `lexical`, `semantic` and `graph` select individual strategies.
+Explicit `hybrid` runs lexical, graph and available vector retrieval. Explicit
+`blended` runs the single TC-SynPPR comparison path. Omit `mode` to keep the existing default.
+See the [paired 510-query comparison](docs/benchmarks/routed-retrieval-2026-12-10.md).
 
 Fifteen legacy names (`memory_upsert`, `memory_record_causal`, `memory_compile_context`,
 `memory_reinforce`, `memory_rollback`, `memory_log`, `memory_rollback_preview`, and others) still

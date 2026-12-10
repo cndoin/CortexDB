@@ -12,7 +12,7 @@ Both runs used clean commit `643192c780d68a2e67af79e487c69b7db74ce3b6`, generate
 
 Hybrid improved rule retrieval on 60 queries. It lost 13 points on 200 multi-hop queries (99.50% to 86.50%). TC-SynPPR P95 was 4.48 ms for Blended and 9.71 ms for Hybrid in these two runs, including query encoding. Timing varies with machine load. Both modes fell short of the planned 98% overall and 95% rule retrieval targets. Blended remains the benchmark default.
 
-This compares the two **TC-SynPPR seed selection modes** and single-system baselines. It does not evaluate adaptive multi-path fusion or policy enforcement. The independent `runPlan` helper in `retrieval-mixed.ts` is currently exercised by tests, while the service routes through `configForPlan` and a single retrieval call. It still needs a production integration and its own comparison.
+This compares the two **TC-SynPPR seed selection modes** and single-system baselines at `643192c`. The subsequent production multi-path integration has a [separate paired comparison](routed-retrieval-2026-12-10.md).
 
 ## Chinese and temporal coverage
 
