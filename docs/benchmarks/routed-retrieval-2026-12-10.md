@@ -1,8 +1,25 @@
 # Routed retrieval versus TC-SynPPR Blended
 
-CortexRouter RRF is available through MCP and REST with `mode: "routed"`. Keep the current default. In this paired 510-query run, the routed mode lost 50.20 percentage points of Recall@10 and its P95 latency was 3.70 times the Blended control.
+CortexRouter RRF is available through MCP and REST with `mode: "routed"`. Keep the current default while the routed mode misses the planned 98% overall and 95% rule Recall@10 gates and has higher P95 than Blended.
 
-| Final paired run | Recall@10 | NDCG@10 | MRR | P50 | P95 | Stale leak |
+## Current paired run
+
+| `43a9d72` | Recall@5 | Recall@10 | NDCG@10 | P50 | P95 | Stale leak |
+|---|---:|---:|---:|---:|---:|---:|
+| TC-SynPPR Blended | 95.10% | 95.69% | 70.09% | 3.48 ms | 4.56 ms | 0.00% |
+| CortexRouter RRF | 96.47% | 97.65% | 74.88% | 2.92 ms | 7.96 ms | 0.00% |
+
+Routed Recall@10 recovered to **99.50%** for multi-hop, **98.00%** for old-vocabulary migration, and **100.00%** for deep migration. Rule Recall@10 reached **83.33%**. Every Blended ranking matched its original archived result.
+
+- **`734fb0b`** keeps structural graph candidates through the cutoff and resolves an expired lexical match using its live replacement. Routed Recall@10 reached 96.86%, with P95 of 27.62 ms against Blended's 4.53 ms.
+- **`725cdef`** uses distinctive word postings to narrow adaptive lexical scoring and selects a dense shortlist when it contains enough live candidates. Routed Recall@10 reached 97.65%, with P95 of 7.27 ms against Blended's 4.49 ms. Recall@5 was 69.61% because rank fusion could still move graph-supported results down within the protected first ten.
+- **`43a9d72`** preserves the graph rank for the protected prefix and selects the effective successor before or after a scheduled replacement. The current table reports its paired results.
+
+The same 510 queries were reused across iterations. These results measure regression recovery and still need validation on an independent task set.
+
+## Historical integration comparison
+
+| `56150ce` | Recall@10 | NDCG@10 | MRR | P50 | P95 | Stale leak |
 |---|---:|---:|---:|---:|---:|---:|
 | TC-SynPPR Blended | 95.69% | 70.09% | 0.6160 | 10.83 ms | 22.63 ms | 0.00% |
 | CortexRouter RRF | 45.49% | 40.28% | 0.3863 | 58.26 ms | 83.68 ms | 0.00% |
@@ -33,4 +50,7 @@ npm run benchmark -- --local-neural --compare-routed --output-dir data/benchmark
 ```
 
 - [Initial raw results (gzip JSON)](results/2026-12-10/routed-initial.json.gz)
-- [Final raw results (gzip JSON)](results/2026-12-10/routed-final.json.gz)
+- [Initial integration's second run (gzip JSON)](results/2026-12-10/routed-final.json.gz)
+- [Structural and replacement recovery (gzip JSON)](results/2026-12-10/routed-structural.json.gz)
+- [Vocabulary shortlist run (gzip JSON)](results/2026-12-10/routed-shortlist.json.gz)
+- [Current order and effective-version run (gzip JSON)](results/2026-12-10/routed-ordered.json.gz)

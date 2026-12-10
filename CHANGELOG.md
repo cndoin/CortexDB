@@ -4,6 +4,7 @@
 
 ### Added
 
+- Routed retrieval protects graph-supported ranking, follows effective replacements for retired vocabulary, and narrows adaptive candidate scoring using distinctive query terms.
 - Opt-in adaptive retrieval in MCP and REST search and context compilation. Search reports the execution status and candidate count for each planned path. The paired benchmark compares the production path with TC-SynPPR Blended using the bundled neural model.
 - Reproducible local neural benchmark mode with Git and model provenance, paired seed-mode raw reports, and a command to score the Chinese, mixed-language, and temporal suites.
 - Chinese and mixed-language technical statements in candidate capture and Markdown import, with regression coverage for questions, tentative notes, and fenced examples.
