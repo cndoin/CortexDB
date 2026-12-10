@@ -179,6 +179,22 @@ describe("the routes are the same handlers the tools use", () => {
     assert.ok(route.execution.some(({ path }) => path === "lexical"));
   });
 
+  it("resolves retired vocabulary through the replacement chain without a time phrase", async () => {
+    service.upsert({ id: "old", content: "Polaris archive stores receipts", valid_from: "2026-01-01" });
+    service.upsert({ id: "middle", content: "Cygnus handles invoices", valid_from: "2026-02-01", replaces: ["old"] });
+    service.upsert({ id: "current", content: "Nimbus processes billing", valid_from: "2026-03-01", replaces: ["middle"] });
+    const base = await start();
+    const response = await call(base, "POST", "/v1/search", { query: "Polaris archive", mode: "routed", top_k: 1 });
+    assert.equal(response.status, 200);
+    const routed = response.body.result as {
+      ranked: { id: string; via: string }[];
+      route: { execution: { path: string; status: string; candidates: number }[] };
+    };
+    assert.deepEqual(routed.ranked.map(({ id }) => id), ["current"]);
+    assert.match(routed.ranked[0].via, /redirect/);
+    assert.ok(routed.route.execution.some(({ path, candidates }) => path === "redirect" && candidates === 1));
+  });
+
   it("verifies an action through REST and gets the real verdict", async () => {
     // `memory_verify` on a fresh store still has the builtin rules, so this exercises the guardrail path rather
     // than an empty one.

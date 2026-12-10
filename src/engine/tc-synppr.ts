@@ -653,7 +653,7 @@ export interface TransitionPlan {
   /** from node id -> list of [to node id, normalised probability] */
   transitions: Map<string, [string, number][]>;
   /** Nodes whose outgoing mass was redirected, and to where. */
-  redirects: Map<string, string>;
+  redirects: ReadonlyMap<string, string>;
   /** Nodes with no outgoing edges; their mass is redistributed to the seed vector. */
   dangling: Set<string>;
   /** Per-edge factor breakdown, for the inspector and the ablation. Absent on the v1 path. */
@@ -725,6 +725,15 @@ function resolveReplacements(corpus: IndexedCorpus): Map<string, string> {
 
 const replacementCache = new WeakMap<IndexedCorpus, Map<string, string>>();
 
+export function replacementDestinations(corpus: IndexedCorpus): ReadonlyMap<string, string> {
+  let redirects = replacementCache.get(corpus);
+  if (!redirects) {
+    redirects = resolveReplacements(corpus);
+    replacementCache.set(corpus, redirects);
+  }
+  return redirects;
+}
+
 /**
  * Cache of the query-INdependent transition plan.
  *
@@ -781,11 +790,7 @@ export function buildTransitions(
   }
 
   const transitions = new Map<string, [string, number][]>();
-  let redirects = replacementCache.get(corpus);
-  if (!redirects) {
-    redirects = resolveReplacements(corpus);
-    replacementCache.set(corpus, redirects);
-  }
+  const redirects = replacementDestinations(corpus);
   const dangling = new Set<string>();
 
   // The five-factor matrix. When `config.weights` is absent every factor is off and the

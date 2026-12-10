@@ -94,6 +94,17 @@ describe("fusion", () => {
     assert.ok(a.score > fused.find((entry) => entry.id === "b")!.score);
   });
 
+  it("keeps a protected graph candidate through the fused cutoff", () => {
+    const paths = [
+      pathResult("graph", 1, ["symptom", "cause"]),
+      pathResult("lexical", 1, ["symptom", "related"]),
+      pathResult("vector", 1, ["related", "symptom"]),
+    ];
+    assert.deepEqual(fuse(paths, { limit: 2 }).map(({ id }) => id), ["symptom", "related"]);
+    assert.deepEqual(fuse(paths, { limit: 2, protectedIds: new Set(["symptom", "cause"]) })
+      .map(({ id }) => id), ["symptom", "cause"]);
+  });
+
   it("records which path produced each contribution", () => {
     const fused = fuse([pathResult("graph", 1, ["a"])]);
     assert.deepEqual(fused[0].contributions.map((entry) => entry.path), ["graph"]);

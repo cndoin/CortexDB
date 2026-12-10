@@ -40,7 +40,7 @@
 import { buildTermCounts, cosine, lexicalTokens, porterStem, tokenize, weigh } from "./text.js";
 import type { MemoryNode, ScoredNode, SynPPRConfig } from "./types.js";
 import { configForPlan, type RoutePlan, type RoutePath } from "./router.js";
-import { LEXICAL_BASELINE, retrieve, termPostings, type IndexedCorpus } from "./tc-synppr.js";
+import { LEXICAL_BASELINE, SEED_ABSOLUTE_FLOOR, replacementDestinations, retrieve, termPostings, type IndexedCorpus } from "./tc-synppr.js";
 import { cosineSimilarity } from "./embedder.js";
 import { isAnswerableAt, isTrueAt } from "./temporal.js";
 
@@ -81,7 +81,7 @@ export interface FusedCandidate {
  * `k` is the standard 60. Lower values make the top of each list dominate; 60 is the published default and
  * changing it silently would make this fusion incomparable to every other RRF result.
  */
-export function fuse(results: PathResult[], options: { k?: number; limit?: number } = {}): FusedCandidate[] {
+export function fuse(results: PathResult[], options: { k?: number; limit?: number; protectedIds?: ReadonlySet<string> } = {}): FusedCandidate[] {
   const k = options.k ?? 60;
   const limit = options.limit ?? 50;
   const fused = new Map<string, FusedCandidate>();
@@ -103,7 +103,14 @@ export function fuse(results: PathResult[], options: { k?: number; limit?: numbe
     });
   }
 
-  return [...fused.values()]
+  const candidates = [...fused.values()];
+  if (options.protectedIds?.size) {
+    const bonus = candidates.reduce((highest, candidate) => Math.max(highest, candidate.score), 0);
+    for (const candidate of candidates) {
+      if (options.protectedIds.has(candidate.id)) candidate.score += bonus;
+    }
+  }
+  return candidates
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
       // A tie broken by id, so the order never depends on Map insertion.
@@ -289,6 +296,8 @@ export interface MixedRetrievalOptions {
   limit?: number;
   /** Query variants to run. */
   multiVector?: boolean;
+  /** Preserve candidates backed by structural evidence through the final cutoff. */
+  protect?: (paths: PathResult[]) => ReadonlySet<string>;
 }
 
 /** A path implementation: given a query variant, produce ranked candidates. */
@@ -335,7 +344,7 @@ export function runPlan(
   }
 
   return {
-    fused: fuse(results, { limit }),
+    fused: fuse(results, { limit, protectedIds: options.protect?.(results) }),
     paths: results,
     rewrites,
     tookMs: performance.now() - started,
@@ -365,10 +374,11 @@ export function executeRetrievalPlan(
   query: string,
   plan: RoutePlan,
   config: SynPPRConfig,
-  options: { historical: boolean; queryEmbedding?: Float32Array; embeddingFailed?: boolean },
+  options: { historical: boolean; adaptive?: boolean; queryEmbedding?: Float32Array; embeddingFailed?: boolean },
 ) {
   const queryVector = weigh(buildTermCounts(query), corpus.idf);
   let lexical: { id: string; score: number }[] | undefined;
+  let earlyLexicalMs = 0;
   const rank = <T extends { id: string; score: number }>(items: T[]): T[] =>
     items.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   const getLexical = () => {
@@ -397,6 +407,29 @@ export function executeRetrievalPlan(
   };
   const hasTemporalPath = plan.paths.some(({ path }) => path === "temporal");
   const isCandidate = options.historical && !hasTemporalPath ? atHistory : isLive;
+  let redirected: { id: string; score: number } | undefined;
+  // Resolve a strong old-vocabulary match even when the question has no temporal words.
+  // This uses the captured graph and only promotes a destination that is live at the query clock.
+  if (options.adaptive && !options.historical && !plan.paths.some(({ path }) => path === "graph")) {
+    const replacements = replacementDestinations(corpus);
+    if (replacements.size > 0) {
+      const started = performance.now();
+      const best = getLexical()[0];
+      earlyLexicalMs = performance.now() - started;
+      const predecessor = best && replacements.get(best.id);
+      const words = best && corpus.vectors.get(best.id)?.terms;
+      const destination = predecessor && best.score >= SEED_ABSOLUTE_FLOOR && !isLive(best.id) &&
+        tokenize(query).some((token) => words?.has(`w:${token}`)) ? predecessor : undefined;
+      if (destination && isLive(destination)) {
+        redirected = { id: destination, score: best.score };
+        plan.paths.push({ path: "redirect", weight: 1, limit: 1 });
+        plan.reasons.push("strongest lexical match is retired: followed its replacement chain");
+      }
+    }
+  }
+  const structural = options.adaptive &&
+    (plan.intent === "causal" || plan.intent === "relational" || plan.intent === "procedural" || plan.intent === "composite");
+  let protectGraph = false;
 
   return runPlan(query, (_text, limit, path) => {
     const started = performance.now();
@@ -432,6 +465,9 @@ export function executeRetrievalPlan(
           status = "skipped";
         }
         break;
+      case "redirect":
+        if (redirected) hits = [redirected];
+        break;
       case "graph": {
         const graphConfig = configForPlan(plan, { ...config, topK: limit });
         const graphOptions = { config: graphConfig, fuseGuardrails: false };
@@ -439,6 +475,8 @@ export function executeRetrievalPlan(
         const ranking = options.queryEmbedding && graph.seeds.length === 0
           ? retrieve(corpus, query, graphOptions).ranked
           : graph.ranked;
+        protectGraph = Boolean(structural && ranking.slice(0, config.topK)
+          .some(({ via }) => via === "graph" || via === "redirect"));
         hits = ranking.map(({ node, score }) => ({ id: node.id, score }));
         break;
       }
@@ -471,10 +509,20 @@ export function executeRetrievalPlan(
       path,
       weight: 0, // runPlan applies the configured weight.
       candidates: hits.map((hit) => ({ ...hit, path })),
-      tookMs: performance.now() - started,
+      tookMs: performance.now() - started + (path === "lexical" ? earlyLexicalMs : 0),
       status,
     };
-  }, { plan, limit: config.topK > 30 ? config.topK : 30 });
+  }, {
+    plan,
+    limit: Math.max(config.topK, 30),
+    protect(paths) {
+      if (redirected) return new Set([redirected.id]);
+      if (!protectGraph) return new Set();
+      plan.reasons.push("graph-supported candidates kept within the result cutoff");
+      return new Set(paths.find(({ path }) => path === "graph")?.candidates
+        .slice(0, config.topK).map(({ id }) => id));
+    },
+  });
 }
 
 /** Convert fused candidates back to the shape the compiler consumes. */

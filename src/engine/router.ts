@@ -42,7 +42,7 @@ export type QueryIntent =
 
 export interface RoutePath {
   /** Candidate generator to run. */
-  path: "lexical" | "entity" | "vector" | "graph" | "temporal" | "guardrail";
+  path: "lexical" | "entity" | "vector" | "graph" | "temporal" | "redirect" | "guardrail";
   /** Relative weight in the fusion. */
   weight: number;
   /** Upper bound on candidates this path may produce. */

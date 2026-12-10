@@ -1078,6 +1078,16 @@ export class MemoryService {
       hasEmbedder: neural !== undefined,
       latencyBudgetMs: options.latencyBudgetMs,
     }, { candidateLimit: Math.max(30, topK), ...options.router });
+    const adaptive = options.router?.force === undefined;
+    const fullWalkLimit = options.router?.fullWalkNodeLimit ?? 20_000;
+    if (adaptive && !options.latencyBudgetMs && !options.router?.latencyBudgetMs &&
+        plan.paths.some(({ path }) => path === "graph") &&
+        original.nodes.size > plan.nodeBudget && original.nodes.size <= fullWalkLimit &&
+        (plan.intent === "causal" || plan.intent === "relational" || plan.intent === "procedural")) {
+      plan.local = false;
+      plan.nodeBudget = original.nodes.size;
+      plan.reasons.push("structural query uses the full graph within the walk limit");
+    }
     if (!plan.local && plan.nodeBudget > 0 && original.nodes.size > plan.nodeBudget) {
       plan.local = true;
       plan.reasons.push(`graph walk limited to the planned ${plan.nodeBudget} nodes`);
@@ -1099,6 +1109,7 @@ export class MemoryService {
 
     const result = executeRetrievalPlan(corpus, text, plan, config, {
       historical: effectiveTime !== undefined && effectiveTime < now,
+      adaptive,
       queryEmbedding,
       embeddingFailed,
     });
