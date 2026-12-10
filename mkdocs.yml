@@ -1,0 +1,28 @@
+site_name: CortexDB Docs
+site_description: Run CortexDB, connect agents, and verify retrieval and data protection.
+site_url: https://cndoin.github.io/CortexDB/
+repo_url: https://github.com/cndoin/CortexDB
+docs_dir: docs
+site_dir: out/docs-site
+theme:
+  name: readthedocs
+  navigation_depth: 3
+plugins:
+  - search:
+      lang: [en, zh]
+markdown_extensions:
+  - admonition
+  - fenced_code
+  - tables
+  - toc:
+      permalink: true
+nav:
+  - Overview: index.md
+  - Quick start: quick-start.md
+  - Project isolation: project-isolation.md
+  - MCP compatibility: mcp-compatibility.md
+  - Local operations: local-operations.md
+  - Evaluation:
+      - Routed retrieval: benchmarks/routed-retrieval-2026-12-10.md
+      - Chinese and mixed-language retrieval: benchmarks/retrieval-2026-12-10.md
+  - Architecture decisions: decisions/README.md

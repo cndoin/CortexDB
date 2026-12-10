@@ -4,6 +4,8 @@
 
 ### Added
 
+- AES-256-GCM encryption for cached embeddings, including migration and SQLite page cleanup for existing caches. Key rotation preserves embedding reuse and encrypted rollback history.
+
 - Opt-in multi-tenant REST and MCP HTTP with a SQLite store per project, reader/writer/admin credentials, and MCP sessions bound to their initiating credential.
 - Metadata-only project mutation audit for REST and MCP, local incremental document and error-log capture, PDF/DOCX candidate import, and periodic consolidation with an explicit archive option.
 - Native amd64 and arm64 container smoke checks before publication, plus a non-publishing release verification path.

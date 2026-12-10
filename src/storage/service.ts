@@ -1254,6 +1254,7 @@ export class MemoryService {
       )
       .get() as { n: number; sealed: number | null };
     copies.push({ where: "commit_ops.before_json", encrypted: before.n === 0 || (before.sealed ?? 0) === before.n, rows: before.n });
+    copies.push({ where: "memory_embeddings.vector", ...this.store.embeddingEncryptionCoverage() });
 
     const uncovered = copies.filter((copy) => copy.rows > 0 && !copy.encrypted).map((copy) => copy.where);
     return { complete: uncovered.length === 0, encrypted: key, copies, uncovered };

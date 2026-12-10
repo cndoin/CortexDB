@@ -848,15 +848,17 @@ export const manage: ToolHandler = async (input, { service, now }) => {
         );
       }
 
-      return eraseFacts(
+      const report = eraseFacts(
         service.store.db,
         ids.map((id) => ({
           id,
           include_chain: Boolean(input.include_chain),
           reason: input.reason === undefined ? undefined : String(input.reason),
         })),
-        { now },
-      ) as unknown as Record<string, unknown>;
+        { now, encryptionKey: service.store.encryptionKeyForLedger },
+      );
+      if (report.erased.length) service.refresh(now);
+      return report as unknown as Record<string, unknown>;
     }
 
     default:

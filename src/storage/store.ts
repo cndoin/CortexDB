@@ -19,6 +19,10 @@
 
 import Database from "better-sqlite3";
 import { encryptText, decryptText, isEncrypted } from "./encryption.js";
+import {
+  decryptEmbedding, encryptEmbedding, EMBEDDING_SECURITY_SCHEMA, prepareEmbeddingEncryption,
+  verifyEmbeddingKey, type EmbeddingRow,
+} from "./embedding-encryption.js";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { lexicalTokens } from "../engine/text.js";
@@ -182,7 +186,7 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
 );
 `;
 
-export const STORAGE_SCHEMA_VERSION = 2;
+export const STORAGE_SCHEMA_VERSION = 3;
 
 const MIGRATE_V1 = `
   CREATE TABLE memory_ids (id TEXT PRIMARY KEY);
@@ -262,6 +266,7 @@ const MIGRATE_V2_INDEXES = `
  */
 export class Store {
   readonly db: Database.Database;
+  private readonly embeddingSecurity: boolean;
 
   /**
    * Whether this database actually has a queryable memory_fts table.
@@ -310,6 +315,11 @@ export class Store {
           }
           if (version === STORAGE_SCHEMA_VERSION) return;
 
+          if (version === 2) {
+            this.db.exec(EMBEDDING_SECURITY_SCHEMA);
+            this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
+            return;
+          }
           this.db.exec(SCHEMA);
 
           // ---------------------------------------------------------------- the optional FTS table
@@ -393,6 +403,9 @@ export class Store {
           }
           this.db.exec(MIGRATE_V2_BACKFILL);
           this.db.exec(MIGRATE_V2_INDEXES);
+          if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'memory_embedding_security'").get()) {
+            this.db.exec(EMBEDDING_SECURITY_SCHEMA);
+          }
           this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
         }).immediate();
 
@@ -431,6 +444,14 @@ export class Store {
         throw new Error(`encryptionKey must be 32 bytes, got ${options.encryptionKey.length}`);
       }
       this.encryptionKey = options.encryptionKey;
+      this.embeddingSecurity = this.db.prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'memory_embedding_security'",
+      ).get() !== undefined;
+      if (this.embeddingSecurity) {
+        prepareEmbeddingEncryption(this.db, this.encryptionKey, !options.readonly && options.migrate !== false);
+      } else if (this.encryptionKey && !options.readonly) {
+        throw new Error("Open this database with schema migration enabled before using encryption");
+      }
       if (this.encryptionKey === undefined) {
         const encrypted = this.db
           .prepare("SELECT COUNT(*) AS n FROM memory_nodes WHERE content LIKE 'cdbe1:%'")
@@ -539,6 +560,7 @@ export class Store {
     // `fullTextIndex:false` and `redactLedgerContent:true` the exhaustive scan finds the text in exactly one column,
     // `memory_nodes.content`, so encrypting at this single write point covers the whole database -- no FTS copy, no
     // ledger copy. The value written is ciphertext with a version prefix; `decryptRow` reverses it on the way out.
+    if (this.embeddingSecurity) verifyEmbeddingKey(this.db, this.encryptionKey);
     const row = this.encryptionKey === undefined ? node : { ...node, content: encryptText(String(node.content ?? ""), this.encryptionKey) };
     this.nodeUpsert.run({ memory_type: "", ...row });
 
@@ -877,17 +899,26 @@ export class Store {
     const found = new Map<string, Buffer>();
     if (keys.length === 0) return found;
 
+    const sealed = this.embeddingSecurity ? verifyEmbeddingKey(this.db, this.encryptionKey) : undefined;
     // Chunked so a 6,500-row corpus does not exceed SQLite's bound-parameter limit (999 by
     // default in older builds).
     const chunk = 500;
     const statement = this.db.prepare(
-      "SELECT key, vector FROM memory_embeddings WHERE key = ?"
+      `SELECT key, model, dimensions, vector, ${this.embeddingSecurity ? "encrypted" : "0 AS encrypted"}
+       FROM memory_embeddings WHERE key = ?`
     );
 
     for (let start = 0; start < keys.length; start += chunk) {
       for (const key of keys.slice(start, start + chunk)) {
-        const row = statement.get(key) as { key: string; vector: Buffer } | undefined;
-        if (row) found.set(row.key, Buffer.from(row.vector));
+        const row = statement.get(key) as EmbeddingRow | undefined;
+        if (!row) continue;
+        if (row.encrypted) {
+          if (!this.encryptionKey) throw new Error("An embedding is encrypted but no key was supplied");
+          found.set(row.key, decryptEmbedding(row, this.encryptionKey));
+        } else {
+          if (sealed) throw new Error("Plaintext embedding in an encrypted cache");
+          found.set(row.key, Buffer.from(row.vector));
+        }
       }
     }
 
@@ -900,20 +931,34 @@ export class Store {
   ): number {
     if (entries.length === 0) return 0;
 
-    const insert = this.db.prepare(
-      `INSERT OR REPLACE INTO memory_embeddings (key, model, dimensions, vector, created_at)
-       VALUES (?, ?, ?, ?, ?)`
-    );
+    const insert = this.db.prepare(this.embeddingSecurity
+      ? `INSERT OR REPLACE INTO memory_embeddings (key, model, dimensions, vector, created_at, encrypted)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      : `INSERT OR REPLACE INTO memory_embeddings (key, model, dimensions, vector, created_at)
+         VALUES (?, ?, ?, ?, ?)`);
     const now = new Date().toISOString();
 
     const write = this.db.transaction(() => {
+      if (this.embeddingSecurity) verifyEmbeddingKey(this.db, this.encryptionKey);
       for (const entry of entries) {
-        insert.run(entry.key, entry.model, entry.dimensions, entry.vector, now);
+        const key = this.encryptionKey;
+        const vector = key ? encryptEmbedding(entry, key) : entry.vector;
+        const args = [entry.key, entry.model, entry.dimensions, vector, now];
+        if (this.embeddingSecurity) args.push(Number(key !== undefined));
+        insert.run(...args);
       }
     });
-    write();
+    write.immediate();
 
     return entries.length;
+  }
+
+  embeddingEncryptionCoverage(): { rows: number; encrypted: boolean } {
+    const encryptedColumn = this.embeddingSecurity ? "COALESCE(SUM(encrypted), 0)" : "0";
+    const { rows, sealed } = this.db.prepare(
+      `SELECT COUNT(*) AS rows, ${encryptedColumn} AS sealed FROM memory_embeddings`,
+    ).get() as { rows: number; sealed: number };
+    return { rows, encrypted: rows === sealed };
   }
 
   /** How many vectors are cached, and for which models. */

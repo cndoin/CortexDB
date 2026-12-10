@@ -995,15 +995,31 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
     // second half of the operation impossible to distinguish from the first if anything went wrong. So the old key is read
     // from the environment as usual, and the NEW key is either generated or supplied explicitly -- never inferred.
     if (args.positionals.length) fail("usage: cortexdb db-rotate-key [--db <path>] [--new-key-file <path>] [--dry-run]");
+    if (args.flags.has("new-key-file") && !flagString(args.flags, "new-key-file")?.trim()) {
+      fail("--new-key-file requires a path");
+    }
     const { openDatabaseForRotation } = await import("../storage/rotation-cli.js");
     const outcome = await openDatabaseForRotation(database, {
       newKeyFile: flagString(args.flags, "new-key-file"),
       dryRun: args.flags.get("dry-run") === true,
     });
     line(JSON.stringify(outcome, null, 2));
+    if (!outcome.ok) process.exitCode = 1;
     return;
   }
 
+  if (args.command === "db-seal-vectors") {
+    if (args.positionals.length || !args.flags.has("db")) fail("usage: cortexdb db-seal-vectors --db <path>");
+    if (!existsSync(database)) fail("db-seal-vectors requires an existing database");
+    const flags = new Map(args.flags).set("encrypt", true);
+    const service = await openService(database, flags);
+    try {
+      line(JSON.stringify(service.store.embeddingEncryptionCoverage()));
+    } finally {
+      service.close();
+    }
+    return;
+  }
 
   // EXPORT AND IMPORT ARE A SEPARATE FAMILY FROM SNAPSHOT/RESTORE, and the distinction is worth stating in code.
   // `db-backup` copies the SQLite file, which is only readable by this engine. `db-export` writes a documented,
@@ -1218,9 +1234,10 @@ function helpCommand(): void {
   line(`  db-backup    Copy a live database to a new snapshot file`);
   line(`               with no path it rotates: writes a timestamped snapshot and keeps the newest 7 (--keep N)`);
   line(`  db-restore   Restore a snapshot to a new database file`);
-  line(`  db-rotate-key  Re-encrypt every fact under a new key (--dry-run reports first)`);
+  line(`  db-rotate-key  Rotate the key for facts, encrypted history and vectors (--dry-run reports first)`);
+  line(`  db-seal-vectors  Encrypt and scrub an existing SQLite vector cache (--db <path>)`);
   line(`               old key: CORTEXDB_ENCRYPTION_KEY or CORTEXDB_KEY_FILE; new key: --new-key-file, else generated`);
-  line(`  --encrypt    Accepted by any command: seals the database (drops the FTS index, redacts the ledger text)`);
+  line(`  --encrypt    Encrypt new fact text and upgrade the vector cache when opening a writable database`);
   line();
   line(bold("INSTALL OPTIONS"));
   line(`  --target <name>   all (default), ${agentDefinitions().map((a) => a.id).join(", ")}`);
@@ -1286,6 +1303,7 @@ export async function run(argv: string[]): Promise<void> {
     case "db-backup":
     case "db-restore":
     case "db-rotate-key":
+    case "db-seal-vectors":
       await databaseCommand(args);
       return;
     case "help":

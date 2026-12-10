@@ -63,6 +63,7 @@ const TEXT_INVENTORY: Record<string, { column: string; encrypted: boolean; note:
 const NO_TEXT_TABLES: Record<string, string> = {
   memory_edges: "ids, kind, weights, counters only",
   memory_embeddings: "key, model name, dimensions, a Float32 blob; a vector, not prose",
+  memory_embedding_security: "authenticated key check and migration state",
   memory_ids: "an id column and nothing else",
   memory_fts_data: "FTS5 shadow table: integer blocks",
   memory_fts_idx: "FTS5 shadow table: term index segments",

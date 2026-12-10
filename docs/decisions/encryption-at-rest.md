@@ -2,6 +2,8 @@
 
 ## Status
 
+Cached vector values now use authenticated encryption when a storage key is configured. [Current setup and migration](../local-operations.md#protect-an-existing-vector-cache)
+
 Accepted. Module 18's missing piece. The scope is deliberately narrower than "the database is encrypted", and this record exists
 mainly to state the gap in a way a reader can check.
 

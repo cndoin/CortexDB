@@ -1,0 +1,12 @@
+# CortexDB documentation
+
+CortexDB is a local-first memory engine for AI agents. It tracks when a fact was true and when it was recorded, follows relationships between facts, and compiles context within a token budget.
+
+- [Quick start](quick-start.md) to build the development preview and connect a client.
+- [Project isolation](project-isolation.md) to run REST and MCP with project-scoped credentials.
+- [MCP version compatibility](mcp-compatibility.md) for the supported handshake and the July 2026 protocol check.
+- [Local operations](local-operations.md) for capture, consolidation, vector encryption, key rotation and stability checks.
+- [Evaluation and reproduction](benchmarks/routed-retrieval-2026-12-10.md) to inspect retrieval metrics and rerun the comparison.
+- [Architecture decisions](decisions/README.md) to understand the storage and retrieval design.
+
+中文入口提供项目介绍和开发进度。[中文 README](https://github.com/cndoin/CortexDB/blob/next/cortexdb-v2/README.zh-CN.md) · [开发路线图](https://github.com/cndoin/CortexDB/blob/next/cortexdb-v2/ROADMAP.md)

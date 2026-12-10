@@ -373,6 +373,8 @@ See the [technical whitepaper](WHITEPAPER.md), the [architecture decision record
 [Chinese README](README.zh-CN.md), [roadmap](ROADMAP.md), [validation status](DEVELOPMENT_STATUS.md), and
 [changelog](CHANGELOG.md).
 
+The [documentation index](docs/index.md) links the preview setup, operating guides and evaluation reports. The Documentation workflow builds the searchable site and uploads a preview artifact.
+
 For continuous document capture, periodic consolidation and metadata-only project audit, see
 [local operations](docs/local-operations.md) and [project isolation](docs/project-isolation.md).
 
@@ -1020,13 +1022,10 @@ MIT
 
 ## Encryption at rest
 
-**What is encrypted:** the text of every memory, and the text in its version history. That is the user's own words.
+**What is encrypted with a configured key:** new fact text, encrypted history images and cached embedding values. Existing vector caches are migrated on the first writable open with a key.
 
-**What is not:** ids, timestamps, `memory_type`, `source`, `topic`, guard flags, edges and embeddings. These are ranking
-inputs; encrypting them means decrypting on every candidate, which is a different engine.
-
-The consequence, stated rather than glossed: an attacker with the database file learns the **shape** and **timing** of the
-corpus — how many facts, when they were written, what kinds, how they connect — but not what any of them say.
+IDs, timestamps, `memory_type`, `source`, topics, guard flags, edges and embedding metadata remain queryable in SQLite.
+The vector cache authenticates the stored model, dimensions and cache identifier along with each vector. [Upgrade and rotation instructions](docs/local-operations.md#protect-an-existing-vector-cache)
 
 | | |
 |---|---|
@@ -1054,10 +1053,7 @@ See [docs/decisions/encryption-at-rest.md](docs/decisions/encryption-at-rest.md)
 > `service.encryptionCoverage()` reports which case a database is in, computed from the file rather than from the options,
 > so a caller cannot believe it is covered when it is not.
 >
-> **What it does not cover, stated because it matters.** Ids, timestamps, `memory_type`, `source`, `topic`, guard flags,
-> edges and **embeddings** are not encrypted — they are ranking inputs, and a vector leaks semantics without the text. The file
-> is not encrypted as a file: an attacker still learns the shape and timing of the corpus. Encrypting the file itself would
-> cover all of that at once and remains a packaging decision.
+> SQLite file metadata remains readable. Older backups and snapshots keep the protection they had when they were created.
 >
 > **The ledger's history is sealed, not kept readable.** The pre-write text of a fact is the only record of what it said
 > before an update, so it cannot be dropped — rollback would restore the wrong value. It is encrypted instead, and rollback

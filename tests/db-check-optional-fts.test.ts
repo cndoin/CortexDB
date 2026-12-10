@@ -22,6 +22,7 @@ import { randomBytes } from "node:crypto";
 import Database from "better-sqlite3";
 
 import { MemoryService } from "../src/storage/service.js";
+import { STORAGE_SCHEMA_VERSION } from "../src/storage/store.js";
 import { inspectDatabase } from "../src/storage/maintenance.js";
 
 const NOW = Date.parse("2026-12-01T00:00:00.000Z");
@@ -54,7 +55,7 @@ describe("db-check on a database without the FTS index", () => {
           `so counting it as required makes the check fire on a correct file.`,
       );
       assert.equal(report.ok, true, "ok was false for a valid database");
-      assert.equal(report.schemaVersion, 2, `schemaVersion was ${report.schemaVersion}`);
+      assert.equal(report.schemaVersion, STORAGE_SCHEMA_VERSION);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

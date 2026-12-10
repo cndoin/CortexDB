@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { MemoryService } from "../src/storage/service.js";
+import { STORAGE_SCHEMA_VERSION } from "../src/storage/store.js";
 import {
   buildTimeline,
   canonicalInstant,
@@ -443,7 +444,7 @@ describe("historical state", () => {
           .map((column) => column.name);
         assert.ok(columns.includes("valid_to"));
         assert.ok(columns.includes("recorded_at"));
-        assert.equal(upgraded.store.db.pragma("user_version", { simple: true }), 2);
+        assert.equal(upgraded.store.db.pragma("user_version", { simple: true }), STORAGE_SCHEMA_VERSION);
 
         // Liveness is preserved exactly: the fact that was dead is still dead, and the one that
         // was live is still live. A migration that changed what the system believes would be

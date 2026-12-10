@@ -11,7 +11,7 @@ import { mkdirSync } from "node:fs";
 
 import Database from "better-sqlite3";
 
-import { decryptText, KEY_BYTES, isEncrypted, keyFingerprint } from "./encryption.js";
+import { KEY_BYTES, isEncrypted } from "./encryption.js";
 import { resolveEncryption } from "./encryption-policy.js";
 import { RotationFailure, rotateKey, type RotationReport } from "./rotation.js";
 
@@ -57,7 +57,7 @@ export async function openDatabaseForRotation(
     };
   }
 
-  const db = new Database(dbPath);
+  const db = new Database(dbPath, { fileMustExist: true, readonly: options.dryRun === true });
   try {
     const before = countPlaintext(db, dbPath);
 
@@ -91,35 +91,20 @@ export async function openDatabaseForRotation(
       newKey = randomBytes(KEY_BYTES);
       // Written beside the database, not into the default key directory: the file it protects is here, and a key somewhere else
       // is a key the user will not find when they need it.
-      newKeyFile = resolve(dirname(dbPath), `${dbPath.split(/[\\/]/).pop() ?? "memory"}.rotated.key`);
+      newKeyFile = resolve(dirname(dbPath), `${dbPath.split(/[\\/]/).pop() ?? "memory"}.rotated-${randomBytes(6).toString("hex")}.key`);
       if (options.dryRun !== true) {
         mkdirSync(dirname(newKeyFile), { recursive: true, mode: 0o700 });
-        writeFileSync(newKeyFile, newKey, { mode: 0o600 });
+        writeFileSync(newKeyFile, newKey, { flag: "wx", mode: 0o600, flush: true });
       }
     }
 
     if (options.dryRun === true) {
-      // Verify the old key can read everything, because that is the check most likely to fail and a dry run that skips it tells
-      // the user nothing they could not already guess.
-      const unreadable = countUnreadable(db, current.key);
       return {
-        ok: unreadable === 0,
+        ok: true,
         dryRun: true,
         before,
         newKeyFile,
-        error:
-          unreadable === 0
-            ? undefined
-            : `${unreadable} row(s) cannot be decrypted with the configured key, so rotation would refuse. Nothing was written.`,
-        report:
-          unreadable === 0
-            ? {
-                reencrypted: before.encrypted,
-                sealed: before.plaintext,
-                from: keyFingerprint(current.key).slice(0, 12),
-                to: keyFingerprint(newKey).slice(0, 12),
-              }
-            : undefined,
+        report: rotateKey(db, current.key, newKey, { dryRun: true }),
       };
     }
 
@@ -155,24 +140,10 @@ function countPlaintext(db: Database.Database, dbPath: string): { encrypted: num
 }
 
 function countCopies(dbPath: string): { encrypted: number; plaintext: number; total: number } {
-  const db = new Database(dbPath);
+  const db = new Database(dbPath, { fileMustExist: true, readonly: true });
   try {
     return countPlaintext(db, dbPath);
   } finally {
     db.close();
   }
-}
-
-function countUnreadable(db: Database.Database, key: Buffer): number {
-  const rows = db.prepare("SELECT content FROM memory_nodes").all() as { content: string }[];
-  let bad = 0;
-  for (const row of rows) {
-    if (!isEncrypted(row.content)) continue;
-    try {
-      decryptText(row.content, key);
-    } catch {
-      bad++;
-    }
-  }
-  return bad;
 }

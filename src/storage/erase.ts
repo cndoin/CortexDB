@@ -35,6 +35,8 @@
 import { createHash } from "node:crypto";
 import { embeddingKey } from "../engine/embedder.js";
 import type { Database } from "better-sqlite3";
+import { decryptText, isEncrypted } from "./encryption.js";
+import { verifyEmbeddingKey } from "./embedding-encryption.js";
 
 export interface EraseTarget {
   id: string;
@@ -64,7 +66,7 @@ export interface ErasureReport {
 export function eraseFacts(
   db: Database,
   targets: EraseTarget[],
-  options: { now: number; models?: string[] } = { now: Date.now() },
+  options: { now: number; models?: string[]; encryptionKey?: Buffer } = { now: Date.now() },
 ): ErasureReport {
   const nowIso = new Date(options.now).toISOString();
   const requested = targets.map((target) => target.id);
@@ -79,7 +81,8 @@ export function eraseFacts(
     SELECT from_id FROM memory_edges WHERE to_id = ? AND kind = 'REPLACED_BY'
   `);
   const deleteNode = db.prepare("DELETE FROM memory_nodes WHERE id = ?");
-  const deleteFts = db.prepare("DELETE FROM memory_fts WHERE id = ?");
+  const hasFts = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'memory_fts' AND type = 'table'").get();
+  const deleteFts = hasFts ? db.prepare("DELETE FROM memory_fts WHERE id = ?") : undefined;
   // The ledger is scrubbed rather than deleted: the FACT that a write happened is auditable history, the
   // CONTENT of that write is what the user asked us to remove. Replacing the payload with a tombstone keeps
   // the commit chain intact -- rollback still knows a row changed -- while removing the text.
@@ -89,15 +92,18 @@ export function eraseFacts(
            after_json  = CASE WHEN after_json  IS NULL THEN NULL ELSE '{"erased":true}' END
      WHERE target_kind = 'node' AND target_id = ?
   `);
-  const countOps = db.prepare(
-    "SELECT COUNT(*) AS n FROM commit_ops WHERE target_kind = 'node' AND target_id = ?",
+  const readOps = db.prepare(
+    "SELECT before_json, after_json FROM commit_ops WHERE target_kind = 'node' AND target_id = ?",
   );
   // Edges reference nodes with ON DELETE CASCADE, but the redirect index has its own table that does not.
   const deleteRedirects = db.prepare("DELETE FROM memory_redirects WHERE from_id = ? OR to_id = ?");
   const deleteEmbedding = db.prepare("DELETE FROM memory_embeddings WHERE key = ?");
-  const models = db.prepare("SELECT DISTINCT model FROM memory_embeddings").all() as { model: string }[];
-
   const run = db.transaction(() => {
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'memory_embedding_security'").get()) {
+      verifyEmbeddingKey(db, options.encryptionKey);
+    }
+    const models = db.prepare("SELECT DISTINCT model, dimensions FROM memory_embeddings").all() as
+      { model: string; dimensions: number }[];
     for (const target of targets) {
       const row = nodeSelect.get(target.id) as
         | { id: string; content: string; valid_from: string; recorded_at: string }
@@ -131,14 +137,27 @@ export function eraseFacts(
         // useless for proving that a specific request was honoured.
         digestParts.push(`${id}:${JSON.stringify(before.content).length}:${nowIso}`);
 
-        deleteFts.run(id);
+        deleteFts?.run(id);
         deleteRedirects.run(id, id);
-        // The vector cache is keyed on `embeddingKey(model, content)`, which is computable from the content we
-        // still have. Deleting it here is exact: every vector derived from this exact text is removed, for
-        // every model that has one. Leaving it would keep a float array whose key is a fingerprint of the
-        // erased string -- recoverable in the sense that it proves the text, even though it cannot invert to it.
-        for (const { model } of models) deleteEmbedding.run(embeddingKey(model, before.content));
-        ledgerEntries += Number((countOps.get(id) as { n: number }).n);
+        const operations = readOps.all(id) as { before_json: string | null; after_json: string | null }[];
+        if (models.length) {
+          const contents = new Set([before.content]);
+          for (const operation of operations) {
+            for (const image of [operation.before_json, operation.after_json]) {
+              const content = image ? JSON.parse(image)?.content : undefined;
+              if (typeof content === "string") contents.add(content);
+            }
+          }
+          for (const stored of contents) {
+            if (isEncrypted(stored) && !options.encryptionKey) throw new Error("A key is required to erase encrypted embeddings");
+            const content = options.encryptionKey ? decryptText(stored, options.encryptionKey) : stored;
+            for (const { model, dimensions } of models) {
+              deleteEmbedding.run(embeddingKey(`${model}:${dimensions}`, content));
+              deleteEmbedding.run(embeddingKey(model, content));
+            }
+          }
+        }
+        ledgerEntries += operations.length;
         scrubOps.run(id);
         deleteNode.run(id);
         versionsRemoved++;

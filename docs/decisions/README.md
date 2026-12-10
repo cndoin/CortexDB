@@ -1,7 +1,7 @@
 # Architecture decision records
 
 An ADR records a decision that was hard to make, the alternatives that were rejected, and what would have to change for
-the decision to be revisited. It is not a design document — the [whitepaper](../WHITEPAPER.md) is that — and it is not a
+the decision to be revisited. For the complete design, see the [whitepaper](https://github.com/cndoin/CortexDB/blob/next/cortexdb-v2/WHITEPAPER.md). It is not a
 changelog, which records what changed rather than why.
 
 **Why these exist here.** This repository makes a large number of small, consequential choices, and the reasoning behind

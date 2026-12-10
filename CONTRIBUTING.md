@@ -103,3 +103,15 @@ Security issues go to the address in [SECURITY.md](SECURITY.md), not to a public
 
 Contributions are MIT, matching the project. By opening a pull request you confirm you have the right to
 submit the code under that licence.
+
+## Documentation preview
+
+Install the pinned documentation builder and generate the static site from the repository root.
+
+```sh
+python -m pip install -r requirements-docs.txt
+python -m mkdocs build --strict
+python -m mkdocs serve
+```
+
+The Documentation workflow uploads `cortexdb-docs` for branch and pull request previews. To publish on GitHub Pages, set the repository's Pages source to GitHub Actions and run the Documentation workflow on the default branch.

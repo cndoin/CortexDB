@@ -23,6 +23,18 @@ cortexdb db-consolidate --db ./memory.db --policy 'archive-idle:2592000000' --in
 
 The first command previews duplicate groups and retention decisions. The second evaluates the policy at startup and hourly, and applies archive decisions for expired memories. Guardrails and constraints are excluded. Duplicate facts remain available for review. Erasure is always a recommendation in consolidation and requires a separate explicit operation. You can restore an archived fact with `memory_manage`, `op=archive`, `archived=false` and its ID.
 
+## Protect an existing vector cache
+
+```sh
+cortexdb db-seal-vectors --db ./memory.db
+```
+
+Use the database's existing `CORTEXDB_KEY_FILE` or `CORTEXDB_ENCRYPTION_KEY` if it already has encrypted data. The command reports the protected vector count. A normal writable startup with encryption configured performs the same upgrade once. Stop other connections before upgrading so CortexDB can rebuild SQLite pages and truncate the WAL. If a live reader blocks cleanup, close it and reopen with the same key to resume.
+
+The operation protects cached vector bytes in the active SQLite database. Model names, dimensions, cache identifiers and other table metadata remain readable. Earlier copies in backups, filesystem snapshots or exported files need their own retention policy. An existing database can also retain plaintext fact text and FTS index entries from before encryption was enabled. [SQLite VACUUM](https://sqlite.org/lang_vacuum.html)
+
+Stop database writers before key rotation. Run `cortexdb db-rotate-key --db ./memory.db --dry-run` to check the configured key and get counts for live facts, encrypted history and embeddings. The actual rotation reports the new key file. Configure that key for every process that reopens the database.
+
 ## Verify a local container build
 
 ```sh

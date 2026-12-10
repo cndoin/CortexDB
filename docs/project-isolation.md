@@ -62,7 +62,7 @@ The services return HTTP 401 for missing or invalid credentials. REST returns HT
 
 Set `CORTEXDB_HTTP_RATE_LIMIT` and optionally `CORTEXDB_HTTP_RATE_WINDOW_MS` to limit requests per credential. REST and MCP enforce separate budgets. MCP counts protocol requests such as initialization and allows an authenticated owner to close a session even when its budget is exhausted.
 
-Existing standalone databases continue to use their current settings in single-project mode. Tenancy uses its own storage roots and credentials. The network endpoints in tenancy mode exclude server-side file and Git imports and shared webhooks. Use the trusted local CLI with an explicit project database path for filesystem operations. For text encryption, configure the same pre-provisioned `CORTEXDB_ENCRYPTION_KEY` or existing `CORTEXDB_KEY_FILE` for both services. At-rest protection for vector data requires an encrypted volume.
+Existing standalone databases continue to use their current settings in single-project mode. Tenancy uses its own storage roots and credentials. The network endpoints in tenancy mode exclude server-side file and Git imports and shared webhooks. Use the trusted local CLI with an explicit project database path for filesystem operations. For text and vector-cache encryption, configure the same pre-provisioned `CORTEXDB_ENCRYPTION_KEY` or existing `CORTEXDB_KEY_FILE` for both services. [Upgrade an existing cache](local-operations.md#protect-an-existing-vector-cache)
 
 ## Project audit
 

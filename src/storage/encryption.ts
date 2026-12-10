@@ -13,17 +13,15 @@
  *
  * COVERAGE, stated so it can be checked rather than assumed:
  *   encrypted    content, and content in the version history
- *   not          ids, timestamps, memory_type, source, topic, guards, edges, embeddings
+ *   metadata     ids, timestamps, memory_type, source, topic, guards and edges remain readable
  *
- * The honest consequence: an attacker with the file learns the SHAPE of the corpus and its timing, not its words. A design that
- * claims more than that would have to encrypt the index too, and this one says it does not.
+ * The embedding cache has its own authenticated binary format in embedding-encryption.ts.
  *
  * THE KEY LIFECYCLE, which is the part that usually goes wrong:
  *   - 32 random bytes per database, generated on first use.
  *   - Stored in a separate file with mode 0600 where the OS supports it, never beside the ciphertext in the same directory by
  *     default. An env var can supply the key instead, for deployments that manage secrets properly.
- *   - Every ciphertext carries a VERSION BYTE. Rotation writes new versions and re-encrypts lazily; a key can therefore be
- *     retired without a migration window that keeps the old key alive.
+ *   - Ciphertext includes its format version. Rotation rewrites current values and encrypted history in one transaction.
  *   - AES-256-GCM with a random 12-byte IV per value, which authenticates the ciphertext: a tampered value fails to decrypt
  *     rather than decrypting to garbage that then ranks.
  *
@@ -36,7 +34,7 @@
  * see, because the alternative is serving corrupt or unreadable memory as if it were fine.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 
@@ -117,7 +115,7 @@ export function loadOrCreateKey(
   if (fromEnv) return { key: fromEnv, created: false, path: "" };
 
   const path = defaultKeyPath(dbPath, env);
-  if (existsSync(path)) {
+  const readKey = (): KeyLoadResult => {
     const bytes = readFileSync(path);
     if (bytes.length !== KEY_BYTES) {
       throw new EncryptionFailure({
@@ -126,16 +124,22 @@ export function loadOrCreateKey(
       });
     }
     return { key: bytes, created: false, path };
-  }
+  };
+  if (existsSync(path)) return readKey();
 
   const key = randomBytes(KEY_BYTES);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, key, { mode: 0o600 });
-  // writeFileSync's mode is subject to umask, so set it explicitly where the OS honours it.
+  const temporary = `${path}.${randomBytes(12).toString("hex")}.tmp`;
   try {
-    chmodSync(path, 0o600);
-  } catch {
-    // Windows has no POSIX mode; the file is still outside the database directory.
+    writeFileSync(temporary, key, { flag: "wx", mode: 0o600, flush: true });
+    try {
+      linkSync(temporary, path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return readKey();
+      throw error;
+    }
+  } finally {
+    rmSync(temporary, { force: true });
   }
   return { key, created: true, path };
 }
