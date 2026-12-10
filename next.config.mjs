@@ -1,8 +1,16 @@
+import { fileURLToPath } from "node:url";
+
+const installedPackage = /[/\\]node_modules[/\\]/.test(fileURLToPath(import.meta.url));
+const packageRoot = fileURLToPath(new URL(".", import.meta.url));
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // better-sqlite3 is a native module: bundling it produces a build that succeeds and a
   // server that dies at runtime looking for a compiled binding it cannot find.
   serverExternalPackages: ["better-sqlite3"],
+  // The npm package includes the Inspector source. SWC otherwise skips TypeScript
+  // under node_modules when the installed CLI builds the Inspector on first use.
+  ...(installedPackage ? { transpilePackages: ["cortexdb"] } : {}),
 
   // The engine is written for Node ESM, where relative imports MUST carry the `.js`
   // extension (`import ... from "./types.js"` even though the file is `types.ts`). Webpack
@@ -14,6 +22,8 @@ const nextConfig = {
   //
   // Rewriting the extension in the bundler keeps ONE source of truth for the engine.
   webpack: (config) => {
+    // Next's tsconfig alias resolver skips requests originating in node_modules.
+    config.resolve.alias = { ...config.resolve.alias, "@": packageRoot };
     config.resolve.extensionAlias = {
       ".js": [".ts", ".tsx", ".js"],
       ...(config.resolve.extensionAlias ?? {}),

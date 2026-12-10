@@ -94,7 +94,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node dist/cli.js --version
+          test "$(node dist/cli.js --version)" = "$(node -p "require('./package.json').version")"
           node dist/cli.js doctor
           # `install --dry-run` must never write. Against a runner home with no agent configs this proves
           # detection degrades to "skipped" rather than creating files.

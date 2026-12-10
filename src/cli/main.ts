@@ -122,7 +122,8 @@ function parseArgs(argv: string[]): ParsedArgs {
     positionals.push(token);
   }
 
-  return { command: positionals[0] ?? "help", positionals: positionals.slice(1), flags };
+  const command = positionals[0] ?? (flags.has("version") || flags.has("v") ? "version" : "help");
+  return { command, positionals: positionals.slice(1), flags };
 }
 
 function flagString(flags: Map<string, string | true>, name: string): string | undefined {
@@ -1169,9 +1170,9 @@ export async function run(argv: string[]): Promise<void> {
       return;
     case "mcp":
       await mcpCommand(args);
+      return;
     case "serve":
       await serveCommand(args);
-      return;
       return;
     case "db-check":
     case "db-checkpoint":

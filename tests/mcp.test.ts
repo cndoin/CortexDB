@@ -217,7 +217,7 @@ it("loads advisory rules without a context query over the MCP stdio transport", 
   const client = new Client({ name: "cortexdb-test", version: "1" });
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", "tsx", fileURLToPath(new URL("../src/mcp/server.ts", import.meta.url))],
+    args: ["--import", "tsx", fileURLToPath(new URL("../src/cli-entry.ts", import.meta.url)), "mcp", "--db", dbPath],
     env: { CORTEXDB_PATH: dbPath },
     stderr: "ignore",
   });

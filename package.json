@@ -61,6 +61,7 @@
     "cortexdb": "dist/cli.js"
   },
   "exports": {
+    "./package.json": "./package.json",
     ".": {
       "types": "./dist/sdk/client.d.ts",
       "default": "./dist/sdk/client.js"
