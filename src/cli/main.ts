@@ -901,6 +901,23 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
     return;
   }
 
+  if (args.command === "db-rotate-key") {
+    // ROTATION NEEDS TWO KEYS, AND THEY MUST NOT BOTH COME FROM THE AMBIENT ENVIRONMENT.
+    //
+    // Reading the old key from CORTEXDB_ENCRYPTION_KEY and then writing a new one over the same variable would make the
+    // second half of the operation impossible to distinguish from the first if anything went wrong. So the old key is read
+    // from the environment as usual, and the NEW key is either generated or supplied explicitly -- never inferred.
+    if (args.positionals.length) fail("usage: cortexdb db-rotate-key [--db <path>] [--new-key-file <path>] [--dry-run]");
+    const { openDatabaseForRotation } = await import("../storage/rotation-cli.js");
+    const outcome = await openDatabaseForRotation(database, {
+      newKeyFile: flagString(args.flags, "new-key-file"),
+      dryRun: args.flags.get("dry-run") === true,
+    });
+    line(JSON.stringify(outcome, null, 2));
+    return;
+  }
+
+
   // EXPORT AND IMPORT ARE A SEPARATE FAMILY FROM SNAPSHOT/RESTORE, and the distinction is worth stating in code.
   // `db-backup` copies the SQLite file, which is only readable by this engine. `db-export` writes a documented,
   // versioned JSON document that another tool can read, and `db-import` merges one into a store. Snapshot is for
@@ -1074,6 +1091,9 @@ function helpCommand(): void {
   line(`  db-import    Merge an export into a database (--dry-run reports first)`);
   line(`  db-backup    Copy a live database to a new snapshot file`);
   line(`  db-restore   Restore a snapshot to a new database file`);
+  line(`  db-rotate-key  Re-encrypt every fact under a new key (--dry-run reports first)`);
+  line(`               old key: CORTEXDB_ENCRYPTION_KEY or CORTEXDB_KEY_FILE; new key: --new-key-file, else generated`);
+  line(`  --encrypt    Accepted by any command: seals the database (drops the FTS index, redacts the ledger text)`);
   line();
   line(bold("INSTALL OPTIONS"));
   line(`  --target <name>   all (default), ${agentDefinitions().map((a) => a.id).join(", ")}`);
@@ -1129,6 +1149,7 @@ export async function run(argv: string[]): Promise<void> {
     case "db-import":
     case "db-backup":
     case "db-restore":
+    case "db-rotate-key":
       await databaseCommand(args);
       return;
     case "help":

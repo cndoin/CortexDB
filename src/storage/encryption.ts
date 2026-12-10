@@ -44,7 +44,8 @@ import { homedir } from "node:os";
 export const ENCRYPTION_VERSION = 1;
 
 const ALGORITHM = "aes-256-gcm";
-const KEY_BYTES = 32;
+/** A key is 32 bytes; exported so callers can state the requirement without repeating the number. */
+export const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 

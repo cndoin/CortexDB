@@ -1057,4 +1057,13 @@ See [docs/decisions/encryption-at-rest.md](docs/decisions/encryption-at-rest.md)
 > loses its text. Both are recoverable; a silent plaintext copy is not.
 >
 > **`cortexdb db-check` verifies it.** On a sealed database it reports `ok` with the text in one place; it also reports
+>
+> **Rotating the key.** `cortexdb db-rotate-key [--dry-run] [--new-key-file <path>]`. The old key comes from the same
+> variables above; the new one is generated and written to `<database>.rotated.key` beside the file unless you supply it.
+> It **verifies every encrypted row decrypts under the old key first**, then rewrites in one transaction — so a wrong key or a
+> file holding two keys is refused with the offending rows named, and nothing is written. Afterwards the old key no longer
+> opens the database, which is what makes rotating worth doing. `--dry-run` reports the counts and touches nothing.
+>
+> It does not encrypt `commit_ops.before_json`, embeddings, ids or timestamps — see the ADR for why each is excluded — and it
+> cannot help if the old key is already lost.
 > `encrypted`/`complete` via `service.encryptionCoverage()`, which is computed from the file rather than from the options.
