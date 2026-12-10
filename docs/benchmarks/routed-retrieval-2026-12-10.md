@@ -49,6 +49,17 @@ The real MCP stdio server and REST CLI were also checked with the bundled model.
 npm run benchmark -- --local-neural --compare-routed --output-dir data/benchmarks --suffix .routed-comparison
 ```
 
+The preview branch replaced a synthetic credential fixture during push-protection cleanup. The raw reports keep the SHA actually measured. For a checkout from GitHub, use the corresponding revision below. The retrieval and benchmark source is identical for each pair.
+
+| Recorded SHA | Preview SHA |
+|---|---|
+| `643192c` | `a57afb6` |
+| `6e5a7a6` | `3245fb5` |
+| `56150ce` | `94ac36a` |
+| `734fb0b` | `1fa05a4` |
+| `725cdef` | `4362d63` |
+| `43a9d72` | `87b565b` |
+
 - [Initial raw results (gzip JSON)](results/2026-12-10/routed-initial.json.gz)
 - [Initial integration's second run (gzip JSON)](results/2026-12-10/routed-final.json.gz)
 - [Structural and replacement recovery (gzip JSON)](results/2026-12-10/routed-structural.json.gz)

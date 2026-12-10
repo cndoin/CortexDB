@@ -1,5 +1,11 @@
 # V2 验证状态
 
+## 2026-12-10 开发分支预览版
+
+- Windows x64、Node 26.13.1、npm 11.20.0 上从干净源码验证安装和 CLI 构建。在独立 npm 项目安装打包产物，验证 CLI 版本、TypeScript SDK 导入、MCP stdio、REST、Inspector 首次构建以及随包附带的 510 条查询评测数据。
+- 通过 1,462 项 Node 测试、17 项 Python SDK 测试和 25 项 Chromium E2E。Docker Desktop daemon 在本次验收时不可用，容器镜像待构建验证。
+- 为通过 GitHub 推送保护，替换了未推送历史中的一条合成测试夹具。原始评测保留实际运行时的提交号，并记录了[可从开发分支检出的对应版本](docs/benchmarks/routed-retrieval-2026-12-10.md#reproduce)。
+
 ## 2026-12-10 多跳与版本路由复验
 
 - 多跳请求保留有传播证据的图候选及顺序。最强词法命中已退役版本时，路由只返回查询时刻已生效的替代者。REST 回归覆盖三段替换链和计划切换的半开边界。
