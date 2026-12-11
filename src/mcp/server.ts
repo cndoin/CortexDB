@@ -14,11 +14,11 @@
 
 import { resolve } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { Server as ModernServer } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { httpOptionsFromEnv, startHttpTransport } from "./http.js";
 import { loadTenancy, permitsProjectTool, type ProjectGrant, type TenantAccess } from "./tenancy.js";
 import {
-  type CallToolRequest,
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -308,25 +308,35 @@ function remapLegacy(name: string, input: Record<string, unknown>): Record<strin
 
 type ServiceProvider = () => Promise<MemoryService>;
 type ProjectConnection = { tenancy: TenantAccess; grant: ProjectGrant };
+const serverInfo = { name: "cortexdb", version: "0.1.0" };
+
+function listTools(project?: ProjectConnection) {
+  return { tools: ALL_TOOLS.filter((tool) => {
+    if (!project) return !readOnly || !tool.writes;
+    return tool.name === "memory_manage" ||
+      permitsProjectTool(project.grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] });
+  }) };
+}
 
 function createProtocolServer(getService: ServiceProvider, project?: ProjectConnection): Server {
-  const server = new Server(
-    { name: "cortexdb", version: "0.1.0" },
-    { capabilities: { tools: {} } },
-  );
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: ALL_TOOLS.filter((tool) => {
-      if (!project) return !readOnly || !tool.writes;
-      return tool.name === "memory_manage" ||
-        permitsProjectTool(project.grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] });
-    }),
-  }));
-  server.setRequestHandler(CallToolRequestSchema, (request) => handleTool(request, getService, project));
+  const server = new Server(serverInfo, { capabilities: { tools: {} } });
+  server.setRequestHandler(ListToolsRequestSchema, async () => listTools(project));
+  server.setRequestHandler(CallToolRequestSchema, ({ params }) => handleTool(params, getService, project));
   return server;
 }
 
-async function handleTool(request: CallToolRequest, getService: ServiceProvider, project?: ProjectConnection) {
-  const { name: requestedName, arguments: args } = request.params;
+function createModernServer(getService: ServiceProvider, project?: ProjectConnection): ModernServer {
+  const server = new ModernServer(serverInfo, { capabilities: { tools: {} } });
+  server.setRequestHandler("tools/list", () => listTools(project));
+  server.setRequestHandler("tools/call", ({ params }) => handleTool(params, getService, project));
+  return server;
+}
+
+async function handleTool(
+  { name: requestedName, arguments: args }: { name: string; arguments?: Record<string, unknown> },
+  getService: ServiceProvider,
+  project?: ProjectConnection,
+) {
   const rawInput = (args ?? {}) as Record<string, unknown>;
 
   const ok = (payload: unknown) => ({
@@ -392,11 +402,16 @@ async function main() {
   const getLegacyService = service && legacyProvider(service);
 
   if (httpOptions) {
-    const running = await startHttpTransport((grant) => {
-      if (tenancy && grant) return createProtocolServer(() => tenancy.service(grant), { tenancy, grant });
+    const connection = (grant?: ProjectGrant): [ServiceProvider, ProjectConnection?] => {
+      if (tenancy && grant) return [() => tenancy.service(grant), { tenancy, grant }];
       if (!getLegacyService) throw new Error("Project credential required");
-      return createProtocolServer(getLegacyService);
-    }, { ...httpOptions, tenancy });
+      return [getLegacyService];
+    };
+    const running = await startHttpTransport((grant) => createProtocolServer(...connection(grant)), {
+      ...httpOptions,
+      tenancy,
+      modernServer: (grant) => createModernServer(...connection(grant)),
+    });
     let closing = false;
     const shutdown = async () => {
       if (closing) return;
@@ -426,9 +441,8 @@ async function main() {
     return;
   }
 
-  const transport = new StdioServerTransport();
   if (!getLegacyService) throw new Error("Database unavailable");
-  await createProtocolServer(getLegacyService).connect(transport);
+  serveStdio(() => createModernServer(getLegacyService));
 
   // stdout is the protocol channel: a stray console.log here corrupts the MCP stream.
   // Diagnostics go to stderr, where the client can log them without breaking framing.

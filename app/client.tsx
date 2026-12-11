@@ -22,6 +22,7 @@ import {
 
 import { localeOf, otherLocale, stringsFor, type Locale } from "./i18n.js";
 import { otherMode, resolveMode, type ThemeMode } from "./theme.js";
+import RetrievalComparison from "./retrieval-comparison";
 
 /** Short local time for a timeline label: date plus minute, no seconds. */
 function shortTime(iso: string): string {
@@ -35,7 +36,7 @@ function shortTime(iso: string): string {
   });
 }
 
-type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff";
+type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff" | "comparison";
 
 interface MemoryNode {
   id: string;
@@ -510,7 +511,7 @@ export default function Inspector() {
         </span>
       </header>
 
-      <nav className="flex shrink-0 gap-0.5 border-b border-line bg-panel px-2">
+      <nav className="flex shrink-0 gap-0.5 overflow-x-auto whitespace-nowrap border-b border-line bg-panel px-2">
         {(
           [
             ["graph", t.tabGraph, Network],
@@ -519,6 +520,7 @@ export default function Inspector() {
             ["commits", t.tabCommits, GitCommitVertical],
             ["conflicts", t.tabConflicts, AlertTriangle],
             ["benchmark", t.tabBenchmark, BarChart3],
+            ["comparison", t.tabComparison, Search],
             ["verify", t.tabVerify, ShieldCheck],
             ["diff", t.tabDiff, GitCompareArrows],
           ] as [Tab, string, typeof Network][]
@@ -553,6 +555,7 @@ export default function Inspector() {
       ) : null}
 
       <main className="min-h-0 flex-1 overflow-y-auto p-3">
+        {tab === "comparison" ? <RetrievalComparison locale={locale} /> : null}
         {tab === "graph" ? (
           <div className="mx-auto max-w-6xl">
             <div className="mb-3 flex gap-2">

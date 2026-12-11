@@ -41,6 +41,7 @@ export interface Strings {
   readonly tabBenchmark: string;
   readonly tabVerify: string;
   readonly tabDiff: string;
+  readonly tabComparison: string;
 
   // Stats
   readonly statFacts: string;
@@ -127,6 +128,7 @@ const EN: Strings = {
   tabBenchmark: "Benchmark",
   tabVerify: "Guardrail",
   tabDiff: "Diff",
+  tabComparison: "Retrieval",
 
   statFacts: "Facts",
   statLive: "Live",
@@ -204,6 +206,7 @@ const ZH: Strings = {
   tabBenchmark: "基准",
   tabVerify: "策略",
   tabDiff: "对比",
+  tabComparison: "检索对比",
 
   statFacts: "事实",
   statLive: "有效",

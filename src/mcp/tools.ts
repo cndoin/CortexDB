@@ -37,11 +37,12 @@
  */
 
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import type { Tool } from "@modelcontextprotocol/server";
 import { RETRIEVAL_MODES } from "../engine/router.js";
 
 const retrievalModeSchema = {
   type: "string",
-  enum: RETRIEVAL_MODES,
+  enum: [...RETRIEVAL_MODES],
   description:
     "auto keeps the existing default. blended uses one TC-SynPPR solve. routed executes the adaptive plan and fuses candidates. " +
     "lexical, graph and semantic select an individual retrieval strategy; hybrid explicitly combines lexical, graph and available vectors.",
@@ -50,11 +51,7 @@ const retrievalModeSchema = {
 export interface ToolDefinition {
   name: string;
   description: string;
-  inputSchema: {
-    type: "object";
-    properties: Record<string, unknown>;
-    required?: string[];
-  };
+  inputSchema: Tool["inputSchema"] & { properties: NonNullable<Tool["inputSchema"]["properties"]> };
   /** True when the tool mutates the store, so a read-only connection can refuse it. */
   writes: boolean;
   /** Which core tool this one forwards to, when it is a legacy alias. */

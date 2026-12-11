@@ -1,13 +1,15 @@
 # MCP version compatibility
 
-The current server uses TypeScript SDK 1.29.0. We checked the compiled CLI over Streamable HTTP against the handshake protocol and the newer stateless wire format.
+The compiled CLI supports the `2026-07-28` stateless protocol and the `2025-11-25` handshake. Both HTTP versions share the configured MCP endpoint, and stdio selects a version when the client connects.
 
 | Probe | Observed result |
 | --- | --- |
-| SDK client using the `2025-11-25` handshake | Connected, listed the CortexDB tools and called `memory_manage` with `op=stats`. |
-| `2026-07-28` stateless `server/discover` | Returned HTTP 400 and JSON-RPC error `-32000` because the server expected initialization. |
+| SDK 1.29.0 over HTTP | The existing session-based client can list tools and make authenticated calls. |
+| SDK 2.5.0 pinned to `2026-07-28` over HTTP | Discovery, tool listing, write and search work without an MCP session ID. |
+| SDK 2.5.0 pinned to `2026-07-28` over stdio | The compiled CLI negotiates the pinned version, lists tools and returns project statistics. |
+| HTTP request for an unsupported revision | HTTP 400 includes JSON-RPC code `-32022` and a supported-version list. |
 
-Clients that support both protocol eras can fall back to the handshake when a modern request receives a legacy error. MCP clients limited to the stateless revision require a server upgrade. Compatibility for the newer revision depends on per-request metadata, method headers and stateless discovery. Maintaining backwards compatibility also requires preserving the current handshake paths and testing project credentials across both paths. [MCP versioning and compatibility](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) · [Streamable HTTP binding](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
+Both HTTP modes use the same bearer authentication, rate limits and project grants. A stateless request authenticates independently and uses its credential's project and role. The SDK handles discovery, request metadata and HTTP method headers. [MCP versioning and compatibility](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) · [TypeScript SDK migration guide](https://ts.sdk.modelcontextprotocol.io/v2/migration/support-2026-07-28)
 
 ## Reproduce the stateless probe
 
@@ -25,3 +27,5 @@ curl -i http://127.0.0.1:7334/mcp \
   -H 'Mcp-Method: server/discover' \
   -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"revision-probe","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
+
+The response includes a discovery result. If bearer authentication is configured, include the appropriate Authorization header on every request.

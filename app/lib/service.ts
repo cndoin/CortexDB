@@ -8,6 +8,7 @@
 
 import { resolve } from "node:path";
 import { databasePath } from "@/src/storage/location";
+import { ENCRYPTION_IMPLIED_OPTIONS, resolveEncryption } from "@/src/storage/encryption-policy";
 import { MemoryService } from "@/src/storage/service";
 
 const globalForDb = globalThis as unknown as {
@@ -19,7 +20,12 @@ export function getService(): MemoryService {
     const demo = process.env.CORTEXDB_DEMO === "1" &&
       !process.env.CORTEXDB_PATH && process.env.CORTEXDB_NAMESPACE === undefined;
     const path = databasePath(resolve(process.cwd(), "data", demo ? "demo.db" : "cortexdb.db"));
-    const service = new MemoryService({ dbPath: path });
+    const encryption = resolveEncryption(path, { requested: process.env.CORTEXDB_ENCRYPT === "1" });
+    const service = new MemoryService({
+      dbPath: path,
+      encryptionKey: encryption.key,
+      ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
+    });
 
     if (demo) {
       service.store.db.transaction(() => {

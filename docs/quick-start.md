@@ -46,4 +46,6 @@ Restart the client and ask it to search CortexDB for the billing database. For a
 node dist/cli.js ui --db ./data/memory.db --port 3333
 ```
 
-Open the loopback address printed by the command to inspect retrieval, context, timeline and commit history.
+Open the loopback address printed by the command to inspect retrieval, context, timeline and commit history. In the **Retrieval** tab, pick two modes and run a query to compare their top results, overlap and executed paths at the same reference time.
+
+For a database protected by a key file or environment key, pass the same encryption configuration to the Inspector. Use `ui --encrypt` to select the default key file recorded for that database.

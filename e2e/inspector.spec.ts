@@ -1,5 +1,26 @@
 import { test, expect } from "@playwright/test";
 
+test("compares real retrieval runs and offers the translated Inspector controls", async ({ page, request }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-comparison").click();
+  await page.getByRole("textbox", { name: "Query" }).fill("billing timeout");
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  const blended = page.getByTestId("comparison-blended");
+  const routed = page.getByTestId("comparison-routed");
+  await expect(blended).toContainText("ninety seconds");
+  await expect(routed).toContainText("ninety seconds");
+  await expect(blended).toContainText(/\d+\.\d+ ms/);
+  await expect(routed).toContainText(/lexical|graph/);
+  await expect(page.getByText("Shared results")).toBeVisible();
+  await page.getByTestId("locale-toggle").click();
+  await expect(page.getByRole("heading", { name: "检索算法对比" })).toBeVisible();
+
+  const invalid = await request.post("/api/compare-retrieval", {
+    data: { query: "billing timeout", left: "blended", right: "blended" },
+  });
+  expect(invalid.status()).toBe(400);
+});
+
 /**
  * End-to-end tests for the inspector.
  *

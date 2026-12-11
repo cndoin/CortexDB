@@ -128,7 +128,7 @@ function routeForce(mode: RetrievalMode) {
  * who wanted ids paid for a token-budgeted envelope -- and hid the distinction that matters: search says
  * what the store knows, context fits it into what you can afford.
  */
-export const search: ToolHandler = async (input, { service, now, countTokens }) => {
+export const search = async (input: Record<string, unknown>, { service, now, countTokens }: HandlerContext) => {
   const query = requires(input, "query");
   const topK = Math.max(1, Math.trunc(Number(input.top_k ?? 20)) || 20);
   const asOf = optionalInstant(input, "as_of");

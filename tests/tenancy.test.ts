@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client as ModernClient, StreamableHTTPClientTransport as ModernTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport as ModernStdioTransport, getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { startHttpTransport } from "../src/mcp/http.js";
 import { loadTenancy, TenantAccess, type ProjectRole } from "../src/mcp/tenancy.js";
@@ -194,6 +196,80 @@ test("an unavailable opted-in audit log stops project mutations before opening t
   const grant = tenancy.authenticate({ authorization: `Bearer ${f.writer.token}` })!;
   await assert.rejects(tenancy.runTool(grant, "rest", "memory_write", {}, () => tenancy.service(grant)), /audit log unavailable/);
   assert.equal(existsSync(f.root), false);
+});
+
+test("the compiled MCP HTTP CLI serves stateless discovery, writes and isolated tool calls", { timeout: 20_000 }, async (t) => {
+  const f = fixture(t);
+  const endpoint = await launch(t, ["mcp"], f.file, /(http:\/\/127\.0\.0\.1:\d+\/mcp)/);
+  const clients: ModernClient[] = [];
+  t.after(async () => { await Promise.all(clients.map((client) => client.close())); f.remove(); });
+  const revision = "2026-07-28";
+  const connect = async (token: string) => {
+    const client = new ModernClient({ name: "modern-test", version: "1" }, { versionNegotiation: { mode: { pin: revision } } });
+    clients.push(client);
+    const transport = new ModernTransport(new URL(endpoint), { requestInit: { headers: { authorization: `Bearer ${token}` } } });
+    await client.connect(transport);
+    assert.equal(client.getNegotiatedProtocolVersion(), revision);
+    assert.equal(transport.sessionId, undefined);
+    return client;
+  };
+
+  const writer = await connect(f.writer.token);
+  const reader = await connect(f.reader.token);
+  const other = await connect(f.otherTenant.token);
+  assert.ok((await writer.listTools()).tools.some(({ name }) => name === "memory_write"));
+  assert.ok(!(await reader.listTools()).tools.some(({ name }) => name === "memory_write"));
+  const content = "The modern endpoint stores a jade telescope.";
+  const write = { name: "memory_upsert", arguments: { content } };
+  assert.match(JSON.stringify(await reader.callTool(write)), /Project role does not permit/);
+  assert.match(JSON.stringify(await writer.callTool(write)), /jade telescope/);
+  const read = { name: "memory_search", arguments: { query: "jade telescope" } };
+  assert.match(JSON.stringify(await reader.callTool(read)), /jade telescope/);
+  assert.doesNotMatch(JSON.stringify(await other.callTool(read)), /The modern endpoint stores a jade telescope/);
+
+  const probe = (options: { version?: string; authorization?: string; origin?: string } = {}) => {
+    const version = options.version ?? revision;
+    return fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", accept: "application/json, text/event-stream",
+        "mcp-method": "server/discover", "mcp-protocol-version": version,
+        ...(options.authorization ? { authorization: options.authorization } : {}),
+        ...(options.origin ? { origin: options.origin } : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "server/discover",
+        params: { _meta: { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} } },
+      }),
+    });
+  };
+  assert.equal((await probe()).status, 401);
+  const authorization = `Bearer ${f.reader.token}`;
+  assert.equal((await probe({ authorization, origin: "https://untrusted.example" })).status, 403);
+  const unavailable = await probe({ authorization, version: "2099-01-01" });
+  assert.equal(unavailable.status, 400);
+  const refused = await unavailable.json();
+  assert.equal(refused.error.code, -32022);
+  assert.ok(refused.error.data.supported.includes(revision));
+});
+
+test("the compiled stdio CLI serves a pinned modern SDK client", { timeout: 15_000 }, async (t) => {
+  const f = fixture(t);
+  t.after(f.remove);
+  const revision = "2026-07-28";
+  const client = new ModernClient({ name: "stdio-test", version: "1" }, { versionNegotiation: { mode: { pin: revision } } });
+  const transport = new ModernStdioTransport({
+    command: process.execPath, args: ["dist/cli.js", "mcp", "--db", join(f.dir, "stdio.db")], env: getDefaultEnvironment(),
+  });
+  try {
+    await client.connect(transport);
+    assert.equal(client.getNegotiatedProtocolVersion(), revision);
+    assert.ok((await client.listTools()).tools.some(({ name }) => name === "memory_search"));
+    const stats = await client.callTool({ name: "memory_manage", arguments: { op: "stats" } });
+    assert.doesNotMatch(JSON.stringify(stats), /"isError":true/);
+  } finally {
+    await client.close();
+  }
 });
 
 test("MCP HTTP charges scoped credentials independently and allows an exhausted owner to close its session", async (t) => {

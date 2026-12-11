@@ -4,6 +4,9 @@
 
 ### Added
 
+- MCP 2026-07-28 stateless discovery and tool calls over HTTP and stdio, with the existing session protocol and project roles available on the same HTTP endpoint.
+- Inspector panel for side-by-side comparison of retrieval strategies using the current database.
+
 - AES-256-GCM encryption for cached embeddings, including migration and SQLite page cleanup for existing caches. Key rotation preserves embedding reuse and encrypted rollback history.
 
 - Opt-in multi-tenant REST and MCP HTTP with a SQLite store per project, reader/writer/admin credentials, and MCP sessions bound to their initiating credential.

@@ -26,6 +26,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { ProjectGrant, TenantAccess } from "./tenancy.js";
 import { RateLimiter, rateLimitFromEnv, type RateLimitOptions } from "./rate-limit.js";
+import { modernHttp, type ModernServerFactory } from "./modern-http.js";
 
 export interface HttpTransportOptions {
   /** Port to listen on. 0 asks the OS for a free one, which is what the tests use. */
@@ -45,6 +46,7 @@ export interface HttpTransportOptions {
   /** Body size cap in bytes. A memory write is text; 1 MiB is generous and bounds a hostile request. */
   maxBodyBytes?: number;
   rateLimit?: RateLimitOptions;
+  modernServer?: ModernServerFactory;
 }
 
 export interface RunningHttpTransport {
@@ -106,6 +108,7 @@ export async function startHttpTransport(
 
   // Session id -> transport. Bounded by the number of live clients, and cleaned up on close.
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; credential?: string }>();
+  const modern = options.modernServer && modernHttp(options.modernServer, host, maxBody);
 
   const httpServer = createServer((req, res) => {
     void handle(req, res).catch(() => {
@@ -167,6 +170,30 @@ export async function startHttpTransport(
       }
     }
 
+    try {
+      const body = await readBody(req, maxBody);
+      if (await modern?.tryHandle(req, res, url, body, grant)) return;
+      await serveLegacy(req, res, body, grant);
+    } catch (error) {
+      if (res.headersSent) {
+        if (!res.writableEnded) res.destroy();
+        return;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      const overflow = /exceeded \d+ bytes/.test(message);
+      const isClientFault = overflow || /not valid JSON/.test(message);
+      res.writeHead(overflow ? 413 : isClientFault ? 400 : 500, {
+        "content-type": "application/json",
+        ...(overflow ? { connection: "close" } : {}),
+      }).end(JSON.stringify({
+        jsonrpc: "2.0",
+        error: { code: isClientFault ? -32700 : -32603, message: isClientFault ? message : "Internal error" },
+        id: null,
+      }));
+    }
+  }
+
+  async function serveLegacy(req: IncomingMessage, res: ServerResponse, body: unknown, grant?: ProjectGrant) {
     // ONE TRANSPORT PER SESSION, REUSED ACROSS REQUESTS.
     //
     // The first version of this created a transport per REQUEST, which looked stateless and was wrong: MCP is
@@ -219,51 +246,7 @@ export async function startHttpTransport(
       transport = created;
     }
 
-    try {
-      await transport.handleRequest(req, res, await readBody(req, maxBody));
-    } catch (error) {
-      if (!res.headersSent) {
-        // ------------------------------------------------------------------ client faults are not server faults
-        //
-        // MEASURED DEFECT this corrects. `readBody` rejects with two different errors that mean two different things:
-        // "request body was not valid JSON" (the CLIENT sent something unparseable) and "request body exceeded N bytes"
-        // (the CLIENT sent too much). Both were answered 500. A 500 tells a caller the SERVER is broken and invites a retry
-        // of a request that will always fail the same way -- and it hides a real client bug behind a server-fault signal,
-        // which is exactly what a monitoring dashboard should not report as our outage.
-        //
-        // The distinction is made by the same narrow reasoning as `clientErrorStatus` in rest.ts: only messages this
-        // transport itself produces for a bad body become 400. Anything else -- a protocol implementation error, a thrown
-        // TypeError, a store failure -- stays 500, because guessing "client error" for a crash would hide a bug from the
-        // caller AND from the logs.
-        const message = error instanceof Error ? error.message : String(error);
-        const isClientFault =
-          /not valid JSON/.test(message) || /exceeded \d+ bytes/.test(message);
-        const status = isClientFault ? 400 : 500;
-        res.writeHead(status, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            error: {
-              // -32700 is JSON-RPC's "parse error", which is what a malformed body is. Using -32603 (internal error) for a
-              // client's syntax mistake tells a JSON-RPC client to treat its own bad request as our fault.
-              code: isClientFault ? -32700 : -32603,
-              message,
-            },
-            id: null,
-          }),
-        );
-      }
-    }
-
-    // NO `finally { transport.close() }` HERE, and its absence is deliberate.
-    //
-    // The first version had one, and it broke every request after the handshake: closing the transport
-    // discards the negotiated protocol version and capability set, so the next request found an
-    // uninitialized session and answered "Server not initialized" with a 400. A per-request close is only
-    // correct for a stateless protocol, and MCP is not one.
-    //
-    // The transport lives as long as its session. It is closed by the client sending DELETE, or by
-    // `close()` below when the server shuts down -- never per request.
+    await transport.handleRequest(req, res, body);
   }
 
   await new Promise<void>((resolve, reject) => {
@@ -283,6 +266,7 @@ export async function startHttpTransport(
     path,
     token,
     close: async () => {
+      await modern?.close();
       // Sessions first, then the listener: a transport still handling a request when the socket closes
       // would surface as a client-side reset rather than a clean shutdown.
       await Promise.all([...sessions.values()].map(({ transport }) => transport.close().catch(() => undefined)));
@@ -298,8 +282,7 @@ export async function startHttpTransport(
  * Read a request body with a hard cap.
  *
  * A cap rather than a timeout: a slow-loris body and a large body are different problems, and only one of them
- * is solved by waiting. Exceeding the cap destroys the socket rather than buffering, because a caller who sends
- * more than a megabyte of JSON to a memory server is not going to be served correctly by a bigger buffer.
+ * is solved by waiting. Once the cap is reached, stop collecting bytes and return a response that closes the connection.
  */
 function readBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -311,17 +294,19 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
     const chunks: Buffer[] = [];
     let total = 0;
 
-    req.on("data", (chunk: Buffer) => {
+    const receive = (chunk: Buffer) => {
       total += chunk.length;
       if (total > maxBytes) {
-        req.destroy();
+        req.off("data", receive);
+        req.off("end", completed);
+        req.resume();
         reject(new Error(`request body exceeded ${maxBytes} bytes`));
         return;
       }
       chunks.push(chunk);
-    });
+    };
 
-    req.on("end", () => {
+    const completed = () => {
       const text = Buffer.concat(chunks).toString("utf8");
       if (text.trim() === "") {
         resolve(undefined);
@@ -332,8 +317,10 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
       } catch {
         reject(new Error("request body was not valid JSON"));
       }
-    });
+    };
 
+    req.on("data", receive);
+    req.once("end", completed);
     req.on("error", reject);
   });
 }

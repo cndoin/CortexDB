@@ -211,13 +211,10 @@ describe("body limits", () => {
         method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer t" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_write", arguments: { content: oversized } } }),
-      }).catch(() => null);
-
-      // Either a 500 with an error body or a destroyed socket. What must NOT happen is the 2 KB body being
-      // accepted, because the cap exists to bound a hostile request rather than to be advisory.
-      if (response) {
-        assert.ok(response.status >= 400, `an oversized body was accepted with ${response.status}`);
-      }
+      });
+      assert.equal(response.status, 413);
+      assert.equal(response.headers.get("connection"), "close");
+      await response.text();
     } finally {
       await running.close();
       rmSync(dir, { recursive: true, force: true });

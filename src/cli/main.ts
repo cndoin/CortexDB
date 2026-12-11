@@ -900,6 +900,7 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
 
   ensureParentDirectory(dbPath);
   process.env.CORTEXDB_PATH = dbPath;
+  if (args.flags.has("encrypt")) process.env.CORTEXDB_ENCRYPT = "1";
 
   const packageRoot = PACKAGE_ROOT;
   const nextBin = resolveNextBin(packageRoot);

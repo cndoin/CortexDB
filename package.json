@@ -31,6 +31,7 @@
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.11",
@@ -48,6 +49,7 @@
     "typescript": "^5.9.3"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@playwright/test": "^1.65.2",
     "autoprefixer": "^10.4.21",
     "tsx": "^4.20.6"
