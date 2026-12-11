@@ -27,6 +27,7 @@ import RetrievalComparison from "./retrieval-comparison";
 import PortabilityPanel from "./portability-panel";
 import PolicyPanel from "./policy-panel";
 import ModelPanel from "./model-panel";
+import DatabaseStatusPanel from "./database-status-panel";
 import TokenUsagePanel, { emptyTokenUsage } from "./token-usage-panel";
 
 /** Short local time for a timeline label: date plus minute, no seconds. */
@@ -42,7 +43,14 @@ function shortTime(iso: string): string {
 }
 
 type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff" | "comparison" | "management";
-type ManagementTab = "portability" | "policies" | "models" | "tokens";
+type ManagementTab = "portability" | "policies" | "models" | "tokens" | "database";
+
+interface RollbackPreview {
+  commitId: number;
+  commits: { id: number; message: string }[];
+  changes: { target: string; summary: string }[];
+  receipt: string;
+}
 
 interface MemoryNode {
   id: string;
@@ -362,6 +370,12 @@ export default function Inspector() {
 
   const [commits, setCommits] = useState<Commit[]>([]);
   const [rollbackMessage, setRollbackMessage] = useState<string | null>(null);
+  const [rollbackPreview, setRollbackPreview] = useState<RollbackPreview | null>(null);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [correction, setCorrection] = useState<MemoryNode | null>(null);
+  const [correctedText, setCorrectedText] = useState("");
+  const [correcting, setCorrecting] = useState(false);
+  const [corrected, setCorrected] = useState(false);
 
   const [bench, setBench] = useState<BenchPayload | null>(null);
 
@@ -454,25 +468,60 @@ export default function Inspector() {
     }
   }
 
-  async function doRollback(commitId: number) {
+  async function doRollback(commitId: number, receipt?: string) {
     setRollbackMessage(null);
-    const response = await fetch("/api/commits", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "rollback", commit_id: commitId }),
-    });
-    const data = await response.json();
-
-    if (!response.ok) {
-      setError(data.error ?? "rollback failed");
-      return;
+    setRollbackPreview(null);
+    setError(null);
+    setRollbackBusy(true);
+    try {
+      const response = await fetch("/api/commits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: receipt ? "rollback" : "rollback-preview", commit_id: commitId, receipt }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      if (receipt) {
+        setRollbackMessage(isChinese ? `已回滚 ${data.undone} 个提交，逆序执行 ${data.ops} 项操作。` : `Reverted ${data.undone} commit(s), replaying ${data.ops} operation(s) in reverse.`);
+        refreshManagementData();
+      } else {
+        setRollbackPreview(data);
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setRollbackBusy(false);
     }
+  }
 
-    setRollbackMessage(
-      `Reverted ${data.undone} commit(s), replaying ${data.ops} operation(s) in reverse.`
-    );
-    await loadMemories();
-    await loadCommits();
+  function beginCorrection(node: MemoryNode) {
+    setError(null);
+    setCorrected(false);
+    setCorrection(node);
+    setCorrectedText(node.content);
+    setTab("timeline");
+  }
+
+  async function applyCorrection() {
+    if (!correction) return;
+    setError(null);
+    setCorrecting(true);
+    try {
+      const response = await fetch("/api/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "correct", id: correction.id, original: correction.content, content: correctedText }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      setCorrection(null);
+      setCorrected(true);
+      refreshManagementData();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setCorrecting(false);
+    }
   }
 
   const refreshManagementData = () => {
@@ -486,6 +535,7 @@ export default function Inspector() {
     ["policies", isChinese ? "策略" : "Policies"],
     ["models", isChinese ? "模型" : "Models"],
     ["tokens", isChinese ? "Token 统计" : "Token usage"],
+    ["database", isChinese ? "数据库状态" : "Database status"],
   ] as const;
 
   const liveNodes = nodes.filter((node) => node.invalidated_at === null);
@@ -601,6 +651,7 @@ export default function Inspector() {
           {managementTab === "portability" && <PortabilityPanel locale={locale} onImported={refreshManagementData} />}
           {managementTab === "policies" && <PolicyPanel locale={locale} onChanged={refreshManagementData} />}
           {managementTab === "models" && <ModelPanel locale={locale} />}
+          {managementTab === "database" && <DatabaseStatusPanel locale={locale} />}
           {managementTab === "tokens" && <TokenUsagePanel locale={locale} usage={tokenUsage} onReset={() => setTokenUsage(emptyTokenUsage)} />}
         </div>}
         {tab === "graph" ? (
@@ -918,6 +969,19 @@ export default function Inspector() {
 
         {tab === "timeline" ? (
           <div className="mx-auto max-w-5xl">
+            {corrected && <p role="status" className="mb-3 text-sm">{isChinese ? "已保存新版本。" : "Corrected memory saved."}</p>}
+            {correction && <form className="mb-3 space-y-3 rounded border border-line bg-panel p-3" data-testid="correction-form"
+              onSubmit={(event) => { event.preventDefault(); void applyCorrection(); }}>
+              <label className="grid gap-2 text-sm">{isChinese ? "修正后的记忆" : "Corrected memory"}
+                <textarea aria-label={isChinese ? "修正后的记忆" : "Corrected memory"} value={correctedText} onChange={(event) => setCorrectedText(event.target.value)}
+                  disabled={correcting} rows={3} required maxLength={64_000} className="rounded border border-line bg-ink p-2" />
+              </label>
+              <p className="text-sm text-muted">{isChinese ? "原始版本" : "Original version"} · {correction.content}</p>
+              <div className="flex gap-3 text-sm">
+                <button disabled={correcting || correctedText.trim() === correction.content || !correctedText.trim()} type="submit" className="rounded border border-line px-3 py-1 disabled:opacity-50">{isChinese ? "保存修正" : "Save correction"}</button>
+                <button disabled={correcting} type="button" onClick={() => setCorrection(null)} className="rounded border border-line px-3 py-1">{isChinese ? "取消" : "Cancel"}</button>
+              </div>
+            </form>}
             <p className="mb-3 text-[10px] leading-4 text-muted">
               A correction never overwrites a row. The superseded fact keeps an{" "}
               <span className="text-rose-400">invalidated_at</span> and stays queryable for
@@ -948,6 +1012,9 @@ export default function Inspector() {
                       <span className="shrink-0 font-mono text-[9px] text-faint">
                         {node.activity.toFixed(3)}
                       </span>
+                      {!node.is_guardrail && <button onClick={() => beginCorrection(node)} className="shrink-0 rounded border border-line px-1 text-[10px] text-muted hover:text-text">
+                        {isChinese ? "修正" : "Correct"}
+                      </button>}
                     </li>
                   ))}
                 </ul>
@@ -1018,6 +1085,21 @@ export default function Inspector() {
               approximate.
             </p>
 
+            {rollbackPreview && <section data-testid="rollback-preview" className="mb-3 space-y-2 rounded border border-line bg-panel p-3 text-sm">
+              <h3 className="font-semibold">{isChinese ? "回滚预览" : "Rollback preview"}</h3>
+              <p className="text-muted">{isChinese ? `将回滚 ${rollbackPreview.commits.length} 个提交（含选中的提交）。` : `${rollbackPreview.commits.length} commit(s) will be reverted, including the selected commit.`}</p>
+              <ul className="max-h-44 overflow-auto text-sm">{rollbackPreview.commits.map((commit) => <li key={commit.id}>#{commit.id} · {commit.message}</li>)}</ul>
+              {rollbackPreview.changes.length > 0 && <details>
+                <summary>{isChinese ? "所选提交的操作" : "Operations in the selected commit"}</summary>
+                <ul>{rollbackPreview.changes.map((change, index) => <li key={`${change.target}-${index}`}>{change.summary}</li>)}</ul>
+              </details>}
+              <div className="flex gap-3">
+                <button disabled={rollbackBusy || rollbackPreview.commits.length === 0}
+                  onClick={() => void doRollback(rollbackPreview.commitId, rollbackPreview.receipt)}
+                  className="rounded border border-rose-600 px-3 py-1 disabled:opacity-50">{isChinese ? "确认回滚" : "Confirm rollback"}</button>
+                <button className="rounded border border-line px-3 py-1" onClick={() => setRollbackPreview(null)}>{isChinese ? "取消" : "Cancel"}</button>
+              </div>
+            </section>}
             <ul data-testid="commit-list" className="space-y-1">
               {commits.map((commit) => (
                 <li
@@ -1038,10 +1120,11 @@ export default function Inspector() {
                   </span>
                   <button
                     data-testid={`rollback-${commit.id}`}
-                    onClick={() => doRollback(commit.id)}
+                    disabled={rollbackBusy}
+                    onClick={() => void doRollback(commit.id)}
                     className="flex shrink-0 items-center gap-1 rounded bg-[#1e2635] px-1.5 py-0.5 text-[9px] text-muted hover:text-rose-400"
                   >
-                    <RotateCcw size={7} /> rollback
+                    <RotateCcw size={7} /> {isChinese ? "预览回滚" : "Preview rollback"}
                   </button>
                 </li>
               ))}
@@ -1353,6 +1436,12 @@ export default function Inspector() {
                             {side.value}
                           </div>
                           <div className="text-[10px] text-muted">{side.authority}</div>
+                          {(() => {
+                            const memory = liveNodes.find((node) => node.id === side.nodeId && !node.is_guardrail);
+                            return memory && <button className="mt-1 rounded border border-line px-1 text-[10px]" onClick={() => beginCorrection(memory)}>
+                              {isChinese ? "查看原文并修正" : "Review evidence and correct"}
+                            </button>;
+                          })()}
                         </div>
                       ))}
                     </div>

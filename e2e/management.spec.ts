@@ -3,6 +3,46 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { parseExport, parseJsonl, toJsonlLines } from "../src/storage/portability.js";
 
+test("shows actual database counters and corrects a fact with a confirmed, reversible commit", async ({ page, request }) => {
+  const original = "The Inspector test register uses indigo " + randomUUID();
+  const replacement = original.replace("indigo", "violet");
+  const write = await request.post("/api/memories", { data: { content: original, source: "USER_STATED" } });
+  expect(write.ok()).toBeTruthy();
+  const { id } = await write.json();
+  await page.goto("/");
+  await page.getByTestId("tab-management").click();
+  await page.getByTestId("management-database").click();
+  const status = page.getByTestId("database-status-panel");
+  await expect(status).toContainText(/Schema \/ journal mode.*\d+ \/ WAL/);
+  await expect(status).toContainText(/Process RSS \/ heap used.*MiB/);
+
+  await page.getByTestId("tab-timeline").click();
+  await page.getByTestId(`live-${id}`).getByRole("button", { name: "Correct", exact: true }).click();
+  await page.getByTestId("correction-form").getByRole("textbox").fill(replacement);
+  const applied = page.waitForResponse((response) => response.url().endsWith("/api/memories") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Save correction" }).click();
+  const result = await applied;
+  expect(result.ok()).toBeTruthy();
+  const newId = (await result.json()).id;
+  await expect(page.getByTestId(`dead-${id}`)).toContainText(original);
+  await expect(page.getByTestId(`live-${newId}`)).toContainText(replacement);
+
+  const history = await (await request.get("/api/commits")).json();
+  const commitId = history.commits[0].id;
+  const unconfirmed = await request.post("/api/commits", { data: { action: "rollback", commit_id: commitId } });
+  expect(unconfirmed.status()).toBe(409);
+  await page.getByTestId("tab-commits").click();
+  await page.getByTestId(`rollback-${commitId}`).click();
+  await expect(page.getByTestId("rollback-preview")).toContainText("1 commit(s) will be reverted");
+  const snapshot = await (await request.get("/api/memories")).json();
+  expect(snapshot.nodes.some((node: { id: string }) => node.id === newId)).toBe(true);
+  await page.getByRole("button", { name: "Confirm rollback" }).click();
+  await expect(page.getByTestId("rollback-message")).toContainText("Reverted 1 commit");
+  await page.getByTestId("tab-timeline").click();
+  await expect(page.getByTestId(`live-${id}`)).toContainText(original);
+  await expect(page.getByTestId(`live-${newId}`)).toHaveCount(0);
+});
+
 test("downloads both formats, previews a merge, and imports edges without overwriting existing IDs", async ({ page, request }) => {
   await page.goto("/");
   await page.getByTestId("tab-management").click();

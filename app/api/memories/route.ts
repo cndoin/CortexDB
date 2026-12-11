@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getService } from "@/app/lib/service";
+import { isLocalWrite } from "@/app/lib/local-write";
 import type { EdgeKind } from "@/src/engine/types";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +32,26 @@ export async function POST(req: Request) {
     const body = await req.json();
     const service = getService();
 
+    if (body.action === "correct") {
+      if (!isLocalWrite(req, "application/json")) {
+        return NextResponse.json({ error: "Expected a same-origin JSON request." }, { status: 415 });
+      }
+      const { id, original, content } = body;
+      if (typeof id !== "string" || typeof original !== "string" || typeof content !== "string" ||
+          !content.trim() || content.trim() === original || content.length > 64_000) {
+        return NextResponse.json({ error: "Enter a corrected memory of up to 64,000 characters." }, { status: 400 });
+      }
+      return service.store.db.transaction(() => {
+        const row = service.store.getNode(id);
+        if (!row || row.content !== original || row.invalidated_at !== null || row.archived_at ||
+            Number(row.is_guardrail) === 1 || (row.valid_to !== null && Date.parse(String(row.valid_to)) <= Date.now())) {
+          return NextResponse.json({ error: "This memory is unavailable for correction. Refresh the timeline." }, { status: 409 });
+        }
+        const result = service.upsert({ content, source: "USER_STATED", topic: String(row.topic ?? ""), replaces: [id] });
+        if (!result.superseded.includes(id)) throw new Error("The replacement must begin after the original memory.");
+        return NextResponse.json({ id: result.node.id, superseded: result.superseded });
+      }).immediate();
+    }
     if (body.action === "link") {
       const result = service.recordCausal(
         String(body.from),

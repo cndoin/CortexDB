@@ -1,4 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
+import { mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * `webServer` exists because `npm run e2e` used to fail without a separately-started server.
@@ -16,9 +19,7 @@ import { defineConfig, devices } from "@playwright/test";
  * server exits before Playwright can even connect, which surfaces as an unrelated connection error.
  * So the inherited variables are filtered out of the child environment instead of being blanked.
  *
- * `reuseExistingServer` is on outside CI so a running `npm run dev` is reused rather than fought
- * with. In CI it is off, because reusing a stale server is how a suite passes against the wrong
- * build.
+ * A fresh demo file isolates writes and rollback tests from a developer’s Inspector database and from prior runs.
  */
 function demoEnv(): Record<string, string> {
   const inherited = Object.fromEntries(
@@ -26,7 +27,22 @@ function demoEnv(): Record<string, string> {
   );
   delete inherited.CORTEXDB_PATH;
   delete inherited.CORTEXDB_NAMESPACE;
-  return { ...inherited, CORTEXDB_DEMO: "1" };
+  delete inherited.CORTEXDB_TENANCY_FILE;
+  const directory = mkdtempSync(join(tmpdir(), "cortexdb-inspector-e2e-"));
+  const database = join(directory, "demo.db");
+  process.once("exit", () => {
+    try {
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        try { unlinkSync(database + suffix); } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
+      rmdirSync(directory);
+    } catch {
+      // A failed cleanup must not hide a browser test result.
+    }
+  });
+  return { ...inherited, CORTEXDB_DEMO: "1", CORTEXDB_DEMO_PATH: database };
 }
 
 export default defineConfig({
@@ -47,7 +63,7 @@ export default defineConfig({
   webServer: {
     command: "npm run start",
     url: "http://127.0.0.1:3100",
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 120_000,
     env: demoEnv(),
   },

@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { isLocalWrite } from "@/app/lib/local-write";
 import { getService } from "@/app/lib/service";
 
 export const dynamic = "force-dynamic";
@@ -27,9 +29,26 @@ export async function POST(req: Request) {
 
     const service = getService();
 
-    if (body.action === "rollback") {
-      const result = service.rollback(commitId);
-      return NextResponse.json({ ...result, rolled_back_to: commitId });
+    if (body.action === "rollback-preview" || body.action === "rollback") {
+      if (!isLocalWrite(req, "application/json")) {
+        return NextResponse.json({ error: "Expected a same-origin JSON request." }, { status: 415 });
+      }
+      const db = service.store.db;
+      const handle = db.transaction(() => {
+        const commits = service.store.rollbackCandidates(commitId);
+        const revision = [db.pragma("data_version", { simple: true }), db.prepare("SELECT total_changes()").pluck().get()];
+        const receipt = createHash("sha256").update(JSON.stringify([commitId, commits, revision])).digest("hex");
+        if (body.action === "rollback-preview") {
+          const changes = commits.length > 0 ? service.diff(commitId).changes : [];
+          return NextResponse.json({ commitId, commits, changes, receipt }, { headers: { "Cache-Control": "no-store" } });
+        }
+        if (body.receipt !== receipt || commits.length === 0) {
+          return NextResponse.json({ error: "The rollback requires a current preview." }, { status: 409 });
+        }
+        const result = service.rollback(commitId);
+        return NextResponse.json({ ...result, rolled_back_to: commitId });
+      });
+      return body.action === "rollback" ? handle.immediate() : handle.deferred();
     }
 
     return NextResponse.json(service.diff(commitId));

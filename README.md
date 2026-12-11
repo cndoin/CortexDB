@@ -794,8 +794,8 @@ Inspect retrieval, memory history, and local database operations from `cortexdb 
 |---|---|
 | **Graph walk** | Ranked memories with `via` provenance, seed vector, the `REPLACED_BY` redirects that fired with their transferred energy, and the per-iteration residual curve |
 | **Context compiler** | The exact XML handed to the model, block-by-block token accounting, and the omissions |
-| **Bi-temporal** | Live vs superseded, with each fact's activity weight and every typed edge with its $\phi$ |
-| **Commits** | Hash, message, operation count, and one-click rollback |
+| **Bi-temporal** | Live and superseded memories, activity weights, typed edges, and a correction workflow that keeps the original version |
+| **Commits** | Hash, message, operation count, and preview with confirmation before rollback |
 | **Benchmark** | The measured table, by-kind breakdown, and the runner's own verdict — including the losses |
 | **Guardrail verifier** | Type a command and see the verdict, matching rules and matched text |
 | **Retrieval comparison** | Run two retrieval modes against the same corpus and compare ranking overlap, route execution and latency |
@@ -803,6 +803,7 @@ Inspect retrieval, memory history, and local database operations from `cortexdb 
 | **Management / Policies** | Create, edit and disable literal-phrase guardrails. Saved rules are used by Inspector verification and MCP `memory_verify` |
 | **Management / Models** | View local ONNX model availability and cached vectors. Enable or disable neural retrieval for the running Inspector process |
 | **Management / Token usage** | Total estimated context tokens, budgets, omitted items and counts by block for successful compilations on the current page |
+| **Management / Database status** | SQLite schema, journal and WAL size, row and cache counts, and Inspector process memory and uptime |
 
 <p align="center">
   <img src="screenshots/verifier.png" alt="Guardrail verifier showing a BLOCKED verdict with the matched text" width="880">

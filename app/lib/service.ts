@@ -19,7 +19,10 @@ export function getService(): MemoryService {
   if (!globalForDb.__cortexService) {
     const demo = process.env.CORTEXDB_DEMO === "1" &&
       !process.env.CORTEXDB_PATH && process.env.CORTEXDB_NAMESPACE === undefined;
-    const path = databasePath(resolve(process.cwd(), "data", demo ? "demo.db" : "cortexdb.db"));
+    const fallback = demo && process.env.CORTEXDB_DEMO_PATH
+      ? resolve(process.env.CORTEXDB_DEMO_PATH)
+      : resolve(process.cwd(), "data", demo ? "demo.db" : "cortexdb.db");
+    const path = databasePath(fallback);
     const encryption = resolveEncryption(path, { requested: process.env.CORTEXDB_ENCRYPT === "1" });
     const service = new MemoryService({
       dbPath: path,
