@@ -18,11 +18,16 @@ import {
   ShieldX,
   Play,
   GitCompareArrows,
+  Settings,
 } from "lucide-react";
 
 import { localeOf, otherLocale, stringsFor, type Locale } from "./i18n.js";
 import { otherMode, resolveMode, type ThemeMode } from "./theme.js";
 import RetrievalComparison from "./retrieval-comparison";
+import PortabilityPanel from "./portability-panel";
+import PolicyPanel from "./policy-panel";
+import ModelPanel from "./model-panel";
+import TokenUsagePanel, { emptyTokenUsage } from "./token-usage-panel";
 
 /** Short local time for a timeline label: date plus minute, no seconds. */
 function shortTime(iso: string): string {
@@ -36,7 +41,8 @@ function shortTime(iso: string): string {
   });
 }
 
-type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff" | "comparison";
+type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff" | "comparison" | "management";
+type ManagementTab = "portability" | "policies" | "models" | "tokens";
 
 interface MemoryNode {
   id: string;
@@ -168,7 +174,7 @@ const EDGE_COLOR: Record<string, string> = {
 export default function Inspector() {
   const [verifyAction_, setVerifyAction_] = useState("git push --force origin main");
   const [verifyResult, setVerifyResult] = useState<{
-    verdict: "PASS" | "WARN" | "BLOCKED";
+    verdict: "PASS" | "WARN" | "BLOCKED" | "REQUIRE_CONFIRMATION";
     enforced: boolean;
     interpretation: string;
     action: string;
@@ -351,6 +357,8 @@ export default function Inspector() {
 
   const [context, setContext] = useState<CompileResult | null>(null);
   const [budget, setBudget] = useState(300);
+  const [managementTab, setManagementTab] = useState<ManagementTab>("portability");
+  const [tokenUsage, setTokenUsage] = useState(emptyTokenUsage);
 
   const [commits, setCommits] = useState<Commit[]>([]);
   const [rollbackMessage, setRollbackMessage] = useState<string | null>(null);
@@ -428,7 +436,19 @@ export default function Inspector() {
         setError(data.error ?? "compilation failed");
         return;
       }
-      setContext(data);
+      const compiled: CompileResult = data;
+      setContext(compiled);
+      setTokenUsage((previous) => {
+        const byBlock = { ...previous.byBlock };
+        for (const block of compiled.blocks) byBlock[block.kind] = (byBlock[block.kind] ?? 0) + block.tokens;
+        return {
+          compilations: previous.compilations + 1,
+          tokens: previous.tokens + compiled.tokens,
+          budget: previous.budget + compiled.max_tokens,
+          omitted: previous.omitted + compiled.omitted.length,
+          byBlock,
+        };
+      });
     } finally {
       setBusy(false);
     }
@@ -454,6 +474,19 @@ export default function Inspector() {
     await loadMemories();
     await loadCommits();
   }
+
+  const refreshManagementData = () => {
+    setConflicts(null);
+    void loadMemories();
+    void loadCommits();
+  };
+  const isChinese = locale === "zh";
+  const managementTabs = [
+    ["portability", isChinese ? "导入导出" : "Import & export"],
+    ["policies", isChinese ? "策略" : "Policies"],
+    ["models", isChinese ? "模型" : "Models"],
+    ["tokens", isChinese ? "Token 统计" : "Token usage"],
+  ] as const;
 
   const liveNodes = nodes.filter((node) => node.invalidated_at === null);
   const deadNodes = nodes.filter((node) => node.invalidated_at !== null);
@@ -521,6 +554,7 @@ export default function Inspector() {
             ["conflicts", t.tabConflicts, AlertTriangle],
             ["benchmark", t.tabBenchmark, BarChart3],
             ["comparison", t.tabComparison, Search],
+            ["management", isChinese ? "管理" : "Management", Settings],
             ["verify", t.tabVerify, ShieldCheck],
             ["diff", t.tabDiff, GitCompareArrows],
           ] as [Tab, string, typeof Network][]
@@ -556,6 +590,19 @@ export default function Inspector() {
 
       <main className="min-h-0 flex-1 overflow-y-auto p-3">
         {tab === "comparison" ? <RetrievalComparison locale={locale} /> : null}
+        {tab === "management" && <div className="space-y-4">
+          <nav aria-label={isChinese ? "管理面板" : "Management panels"} className="flex flex-wrap gap-2">
+            {managementTabs.map(([key, label]) => <button key={key} aria-pressed={key === managementTab}
+              data-testid={`management-${key}`} onClick={() => setManagementTab(key)}
+              className={`rounded border border-line px-3 py-2 text-sm ${key === managementTab ? "bg-panel text-text font-semibold" : "text-muted"}`}>
+              {label}
+            </button>)}
+          </nav>
+          {managementTab === "portability" && <PortabilityPanel locale={locale} onImported={refreshManagementData} />}
+          {managementTab === "policies" && <PolicyPanel locale={locale} onChanged={refreshManagementData} />}
+          {managementTab === "models" && <ModelPanel locale={locale} />}
+          {managementTab === "tokens" && <TokenUsagePanel locale={locale} usage={tokenUsage} onReset={() => setTokenUsage(emptyTokenUsage)} />}
+        </div>}
         {tab === "graph" ? (
           <div className="mx-auto max-w-6xl">
             <div className="mb-3 flex gap-2">
@@ -1527,7 +1574,7 @@ export default function Inspector() {
                 className={`rounded border p-3 ${
                   verifyResult.verdict === "BLOCKED"
                     ? "border-rose-900 bg-rose-950/20"
-                    : verifyResult.verdict === "WARN"
+                    : verifyResult.verdict !== "PASS"
                       ? "border-amber-900 bg-amber-950/20"
                       : "border-emerald-900 bg-emerald-950/20"
                 }`}
@@ -1543,7 +1590,7 @@ export default function Inspector() {
                     className={`font-mono text-[12px] font-medium ${
                       verifyResult.verdict === "BLOCKED"
                         ? "text-rose-700"
-                        : verifyResult.verdict === "WARN"
+                        : verifyResult.verdict !== "PASS"
                           ? "text-amber-300"
                           : "text-emerald-300"
                     }`}

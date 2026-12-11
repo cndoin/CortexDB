@@ -7,7 +7,7 @@ const packageRoot = fileURLToPath(new URL(".", import.meta.url));
 const nextConfig = {
   // better-sqlite3 is a native module: bundling it produces a build that succeeds and a
   // server that dies at runtime looking for a compiled binding it cannot find.
-  serverExternalPackages: ["better-sqlite3"],
+  serverExternalPackages: ["better-sqlite3", "@huggingface/transformers"],
   // The npm package includes the Inspector source. SWC otherwise skips TypeScript
   // under node_modules when the installed CLI builds the Inspector on first use.
   ...(installedPackage ? { transpilePackages: ["cortexdb"] } : {}),

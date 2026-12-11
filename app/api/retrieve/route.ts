@@ -20,10 +20,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "a query is required" }, { status: 400 });
     }
 
-    const trace = service.query(query, { topK: Number(body.topK ?? 10) });
+    const trace = await service.queryAsync(query, { topK: Number(body.topK ?? 10) });
 
     return NextResponse.json({
       query,
+      embedding_model: trace.embeddingModel ?? null,
       iterations: trace.iterations,
       converged: trace.converged,
       residual: trace.residual,

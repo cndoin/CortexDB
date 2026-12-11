@@ -1,0 +1,156 @@
+import { test, expect } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { parseExport, parseJsonl, toJsonlLines } from "../src/storage/portability.js";
+
+test("downloads both formats, previews a merge, and imports edges without overwriting existing IDs", async ({ page, request }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-management").click();
+  async function downloadExport(format: "JSON" | "JSONL") {
+    const downloadEvent = page.waitForEvent("download");
+    await page.getByRole("link", { name: `Download ${format}`, exact: true }).click();
+    const download = await downloadEvent;
+    expect(download.suggestedFilename()).toBe(`cortexdb-export.${format.toLowerCase()}`);
+    return readFile(await download.path(), "utf8");
+  }
+  const json = parseExport(JSON.parse(await downloadExport("JSON")));
+  const jsonl = parseJsonl(await downloadExport("JSONL"));
+  expect(json.nodes.length).toBeGreaterThan(0);
+  expect(jsonl.nodes).toEqual(json.nodes);
+
+  const template = json.nodes.find(({ id }) => id === "mem_incident_1")!;
+  const from = randomUUID();
+  const to = randomUUID();
+  const archived = new Date().toISOString();
+  const nodes = [
+    template,
+    { ...template, id: from, content: "The Inspector portability sample uses a blue label." },
+    { ...template, id: to, content: "The Inspector portability sample label is printed locally.", archived_at: archived },
+  ];
+  const edges = [
+    { from, to, kind: "SUPPORTS", weight: 1.8, coactivation_count: 7 },
+    { from, to: template.id, kind: "SUPPORTS", weight: 1, coactivation_count: 0 },
+  ];
+  const upload = toJsonlLines({ ...json, nodes, edges, counts: { nodes: nodes.length, edges: edges.length } }).join("\n");
+  const file = page.getByLabel("Choose import file");
+  const confirm = page.getByRole("button", { name: "Confirm import" });
+  await file.setInputFiles({ name: "memory.jsonl", mimeType: "application/x-ndjson", buffer: Buffer.from(upload) });
+  await expect(confirm).toBeDisabled();
+  const preview = page.getByRole("button", { name: "Preview import" });
+  await preview.click();
+  await expect(page.getByTestId("import-preview")).toContainText("Add 2 memories and 1 relationships. Skip 1 memories and 1 relationships.");
+  const before = await (await request.get("/api/memories")).json();
+  expect(before.nodes.some((row: { id: string }) => row.id === from)).toBe(false);
+  await confirm.click();
+  await expect(page.getByTestId("import-result")).toContainText("Imported 2 memories");
+  const after = await (await request.get("/api/memories")).json();
+  expect(after.edges).toEqual(expect.arrayContaining([expect.objectContaining({ from, to, weight: 1.8, coactivation_count: 7 })]));
+  const exported = parseExport(await (await request.get("/api/portability")).json());
+  expect(exported.nodes.find((node) => node.id === to)?.archived_at).toBe(archived);
+  expect(after.edges.some((edge: { from: string; to: string }) => edge.from === from && edge.to === template.id)).toBe(false);
+  await preview.click();
+  await expect(page.getByTestId("import-preview")).toContainText("Add 0 memories");
+  await expect(confirm).toBeDisabled();
+
+  await file.setInputFiles({ name: "broken.json", mimeType: "application/json", buffer: Buffer.from("[{}]") });
+  await expect(confirm).toBeDisabled();
+  await preview.click();
+  await expect(page.getByTestId("portability-panel").getByRole("alert")).toContainText("import expects a JSON object");
+});
+
+test("rejects cross-origin or stale import confirmations without modifying the database", async ({ request }) => {
+  const document = parseExport(await (await request.get("/api/portability")).json());
+  const template = document.nodes.find(({ id }) => id === "mem_incident_1")!;
+  const nodes = [{ ...template, id: randomUUID() }];
+  const url = "/api/portability?format=json";
+  const data = JSON.stringify({ ...document, nodes, edges: [] });
+  const headers = { "Content-Type": "application/octet-stream" };
+  const forbidden = await request.post(url, { headers: { ...headers, Origin: "https://example.org" }, data });
+  expect(forbidden.status()).toBe(415);
+  const preview = await request.post(url, { headers, data });
+  expect(preview.ok()).toBeTruthy();
+  const { receipt } = await preview.json();
+  const apply = () => request.post(url, { headers: { ...headers, "X-CortexDB-Import-Preview": receipt }, data });
+  expect((await apply()).ok()).toBeTruthy();
+  expect((await apply()).status()).toBe(409);
+});
+
+test("live policies can be created, edited, verified and disabled", async ({ page, request }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-management").click();
+  await page.getByTestId("management-policies").click();
+  const name = `Review example ${randomUUID()}`;
+  await page.getByRole("textbox", { name: "Phrase", exact: true }).fill("approve[demo]");
+  await page.getByLabel("Description").fill(name);
+  await page.getByRole("button", { name: "Save policy" }).click();
+  const row = page.getByTestId("policy-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+
+  async function verdict(action: string) {
+    const response = await request.post("/api/verify", { data: { action } });
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).verdict;
+  }
+  expect(await verdict("Please APPROVE[DEMO]")).toBe("BLOCKED");
+  expect(await verdict("Please approveD")).toBe("PASS");
+
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("textbox", { name: "Phrase", exact: true }).fill("green label");
+  await page.getByRole("combobox", { name: "Effect" }).selectOption("confirm");
+  await page.getByRole("button", { name: "Save policy" }).click();
+  await expect(row).toContainText("green label");
+  expect(await verdict("Please APPROVE[DEMO]")).toBe("PASS");
+  expect(await verdict("Please print the green label")).toBe("REQUIRE_CONFIRMATION");
+
+  await row.getByRole("button", { name: "Disable", exact: true }).click();
+  await row.getByRole("button", { name: "Confirm disable" }).click();
+  await expect(row).toContainText("Inactive");
+  expect(await verdict("Please print the green label")).toBe("PASS");
+});
+
+test("activates the actual local ONNX model for Inspector retrieval", async ({ page, request }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-management").click();
+  await page.getByTestId("management-models").click();
+  await expect(page.getByTestId("model-status")).toHaveText("Installed, disabled");
+  try {
+    await page.getByRole("button", { name: "Enable neural model" }).click();
+    await expect(page.getByTestId("model-status")).toHaveText("Neural model enabled", { timeout: 60_000 });
+    const response = await request.post("/api/retrieve", { data: { query: "billing timeout" } });
+    expect(response.ok()).toBeTruthy();
+    expect(await response.json()).toMatchObject({ embedding_model: "Xenova/all-MiniLM-L6-v2@q8" });
+    const comparison = await request.post("/api/compare-retrieval", {
+      data: { query: "billing timeout", left: "blended", right: "routed" },
+    });
+    expect(comparison.ok()).toBeTruthy();
+    await page.getByRole("button", { name: "Disable neural model" }).click();
+    await expect(page.getByTestId("model-status")).toHaveText("Installed, disabled");
+    const disabled = await request.post("/api/retrieve", { data: { query: "billing timeout" } });
+    expect(await disabled.json()).toMatchObject({ embedding_model: null });
+  } finally {
+    await request.post("/api/models", { data: { action: "disable" } });
+  }
+});
+
+test("reports the tokens and budget from two actual context compilations", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-context").click();
+  let tokens = 0;
+  let budget = 0;
+  for (const query of ["billing timeout", "checkout latency"]) {
+    await page.getByTestId("compile-query").fill(query);
+    const response = page.waitForResponse((result) => result.url().endsWith("/api/compile") && result.ok());
+    await page.getByTestId("run-compile").click();
+    const compiled = await (await response).json();
+    tokens += compiled.tokens;
+    budget += compiled.max_tokens;
+  }
+  await page.getByTestId("tab-management").click();
+  await page.getByTestId("management-tokens").click();
+  const usage = page.getByTestId("token-usage-panel");
+  await expect(usage.getByText("Successful compilations", { exact: true }).locator("..")).toContainText("2");
+  await expect(usage.getByText("Estimated context tokens", { exact: true }).locator("..")).toContainText(String(tokens));
+  await expect(usage.getByText("Total token budget", { exact: true }).locator("..")).toContainText(String(budget));
+  await usage.getByRole("button", { name: "Reset usage" }).click();
+  await expect(usage.getByText("Successful compilations", { exact: true }).locator("..")).toContainText("0");
+});

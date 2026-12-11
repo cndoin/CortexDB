@@ -34,6 +34,7 @@
 import { createHash } from "node:crypto";
 
 import { verifyAction, type GuardrailRule, type GuardrailSeverity, type VerifyResult } from "./guardrails.js";
+import { MANAGED_POLICY_TOPIC, literalPattern, readManagedPolicy } from "./managed-policy.js";
 import type { MemoryNode } from "./types.js";
 import { toMillis } from "./temporal.js";
 
@@ -336,6 +337,20 @@ export function rulesFromMemories(
     if (end !== null && end <= reference) continue;
 
     const text = node.content;
+    const managed = node.topic === MANAGED_POLICY_TOPIC ? readManagedPolicy(text) : null;
+    if (managed) {
+      const { effect, match, phrase, description } = managed;
+      out.push({
+        id: node.id,
+        text: description,
+        severity: effect === "block" ? "block" : "warn",
+        effect,
+        antiPattern: match === "forbid" ? literalPattern(phrase) : undefined,
+        requiredPattern: match === "require" ? literalPattern(phrase) : undefined,
+        source: node.topic,
+      });
+      continue;
+    }
     const anti = /(?:forbid|deny|anti)\s*:\s*\/(.+?)\//i.exec(text);
     const required = /(?:require|must\s+include|needs?)\s*:\s*\/(.+?)\//i.exec(text);
 

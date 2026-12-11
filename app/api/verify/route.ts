@@ -4,12 +4,14 @@ import {
   verifyAction,
   type GuardrailRule,
 } from "../../../src/engine/guardrails.js";
+import { getService } from "@/app/lib/service";
+import { MANAGED_POLICY_TOPIC, readManagedPolicy } from "@/src/engine/managed-policy";
+import { rulesFromMemories } from "@/src/engine/policy";
 
 /**
  * Verify a proposed action against the guardrail library.
  *
- * Deliberately stateless and read-only: this endpoint answers "would this be blocked" and
- * writes nothing. The MCP tool is the one that also consults stored memories.
+ * The read-only Inspector verifier includes built-in rules and literal policies created in its editor.
  */
 export async function POST(request: Request) {
   let body: unknown;
@@ -39,15 +41,25 @@ export async function POST(request: Request) {
     );
   }
 
-  const result = verifyAction(action, BUILTIN_GUARDRAILS);
+  const managed = activeManagedPolicies();
+  const rules = [...BUILTIN_GUARDRAILS, ...managed];
+  const result = verifyAction(action, rules);
+  const confirmations = new Set(managed.filter((rule) => rule.effect === "confirm").map((rule) => rule.id));
+  const verdict = result.verdict !== "BLOCKED" && result.violations.some(({ ruleId }) => confirmations.has(ruleId))
+    ? "REQUIRE_CONFIRMATION"
+    : result.verdict;
 
   return NextResponse.json({
-    verdict: result.verdict,
+    verdict,
     enforced: result.enforced,
     interpretation:
-      result.verdict === "BLOCKED"
+      verdict === "BLOCKED"
         ? "This matches a rule that forbids it. The violations name the rule and the exact text that fired."
-        : result.enforced
+        : verdict === "REQUIRE_CONFIRMATION"
+          ? "A policy requires human confirmation before running this action."
+          : verdict === "WARN"
+            ? "A warning rule matched. Review the highlighted rules before running this action."
+            : result.enforced
           ? "No enforceable rule fired. This is not a safety proof — only the absence of a pattern match."
           : "No rule could be enforced mechanically, so nothing was checked.",
     action: result.action,
@@ -56,7 +68,7 @@ export async function POST(request: Request) {
     evaluated: result.evaluated,
     // The full rule library, so the panel can show what IS enforced rather than only what
     // fired. A user who cannot see the rules cannot tell a pass from a gap.
-    rules: BUILTIN_GUARDRAILS.map((rule: GuardrailRule) => ({
+    rules: rules.map((rule: GuardrailRule) => ({
       id: rule.id,
       text: rule.text,
       severity: rule.severity,
@@ -69,10 +81,19 @@ export async function POST(request: Request) {
   });
 }
 
+function activeManagedPolicies() {
+  const builtinIds = new Set(BUILTIN_GUARDRAILS.map(({ id }) => id));
+  const stored = getService().allNodesAsNodes().filter((node) =>
+    !builtinIds.has(node.id) && node.is_guardrail && node.topic === MANAGED_POLICY_TOPIC && readManagedPolicy(node.content),
+  );
+  return rulesFromMemories(stored, Date.now());
+}
+
 /** The rule library, for a GET so the panel can render before anything is submitted. */
-export async function GET() {
+export function GET() {
+  const rules = [...BUILTIN_GUARDRAILS, ...activeManagedPolicies()];
   return NextResponse.json({
-    rules: BUILTIN_GUARDRAILS.map((rule: GuardrailRule) => ({
+    rules: rules.map((rule: GuardrailRule) => ({
       id: rule.id,
       text: rule.text,
       severity: rule.severity,
@@ -82,9 +103,9 @@ export async function GET() {
       enforceable:
         rule.antiPattern !== undefined || rule.requiredPattern !== undefined,
     })),
-    enforceable_count: BUILTIN_GUARDRAILS.filter(
+    enforceable_count: rules.filter(
       (rule) => rule.antiPattern !== undefined || rule.requiredPattern !== undefined
     ).length,
-    total_count: BUILTIN_GUARDRAILS.length,
-  });
+    total_count: rules.length,
+  }, { headers: { "Cache-Control": "no-store" } });
 }

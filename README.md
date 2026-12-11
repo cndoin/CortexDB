@@ -784,7 +784,7 @@ can otherwise leak a path or a query.
 REST can use project credentials and per-credential rate limiting. [Multi-tenant setup](docs/project-isolation.md)
 ## The Inspector
 
-Six panels, each reading real engine state — nothing is fabricated at render time.
+Inspect retrieval, memory history, and local database operations from `cortexdb ui`.
 
 <p align="center">
   <img src="screenshots/inspector-context.png" alt="Context compiler" width="880">
@@ -797,7 +797,12 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 | **Bi-temporal** | Live vs superseded, with each fact's activity weight and every typed edge with its $\phi$ |
 | **Commits** | Hash, message, operation count, and one-click rollback |
 | **Benchmark** | The measured table, by-kind breakdown, and the runner's own verdict — including the losses |
-| **Guardrail verifier** | Type a command, get PASS/WARN/BLOCKED with the exact rule, pattern and matched text, plus which rules are actually enforceable |
+| **Guardrail verifier** | Type a command and see the verdict, matching rules and matched text |
+| **Retrieval comparison** | Run two retrieval modes against the same corpus and compare ranking overlap, route execution and latency |
+| **Management / Import & export** | Download portable JSON or JSONL. Preview and confirm a merge of up to 8 MiB. Existing and previously allocated IDs and their incoming relationships are skipped. The files contain plaintext even when the database is encrypted. For larger imports, use `cortexdb db-import` |
+| **Management / Policies** | Create, edit and disable literal-phrase guardrails. Saved rules are used by Inspector verification and MCP `memory_verify` |
+| **Management / Models** | View local ONNX model availability and cached vectors. Enable or disable neural retrieval for the running Inspector process |
+| **Management / Token usage** | Total estimated context tokens, budgets, omitted items and counts by block for successful compilations on the current page |
 
 <p align="center">
   <img src="screenshots/verifier.png" alt="Guardrail verifier showing a BLOCKED verdict with the matched text" width="880">
@@ -807,7 +812,7 @@ Six panels, each reading real engine state — nothing is fabricated at render t
 
 ## What is in the tests
 
-541 unit tests and 17 Playwright tests. They assert **properties**, not fixtures:
+The Node and Playwright suites cover the engine and its browser workflows.
 
 ### The V2 engine
 

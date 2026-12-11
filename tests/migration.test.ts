@@ -32,6 +32,28 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+it("adds archive markers to v3 stores that skipped the column", () => {
+  const path = join(dir, "v3.db");
+  const before = new MemoryService({ dbPath: path, fullTextIndex: false });
+  try {
+    before.upsert({ id: "kept", content: "Existing memory survives the migration." });
+    before.store.db.exec("ALTER TABLE memory_nodes DROP COLUMN archived_at; PRAGMA user_version = 3;");
+  } finally {
+    before.close();
+  }
+  const service = new MemoryService({ dbPath: path, fullTextIndex: false });
+  try {
+    assert.equal(service.store.db.pragma("user_version", { simple: true }), STORAGE_SCHEMA_VERSION);
+    const archivedAt = new Date(NOW).toISOString();
+    service.store.setArchived("kept", archivedAt);
+    assert.equal(service.exportStore().nodes[0]?.archived_at, archivedAt);
+    assert.equal(service.store.getNode("kept")?.content, "Existing memory survives the migration.");
+    assert.equal(service.store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'memory_fts'").get(), undefined);
+  } finally {
+    service.close();
+  }
+});
+
 /** A V1-shaped store: no `valid_to`, no `recorded_at`, no `memory_type`. */
 function writeV1Store(path: string, facts: { id: string; content: string; invalidated_at: string | null }[]) {
   const db = new Database(path);

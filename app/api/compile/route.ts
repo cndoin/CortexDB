@@ -15,7 +15,7 @@ export async function POST(req: Request) {
     }
 
     const service = getService();
-    const compiled = service.compileContext(query, {
+    const compiled = await service.compileContextAsync(query, {
       maxTokens: Number.isFinite(maxTokens) ? maxTokens : 400,
       guardrailReserve: Number(body.guardrail_reserve ?? 0.4),
     });

@@ -360,7 +360,7 @@ export class MemoryService {
     this.neural = undefined;
   }
 
-  async queryAsync(text: string, options?: { topK?: number; now?: number; seedMode?: SynPPRConfig["seedMode"] }): Promise<RetrievalTrace> {
+  async queryAsync(text: string, options?: { topK?: number; now?: number; seedMode?: SynPPRConfig["seedMode"] }): Promise<RetrievalTrace & { embeddingModel?: string }> {
     const neural = this.neural;
     if (!neural) return this.query(text, options);
 
@@ -374,7 +374,10 @@ export class MemoryService {
       seedMode: options?.seedMode ?? this.config.seedMode,
     };
     const encoded = await this.encodeQuery(corpus, text, neural);
-    return retrieve(encoded.corpus, text, { config, queryEmbedding: encoded.queryEmbedding });
+    return {
+      ...retrieve(encoded.corpus, text, { config, queryEmbedding: encoded.queryEmbedding }),
+      embeddingModel: neural.embedder.model,
+    };
   }
 
   private async encodeQuery(corpus: IndexedCorpus, text: string, neural: NonNullable<MemoryService["neural"]>) {
@@ -1745,15 +1748,17 @@ export class MemoryService {
   /**
    * Build a portable export of the whole store (module 18: portability).
    *
-   * Reads through `allNodesAsNodes()` and the indexed edge list rather than raw rows, so the export carries the
-   * domain types the rest of the engine uses. The commit ledger and the embedding cache are deliberately absent;
-   * see `portability.ts` for why each is omitted.
+   * Read both tables in one snapshot, including archived memories and the relationships still stored for them.
    */
   exportStore(options: { issuedAt?: number } = {}) {
-    return buildExport(this.allNodesAsNodes(), this.indexed.edges, {
-      exportedAt: new Date(options.issuedAt ?? this.fixedNow ?? Date.now()).toISOString(),
-      generator: `${EXPORT_FORMAT} v${EXPORT_VERSION}`,
-    });
+    return this.store.db.transaction(() => buildExport(
+      (this.store.allNodes() as unknown as NodeRow[]).map((row) => ({ ...rowToNode(row), archived_at: row.archived_at })),
+      this.store.allEdges().map(rowToEdge),
+      {
+        exportedAt: new Date(options.issuedAt ?? this.fixedNow ?? Date.now()).toISOString(),
+        generator: `${EXPORT_FORMAT} v${EXPORT_VERSION}`,
+      },
+    ))();
   }
 
   /**
@@ -1810,6 +1815,7 @@ export class MemoryService {
           memory_type: node.memory_type,
           created_commit: 0,
         });
+        if (node.archived_at) this.store.setArchived(node.id, node.archived_at);
         inserted++;
       }
 
@@ -1822,6 +1828,7 @@ export class MemoryService {
           to_id: edge.to,
           kind: edge.kind as MemoryEdge["kind"],
           weight: edge.weight,
+          coactivation_count: edge.coactivation_count,
         });
         edges++;
       }

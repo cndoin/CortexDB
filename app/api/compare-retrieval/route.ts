@@ -20,10 +20,8 @@ export async function POST(req: Request) {
 
   const service = getService();
   const now = Date.now();
-  const db = service.store.db;
-  const changeCount = db.prepare("SELECT total_changes()").pluck();
-  const snapshot = () => `${db.pragma("data_version", { simple: true })}:${changeCount.get()}`;
-  const before = snapshot();
+  const corpus = service.indexed;
+  const usesNeural = service.usesNeuralSeeds;
   const run = async (mode: ComparisonMode): Promise<ComparisonRun> => {
     const result = await search({ query: query.trim(), mode, top_k: 10 }, { service, now });
     return {
@@ -35,8 +33,8 @@ export async function POST(req: Request) {
   // Time each strategy independently so its run does not overlap the other strategy.
   const first = await run(left as ComparisonMode);
   const second = await run(right as ComparisonMode);
-  if (before !== snapshot()) {
-    return NextResponse.json({ error: "The database changed during comparison. Retry the query." }, { status: 409 });
+  if (corpus !== service.indexed || usesNeural !== service.usesNeuralSeeds) {
+    return NextResponse.json({ error: "The corpus or model changed during comparison. Retry the query." }, { status: 409 });
   }
   const ids = new Set(first.ranked.map(({ id }) => id));
   return NextResponse.json({

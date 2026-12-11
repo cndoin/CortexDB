@@ -186,7 +186,7 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
 );
 `;
 
-export const STORAGE_SCHEMA_VERSION = 3;
+export const STORAGE_SCHEMA_VERSION = 4;
 
 const MIGRATE_V1 = `
   CREATE TABLE memory_ids (id TEXT PRIMARY KEY);
@@ -315,8 +315,12 @@ export class Store {
           }
           if (version === STORAGE_SCHEMA_VERSION) return;
 
-          if (version === 2) {
-            this.db.exec(EMBEDDING_SECURITY_SCHEMA);
+          if (version === 2 || version === 3) {
+            if (version === 2) this.db.exec(EMBEDDING_SECURITY_SCHEMA);
+            const columns = this.db.pragma("table_info(memory_nodes)") as { name: string }[];
+            if (!columns.some(({ name }) => name === "archived_at")) {
+              this.db.exec("ALTER TABLE memory_nodes ADD COLUMN archived_at TEXT");
+            }
             this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
             return;
           }
@@ -662,16 +666,17 @@ export class Store {
     to_id: string;
     kind: string;
     weight?: number;
+    coactivation_count?: number;
   }): number {
     return this.ensureEdge(edge).id;
   }
 
-  private ensureEdge(edge: { from_id: string; to_id: string; kind: string; weight?: number }) {
+  private ensureEdge(edge: { from_id: string; to_id: string; kind: string; weight?: number; coactivation_count?: number }) {
     const inserted = this.db.prepare(`
-      INSERT INTO memory_edges (from_id, to_id, kind, weight) VALUES (?, ?, ?, ?)
+      INSERT INTO memory_edges (from_id, to_id, kind, weight, coactivation_count) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(from_id, to_id, kind) DO NOTHING
       RETURNING id
-    `).get(edge.from_id, edge.to_id, edge.kind, edge.weight ?? 1) as { id: number } | undefined;
+    `).get(edge.from_id, edge.to_id, edge.kind, edge.weight ?? 1, edge.coactivation_count ?? 0) as { id: number } | undefined;
     if (inserted) return { id: inserted.id, created: true };
     const existing = this.db.prepare(`
       SELECT id FROM memory_edges WHERE from_id = ? AND to_id = ? AND kind = ?

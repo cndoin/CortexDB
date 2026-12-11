@@ -38,6 +38,7 @@ export interface ExportedNode {
   valid_to: string | null;
   recorded_at: string;
   invalidated_at: string | null;
+  archived_at?: string;
   source_authority: string;
   alpha: number;
   validation_count: number;
@@ -83,7 +84,7 @@ export interface ExportDocument {
  * with `undefined` is dropped by `JSON.stringify` and the importer would then be unable to tell "absent" from
  * "null" -- which for `valid_to` is the difference between "still true" and "not recorded".
  */
-export function toExportedNode(node: MemoryNode): ExportedNode {
+export function toExportedNode(node: MemoryNode & { archived_at?: string | null }): ExportedNode {
   return {
     id: String(node.id),
     content: String(node.content ?? ""),
@@ -92,6 +93,7 @@ export function toExportedNode(node: MemoryNode): ExportedNode {
     recorded_at: String(node.recorded_at ?? node.valid_from),
     invalidated_at:
       node.invalidated_at === null || node.invalidated_at === undefined ? null : String(node.invalidated_at),
+    ...(node.archived_at ? { archived_at: node.archived_at } : {}),
     source_authority: String(node.source_authority ?? "AI_INFERRED"),
     alpha: Number(node.alpha ?? 0.6),
     validation_count: Number(node.validation_count ?? 0),
@@ -119,7 +121,7 @@ export function toExportedEdge(edge: MemoryEdge): ExportedEdge {
 
 /** Build the full document. Pure, so an export can be inspected before it is written. */
 export function buildExport(
-  nodes: MemoryNode[],
+  nodes: (MemoryNode & { archived_at?: string | null })[],
   edges: MemoryEdge[],
   options: { exportedAt: string; generator: string },
 ): ExportDocument {
@@ -195,6 +197,10 @@ export function parseExport(raw: unknown): ExportDocument {
       // Content is the one field with no sensible default. A fact without text is not a fact, and importing one
       // would create a row that occupies an id and answers nothing.
       throw new Error(`nodes[${index}] (${candidate.id}) has no content string`);
+    }
+    if (candidate.archived_at !== undefined &&
+        (typeof candidate.archived_at !== "string" || !Number.isFinite(Date.parse(candidate.archived_at)) || candidate.is_guardrail)) {
+      throw new Error(`nodes[${index}] (${candidate.id}) has invalid archive metadata`);
     }
     if (typeof candidate.valid_from !== "string") {
       // Without a validity start there is no interval, so `asOf` has nothing to compare. Refused rather than
