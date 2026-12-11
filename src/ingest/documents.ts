@@ -18,8 +18,8 @@
  * than the user expects; the cap reports the skip rather than silently truncating, because a silent truncation looks like the
  * file was small.
  */
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { extname, join, relative, resolve } from "node:path";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 
 import { extractCandidates, type CapturedCandidate } from "../engine/learning.js";
 import { screenForStorage } from "../engine/redact.js";
@@ -78,6 +78,23 @@ export interface DocumentImportOptions {
   excludedPaths?: string[];
   /** Clock for `captured_at`. */
   now?: number;
+}
+
+/** Resolve aliased ancestors while leaving the final component for the walker's symlink check. */
+export function resolveCapturePath(input: string): string {
+  const absolute = resolve(input);
+  const suffix = [basename(absolute)];
+  let ancestor = dirname(absolute);
+  while (true) {
+    try {
+      return join(realpathSync(ancestor), ...suffix);
+    } catch {
+      const parent = dirname(ancestor);
+      if (parent === ancestor) return absolute;
+      suffix.unshift(basename(ancestor));
+      ancestor = parent;
+    }
+  }
 }
 
 export function isRichDocument(path: string): boolean {

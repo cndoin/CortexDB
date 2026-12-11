@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { relative } from "node:path";
 import { DOMParser, type Element } from "@xmldom/xmldom";
 import type { CapturedCandidate } from "../engine/learning.js";
 import { screenForStorage } from "../engine/redact.js";
+import { resolveCapturePath } from "./documents.js";
 
 const byteLimit = 4 * 1024 * 1024;
 const failureCandidateLimit = 100;
@@ -72,7 +73,7 @@ export function captureTestReports(paths: string[], now = Date.now()) {
     });
   }
 
-  for (const path of new Set(paths.map((input) => resolve(input)))) {
+  for (const path of new Set(paths.map(resolveCapturePath))) {
     const label = relative(process.cwd(), path) || path;
     try {
       const text = readJUnit(path);

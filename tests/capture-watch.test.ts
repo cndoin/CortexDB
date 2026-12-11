@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { createCaptureScanner, type CaptureScan } from "../src/ingest/watch.js";
 import { openCaptureCheckpoint } from "../src/ingest/checkpoint.js";
+import { resolveCapturePath } from "../src/ingest/documents.js";
 import Database from "better-sqlite3";
 
 test("capture reconciliation extracts changed files once and reports confirmed removals", (t) => {
@@ -72,6 +73,21 @@ test("compiled capture-watch resumes across processes and ignores its checkpoint
   } finally {
     intact.close();
   }
+});
+
+test("missing nested capture roots keep the same checkpoint identity through directory aliases", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cortexdb-watch-alias-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const physical = join(dir, "physical");
+  const alias = join(dir, "alias");
+  mkdirSync(physical);
+  symlinkSync(physical, alias, process.platform === "win32" ? "junction" : "dir");
+  const pending = join(alias, "nested", "source");
+  const first = resolveCapturePath(pending);
+  assert.equal(first, resolveCapturePath(join(physical, "nested", "source")));
+  assert.notEqual(resolveCapturePath(alias), resolveCapturePath(physical));
+  mkdirSync(pending, { recursive: true });
+  assert.equal(resolveCapturePath(pending), first);
 });
 
 test("checkpoint rejects a stale writer instead of overwriting its progress", (t) => {

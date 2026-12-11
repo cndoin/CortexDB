@@ -657,11 +657,12 @@ async function captureWatchCommand(args: ParsedArgs): Promise<void> {
   };
   const intervalMs = boundedInteger("interval-ms", 30_000, 250, 3_600_000);
   const maxFiles = boundedInteger("max-files", 500, 1, 5_000);
-  const paths = args.positionals.map((path) => resolve(path));
+  const { resolveCapturePath } = await import("../ingest/documents.js");
+  const paths = args.positionals.map(resolveCapturePath);
   const stateFile = flagString(args.flags, "state");
   if (args.flags.has("state") && !stateFile?.trim()) fail("--state requires a checkpoint file path");
   const { createCaptureScanner, watchCapture } = await import("../ingest/watch.js");
-  const checkpoint = stateFile ? (await import("../ingest/checkpoint.js")).openCaptureCheckpoint(stateFile, paths) : undefined;
+  const checkpoint = stateFile ? (await import("../ingest/checkpoint.js")).openCaptureCheckpoint(resolveCapturePath(stateFile), paths) : undefined;
   const scan = createCaptureScanner(paths, maxFiles, checkpoint);
   const shutdown = new AbortController();
   const stop = () => shutdown.abort();
