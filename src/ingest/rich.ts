@@ -1,5 +1,5 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { extname, relative } from "node:path";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { extractFileCandidates, importDocuments, isRichDocument, listDocuments, type DocumentImportResult } from "./documents.js";
 
@@ -42,7 +42,17 @@ async function readRichText(path: string): Promise<string> {
 /** The local CLI can opt in to binary document parsing. Server-side imports keep the text-only path. */
 export async function captureFiles(paths: string[]): Promise<DocumentImportResult> {
   const now = Date.now();
-  const { files, skipped } = listDocuments({ paths, includeRich: true, maxFiles: 100 });
+  // On macOS the shell and a caller can name the same directory through /private/var and /var.
+  // Canonicalize ancestors so labels stay relative, leaving the final component for the walker to check for symlinks.
+  const roots = paths.map((path) => {
+    const absolute = resolve(path);
+    try {
+      return join(realpathSync(dirname(absolute)), basename(absolute));
+    } catch {
+      return absolute;
+    }
+  });
+  const { files, skipped } = listDocuments({ paths: roots, includeRich: true, maxFiles: 100 });
   const textFiles = files.filter((path) => !isRichDocument(path));
   const report = textFiles.length ? importDocuments({ paths: textFiles, now }) : { read: [], skipped: [], candidates: [] };
   report.skipped.push(...skipped);
