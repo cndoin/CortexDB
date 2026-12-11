@@ -37,6 +37,7 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.1",
+    "@xmldom/xmldom": "0.9.12",
     "better-sqlite3": "13.2.0",
     "lucide-react": "^1.87.0",
     "mammoth": "1.13.1",

@@ -7,11 +7,16 @@ export interface CaptureScan extends DocumentImportResult {
 }
 
 /** Snapshot metadata on every scan and run extraction only on new or changed files. */
-export function createCaptureScanner(paths: string[], maxFiles: number): () => CaptureScan {
-  const options = { paths, maxFiles };
-  let previous = new Map<string, string>();
+export function createCaptureScanner(
+  paths: string[],
+  maxFiles: number,
+  checkpoint?: { files: ReadonlyMap<string, string>; excludedPaths: string[] },
+) {
+  const options = { paths, maxFiles, excludedPaths: checkpoint?.excludedPaths };
+  let previous = new Map(checkpoint?.files);
   const label = (path: string) => relative(process.cwd(), path) || path;
-  return () => {
+
+  const scan = (): CaptureScan => {
     const { files, skipped } = listDocuments(options);
     const current = new Map<string, string>();
     for (const path of files) {
@@ -28,8 +33,7 @@ export function createCaptureScanner(paths: string[], maxFiles: number): () => C
     const result = changed.length ? importDocuments({ ...options, paths: changed }) : {
       read: [], skipped: [], candidates: [],
     };
-    // Keep previous metadata for files temporarily hidden by an unreadable directory or the file cap.
-    // A deletion is confirmed at the file itself before it can become a removal event.
+    // Verify each apparent removal because an unreadable directory or the scan cap can hide existing files.
     const removed: string[] = [];
     for (const [path, stamp] of previous) {
       if (current.has(path)) continue;
@@ -43,54 +47,74 @@ export function createCaptureScanner(paths: string[], maxFiles: number): () => C
       }
     }
     for (const skip of result.skipped) {
-      // Retry transient read failures without repeatedly extracting unchanged binary or oversized files.
-      if (/^read failed:|^vanished/.test(skip.reason)) current.delete(resolve(skip.path));
+      if (!/^read failed:|^vanished/.test(skip.reason)) continue;
+      const path = resolve(skip.path);
+      const stamp = previous.get(path);
+      if (stamp === undefined) current.delete(path);
+      else current.set(path, stamp);
     }
     previous = new Map([...current].slice(0, maxFiles));
     return { ...result, removed, skipped: [...skipped, ...result.skipped] };
   };
+  return Object.assign(scan, { snapshot: (): ReadonlyMap<string, string> => previous });
 }
 
-export function watchCapture(
+export async function watchCapture(
   paths: string[],
-  options: { intervalMs: number; maxFiles: number },
-  emit: (scan: CaptureScan) => void,
-): () => void {
-  const scan = createCaptureScanner(paths, options.maxFiles);
-  let previousSkipped = "";
-  const publish = (result: CaptureScan, initial = false) => {
-    const skipped = JSON.stringify(result.skipped);
-    if (initial || result.read.length || result.removed.length || skipped !== previousSkipped) emit(result);
-    previousSkipped = skipped;
-  };
-  publish(scan(), true);
-  const reconcile = () => {
-    publish(scan());
-  };
-  let pending: NodeJS.Timeout | undefined;
-  const schedule = () => {
-    if (pending) return;
-    pending = setTimeout(() => {
-      pending = undefined;
-      reconcile();
-    }, 200);
-  };
-  const watchers: FSWatcher[] = [];
-  for (const path of paths) {
-    try {
-      const info = lstatSync(path);
-      if (!info.isDirectory() && !info.isFile()) continue;
-      const watcher = watch(path, { recursive: info.isDirectory() }, schedule);
-      watcher.on("error", () => watcher.close());
-      watchers.push(watcher);
-    } catch {
-      // Periodic reconciliation also handles absent paths and unsupported watchers.
+  intervalMs: number,
+  signal: AbortSignal,
+  cycle: (initial: boolean) => Promise<void>,
+): Promise<void> {
+  await cycle(true);
+  if (signal.aborted) return;
+
+  await new Promise<void>((resolve, reject) => {
+    const watchers: FSWatcher[] = [];
+    let pending: NodeJS.Timeout | undefined;
+    let active: Promise<void> | undefined;
+    let stopped = false;
+
+    function stop() {
+      stopped = true;
+      clearTimeout(pending);
+      clearInterval(interval);
+      signal.removeEventListener("abort", stop);
+      for (const watcher of watchers) watcher.close();
+      if (!active) resolve();
     }
-  }
-  const interval = setInterval(reconcile, options.intervalMs);
-  return () => {
-    clearInterval(interval);
-    clearTimeout(pending);
-    for (const watcher of watchers) watcher.close();
-  };
+
+    function reconcile() {
+      if (stopped || active) return;
+      active = cycle(false);
+      void active.then(() => {
+        active = undefined;
+        if (stopped) resolve();
+      }, (error: unknown) => {
+        reject(error);
+        stop();
+      });
+    }
+
+    const schedule = () => {
+      if (pending) return;
+      pending = setTimeout(() => {
+        pending = undefined;
+        reconcile();
+      }, 200);
+    };
+    for (const path of paths) {
+      try {
+        const info = lstatSync(path);
+        if (!info.isDirectory() && !info.isFile()) continue;
+        const watcher = watch(path, { recursive: info.isDirectory() }, schedule);
+        watcher.on("error", () => watcher.close());
+        watchers.push(watcher);
+      } catch {
+        // Periodic reconciliation also handles absent paths and unsupported watchers.
+      }
+    }
+    const interval = setInterval(reconcile, intervalMs);
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+  });
 }

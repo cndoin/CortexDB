@@ -74,6 +74,8 @@ export interface DocumentImportOptions {
   skipDirectories?: string[];
   /** How many files to read at most. Defaults to 500. */
   maxFiles?: number;
+  /** Absolute paths owned by the caller and omitted from discovery. */
+  excludedPaths?: string[];
   /** Clock for `captured_at`. */
   now?: number;
 }
@@ -132,10 +134,11 @@ const DEFAULT_SKIP = ["node_modules", ".git", "dist", "build", ".next", "coverag
  * needs, and what a user pointing at a directory actually wants to know first.
  */
 export function listDocuments(
-  options: Pick<DocumentImportOptions, "paths" | "skipDirectories" | "maxFiles"> & { includeRich?: boolean },
+  options: Pick<DocumentImportOptions, "paths" | "skipDirectories" | "maxFiles" | "excludedPaths"> & { includeRich?: boolean },
 ): { files: string[]; skipped: SkippedFile[] } {
   const skip = new Set(options.skipDirectories ?? DEFAULT_SKIP);
   const maxFiles = Math.max(1, options.maxFiles ?? 500);
+  const excluded = new Set(options.excludedPaths);
   const files: string[] = [];
   const skipped: SkippedFile[] = [];
 
@@ -153,6 +156,7 @@ export function listDocuments(
   };
 
   const walk = (path: string, depth: number): void => {
+    if (excluded.has(path)) return;
     // A depth bound as well as a file cap: a directory cycle cannot happen without symlinks (which are skipped), but a very deep
     // tree would otherwise recurse until the stack gives out, and a stack overflow inside an import reports nothing useful.
     if (depth > 32) {

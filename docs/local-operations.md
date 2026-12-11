@@ -4,15 +4,18 @@
 
 ```sh
 cortexdb capture-watch ./docs ./runtime-logs
-cortexdb capture-watch ./docs --once
+cortexdb capture-watch ./docs --once --state ./docs-capture.sqlite
 cortexdb capture-file ./report.pdf ./decisions.docx
+cortexdb capture-tests ./results/junit.xml
 ```
 
-The first scan emits a JSON Lines record with source paths, skipped paths and extracted candidates. Later records reflect changed files or confirmed removals. The command uses filesystem notifications and rescans every 30 seconds to catch missed events. Adjust the interval with `--interval-ms` and the per-scan file limit with `--max-files`. A restart begins with a fresh scan.
+The first scan emits a JSON Lines record with source paths, skipped paths and extracted candidates. Later records reflect changed files or confirmed removals. The command uses filesystem notifications and rescans every 30 seconds to catch missed events. Adjust the interval with `--interval-ms` and the per-scan file limit with `--max-files`. Use `--state <file>` to resume across restarts, including with `--once`. Reuse the same input roots and state file to report files added, edited, or deleted while the watcher was stopped. Without `--state`, each run begins with a fresh scan.
 
-Text documents use the existing candidate extractor and redaction. For `.log` files, capture groups repeated `ERROR`, `FATAL` and `CRITICAL` lines, records the first line and reports the count in that file snapshot. The result describes an observation. Review candidates and supply supporting evidence before promoting them through `memory_manage`. The watcher has no database connection. Keep redirected JSONL output outside the watched directories to avoid feeding its own output back into capture.
+Text documents use the existing candidate extractor and redaction. For `.log` files, capture groups repeated `ERROR`, `FATAL` and `CRITICAL` lines, records the first line and reports the count in that file snapshot. The result describes an observation. Review candidates and supply supporting evidence before promoting them through `memory_manage`. The optional SQLite checkpoint stores file paths and fingerprints. It advances after each JSONL record is written to stdout, so a crash before the checkpoint commits can replay the last record. Deduplicate downstream if needed. Use a separate state file for each watcher. Keep redirected JSONL output outside the watched directories to avoid feeding its own output back into capture.
 
 `capture-file` is the local batch command for PDF and DOCX as well as plain text. PDF capture requires Node.js 22.13 or later in the 22.x series, or Node.js 24 and later. The parsers run in workers with a time limit and extract text without rendering HTML or loading remote resources. The binary-document cap is 10 MiB per file and the PDF page cap is 250. Scanned PDFs need OCR before capture. The watcher handles text formats, and regular REST/MCP document import uses the existing text parser.
+
+`capture-tests` reads UTF-8 JUnit XML reports and counts passed, failed, error and skipped test cases. It emits low-confidence candidates for the report totals and up to 100 distinct failing or errored cases. Candidate text includes redacted test names. Stack traces and test output are excluded. Each candidate points to its source report, with a line number for a failing case, and remains available for review before promotion. The command accepts up to 50 reports of 4 MiB each and reports invalid input separately. If none are readable, it exits with status 1.
 
 ## Consolidate project memories
 

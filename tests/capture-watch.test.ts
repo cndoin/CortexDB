@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +7,8 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { createCaptureScanner, type CaptureScan } from "../src/ingest/watch.js";
+import { openCaptureCheckpoint } from "../src/ingest/checkpoint.js";
+import Database from "better-sqlite3";
 
 test("capture reconciliation extracts changed files once and reports confirmed removals", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "cortexdb-watch-"));
@@ -23,6 +25,67 @@ test("capture reconciliation extracts changed files once and reports confirmed r
   rmSync(source);
   assert.equal(scan().removed.length, 1);
   assert.deepEqual(scan().removed, []);
+});
+
+test("compiled capture-watch resumes across processes and ignores its checkpoint files", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cortexdb-watch-resume-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, "architecture.md");
+  const removed = join(dir, "old.md");
+  const another = join(dir, "new.md");
+  const checkpoint = join(dir, "checkpoint.json");
+  const invoke = (root = dir, state = checkpoint) => spawnSync(
+    process.execPath, [resolve("dist/cli.js"), "capture-watch", root, "--state", state, "--once"],
+    { cwd: dir, encoding: "utf8" },
+  );
+  const once = (): CaptureScan => {
+    const child = invoke();
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout);
+  };
+
+  writeFileSync(source, "The index uses SQLite.");
+  writeFileSync(removed, "The queue uses Redis.");
+  assert.deepEqual(once().read, ["architecture.md", "old.md"]);
+  assert.deepEqual(once(), { candidates: [], read: [], removed: [], skipped: [] });
+  writeFileSync(source, "The index uses PostgreSQL.");
+  writeFileSync(another, "The queue uses Kafka.");
+  rmSync(removed);
+  const resumed = once();
+  assert.deepEqual(resumed.read, ["architecture.md", "new.md"]);
+  assert.deepEqual(resumed.removed, ["old.md"]);
+  assert.deepEqual(resumed.skipped, []);
+  assert.match(resumed.candidates.map(({ content }) => content).join(" "), /PostgreSQL/);
+  assert.deepEqual(once().read, []);
+  assert.match(invoke(source).stderr, /different input paths/);
+
+  const external = join(dir, "normal.sqlite");
+  const db = new Database(external);
+  db.exec("CREATE TABLE external (id INTEGER)");
+  db.close();
+  const refused = invoke(dir, external);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /not a CortexDB capture checkpoint/);
+  const intact = new Database(external, { readonly: true });
+  try {
+    assert.deepEqual(intact.prepare("SELECT name FROM sqlite_schema").pluck().all(), ["external"]);
+  } finally {
+    intact.close();
+  }
+});
+
+test("checkpoint rejects a stale writer instead of overwriting its progress", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cortexdb-watch-checkpoint-"));
+  const path = join(dir, "watch.sqlite");
+  const first = openCaptureCheckpoint(path, [dir]);
+  const second = openCaptureCheckpoint(path, [dir]);
+  t.after(() => {
+    first.close();
+    second.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  first.save(new Map([[join(dir, "one.md"), "stamp"]]));
+  assert.throws(() => second.save(new Map([[join(dir, "two.md"), "another stamp"]])), /Another watcher/);
 });
 
 test("compiled capture-watch recovers an initially missing directory and reports grouped log failures", { timeout: 12_000 }, async (t) => {

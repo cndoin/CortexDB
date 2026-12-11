@@ -635,9 +635,19 @@ async function captureFileCommand(args: ParsedArgs): Promise<void> {
   line(JSON.stringify(await captureFiles(args.positionals)));
 }
 
+async function captureTestCommand(args: ParsedArgs): Promise<void> {
+  if (args.positionals.length < 1 || args.positionals.length > 50) {
+    fail("usage: cortexdb capture-tests <junit.xml...> (1–50 reports)");
+  }
+  const { captureTestReports } = await import("../ingest/test-reports.js");
+  const result = captureTestReports(args.positionals);
+  line(JSON.stringify(result));
+  if (!result.reports.length) process.exitCode = 1;
+}
+
 async function captureWatchCommand(args: ParsedArgs): Promise<void> {
   if (!args.positionals.length) {
-    fail("usage: cortexdb capture-watch <path...> [--once] [--interval-ms 30000] [--max-files 500]");
+    fail("usage: cortexdb capture-watch <path...> [--once] [--state <file>] [--interval-ms 30000] [--max-files 500]");
   }
   const boundedInteger = (name: string, fallback: number, min: number, max: number): number => {
     const option = args.flags.get(name);
@@ -648,15 +658,38 @@ async function captureWatchCommand(args: ParsedArgs): Promise<void> {
   const intervalMs = boundedInteger("interval-ms", 30_000, 250, 3_600_000);
   const maxFiles = boundedInteger("max-files", 500, 1, 5_000);
   const paths = args.positionals.map((path) => resolve(path));
+  const stateFile = flagString(args.flags, "state");
+  if (args.flags.has("state") && !stateFile?.trim()) fail("--state requires a checkpoint file path");
   const { createCaptureScanner, watchCapture } = await import("../ingest/watch.js");
-  const emit = (data: import("../ingest/watch.js").CaptureScan) => line(JSON.stringify(data));
-  if (args.flags.has("once")) {
-    emit(createCaptureScanner(paths, maxFiles)());
-    return;
-  }
-  const stop = watchCapture(paths, { intervalMs, maxFiles }, emit);
+  const checkpoint = stateFile ? (await import("../ingest/checkpoint.js")).openCaptureCheckpoint(stateFile, paths) : undefined;
+  const scan = createCaptureScanner(paths, maxFiles, checkpoint);
+  const shutdown = new AbortController();
+  const stop = () => shutdown.abort();
+  // A broken output pipe is handled by the write callback so the checkpoint stays retryable.
+  const ignoreOutputError = () => undefined;
+  process.stdout.on("error", ignoreOutputError);
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  let previousSkipped = "";
+  try {
+    const cycle = async (initial: boolean) => {
+      const result = scan();
+      const skipped = JSON.stringify(result.skipped);
+      if (initial || result.read.length || result.removed.length || skipped !== previousSkipped) {
+        await new Promise<void>((resolve, reject) => {
+          process.stdout.write(JSON.stringify(result) + "\n", (error) => error ? reject(error) : resolve());
+        });
+      }
+      checkpoint?.save(scan.snapshot());
+      previousSkipped = skipped;
+    };
+    if (args.flags.has("once")) await cycle(true);
+    else await watchCapture(paths, intervalMs, shutdown.signal, cycle);
+  } finally {
+    process.removeListener("SIGINT", stop);
+    process.removeListener("SIGTERM", stop);
+    checkpoint?.close();
+  }
 }
 
 async function consolidateCommand(args: ParsedArgs): Promise<void> {
@@ -1223,8 +1256,9 @@ function helpCommand(): void {
   line(`  serve        Run the REST API (--port, --host, --token, --openapi)`);
   line(`               rate limiting: CORTEXDB_HTTP_RATE_LIMIT and CORTEXDB_HTTP_RATE_WINDOW_MS`);
   line(`  doctor       Check that the server, database and agent configs are in place`);
-  line(`  capture-watch  Emit document candidates as JSON Lines (<path...>, --once, --interval-ms, --max-files)`);
+  line(`  capture-watch  Emit document candidates as JSON Lines (<path...>, --once, --state, --interval-ms, --max-files)`);
   line(`  capture-file   Extract candidates from local text, PDF and DOCX files (<path...>)`);
+  line(`  capture-tests  Extract test outcomes and candidates from local JUnit XML reports (<path...>)`);
   line(`  db-consolidate  Report duplicates and retention actions (--db, --policy, --archive, --interval-ms)`);
   line(`  db-check     Inspect database and audit log integrity`);
   line(`  db-checkpoint  Run a passive WAL checkpoint`);
@@ -1285,6 +1319,9 @@ export async function run(argv: string[]): Promise<void> {
       return;
     case "serve":
       await serveCommand(args);
+      return;
+    case "capture-tests":
+      await captureTestCommand(args);
       return;
     case "capture-watch":
       await captureWatchCommand(args);
