@@ -135,7 +135,7 @@ export function eraseFacts(
       verifyEmbeddingKey(db, options.encryptionKey);
     }
     const clearCandidate = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='candidate_review' AND type='table'").get()
-      ? db.prepare("UPDATE candidate_review SET node_id = NULL WHERE node_id = ?") : undefined;
+      ? db.prepare("UPDATE candidate_review SET node_id = NULL, payload = NULL, fingerprint = NULL WHERE node_id = ?") : undefined;
     const models = db.prepare("SELECT DISTINCT model, dimensions FROM memory_embeddings").all() as
       { model: string; dimensions: number }[];
     for (const target of targets) {

@@ -61,3 +61,41 @@ test("project feedback deduplicates votes and applies a bounded route adjustment
     service.close();
   }
 });
+
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { rotateKey } from "../src/storage/rotation.js";
+import { eraseFacts } from "../src/storage/erase.js";
+
+test("the approval receipt retains only reviewed evidence through key rotation and is erased with the fact", () => {
+  const dir = mkdtempSync(join(tmpdir(), "receipt-"));
+  const dbPath = join(dir, "db");
+  const oldKey = randomBytes(32);
+  const newKey = randomBytes(32);
+  const now = Date.now();
+  let service = new MemoryService({ dbPath, encryptionKey: oldKey });
+  try {
+    const input = { request_id: randomUUID(), content: "The parser accepts multiline text.",
+      evidence: [{ kind: "test", ref: "obsolete.spec.ts" }] };
+    const { id } = submitCandidate(service, input, now);
+    const evidence = [{ kind: "test", ref: "multiline.spec.ts", at: new Date(now).toISOString() }];
+    const result = reviewCandidate(service, id, "approve", { evidence }, now);
+    const raw = () => service.store.db.prepare("SELECT payload FROM candidate_review WHERE id=?").pluck().get(id);
+    assert.doesNotMatch(String(raw()), /multiline|obsolete/);
+    assert.equal(rotateKey(service.store.db, oldKey, newKey).candidates, 1);
+    service.close();
+    service = new MemoryService({ dbPath, encryptionKey: newKey });
+    assert.equal(submitCandidate(service, input, now).created, false);
+    const approved = listCandidates(service, "approved", "", 10).entries[0];
+    assert.ok("evidence" in approved);
+    assert.deepEqual(approved.evidence, evidence);
+    assert.equal(Object.hasOwn(approved, "content"), false);
+    eraseFacts(service.store.db, [{ id: result.node_id! }], { now, encryptionKey: newKey });
+    assert.equal(raw(), null);
+    assert.equal(Object.hasOwn(listCandidates(service, "approved", "", 10).entries[0], "evidence"), false);
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

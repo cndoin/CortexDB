@@ -79,7 +79,7 @@ export function submitCandidate(service: MemoryService, input: Record<string, un
   }).immediate();
 }
 
-function decode(service: MemoryService, row: Entry): { content: string; provenance: string; topic: string; evidence: Evidence[] } {
+function decode(service: MemoryService, row: Entry): { content?: string; provenance?: string; topic?: string; evidence: Evidence[] } {
   const key = service.store.encryptionKeyForLedger;
   return JSON.parse(key ? decryptText(row.payload!, key) : row.payload!);
 }
@@ -89,7 +89,9 @@ export function listCandidates(service: MemoryService, state: State, after: stri
   const rows = service.store.db.prepare("SELECT * FROM candidate_review WHERE state = ? AND id > ? ORDER BY id LIMIT ?")
     .all(state, after, limit + 1) as Entry[];
   const entries = rows.slice(0, limit).map((row) => ({
-    ...summary(row), ...(row.payload === null ? {} : decode(service, row)),
+    ...summary(row), ...(row.payload === null ? {} : row.state === "approved"
+      ? { evidence: decode(service, row).evidence }
+      : decode(service, row)),
   }));
   return { entries, next: rows.length > limit ? entries.at(-1)!.id : null };
 }
@@ -106,8 +108,10 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
       return summary(entry);
     }
     let node_id: string | null = null;
+    let receipt: string | null = null;
     if (decision === "approve") {
       const { content, provenance, topic, evidence } = decode(service, entry);
+      if (!content || !provenance || topic === undefined) throw new Error("Incomplete pending candidate");
       const candidate: CapturedCandidate = {
         id, content, provenance, captured_at: entry.created_at,
         digest: "", confidence: 0.5, because: "review submission", state: "candidate",
@@ -115,12 +119,16 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
       };
       const verdict = canPromote(candidate, { now });
       if (!verdict.promote) return { ...summary(entry), reason: verdict.reason };
+      // Retain only the evidence actually used by the reviewer, never the draft text.
+      const key = service.store.encryptionKeyForLedger;
+      const payload = JSON.stringify({ evidence: candidate.established_by });
+      receipt = key ? encryptText(payload, key) : payload;
       node_id = service.upsert({ content, topic, inferredAlpha: promotedAlpha(candidate) }).node.id;
     }
     const state = decision === "approve" ? "approved" : "rejected";
     const reviewed_at = new Date(now).toISOString();
-    db.prepare("UPDATE candidate_review SET state=?, reviewed_at=?, node_id=?, payload=NULL, fingerprint=NULL WHERE id=?")
-      .run(state, reviewed_at, node_id, id);
+    db.prepare("UPDATE candidate_review SET state=?, reviewed_at=?, node_id=?, payload=?, fingerprint=? WHERE id=?")
+      .run(state, reviewed_at, node_id, receipt, receipt ? entry.fingerprint : null, id);
     return { ...summary(entry), state, reviewed_at, node_id };
   }).immediate();
 }

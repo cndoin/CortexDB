@@ -90,7 +90,7 @@ The remote server enforces the token’s project and role for every forwarded to
 
 Set `"requireReview": true` in a project entry and restart its services. Writer tokens use `memory_manage` or `POST /v1/manage` with `op: "candidate_submit"`, a UUID `request_id`, and candidate `content`. Optionally supply `topic`, `provenance`, and evidence records with `kind`, `ref`, and `at`. Reuse the request ID for a retry.
 
-Project admins can list the queue with `op: "candidate_list"` and decide with `op: "candidate_review"`, the submitted `id`, and `decision: "approve"` or `"reject"`. They can supply updated evidence while approving. Local Inspector operators can review the current database under **Management → Candidate review**. A candidate must still pass the evidence checks. Once decided, the queue clears its copy of the submitted text. A project may hold up to 1,000 pending candidates.
+Project admins can list the queue with `op: "candidate_list"` and decide with `op: "candidate_review"`, the submitted `id`, and `decision: "approve"` or `"reject"`. They can supply updated evidence while approving. Local Inspector operators can review the current database under **Management → Candidate review**. A candidate must still pass the evidence checks. Once decided, the queue clears its copy of the submitted text. For new approvals, admins can read the evidence used in the decision with `candidate_list` and `state: "approved"`. The evidence and submission fingerprint rotate with the encryption key and are removed when the linked fact is erased. References are supplied by the reviewer or submitter. The service checks their format and age without fetching external systems. A project may hold up to 1,000 pending candidates.
 
 ## Bound concurrent work
 

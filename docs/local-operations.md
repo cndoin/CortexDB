@@ -291,3 +291,7 @@ node scripts/soak-rest.mjs --duration-seconds 604800 --interval-ms 1000 > soak.j
 ```
 
 The probe starts REST with a temporary SQLite database and repeatedly checks liveness, idempotent writes and search. Use `--scratch-dir` to select an existing directory for the temporary database. The probe emits hourly progress with peak process RSS and checks database integrity and fact count at shutdown. A completed run ends with a `passed` event. An interrupted run ends with `interrupted`; an unexpected gap between cycles fails the probe. Keep the JSON Lines report as the evidence for the duration that actually ran.
+
+## Evaluate experience review and reuse
+
+Run `node --import tsx scripts/evaluate-learning.ts` from the checkout. The script creates a temporary SQLite database, submits twelve labeled synthetic cases and compares retrieval before review, after review and after reopening. Ranks use paraphrases, with zero indicating absence from the top five. A decision mismatch, premature exposure, storage error or rank change on reopen fails the command. Retrieval quality is reported separately. This measures the review queue and retrieval, excluding extraction and downstream coding performance.
