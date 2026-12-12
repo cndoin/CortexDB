@@ -47,7 +47,7 @@ export default function TokenUsagePanel({ locale }: { locale: Locale }) {
   const format = new Intl.NumberFormat(locale);
   const metrics = [
     [zh ? "成功编译" : "Successful compilations", usage.compilations],
-    [zh ? "上下文 Token 估算" : "Estimated context tokens", usage.tokens],
+    [zh ? "上下文 Token 用量" : "Context tokens", usage.tokens],
     [zh ? "总 Token 预算" : "Total token budget", usage.budget],
     [zh ? "省略的条目" : "Omitted items", usage.omitted],
   ] as const;
@@ -55,8 +55,8 @@ export default function TokenUsagePanel({ locale }: { locale: Locale }) {
     <section data-testid="token-usage-panel" className="rounded-lg border border-line bg-panel p-5 space-y-4">
       <h2 className="font-semibold">{zh ? "上下文 Token 统计" : "Context token usage"}</h2>
       <p className="text-sm text-muted">{zh
-        ? "汇总当前数据库的 Inspector 上下文编译。估算用量保存在本地，重启后仍可查看。"
-        : "Estimated token counts from Inspector context compilations are saved in this database and persist across restarts."}</p>
+        ? "当前数据库的 Inspector 编译用量会保存在本地。未配置分词器时计入估算值。"
+        : "Inspector compilation totals persist in this database. Runs without a configured tokenizer contribute estimated counts."}</p>
       {error && <p role="alert" className="text-sm text-red-500">{zh ? "读取或清空统计失败。" : "Could not load or clear token usage."}</p>}
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-4" aria-busy={busy}>
         {metrics.map(([label, count]) => <div key={label} className="rounded border border-line p-3">

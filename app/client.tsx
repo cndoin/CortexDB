@@ -122,6 +122,7 @@ interface CompiledBlock {
 interface CompileResult {
   text: string;
   tokens: number;
+  count_mode: "tokenizer" | "estimated";
   max_tokens: number;
   blocks: CompiledBlock[];
   omitted: { id: string; content: string; reason: string }[];
@@ -896,7 +897,9 @@ export default function Inspector() {
                           : "bg-red-950 text-red-400"
                       }`}
                     >
-                      {context.tokens} / {context.max_tokens} tokens
+                      {context.tokens} / {context.max_tokens} {context.count_mode === "estimated"
+                        ? (isChinese ? "估算 Token" : "estimated tokens")
+                        : "tokens"}
                     </span>
                   </h3>
                   <pre

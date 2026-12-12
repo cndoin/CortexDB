@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 
 import { MemoryService } from "../src/storage/service.js";
 import { REST_ROUTES, startRestServer, type RunningRestServer } from "../src/mcp/rest.js";
@@ -177,6 +178,26 @@ describe("the routes are the same handlers the tools use", () => {
     assert.match(context, /Osaka/);
     assert.match(context, /audit table/);
     assert.ok(route.execution.some(({ path }) => path === "lexical"));
+  });
+
+  it("uses the configured local tokenizer for REST context budgets", async () => {
+    const previous = process.env.CORTEXDB_TOKENIZER_PATH;
+    process.env.CORTEXDB_TOKENIZER_PATH = fileURLToPath(
+      new URL("../models/Xenova/all-MiniLM-L6-v2/", import.meta.url),
+    );
+    try {
+      service.upsert({ id: "schema", content: "Invoice schemas use a nineteen-digit transaction identifier" });
+      const base = await start();
+      const reply = await call(base, "POST", "/v1/context", { query: "Invoice schemas", max_tokens: 800 });
+      assert.equal(reply.status, 200);
+      const result = reply.body.result as { response_tokens: number; tokenizer: string; context: string };
+      assert.equal(result.tokenizer, "model tokenizer");
+      assert.match(result.context, /transaction identifier/);
+      assert.ok(result.response_tokens > 0 && result.response_tokens <= 800);
+    } finally {
+      if (previous === undefined) delete process.env.CORTEXDB_TOKENIZER_PATH;
+      else process.env.CORTEXDB_TOKENIZER_PATH = previous;
+    }
   });
 
   it("resolves retired vocabulary through the replacement chain without a time phrase", async () => {

@@ -209,6 +209,13 @@ test("reports persistent tokens and budget from two actual context compilations"
     const response = page.waitForResponse((result) => result.url().endsWith("/api/compile") && result.ok());
     await page.getByTestId("run-compile").click();
     const compiled = await (await response).json();
+    const tokenizerPath = process.env.CORTEXDB_TOKENIZER_PATH;
+    expect(compiled.count_mode).toBe(tokenizerPath ? "tokenizer" : "estimated");
+    if (tokenizerPath) {
+      const { AutoTokenizer } = await import("@huggingface/transformers");
+      const tokenizer = await AutoTokenizer.from_pretrained(tokenizerPath, { local_files_only: true });
+      expect(compiled.tokens).toBe(tokenizer.encode(compiled.text, { add_special_tokens: false }).length);
+    }
     tokens += compiled.tokens;
     budget += compiled.max_tokens;
   }
@@ -217,7 +224,7 @@ test("reports persistent tokens and budget from two actual context compilations"
   await page.getByTestId("management-tokens").click();
   const usage = page.getByTestId("token-usage-panel");
   await expect(usage.getByText("Successful compilations", { exact: true }).locator("..")).toContainText("2");
-  await expect(usage.getByText("Estimated context tokens", { exact: true }).locator("..")).toContainText(String(tokens));
+  await expect(usage.getByText("Context tokens", { exact: true }).locator("..")).toContainText(String(tokens));
   await expect(usage.getByText("Total token budget", { exact: true }).locator("..")).toContainText(String(budget));
   await usage.getByRole("button", { name: "Reset usage" }).click();
   await expect(usage.getByText("Successful compilations", { exact: true }).locator("..")).toContainText("0");

@@ -37,6 +37,7 @@ import { commitEvent, type WebhookDispatcher } from "./webhooks.js";
 import { CORE_TOOLS } from "./tools.js";
 import type { TenantAccess } from "./tenancy.js";
 import type { HandlerContext } from "./handlers.js";
+import { prepareTokenizer } from "../engine/local-tokenizer.js";
 
 /** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
 export const REST_ROUTES = [
@@ -516,9 +517,12 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     const input = normaliseInput(parsed);
     const invoke = async () => {
       const now = options.clock?.() ?? options.context?.now ?? Date.now();
-      const context = grant
+      const context: HandlerContext = grant
         ? { service: await options.tenancy!.service(grant), now }
         : { ...options.context!, now };
+      if (context.countTokens === undefined && (match.tool === "memory_context" || match.tool === "memory_search")) {
+        context.countTokens = await prepareTokenizer();
+      }
       signal.throwIfAborted();
       if (grant || options.clock !== undefined) context.service.pinClock(context.now);
       return handler(input, { ...context, signal, allowSearchWorker: true });

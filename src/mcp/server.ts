@@ -12,7 +12,6 @@
  * reads it.
  */
 
-import { resolve } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Server as ModernServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
@@ -29,10 +28,10 @@ import { embeddingStorage } from "../storage/embedding-codec.js";
 import { WorkQueue, workQueueFromEnv } from "./work-queue.js";
 import { MemoryService } from "../storage/service.js";
 import { EDGE_KINDS } from "../engine/types.js";
+import { prepareTokenizer } from "../engine/local-tokenizer.js";
 import { ALL_TOOLS, LEGACY_OP, resolveTool } from "./tools.js";
 import { HANDLERS, normaliseInput } from "./handlers.js";
 import {
-  memoiseCounter,
   memoiseWithReset,
   loadLocalModel,
   readOnlyFromEnv,
@@ -76,20 +75,6 @@ function legacyProvider(service: MemoryService): ServiceProvider {
     if (shouldPrepareModel(process.env, readOnly)) await prepareModel();
     return service;
   };
-}
-
-const loadTokenizerOnce = memoiseCounter(() =>
-  import("@huggingface/transformers").then(async ({ AutoTokenizer }) => {
-    const tokenizer = await AutoTokenizer.from_pretrained(resolve(process.env.CORTEXDB_TOKENIZER_PATH!), {
-      local_files_only: true,
-    });
-    return (text: string) => tokenizer.encode(text, { add_special_tokens: false }).length;
-  }),
-);
-
-function prepareTokenizer(): Promise<(text: string) => number> | undefined {
-  if (!process.env.CORTEXDB_TOKENIZER_PATH) return undefined;
-  return loadTokenizerOnce();
 }
 
 /**

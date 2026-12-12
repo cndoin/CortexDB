@@ -16,6 +16,7 @@
 
 import { fileURLToPath } from "node:url";
 import { EMBEDDING_MODEL, embeddingDevice, embeddingDtype, isLocalEmbeddingModel, loadNeuralEmbedder } from "../engine/embedder.js";
+export { memoiseCounter, memoiseWithReset } from "../engine/local-tokenizer.js";
 
 /**
  * The embedding seed mode, from the environment.
@@ -56,44 +57,4 @@ export function loadLocalModel(env: Record<string, string | undefined>) {
     localModelDir: modelDir,
     allowRemote: false,
   });
-}
-
-/**
- * Memoise an asynchronous factory, RESETTING the memo when it rejects.
- *
- * THE RESET IS THE POINT. `promise ??= factory()` alone caches the rejection too: the first failure -- a model directory that was
- * not mounted yet, a temporary ENOSPC, a cold cache -- would be replayed to every later caller for the life of the process, and
- * the failure would look permanent when it was not. Resetting on rejection means a retry can succeed.
- *
- * It also keeps one property that matters for a server: concurrent callers share a single attempt. Two agents starting at once
- * must not each download a model.
- */
-export function memoiseWithReset<T>(factory: () => Promise<T>): () => Promise<T> {
-  let pending: Promise<T> | undefined;
-
-  return () => {
-    if (pending !== undefined) return pending;
-
-    const attempt = factory().catch((error: unknown) => {
-      // Only clear it if the failed attempt is still the current one. Clearing unconditionally would let a slow failure wipe a
-      // newer, successful attempt started after it -- the same ABA problem as an unguarded lock release.
-      if (pending === attempt) pending = undefined;
-      throw error;
-    });
-
-    pending = attempt;
-    return attempt;
-  };
-}
-
-/**
- * Wrap a token counter so the tokenizer's first real use is the only one that can fail.
- *
- * The factory returns `undefined` when no tokenizer is configured, which the caller treats as "use the estimator". Returning
- * `undefined` rather than a counter that always estimates keeps that difference visible at the call site.
- */
-export function memoiseCounter(
-  factory: () => Promise<(text: string) => number>,
-): () => Promise<(text: string) => number> {
-  return memoiseWithReset(factory);
 }

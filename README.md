@@ -425,7 +425,7 @@ Keep a database backup if you need to restore a point before one of those commit
 | `CORTEXDB_VECTOR_STORAGE=int8` | Store new vector-cache entries as quantized bytes. The default writes Float32, and either setting reads mixed caches. |
 | `CORTEXDB_EMBEDDING_MODEL` | Selects the bundled or optional multilingual MiniLM when neural retrieval is enabled. [Local model setup](docs/local-operations.md#select-a-local-embedding-model) |
 | `CORTEXDB_MODEL_DIR` | Overrides the bundled MiniLM directory. Use an absolute path for a custom directory when the client starts outside the repo. |
-| `CORTEXDB_TOKENIZER_PATH` | Loads the target generation model’s tokenizer from a local directory and counts the rendered context fragment. MCP reports `estimated` when this setting is absent. |
+| `CORTEXDB_TOKENIZER_PATH` | Loads the target generation model’s tokenizer from a local directory for context compilation in MCP, REST and Inspector. Each uses its estimator when this setting is absent. |
 | `CORTEXDB_HYBRID=1` | Enables experimental dense and lexical candidate fusion when neural retrieval is enabled. |
 
 The 510-query synthetic corpus was rerun with the same quantized MiniLM encoder. The
@@ -815,7 +815,7 @@ Inspect retrieval, memory history, and local database operations from `cortexdb 
 | **Management / Import & export** | Download portable JSON or JSONL. Preview and confirm a merge of up to 8 MiB. Existing and previously allocated IDs and their incoming relationships are skipped. The files contain plaintext even when the database is encrypted. For larger imports, use `cortexdb db-import` |
 | **Management / Policies** | Create, edit and disable literal-phrase guardrails. Saved rules are used by Inspector verification and MCP `memory_verify` |
 | **Management / Models** | View local ONNX model availability and cached vectors. Enable or disable neural retrieval for the running Inspector process |
-| **Management / Token usage** | Estimated context tokens, budgets, omissions and counts by block for this database across Inspector sessions |
+| **Management / Token usage** | Context tokens, budgets, omissions and counts by block for this database across Inspector sessions |
 | **Management / Database status** | SQLite schema, journal and WAL size, row and cache counts, and Inspector process memory and uptime |
 
 <p align="center">
