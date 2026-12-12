@@ -77,6 +77,14 @@ npm run benchmark -- --longmemeval ./data/longmemeval_s.json --local-neural --to
 npm run benchmark -- --locomo ./data/locomo10.json --local-neural --top-k 10 --output-dir ./data/benchmarks
 ```
 
+On LoCoMo, add `--compare-ann` to compare the dense index candidates with exact cosine neighbors. This run encodes all dialogue turns once and tests both unfiltered and single-session candidate sets. Each result records whether the requested index fell back to exact search.
+
+```sh
+npm run benchmark -- --locomo ./data/locomo10.json --local-neural --compare-ann --model-dir ./local-models --model Xenova/paraphrase-multilingual-MiniLM-L12-v2 --dtype q8 --device dml --top-k 10 --output-dir ./data/benchmarks
+```
+
+The default is 60 evenly sampled questions. Use `--limit` to change the sample size. Install the optional `usearch` dependency to exercise native HNSW. [Dense index measurements](benchmarks/routed-retrieval-2026-12-10.md#dense-index-comparison)
+
 LoCoMo evaluates evidence at the dialogue-turn level and includes existing image captions as text. Each conversation uses a separate in-memory database. Category 5 contributes to the abstention summary. [LoCoMo dataset](https://github.com/snap-research/locomo/tree/main/data)
 
 Each report includes ranked evidence IDs per question, Recall@K, MRR@K, and retrieval P95. It also counts empty results and false abstentions on answerable questions, alongside answerability verdicts on abstention cases. Model preparation time is reported separately. These metrics describe evidence retrieval. The runners generate no answers and make no inference API calls.

@@ -75,9 +75,13 @@ jobs:
           set -euo pipefail
           npm pack --silent > /tmp/tarball.txt
           TARBALL="$(cat /tmp/tarball.txt | tail -1)"
+          npm sbom --package-lock-only --omit=dev --sbom-format=cyclonedx > cortexdb-npm-sbom.cdx.json
+          mkdir -p release-artifacts
+          mv "$TARBALL" cortexdb-npm-sbom.cdx.json release-artifacts/
+          (cd release-artifacts && sha256sum "$TARBALL" cortexdb-npm-sbom.cdx.json > SHA256SUMS)
           mkdir -p /tmp/consumer && cd /tmp/consumer
           npm init -y > /dev/null
-          npm install --ignore-scripts --no-audit --no-fund "$GITHUB_WORKSPACE/$TARBALL" > /dev/null
+          npm install --ignore-scripts --no-audit --no-fund "$GITHUB_WORKSPACE/release-artifacts/$TARBALL" > /dev/null
           node -e "import('cortexdb').then(m => {
             const names = Object.keys(m);
             if (!names.includes('CortexClient')) { console.error('CortexClient missing:', names); process.exit(1); }
@@ -85,6 +89,11 @@ jobs:
           })"
           # And the CLI the package advertises must exist and answer.
           npx cortexdb --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cortexdb-npm-package
+          path: release-artifacts/
+          if-no-files-found: error
 
   package-vscode:
     name: Package the VS Code extension
@@ -120,20 +129,22 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cortexdb-npm-package
+          path: release-artifacts
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
           registry-url: "https://registry.npmjs.org"
 
-      - run: npm ci --ignore-scripts
-      - run: npm run build:cli
+      - run: sha256sum --check SHA256SUMS
+        working-directory: release-artifacts
 
       # `--provenance` publishes a signed attestation linking the tarball to this workflow run and commit. It is
       # the difference between "the maintainer says this is the source" and "a third party can check".
-      - run: npm publish --provenance --access public
+      - run: npm publish release-artifacts/*.tgz --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -227,6 +238,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: cortexdb-vsix
+      - uses: actions/download-artifact@v4
+        with:
+          name: cortexdb-npm-package
+          path: release-artifacts
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
@@ -238,3 +253,6 @@ jobs:
             BENCHMARK_RESULTS.json
             ABLATION_RESULTS.json
             cortexdb-editor.vsix
+            release-artifacts/*.tgz
+            release-artifacts/cortexdb-npm-sbom.cdx.json
+            release-artifacts/SHA256SUMS

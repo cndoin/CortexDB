@@ -1,8 +1,40 @@
 # Routed retrieval versus TC-SynPPR Blended
 
-CortexRouter RRF is available through MCP and REST with `mode: "routed"`. Keep the current default while the routed mode misses the planned 98% overall and 95% rule Recall@10 gates and has higher P95 than Blended.
+CortexRouter RRF is available through MCP and REST with `mode: "routed"`. On the 510-query regression corpus, Routed now passes the overall and rule Recall@10 gates. Blended remains the default while Routed is slower on that corpus and trails BM25 on an independent public corpus.
 
 ## Current paired run
+
+| 510-query regression after lexical fallback | Recall@10 | Rule Recall@10 | P95 |
+|---|---:|---:|---:|
+| TC-SynPPR Blended | 96.67% | 75.00% | 4.42 ms |
+| CortexRouter RRF | 99.22% | 96.67% | 8.51 ms |
+
+Both modes had zero measured stale-result leaks or first-rank rule hijacks. Development used this corpus to diagnose ranking failures, so use the public-corpus results when evaluating generalization.
+
+The 500-query LongMemEval_S cleaned run used offline English MiniLM q8 on DirectML and measured session evidence. Recall@10 covers the 470 answerable queries. The last column counts explicit `INSUFFICIENT` verdicts among the 30 cases designated for abstention. BM25 alone emits no such verdict.
+
+| Mode | Recall@10 | Query P95 | Empty on answerable queries | Abstentions |
+|---|---:|---:|---:|---:|
+| BM25 | 89.92% | 3.39 ms | 1 | — |
+| Blended | 77.76% | 100.10 ms | 13 | 3 |
+| Routed | 86.88% | 82.46 ms | 1 | 1 |
+| Semantic | 61.73% | 74.94 ms | 39 | 6 |
+
+Reproduce with `npm run benchmark -- --longmemeval <longmemeval_s_cleaned.json> --local-neural --dtype q8 --device dml --model-dir <models> --output-dir <results>`. The report records the corpus and model hashes. These measurements cover evidence retrieval. Answer generation, task success and Token savings need separate experiments. [LongMemEval](https://github.com/xiaowu0162/LongMemEval)
+
+## Dense index comparison
+
+The LoCoMo dense-index run encoded 5,882 turns in 272 sessions with multilingual MiniLM q8 on DirectML. It used 60 evenly sampled questions, 384-dimensional embeddings and native USearch 2.26.5. The corpus SHA-256 is `79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4`.
+
+| Index | Unfiltered exact-neighbor overlap at 10 | Unfiltered warm P95 | First unfiltered query with index build | Session-filtered exact fallbacks |
+|---|---:|---:|---:|---:|
+| IVF | 93.56% | 1.97 ms | 130.26 ms | 0/60 |
+| IVF-PQ | 89.66% | 0.52 ms | 187.88 ms | 0/60 |
+| HNSW | 99.49% | 0.26 ms | 762.28 ms | 60/60 |
+
+The warm unfiltered rows exclude the first query. IVF and IVF-PQ returned all exact top neighbors under the session filter, and every approximate hit stayed within its requested scope. The HNSW primitive widened its candidate window and fell back to an exact scan for every single-session query. Its filtered P95, including fallback, was 3.85 ms versus 0.21 ms for the direct exact scan. The routed service already uses exact search for small scoped corpora. These figures measure index lookup after encoding on one corpus. [Benchmark command](../local-operations.md)
+
+## Earlier paired run
 
 | `43a9d72` | Recall@5 | Recall@10 | NDCG@10 | P50 | P95 | Stale leak |
 |---|---:|---:|---:|---:|---:|---:|

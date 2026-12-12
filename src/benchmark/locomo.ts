@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import type { Embedder } from "../engine/embedder.js";
+import { searchApproximate } from "../engine/dense-index.js";
+import { cosineSimilarity, type Embedder, type EmbeddingVector } from "../engine/embedder.js";
 import { MemoryService } from "../storage/service.js";
 import { evaluateEvidence, summarizeEvidence, type EvidenceTrial } from "./evidence-retrieval.js";
 
@@ -68,13 +69,73 @@ function corpus(sample: Conversation) {
   return { rows, ids, now: Math.max(...rows.map((row) => Date.parse(row.valid_from))) };
 }
 
-export async function runLoCoMo(options: { file: string; topK: number; limit?: number; embedder?: Embedder }) {
-  if (statSync(options.file).size > 64 * 1024 * 1024) throw new Error("Expected the public LoCoMo JSON file (maximum 64 MiB).");
-  const data = readFileSync(options.file);
+function loadLoCoMo(file: string) {
+  if (statSync(file).size > 64 * 1024 * 1024) throw new Error("Expected the public LoCoMo JSON file (maximum 64 MiB).");
+  const data = readFileSync(file);
   const sha256 = createHash("sha256").update(data).digest("hex");
   const parsed: unknown = JSON.parse(data.toString("utf8"));
   if (!Array.isArray(parsed) || !parsed.length) throw new Error("Expected a LoCoMo JSON array.");
-  const samples = parsed.map(validateSample);
+  return { sha256, samples: parsed.map(validateSample) };
+}
+
+export async function compareLoCoMoIndexes(options: { file: string; topK: number; limit?: number; embedder: Embedder }) {
+  const { sha256, samples } = loadLoCoMo(options.file);
+  const rows = samples.flatMap((sample) => corpus(sample).rows.map((row) => ({
+    ...row, id: JSON.stringify([sample.sample_id, row.id]),
+    session_id: JSON.stringify([sample.sample_id, row.session_id]),
+  })));
+  const questions = samples.flatMap((sample) => sample.qa);
+  const count = Math.min(questions.length, options.limit ?? 60);
+  if (!count) throw new Error("Expected LoCoMo queries.");
+  const sampled = Array.from({ length: count }, (_, i) => questions[Math.floor((i + 0.5) * questions.length / count)].question);
+  const sessions = [...new Set(rows.map((row) => row.session_id))];
+  const texts = [...rows.map((row) => row.content), ...sampled];
+  const encoded: EmbeddingVector[] = [];
+  const encodeStart = performance.now();
+  for (let start = 0; start < texts.length; start += 64) {
+    const batch = texts.slice(start, start + 64);
+    const vectors = await options.embedder.embed(batch);
+    if (vectors.length !== batch.length || vectors.some((vector) => vector.length !== options.embedder.dimensions)) {
+      throw new Error("Incomplete or invalid dense vectors.");
+    }
+    encoded.push(...vectors);
+  }
+  const encodeMs = performance.now() - encodeStart;
+  const vectors = new Map(rows.map((row, i) => [row.id, encoded[i]]));
+  const sessionById = new Map(rows.map(({ id, session_id }) => [id, session_id]));
+  const trials = [];
+  for (const mode of ["ivf", "ivf-pq", "hnsw"] as const) {
+    for (const scope of ["all", "session"] as const) {
+      for (let i = 0; i < count; i++) {
+        const query = encoded[rows.length + i];
+        const session = sessions[Math.floor((i + 0.5) * sessions.length / count)];
+        const eligible = (id: string) => scope === "all" || sessionById.get(id) === session;
+        const rank = (a: { id: string; score: number }, b: { id: string; score: number }) =>
+          b.score - a.score || a.id.localeCompare(b.id);
+        const started = performance.now();
+        const exact = [...vectors].filter(([id]) => eligible(id))
+          .map(([id, vector]) => ({ id, score: cosineSimilarity(query, vector) })).sort(rank).slice(0, options.topK);
+        const exactMs = performance.now() - started;
+        const indexStart = performance.now();
+        const approximate = searchApproximate(mode, vectors, query, eligible, options.topK);
+        const approximationMs = performance.now() - indexStart;
+        if (approximate?.some(({ id }) => !eligible(id))) throw new Error(`Index returned an out-of-scope hit: ${mode}`);
+        const hits = approximate?.sort(rank).slice(0, options.topK) ?? exact;
+        const exactIds = new Set(exact.map(({ id }) => id));
+        trials.push({
+          mode, scope, query_index: i, cold_index: scope === "all" && i === 0,
+          exact_ms: exactMs, approximate_ms: approximationMs, exact_fallback: approximate === undefined,
+          exact_neighbors: exactIds.size, matching_neighbors: hits.filter(({ id }) => exactIds.has(id)).length,
+        });
+      }
+    }
+  }
+  return { dataset: "LoCoMo", sha256, documents: rows.length, sessions: sessions.length, queries: count,
+    top_k: options.topK, dimensions: options.embedder.dimensions, embedding_model: options.embedder.model, encode_ms: encodeMs, trials };
+}
+
+export async function runLoCoMo(options: { file: string; topK: number; limit?: number; embedder?: Embedder }) {
+  const { sha256, samples } = loadLoCoMo(options.file);
   const results: EvidenceTrial[] = [];
   let evaluated = 0;
   const limit = options.limit ?? Number.POSITIVE_INFINITY;

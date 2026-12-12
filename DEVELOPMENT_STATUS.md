@@ -1,5 +1,14 @@
 # V2 验证状态
 
+## 2026-12-12 开发预览与远端发布演练
+
+- 功能预览 `5915bf0` 和发布演练配置 `9f57d99` 已推送到 `next/cortexdb-v2`。GitHub 的 Release 演练通过 Linux amd64、Linux arm64 容器冒烟、npm 安装与 CLI 检查和 VSIX 打包。演练只生成预览产物，发布作业由版本标签触发。[Release 演练](https://github.com/cndoin/CortexDB/actions/runs/48973683471)
+- 从该演练下载 VSIX，SHA-256 为 `2fb2a7962422f87ef0266403961e2d8256361519d3df88b756bf33979baddb2a`。在隔离的 VS Code 配置和扩展目录中安装并确认扩展版本为 `cndoin.cortexdb-editor@0.1.0`。
+- 同一提交的 CI 在 Linux、Linux ARM64、macOS 和 Windows 全部通过。最初的功能预览文档也通过独立构建。[多平台 CI](https://github.com/cndoin/CortexDB/actions/runs/48973683483) · [文档构建](https://github.com/cndoin/CortexDB/actions/runs/48973472274)
+- 词法回退修复后，用相同英文 MiniLM q8 和 DirectML 重跑 LongMemEval_S cleaned。Blended 的空结果从 406/470 降至 13/470，Recall@10 从 12.71% 升至 77.76%。Routed 为 86.88%，BM25 为 89.92%。独立语料的答案证据及拒答结果继续约束默认模式。[检索复验](docs/benchmarks/routed-retrieval-2026-12-10.md#current-paired-run)
+- 使用多语 MiniLM q8 在 5,882 条 LoCoMo 对话轮次与 60 条问题上验证稠密索引。相对精确余弦检索的无过滤邻居重合率为 IVF 93.56%、IVF-PQ 89.66%、原生 USearch HNSW 99.49%。严格会话过滤下 IVF 和 IVF-PQ 均保留全部精确邻居，HNSW 60/60 次回退到精确扫描。两种 IVF 模式均无越域命中。[稠密索引对照](docs/benchmarks/routed-retrieval-2026-12-10.md#dense-index-comparison)
+- 创建并保留同一百万条 SQLite 性能夹具。首次写入该夹具后的低内存模式回归为 473.16 ms P95、GC 后 10,313 MiB RSS。后续从同一个夹具只读载入，分开定位建库和查询性能。
+
 ## 2026-12-12 LongMemEval_S 公开语料词法对照
 
 - 在 `next/cortexdb-v2` 本地工作区用 LongMemEval_S cleaned 全部 500 条查询运行无神经模型对照。证据以会话为单位，Recall@10 在 470 条有答案查询上计算。30 条拒答案例单独统计。[官方语料说明](https://github.com/xiaowu0162/LongMemEval#-dataset-format)

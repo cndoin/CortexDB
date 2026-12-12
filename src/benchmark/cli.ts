@@ -307,6 +307,10 @@ async function main() {
     : null;
 
   const datasets = ["longmemeval", "locomo"].filter((name) => process.argv.includes(`--${name}`));
+  const compareAnn = process.argv.includes("--compare-ann");
+  if (compareAnn && (!localNeural || !datasets.includes("locomo"))) {
+    throw new Error("--compare-ann requires --locomo and --local-neural.");
+  }
   if (datasets.length > 1) throw new Error("Run one public dataset at a time.");
   if (datasets.length === 1) {
     const [datasetName] = datasets;
@@ -323,6 +327,18 @@ async function main() {
     const embedder = localNeural
       ? await loadNeuralEmbedder({ model, dtype, device, localModelDir: modelDir, allowRemote: false })
       : undefined;
+    if (compareAnn && embedder) {
+      const report = await (await import("./locomo.js")).compareLoCoMoIndexes({
+        file: resolve(dataset), topK, limit, embedder,
+      });
+      const path = resolve(destination, `LOCOMO-ANN${outSuffix}.json`);
+      writeFileSync(path, JSON.stringify({
+        ...report,
+        provenance: { ...provenance, model_sha256: modelHashes, model_device_requested: device },
+      }, null, 2), "utf8");
+      console.log(JSON.stringify({ path, documents: report.documents, queries: report.queries }));
+      return;
+    }
     const report = await runDataset({
       file: resolve(dataset), topK, limit, embedder,
       onProgress: (evaluated, total) => console.error(`Evaluated ${evaluated}/${total} questions`),
