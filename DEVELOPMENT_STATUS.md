@@ -1,5 +1,25 @@
 # V2 验证状态
 
+## 2026-12-12 上下文与策略验证
+
+- LoCoMo 10 个对话各抽取 10 条类别 4 问题，使用 llama.cpp b13171、Qwen2.5-0.5B-Instruct Q4_K_M 离线生成。响应预算缩至基线实际用量的 60% 后，输入从 91,555 降至 49,018 Token，节省 46.46%。两组规范化精确匹配均为 13/100，各有 3 次输出未见结束标记。压缩后答错 conv-30/39、conv-43/172，答对 conv-26/92、conv-41/77（索引从零开始）。样本小、基线准确率低，尚未证明普遍等效。
+- 修复策略确认摘要字段歧义、无效规则误匹配和 Inspector 停用目标被草稿覆盖。Node 1,510 项和 Chromium 34 项通过。核心分支覆盖率 88.01%，目标 90%。
+
+## 2026-12-12 中文候选重排、分词与图快照
+
+- 使用 T2Reranking dev 的 256 条固定中文查询和 4,178 条候选，验证两份报告的查询 ID、候选数量、正例数和输入 SHA-256 均一致。抽样文件摘要为 `19532838afe583736770f22017014242a2beec8268969e423962cd03573911aa`。[复现实验](docs/local-operations.md#compare-chinese-model-quantization)
+
+| 多语 MiniLM，CPU | 首位命中率 | MRR | Recall@10 | 整组编码和重排 P95 |
+|---|---:|---:|---:|---:|
+| q8 | 59.77% | 0.7449 | 71.34% | 1,620.10 ms |
+| q4 | 58.59% | 0.7436 | 70.94% | 1,871.14 ms |
+
+仅 q8 首位命中 9 条，仅 q4 首位命中 6 条。每次均编码问题及该问题的所有候选段落。期间有其他构建负载，延迟只作记录。这组结果衡量中文候选重排，库内端到端检索与中文文档抽取仍需分别验证。
+
+- `b021e88` 将本地分词器接入 REST 和 Inspector。1,503 项 Node 测试通过，核心分支覆盖率 87.59%。33 项浏览器测试通过，另以独立分词器比对 Inspector 返回文本的实际 Token 数。[CI](https://github.com/cndoin/CortexDB/actions/runs/48976188156)
+- `dea01c8` 支持保留边序列前缀下的图节点增删与重排。归档和恢复、缺失端点恢复、旧读者一致性及重开快照通过专项测试。[多平台 CI](https://github.com/cndoin/CortexDB/actions/runs/48976596720) · [发布演练](https://github.com/cndoin/CortexDB/actions/runs/48976596822)
+- 下载 `d04645c` 对应的 npm 包和 CycloneDX SBOM，逐文件核对 SHA-256 通过，SBOM 包含 291 个组件。[发布产物](https://github.com/cndoin/CortexDB/actions/runs/48974486919)
+
 ## 2026-12-12 开发预览与远端发布演练
 
 - 功能预览 `5915bf0` 和发布演练配置 `9f57d99` 已推送到 `next/cortexdb-v2`。GitHub 的 Release 演练通过 Linux amd64、Linux arm64 容器冒烟、npm 安装与 CLI 检查和 VSIX 打包。演练只生成预览产物，发布作业由版本标签触发。[Release 演练](https://github.com/cndoin/CortexDB/actions/runs/48973683471)

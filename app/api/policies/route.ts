@@ -12,9 +12,9 @@ function listPolicies() {
   const managed = service.allNodesAsNodes().flatMap((node) => {
     if (!node.is_guardrail || node.topic !== MANAGED_POLICY_TOPIC) return [];
     const rule = readManagedPolicy(node.content);
-    if (!rule) return [];
     return [{
       ...rule,
+      invalid: !rule,
       id: node.id,
       version: node.created_commit,
       enabled: node.invalidated_at === null && Date.parse(node.valid_from) <= now &&
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
       if (id !== undefined) {
         const node = typeof id === "string" ? service.store.getNode(id) : undefined;
         if (!node || node.topic !== MANAGED_POLICY_TOPIC || Number(node.is_guardrail) !== 1 ||
-            !readManagedPolicy(String(node.content))) {
+            (action !== "disable" && !readManagedPolicy(String(node.content)))) {
           return NextResponse.json({ error: "This policy is unavailable for editing." }, { status: 404 });
         }
         if (node.created_commit !== version || node.invalidated_at !== null) {

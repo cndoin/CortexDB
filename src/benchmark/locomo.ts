@@ -14,6 +14,7 @@ interface Turn {
 
 interface Question {
   question: string;
+  answer?: string | number;
   category: number;
   evidence?: string[];
 }
@@ -46,7 +47,7 @@ function sessionTime(label: unknown) {
   return new Date(parsed).toISOString();
 }
 
-function corpus(sample: Conversation) {
+export function corpus(sample: Conversation) {
   const ids = new Set<string>();
   const rows = Object.entries(sample.conversation).flatMap(([session, raw]) => {
     if (!/^session_\d+$/.test(session)) return [];
@@ -69,7 +70,7 @@ function corpus(sample: Conversation) {
   return { rows, ids, now: Math.max(...rows.map((row) => Date.parse(row.valid_from))) };
 }
 
-function loadLoCoMo(file: string) {
+export function loadLoCoMo(file: string) {
   if (statSync(file).size > 64 * 1024 * 1024) throw new Error("Expected the public LoCoMo JSON file (maximum 64 MiB).");
   const data = readFileSync(file);
   const sha256 = createHash("sha256").update(data).digest("hex");

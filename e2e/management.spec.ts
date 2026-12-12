@@ -173,6 +173,25 @@ test("live policies can be created, edited, verified and disabled", async ({ pag
   expect(await verdict("Please print the green label", "publishing")).toBe("PASS");
 });
 
+test("disabling another policy during an edit targets the confirmed row", async ({ page, request }) => {
+  const names = [randomUUID(), randomUUID()];
+  for (const name of names) {
+    const saved = await request.post("/api/policies", {
+      data: { action: "save", effect: "block", match: "forbid", phrase: name, description: name },
+    });
+    expect(saved.ok()).toBeTruthy();
+  }
+  await page.goto("/");
+  await page.getByTestId("tab-management").click();
+  await page.getByTestId("management-policies").click();
+  const [first, second] = names.map((name) => page.getByTestId("policy-row").filter({ hasText: name }));
+  await first.getByRole("button", { name: "Edit", exact: true }).click();
+  await second.getByRole("button", { name: "Disable", exact: true }).click();
+  await second.getByRole("button", { name: "Confirm disable" }).click();
+  await expect(second).toContainText("Inactive");
+  await expect(first.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+});
+
 test("activates the actual local ONNX model for Inspector retrieval", async ({ page, request }) => {
   await page.goto("/");
   await page.getByTestId("tab-management").click();

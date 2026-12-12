@@ -23,7 +23,7 @@ import {
   type PolicyRule,
 } from "../src/engine/policy.js";
 import { makeNode } from "../src/engine/node.js";
-import { MANAGED_POLICY_TOPIC, managedPolicyContent } from "../src/engine/managed-policy.js";
+import { MANAGED_POLICY_TOPIC, managedPolicyContent, managedScope, readManagedPolicy } from "../src/engine/managed-policy.js";
 
 const NOW = Date.parse("2026-03-01T00:00:00Z");
 
@@ -202,6 +202,13 @@ describe("confirmation binding", () => {
     assert.equal(actionDigest(request), actionDigest({ ...request, now: NOW + 1000 }));
   });
 
+  it("keeps field boundaries and distinguishes absent principals from explicit values", () => {
+    const request = { action: "deploy", now: NOW };
+    assert.notEqual(actionDigest(request), actionDigest({ ...request, principal: "" }));
+    assert.notEqual(actionDigest({ ...request, project: "a\0b", environment: "c" }),
+      actionDigest({ ...request, project: "a", environment: "b\0c" }));
+  });
+
   it("expires the token", () => {
     const decision = evaluatePolicy(
       { action: "deploy billing", environment: "staging", now: NOW },
@@ -268,6 +275,34 @@ describe("rules from memory", () => {
     assert.equal(evaluatePolicy(request, policies).verdict, "DENY");
     assert.equal(evaluatePolicy({ ...request, environment: "staging" }, policies).fired.length, 0);
     assert.equal(evaluatePolicy({ ...request, principal: "reviewer" }, policies).fired.length, 0);
+  });
+
+  it("treats corrupt managed scopes as undecidable and never interprets the description as a rule", () => {
+    const content = managedPolicyContent({
+      effect: "warn", match: "forbid", phrase: "example", description: "forbid: /deploy/",
+    });
+    for (const scope of ["{", "null", "[]", "true", '{"project":"a"}', '{"scope":null}', '{"appliesTo":42}']) {
+      const invalid = content + "\nscope: " + scope;
+      assert.equal(readManagedPolicy(invalid), null);
+      const rules = rulesFromMemories([memory("g", invalid, { topic: MANAGED_POLICY_TOPIC })], NOW);
+      assert.equal(evaluatePolicy({ action: "deploy", now: NOW }, rules).verdict, "UNDECIDED");
+    }
+  });
+
+  it("validates Inspector scope lists and preserves literal punctuation through storage", () => {
+    assert.deepEqual(managedScope({ projects: [] }, []), {});
+    assert.deepEqual(managedScope(undefined, [" alice ", "alice"]), { appliesTo: ["alice"] });
+    for (const value of [null, [], "project"]) assert.throws(() => managedScope(value, undefined), /object/);
+    assert.throws(() => managedScope({ project: "billing" }, undefined), /Unknown/);
+    for (const value of ["deploy", ["bad verb"], [false], Array(21).fill("read")]) {
+      assert.throws(() => managedScope({ actions: value }, undefined), /action/);
+    }
+    const content = managedPolicyContent({
+      effect: "confirm", match: "require", phrase: "v1.2", description: "Check version",
+    });
+    const rules = rulesFromMemories([memory("g", content, { topic: MANAGED_POLICY_TOPIC })], NOW);
+    assert.equal(evaluatePolicy({ action: "deploy v1x2", now: NOW }, rules).verdict, "REQUIRE_CONFIRMATION");
+    assert.equal(evaluatePolicy({ action: "deploy v1.2", now: NOW }, rules).verdict, "ALLOW");
   });
 
   it("skips an expired rule, because an expired rule protects nothing", () => {

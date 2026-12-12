@@ -186,7 +186,7 @@ export default function Inspector() {
   const [verifyAction_, setVerifyAction_] = useState("git push --force origin main");
   const [verifyScope, setVerifyScope] = useState({ project: "", environment: "", principal: "" });
   const [verifyResult, setVerifyResult] = useState<{
-    verdict: "PASS" | "WARN" | "BLOCKED" | "REQUIRE_CONFIRMATION";
+    verdict: "PASS" | "WARN" | "BLOCKED" | "REQUIRE_CONFIRMATION" | "UNDECIDED";
     enforced: boolean;
     interpretation: string;
     action: string;

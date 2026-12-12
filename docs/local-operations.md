@@ -68,6 +68,28 @@ npm run benchmark -- --local-neural --model-dir ./local-models --model Xenova/pa
 
 The Inspector **Token usage** panel totals same-origin Inspector compile requests in the active SQLite database. The counters persist across restarts and can be reset from the panel. The counters store numeric usage by category and exclude query and context text.
 
+## Compare Chinese model quantization
+
+Use the three dev Parquet files under `queries`, `corpus` and `data` from [T2Reranking revision 961bdb2](https://huggingface.co/datasets/mteb/T2Reranking/tree/961bdb293be4d697193d006dfd4a1b88a69b0d74). Install DuckDB in a Python environment for preparation. Both runs use CPU inference with the same 256 queries and 4,178 candidates. The sampler orders query IDs by SHA-256 and hashes document IDs before sorting to avoid ordering candidates by their relevance labels.
+
+```sh
+python scripts/prepare-t2.py ./T2Reranking ./t2-256.json
+node --import tsx scripts/compare-quantization.ts ./t2-256.json ./local-models q8 ./t2-q8.json
+node --import tsx scripts/compare-quantization.ts ./t2-256.json ./local-models q4 ./t2-q4.json
+```
+
+Each timing includes encoding the query and all its candidate passages and ranking them by cosine similarity. The report records reciprocal rank, first-result relevance and the fraction of positive passages in the top ten. These measurements apply to reranking the supplied Chinese candidates.
+
+## Compare context budgets with a local model
+
+Point `CORTEXDB_TOKENIZER_PATH` at the [Qwen tokenizer](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/7ae557604adf67be50417f59c2c2f167def9a775) directory. Pass the local LoCoMo JSON, a private results path, the [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) completion executable and the [Qwen GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/9217f5db79a29953eb74d5343926648285ec7e67) file.
+
+```sh
+node --import tsx scripts/compare-context.ts ./locomo10.json ./paired-answers.json ./llama-completion ./qwen2.5-0.5b-instruct-q4_k_m.gguf
+```
+
+The script selects ten evenly spaced single-hop questions per conversation, retrieves up to 20 candidates with the same clock, and compares an 8,192-token ceiling with 60% of the initial compiled response cost. Both prompts contain the compiled text, identical instructions and the question. The completion process reports actual prompt tokens, including chat formatting. The report tracks normalized exact answer matches, gains and losses, and generation truncation. Keep the report local because it includes generated answers.
+
 ## Evaluate retrieval on public conversation datasets
 
 Download the LongMemEval_S JSON from the dataset authors and pass its local path. Each question uses its own in-memory database. The corpus contains only prior sessions and excludes evidence labels from indexed content. The report compares BM25, Blended, and Routed. Add `--local-neural` to also run the semantic mode and use the same local encoder in the other CortexDB modes. [LongMemEval dataset and schema](https://github.com/xiaowu0162/LongMemEval#-dataset-format)

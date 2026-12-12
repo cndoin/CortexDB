@@ -4,11 +4,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { ManagedPolicy } from "@/src/engine/managed-policy";
 import type { Locale } from "./i18n";
 
-interface PolicyRow extends ManagedPolicy {
+type PolicyRow = ({ invalid: false } & ManagedPolicy | { invalid: true }) & {
   id: string;
   version: number;
   enabled: boolean;
-}
+};
 
 interface PolicyLibrary {
   managed: PolicyRow[];
@@ -53,7 +53,7 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action, id: row?.id, version: row?.version, ...draft,
+          ...draft, action, id: row?.id, version: row?.version,
           scope: { projects: splitScope(scope.projects), environments: splitScope(scope.environments), actions: splitScope(scope.actions) },
           appliesTo: splitScope(scope.principals),
         }),
@@ -85,7 +85,7 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
     principals: zh ? "操作者" : "Principals",
   };
 
-  function edit(row: PolicyRow) {
+  function edit(row: PolicyRow & ManagedPolicy) {
     setEditing(row);
     setDraft(row);
     setScope({
@@ -144,6 +144,9 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
         {library?.managed.length === 0 && <p className="text-sm text-muted">{zh ? "暂无自定义策略。" : "No custom policies yet."}</p>}
         <ul className="divide-y divide-line">
           {library?.managed.map((row) => <li key={row.id} className="space-y-2 py-3" data-testid="policy-row">
+            {row.invalid ? <p className="break-words font-medium">
+              {zh ? "策略格式无效，请核查后停用并重新创建" : "Invalid policy. Review, disable and recreate it."} · {row.id}
+            </p> : <>
             <p className="break-words font-medium">{row.description}</p>
             <p className="break-words text-sm text-muted">{effects[row.effect]} · {matches[row.match]} · {row.phrase}</p>
             {row.scope || row.appliesTo ? <dl className="text-sm text-muted">
@@ -154,11 +157,12 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
                 </div> : null;
               })}
             </dl> : null}
+            </>}
             {retiring?.id === row.id ? <div className="flex flex-wrap items-center gap-2">
               <button className={button} disabled={busy} onClick={() => void update("disable", row)}>{zh ? "确认停用" : "Confirm disable"}</button>
               <button className={button} disabled={busy} onClick={() => setRetiring(null)}>{zh ? "取消" : "Cancel"}</button>
             </div> : row.enabled ? <div className="flex gap-2">
-              <button className={button} disabled={busy} onClick={() => edit(row)}>{zh ? "编辑" : "Edit"}</button>
+              {!row.invalid && <button className={button} disabled={busy} onClick={() => edit(row)}>{zh ? "编辑" : "Edit"}</button>}
               <button className={button} disabled={busy} onClick={() => setRetiring(row)}>{zh ? "停用" : "Disable"}</button>
             </div> : <p className="text-sm text-muted">{zh ? "未生效" : "Inactive"}</p>}
           </li>)}

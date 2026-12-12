@@ -5,7 +5,7 @@ import {
   type GuardrailRule,
 } from "../../../src/engine/guardrails.js";
 import { getService } from "@/app/lib/service";
-import { MANAGED_POLICY_TOPIC, readManagedPolicy } from "@/src/engine/managed-policy";
+import { MANAGED_POLICY_TOPIC } from "@/src/engine/managed-policy";
 import { rulesFromMemories, scopeMatches, type PolicyRequest } from "@/src/engine/policy";
 
 /**
@@ -59,7 +59,9 @@ export async function POST(request: Request) {
   const confirmations = new Set(managed.filter((rule) => rule.effect === "confirm").map((rule) => rule.id));
   const verdict = result.verdict !== "BLOCKED" && result.violations.some(({ ruleId }) => confirmations.has(ruleId))
     ? "REQUIRE_CONFIRMATION"
-    : result.verdict;
+    : result.verdict !== "BLOCKED" && managed.some((rule) => !rule.antiPattern && !rule.requiredPattern)
+      ? "UNDECIDED"
+      : result.verdict;
 
   return NextResponse.json({
     verdict,
@@ -69,6 +71,8 @@ export async function POST(request: Request) {
         ? "This matches a rule that forbids it. The violations name the rule and the exact text that fired."
         : verdict === "REQUIRE_CONFIRMATION"
           ? "A policy requires human confirmation before running this action."
+          : verdict === "UNDECIDED"
+            ? "A stored policy is invalid. Review it in Management before proceeding."
           : verdict === "WARN"
             ? "A warning rule matched. Review the highlighted rules before running this action."
             : result.enforced
@@ -97,7 +101,7 @@ export async function POST(request: Request) {
 function activeManagedPolicies() {
   const builtinIds = new Set(BUILTIN_GUARDRAILS.map(({ id }) => id));
   const stored = getService().allNodesAsNodes().filter((node) =>
-    !builtinIds.has(node.id) && node.is_guardrail && node.topic === MANAGED_POLICY_TOPIC && readManagedPolicy(node.content),
+    !builtinIds.has(node.id) && node.is_guardrail && node.topic === MANAGED_POLICY_TOPIC,
   );
   return rulesFromMemories(stored, Date.now());
 }

@@ -154,12 +154,9 @@ export function scopeMatches(scope: PolicyScope | undefined, request: PolicyRequ
  * reason a token exists rather than a boolean.
  */
 export function actionDigest(request: PolicyRequest): string {
-  const material = [
-    request.action.trim(),
-    request.principal ?? "",
-    request.project ?? "",
-    request.environment ?? "",
-  ].join("\u0000");
+  const material = JSON.stringify([
+    request.action, request.principal, request.project, request.environment,
+  ]);
   return createHash("sha256").update(material, "utf8").digest("hex");
 }
 
@@ -338,6 +335,14 @@ export function rulesFromMemories(
 
     const text = node.content;
     const managed = node.topic === MANAGED_POLICY_TOPIC ? readManagedPolicy(text) : null;
+    if (node.topic === MANAGED_POLICY_TOPIC && !managed) {
+      // A broken scope must never turn a managed rule into a global prose matcher.
+      out.push({
+        id: node.id, text: "Invalid Inspector policy. Review the stored rule.",
+        severity: "block", effect: "block", source: node.topic,
+      });
+      continue;
+    }
     if (managed) {
       const { effect, match, phrase, description, scope, appliesTo } = managed;
       out.push({
