@@ -25,9 +25,8 @@ function cipherDriver(): CipherConstructor {
   }
 }
 
-function passphrase(key: Buffer): Buffer {
+function validateKey(key: Buffer): void {
   if (key.length !== 32) throw new Error("A database file key must contain 32 raw random bytes.");
-  return Buffer.from(key.toString("hex"), "ascii");
 }
 
 function configureCipher(db: CipherDatabase): void {
@@ -60,11 +59,12 @@ export function openDatabase(
   path: string, options: Database.Options = {}, fileKey: Buffer | null = databaseFileKey(),
 ): Database.Database {
   if (!fileKey) return new Database(path, options);
+  validateKey(fileKey);
   if (path === ":memory:") throw new Error("Whole-file encryption requires an on-disk database.");
   requireEncryptedDatabase(path, !options.readonly && !options.fileMustExist);
   const Cipher = cipherDriver();
   const db = new Cipher(path, options);
-  const secret = passphrase(fileKey);
+  const secret = Buffer.from(fileKey.toString("hex"), "ascii");
   try {
     configureCipher(db);
     const status = db.key(secret);
@@ -82,10 +82,11 @@ export function openDatabase(
 
 /** Set a new page key on a private, disposable database copy. */
 export function rekeyDatabaseCopy(path: string, oldKey: Buffer | null, fileKey: Buffer): void {
+  validateKey(fileKey);
   const db = oldKey
     ? openDatabase(path, { fileMustExist: true }, oldKey) as CipherDatabase
     : new (cipherDriver())(path, { fileMustExist: true });
-  const secret = passphrase(fileKey);
+  const secret = Buffer.from(fileKey.toString("hex"), "ascii");
   try {
     db.pragma("journal_mode = DELETE");
     db.pragma("temp_store = MEMORY");
