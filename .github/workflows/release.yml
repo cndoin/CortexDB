@@ -41,6 +41,15 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run build:cli
       - run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm run test:python
+      - run: npm run build:web
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+        env:
+          CI: "1"
 
       # The version in package.json must match the tag, or npm publishes a version nobody can find by tag.
       - name: Tag matches package version
@@ -76,9 +85,34 @@ jobs:
           # And the CLI the package advertises must exist and answer.
           npx cortexdb --version
 
+  package-vscode:
+    name: Package the VS Code extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the VSIX
+        working-directory: editors/vscode
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('../../package.json').version")"
+          npm pkg set "version=${VERSION%%[-+]*}"
+          cp "$GITHUB_WORKSPACE/LICENSE" LICENSE
+          node --check extension.cjs
+          OPTIONS=()
+          if [[ "$VERSION" == *-* ]]; then OPTIONS+=(--pre-release); fi
+          npm exec --yes --package=@vscode/vsce@4.1.1 -- vsce package --no-dependencies --out cortexdb-editor.vsix "${OPTIONS[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cortexdb-vsix
+          path: editors/vscode/cortexdb-editor.vsix
+          if-no-files-found: error
+
   publish-npm:
     name: Publish to npm
-    needs: [verify, container]
+    needs: [verify, container, package-vscode]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -104,7 +138,7 @@ jobs:
 
   publish-image:
     name: Publish container image
-    needs: [verify, container]
+    needs: [verify, container, package-vscode]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -163,7 +197,7 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: [publish-npm, publish-image]
+    needs: [publish-npm, publish-image, package-vscode]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -189,6 +223,9 @@ jobs:
           fi
           cat /tmp/notes.md
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: cortexdb-vsix
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
@@ -199,3 +236,4 @@ jobs:
             BENCHMARK_RESULTS.md
             BENCHMARK_RESULTS.json
             ABLATION_RESULTS.json
+            cortexdb-editor.vsix

@@ -23,6 +23,9 @@ export type AgentId =
   | "cursor"
   | "windsurf"
   | "cline"
+  | "roo-code"
+  | "copilot"
+  | "continue"
   | "claude-desktop";
 
 export type ConfigFormat = "json" | "toml";
@@ -32,6 +35,8 @@ export interface AgentDefinition {
   /** Human name for the summary table. */
   label: string;
   format: ConfigFormat;
+  /** Write explicit stdio transport and the default tool set for native Copilot. */
+  nativeCopilot?: boolean;
   /**
    * Candidate config paths in priority order.
    *
@@ -93,39 +98,18 @@ function claudeDesktopCandidates(): string[] {
   }
 }
 
-/**
- * Cline / Roo Code keep settings in VS Code's globalStorage.
- *
- * `globalStorage` is one directory up from the settings directory, and the extension id is
- * the folder name. VS Code Insiders and VSCodium use different roots, so all are checked.
- */
-function clineCandidates(): string[] {
+/** Extension settings in VS Code, VS Code Insiders and VSCodium. */
+function editorExtensionCandidates(extension: string, file: string): string[] {
   const home = homedir();
-
-  if (platform() === "darwin") {
-    const support = join(home, "Library", "Application Support");
-    return [
-      join(support, "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"),
-      join(support, "Code - Insiders", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"),
-      join(support, "VSCodium", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"),
-    ];
-  }
-
-  if (platform() === "win32") {
-    const appData = process.env.APPDATA ?? join(home, "AppData", "Roaming");
-    return [
-      join(appData, "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"),
-      join(appData, "Code - Insiders", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"),
-      join(appData, "VSCodium", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"),
-    ];
-  }
-
-  return [
-    join(home, ".config", "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"),
-    join(home, ".config", "Code - Insiders", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"),
-    join(home, ".config", "VSCodium", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"),
-  ];
+  const system = platform();
+  const appData = system === "darwin" ? join(home, "Library", "Application Support")
+    : system === "win32" ? process.env.APPDATA ?? join(home, "AppData", "Roaming")
+    : process.env.XDG_CONFIG_HOME || join(home, ".config");
+  return ["Code", "Code - Insiders", "VSCodium"].map((editor) =>
+    join(appData, editor, "User", "globalStorage", extension, "settings", file),
+  );
 }
+
 
 export function agentDefinitions(): AgentDefinition[] {
   return [
@@ -159,10 +143,33 @@ export function agentDefinitions(): AgentDefinition[] {
     },
     {
       id: "cline",
-      label: "Cline / Roo Code",
+      label: "Cline",
       format: "json",
-      candidates: clineCandidates(),
+      candidates: editorExtensionCandidates("saoudrizwan.claude-dev", "cline_mcp_settings.json"),
       hint: "Install the Cline extension in VS Code and open it once, or pass --create.",
+    },
+    {
+      id: "roo-code",
+      label: "Roo Code",
+      format: "json",
+      candidates: editorExtensionCandidates("rooveterinaryinc.roo-cline", "mcp_settings.json"),
+      hint: "Open the Roo Code global MCP settings once, or pass --create.",
+    },
+    {
+      id: "copilot",
+      label: "GitHub Copilot",
+      format: "json",
+      nativeCopilot: true,
+      candidates: [join(process.env.COPILOT_HOME?.trim() || join(homedir(), ".copilot"), "mcp-config.json")],
+      hint: "Open Copilot once, or pass --create to write its global MCP configuration.",
+    },
+    {
+      id: "continue",
+      label: "Continue",
+      format: "json",
+      candidates: [join(process.cwd(), ".continue", "mcpServers", "cortexdb.json")],
+      projectScoped: true,
+      hint: "Pass --create to add CortexDB to this Continue workspace.",
     },
     {
       id: "claude-desktop",
@@ -225,9 +232,12 @@ export function normaliseAgentId(input: string): AgentId | "all" | null {
     windsurf: "windsurf",
     codeium: "windsurf",
     cline: "cline",
-    "roo-code": "cline",
-    roo: "cline",
-    "roocode": "cline",
+    "roo-code": "roo-code",
+    roo: "roo-code",
+    roocode: "roo-code",
+    continue: "continue",
+    copilot: "copilot",
+    "github-copilot": "copilot",
     "claude-desktop": "claude-desktop",
     claudedesktop: "claude-desktop",
     desktop: "claude-desktop",

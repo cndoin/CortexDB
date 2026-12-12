@@ -23,6 +23,7 @@ import {
   type PolicyRule,
 } from "../src/engine/policy.js";
 import { makeNode } from "../src/engine/node.js";
+import { MANAGED_POLICY_TOPIC, managedPolicyContent } from "../src/engine/managed-policy.js";
 
 const NOW = Date.parse("2026-03-01T00:00:00Z");
 
@@ -253,6 +254,20 @@ describe("rules from memory", () => {
     assert.equal(rulesFromMemories([memory("a", "confirm before rotating keys")], NOW)[0].effect, "confirm");
     assert.equal(rulesFromMemories([memory("b", "prefer a maintenance window")], NOW)[0].effect, "warn");
     assert.equal(rulesFromMemories([memory("c", "never deploy on a friday")], NOW)[0].effect, "block");
+  });
+
+  it("preserves the Inspector scope when evaluating a stored policy", () => {
+    const content = managedPolicyContent({
+      effect: "block", match: "forbid", phrase: "example-prod",
+      description: "Restrict deploys to the right target.",
+      scope: { projects: ["billing"], environments: ["production"], actions: ["deploy"] },
+      appliesTo: ["release-agent"],
+    });
+    const policies = rulesFromMemories([memory("g", content, { topic: MANAGED_POLICY_TOPIC })], NOW);
+    const request = { action: "deploy example-prod", now: NOW, project: "billing", environment: "production", principal: "release-agent" };
+    assert.equal(evaluatePolicy(request, policies).verdict, "DENY");
+    assert.equal(evaluatePolicy({ ...request, environment: "staging" }, policies).fired.length, 0);
+    assert.equal(evaluatePolicy({ ...request, principal: "reviewer" }, policies).fired.length, 0);
   });
 
   it("skips an expired rule, because an expired rule protects nothing", () => {

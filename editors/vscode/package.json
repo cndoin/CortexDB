@@ -1,0 +1,64 @@
+{
+  "name": "cortexdb-editor",
+  "displayName": "CortexDB",
+  "description": "Search and capture your project memory from Visual Studio Code.",
+  "version": "0.1.0",
+  "publisher": "cndoin",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cndoin/CortexDB.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.cjs",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "cortexdb.search",
+        "title": "Search Project Memory",
+        "category": "CortexDB"
+      },
+      {
+        "command": "cortexdb.saveSelection",
+        "title": "Save Selection to Project Memory",
+        "category": "CortexDB"
+      },
+      {
+        "command": "cortexdb.setToken",
+        "title": "Set Project Token",
+        "category": "CortexDB"
+      }
+    ],
+    "configuration": {
+      "title": "CortexDB",
+      "properties": {
+        "cortexdb.endpoint": {
+          "type": "string",
+          "default": "http://127.0.0.1:7333",
+          "scope": "resource",
+          "description": "Base URL of this workspace’s CortexDB REST service."
+        },
+        "cortexdb.topic": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "Topic assigned to memories saved from this workspace."
+        }
+      }
+    }
+  }
+}

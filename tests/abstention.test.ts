@@ -88,6 +88,24 @@ describe("abstention when there is no seed", () => {
     }
   });
 
+  it("tries lexical evidence when blended neural scoring produces no seeds", async () => {
+    const target = service();
+    seedRule(target);
+    try {
+      await target.useEmbedder({
+        model: "fixture/zero-signal", dimensions: 16, isNeural: true,
+        async embed(texts) { return texts.map(() => new Float32Array(16)); },
+      });
+      const matching = await target.queryAsync("billing timeout");
+      assert.equal(matching.seedFallback, "lexical");
+      assert.equal(matching.ranked[0]?.node.id, "fact1");
+      const missing = await target.queryAsync("qxzvj");
+      assert.deepEqual(missing.ranked, []);
+    } finally {
+      target.close();
+    }
+  });
+
   it("distinguishes an empty corpus from a no-match query", () => {
     // An empty corpus cannot match anything either, and the outcome is the same shape. Asserting it makes sure the early
     // return is not accidentally standing in for "no data" and hiding a different bug.

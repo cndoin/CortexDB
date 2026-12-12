@@ -99,7 +99,7 @@ export function resolveCapturePath(input: string): string {
 
 export function isRichDocument(path: string): boolean {
   const extension = extname(path).toLowerCase();
-  return extension === ".pdf" || extension === ".docx";
+  return extension === ".pdf" || extension === ".docx" || extension === ".html" || extension === ".htm";
 }
 
 export interface SkippedFile {

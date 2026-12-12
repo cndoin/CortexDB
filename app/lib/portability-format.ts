@@ -6,5 +6,7 @@ export interface ImportPreview {
   edges: number;
   skippedEdges: number;
   guardrails: number;
+  warnings: string[];
+  warningCount: number;
   receipt: string;
 }

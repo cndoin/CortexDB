@@ -32,7 +32,7 @@ export interface Snapshot {
 export interface RetentionPolicy {
   /** How many snapshots to keep. Defaults to 7. */
   keep?: number;
-  /** Also drop snapshots older than this many milliseconds, even when fewer than `keep` exist. */
+  /** Drop older snapshots by age as well, always retaining the most recent one. */
   maxAgeMs?: number;
 }
 
@@ -137,11 +137,8 @@ export function planPrune(snapshots: Snapshot[], policy: RetentionPolicy = {}, n
   const wouldRemove: Snapshot[] = [];
 
   for (const [index, snapshot] of sorted.entries()) {
-    // The two conditions are independent, and a snapshot survives only if it fails BOTH: it must be within the count AND
-    // within the age. Writing this as "remove if over the count OR too old" is the same thing said the other way, and the
-    // older-by-count case is what keeps a quiet project's history alive.
     const overCount = index >= keep;
-    const tooOld = policy.maxAgeMs !== undefined && now - snapshot.takenAt > policy.maxAgeMs;
+    const tooOld = index > 0 && policy.maxAgeMs !== undefined && now - snapshot.takenAt > policy.maxAgeMs;
     if (overCount || tooOld) wouldRemove.push(snapshot);
     else kept.push(snapshot);
   }

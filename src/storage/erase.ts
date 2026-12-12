@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Erasure as distinct from invalidation (module 18).
  *
  * THE DISTINCTION THIS MODULE EXISTS FOR.
@@ -57,6 +57,37 @@ export interface ErasureReport {
   summary: string;
 }
 
+export function recordErasedIds(db: Database, ids: Iterable<string>): void {
+  db.exec("CREATE TABLE IF NOT EXISTS memory_erased_ids (id TEXT PRIMARY KEY) WITHOUT ROWID");
+  const mark = db.prepare("INSERT OR IGNORE INTO memory_erased_ids (id) VALUES (?)");
+  const reserve = db.prepare("INSERT OR IGNORE INTO memory_ids (id) VALUES (?)");
+  let added = 0;
+  for (const id of ids) {
+    added += mark.run(id).changes;
+    reserve.run(id);
+  }
+  if (added && db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'sync_revision' AND type = 'table'").get()) {
+    db.exec("UPDATE sync_revision SET revision = revision + 1 WHERE slot = 1");
+  }
+}
+
+export function readErasedIds(db: Database): Set<string> {
+  const ids = new Set<string>();
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'memory_erased_ids' AND type = 'table'").get()) {
+    const rows = db.prepare("SELECT id FROM memory_erased_ids").pluck().all() as string[];
+    for (const id of rows) ids.add(id);
+  }
+  // Erasures from older databases have a scrubbed ledger but lack explicit markers.
+  const legacy = db.prepare(`
+    SELECT DISTINCT target_id FROM commit_ops
+     WHERE target_kind = 'node'
+       AND (before_json = '{"erased":true}' OR after_json = '{"erased":true}')
+       AND NOT EXISTS (SELECT 1 FROM memory_nodes WHERE id = commit_ops.target_id)
+  `).pluck().all() as string[];
+  for (const id of legacy) ids.add(id);
+  return ids;
+}
+
 /**
  * Erase facts and every copy of their text from this database.
  *
@@ -73,6 +104,7 @@ export function eraseFacts(
   const erased: ErasureReport["erased"] = [];
   const notFound: string[] = [];
   const digestParts: string[] = [];
+  db.pragma("secure_delete = ON");
 
   const nodeSelect = db.prepare("SELECT id, content, valid_from, recorded_at FROM memory_nodes WHERE id = ?");
   const chainSelect = db.prepare(`
@@ -102,6 +134,8 @@ export function eraseFacts(
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'memory_embedding_security'").get()) {
       verifyEmbeddingKey(db, options.encryptionKey);
     }
+    const clearCandidate = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='candidate_review' AND type='table'").get()
+      ? db.prepare("UPDATE candidate_review SET node_id = NULL WHERE node_id = ?") : undefined;
     const models = db.prepare("SELECT DISTINCT model, dimensions FROM memory_embeddings").all() as
       { model: string; dimensions: number }[];
     for (const target of targets) {
@@ -119,14 +153,16 @@ export function eraseFacts(
       // named id would leave the interesting part behind.
       const ids = new Set<string>([target.id]);
       if (target.include_chain) {
-        for (const link of chainSelect.all(target.id, target.id) as { to_id?: string; from_id?: string }[]) {
-          const other = link.to_id ?? link.from_id;
-          if (other && other !== target.id) ids.add(other);
+        // Iteration includes newly discovered IDs, with the set bounding traversal even across cycles.
+        for (const id of ids) {
+          const links = chainSelect.pluck().all(id, id) as string[];
+          for (const other of links) ids.add(other);
         }
       }
 
       let versionsRemoved = 0;
       let ledgerEntries = 0;
+      recordErasedIds(db, ids);
 
       for (const id of ids) {
         const before = nodeSelect.get(id) as { content: string } | undefined;
@@ -135,7 +171,7 @@ export function eraseFacts(
         // The digest commits to WHAT was erased without retaining it: a SHA-256 of the id and its recorded
         // time. Including the content would defeat the purpose; excluding the id would make the record
         // useless for proving that a specific request was honoured.
-        digestParts.push(`${id}:${JSON.stringify(before.content).length}:${nowIso}`);
+        digestParts.push(`${id}:${nowIso}`);
 
         deleteFts?.run(id);
         deleteRedirects.run(id, id);
@@ -159,6 +195,7 @@ export function eraseFacts(
         }
         ledgerEntries += operations.length;
         scrubOps.run(id);
+        clearCandidate?.run(id);
         deleteNode.run(id);
         versionsRemoved++;
       }

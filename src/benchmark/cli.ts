@@ -11,12 +11,12 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, release, totalmem } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBenchmark, type BenchmarkReport, type SystemSummary } from "./run-benchmark.js";
-import { EMBEDDING_MODEL } from "../engine/embedder.js";
+import { EMBEDDING_MODEL, embeddingDevice, embeddingDtype, embeddingModelFiles, isLocalEmbeddingModel, loadNeuralEmbedder } from "../engine/embedder.js";
 import { renderSuites, runAllSuites } from "./suite-run.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -49,6 +49,16 @@ function environment() {
 
 function sha256(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+async function hashModelFiles(directory: string, files: string[]) {
+  const hashes: Record<string, string> = {};
+  for (const file of files) {
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(resolve(directory, file))) hash.update(chunk);
+    hashes[file] = hash.digest("hex");
+  }
+  return hashes;
 }
 
 function argValue(name: string, fallback?: string): string | undefined {
@@ -191,8 +201,8 @@ export function renderMarkdown(report: BenchmarkReport): string {
     for (const key of present) {
       const entry = system.by_kind[key];
       lines.push(
-        `| ${kindLabels[key] ?? key} | ${entry.count} | ${fmt(entry.recall_at_5)}% | ` +
-          `${fmt(entry.recall_at_10)}% | ${fmt(entry.ndcg_at_10)}% | ${fmt(entry.mrr, 3)} | ` +
+        `| ${kindLabels[key] ?? key} | ${entry.count} | ${fmt(entry.recall_at_5 * 100)}% | ` +
+          `${fmt(entry.recall_at_10 * 100)}% | ${fmt(entry.ndcg_at_10 * 100)}% | ${fmt(entry.mrr, 3)} | ` +
           `${fmt(entry.stale_leakage_pct)}% |`
       );
     }
@@ -287,18 +297,51 @@ async function main() {
   const compareRouted = process.argv.includes("--compare-routed");
   if (compareRouted && seedMode === "hybrid") throw new Error("--compare-routed uses Blended as its control");
   if (!neural && seedMode === "hybrid") throw new Error("--hybrid requires a neural model");
-  const modelDir = resolve(root, "models");
+  const model = argValue("model", EMBEDDING_MODEL);
+  if (!isLocalEmbeddingModel(model)) throw new Error("Choose a supported --model ID.");
+  const dtype = embeddingDtype(argValue("dtype"));
+  const device = embeddingDevice(argValue("device"));
+  const modelDir = resolve(argValue("model-dir") ?? resolve(root, "models"));
   const modelHashes = localNeural
-    ? Object.fromEntries(["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_quantized.onnx"]
-        .map((file) => [file, sha256(resolve(modelDir, EMBEDDING_MODEL, file))]))
+    ? await hashModelFiles(resolve(modelDir, model), embeddingModelFiles(dtype))
     : null;
+
+  const datasets = ["longmemeval", "locomo"].filter((name) => process.argv.includes(`--${name}`));
+  if (datasets.length > 1) throw new Error("Run one public dataset at a time.");
+  if (datasets.length === 1) {
+    const [datasetName] = datasets;
+    const dataset = argValue(datasetName);
+    if (!dataset || dataset.startsWith("--")) throw new Error(`--${datasetName} requires a local JSON file.`);
+    const topK = Number(argValue("top-k", "10"));
+    const rawLimit = argValue("limit");
+    const limit = rawLimit === undefined ? undefined : Number(rawLimit);
+    if (!Number.isSafeInteger(topK) || topK < 1 || topK > 100) throw new Error("--top-k must be an integer from 1 to 100.");
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error("--limit must be a positive integer.");
+    const runDataset = datasetName === "longmemeval"
+      ? (await import("./longmemeval.js")).runLongMemEval
+      : (await import("./locomo.js")).runLoCoMo;
+    const embedder = localNeural
+      ? await loadNeuralEmbedder({ model, dtype, device, localModelDir: modelDir, allowRemote: false })
+      : undefined;
+    const report = await runDataset({
+      file: resolve(dataset), topK, limit, embedder,
+      onProgress: (evaluated, total) => console.error(`Evaluated ${evaluated}/${total} questions`),
+    });
+    const path = resolve(destination, `${datasetName.toUpperCase()}${outSuffix}.json`);
+    writeFileSync(path, JSON.stringify({
+      ...report,
+      provenance: { ...provenance, model_sha256: modelHashes, model_device_requested: embedder ? device : null },
+    }, null, 2), "utf8");
+    console.log(JSON.stringify({ path, questions_evaluated: report.questions_evaluated, summary: report.summary }, null, 2));
+    return;
+  }
 
   console.log("CortexDB benchmark");
   console.log(`  distractors: ${noise}`);
   console.log(`  seed mode: ${seedMode}`);
 
   const started = Date.now();
-  const report = await runBenchmark({ noiseRecords: noise, seedMode, neural, localNeural, modelDir, compareRouted });
+  const report = await runBenchmark({ noiseRecords: noise, seedMode, neural, localNeural, modelDir, model, dtype, device, compareRouted });
   if (seedMode === "hybrid" && !report.embedding_model) {
     throw new Error("--hybrid requires a loaded neural model. Use --local-neural to verify the bundled model offline.");
   }
@@ -360,7 +403,17 @@ async function main() {
   const jsonPath = resolve(destination, `BENCHMARK_RESULTS${outSuffix}.json`);
   const mdPath = resolve(destination, `BENCHMARK_RESULTS${outSuffix}.md`);
 
-  writeFileSync(jsonPath, JSON.stringify({ ...report, provenance: { ...provenance, local_neural: localNeural, model_sha256: modelHashes } }, null, 2), "utf8");
+  writeFileSync(jsonPath, JSON.stringify({
+    ...report,
+    provenance: {
+      ...provenance,
+      local_neural: localNeural,
+      model_requested: neural ? model : null,
+      model_dtype: neural ? dtype : null,
+      model_device_requested: neural ? device : null,
+      model_sha256: modelHashes,
+    },
+  }, null, 2), "utf8");
   writeFileSync(mdPath, renderMarkdown(report), "utf8");
 
   console.log("");

@@ -5,17 +5,144 @@
 ```sh
 cortexdb capture-watch ./docs ./runtime-logs
 cortexdb capture-watch ./docs --once --state ./docs-capture.sqlite
-cortexdb capture-file ./report.pdf ./decisions.docx
+cortexdb capture-file ./report.pdf ./decisions.docx ./guide.html
 cortexdb capture-tests ./results/junit.xml
+cortexdb capture-git-diff HEAD --repo ./project
 ```
 
 The first scan emits a JSON Lines record with source paths, skipped paths and extracted candidates. Later records reflect changed files or confirmed removals. The command uses filesystem notifications and rescans every 30 seconds to catch missed events. Adjust the interval with `--interval-ms` and the per-scan file limit with `--max-files`. Use `--state <file>` to resume across restarts, including with `--once`. Reuse the same input roots and state file to report files added, edited, or deleted while the watcher was stopped. Without `--state`, each run begins with a fresh scan.
 
 Text documents use the existing candidate extractor and redaction. For `.log` files, capture groups repeated `ERROR`, `FATAL` and `CRITICAL` lines, records the first line and reports the count in that file snapshot. The result describes an observation. Review candidates and supply supporting evidence before promoting them through `memory_manage`. The optional SQLite checkpoint stores file paths and fingerprints. It advances after each JSONL record is written to stdout, so a crash before the checkpoint commits can replay the last record. Deduplicate downstream if needed. Use a separate state file for each watcher. Keep redirected JSONL output outside the watched directories to avoid feeding its own output back into capture.
 
-`capture-file` is the local batch command for PDF and DOCX as well as plain text. PDF capture requires Node.js 22.13 or later in the 22.x series, or Node.js 24 and later. The parsers run in workers with a time limit and extract text without rendering HTML or loading remote resources. The binary-document cap is 10 MiB per file and the PDF page cap is 250. Scanned PDFs need OCR before capture. The watcher handles text formats, and regular REST/MCP document import uses the existing text parser.
+`capture-file` is the local batch command for HTML, PDF, DOCX and plain text. HTML capture reads UTF-8 source and skips scripts, styles and elements marked as hidden. The parser reads HTML as data and does not execute scripts, apply CSS or fetch linked resources. PDF capture requires Node.js 22.13 or later in the 22.x series, or Node.js 24 and later. The parsers run in workers with a time limit and extract text without rendering HTML or loading remote resources. The binary-document cap is 10 MiB per file and the PDF page cap is 250. Use the explicit OCR command for scanned PDFs. The watcher handles text formats, and regular REST/MCP document import uses the existing text parser.
 
 `capture-tests` reads UTF-8 JUnit XML reports and counts passed, failed, error and skipped test cases. It emits low-confidence candidates for the report totals and up to 100 distinct failing or errored cases. Candidate text includes redacted test names. Stack traces and test output are excluded. Each candidate points to its source report, with a line number for a failing case, and remains available for review before promotion. The command accepts up to 50 reports of 4 MiB each and reports invalid input separately. If none are readable, it exits with status 1.
+
+`capture-git-diff` reads local commits and emits per-file and total line counts, preserving binary changes as counts without exposing patch contents. It compares merges to their first parent and root commits to an empty tree. It reports at most 200 file paths per commit and accepts up to 20 commit IDs. The candidate summary carries the full commit ID for review. Git rename detection is disabled, so a rename appears as a removal and addition.
+
+## Select candidates with a local language model
+
+```sh
+cortexdb capture-local-model ./decisions.md --model qwen3:8b
+```
+
+Start a local OpenAI-compatible server with the requested model installed. The command sends credential-screened text to `127.0.0.1:11434/v1/chat/completions` by default. Set `--port` to select a different local instance. The model returns source line numbers, and CortexDB builds candidates from the corresponding lines. It keeps the source path and line number locally and never promotes candidates automatically. A run reads up to 10 text files, each up to 12 KiB. [Ollama local API](https://docs.ollama.com/api/openai-compatibility#local-server-usage)
+
+## Capture text from scans
+
+```sh
+cortexdb capture-ocr ./scan.pdf ./whiteboard.png --lang eng+chi_sim
+```
+
+Install Tesseract and the requested language data locally. PDF inputs also require Poppler's `pdftoppm` on PATH. The command accepts PNG, JPEG, BMP and PDFs. It processes up to 20 files, caps input at 10 MiB per file, and limits PDFs to 12 pages. Results contain reviewable candidates with source paths and PDF page numbers. Intermediate PDF images are removed after processing. [Tesseract language options](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html) · [Poppler rendering options](https://manpages.debian.org/bookworm/poppler-utils/pdftoppm.1.en.html)
+
+## Import and export Markdown in Inspector
+
+In **Management → Import & export**, download Markdown to review memory in a text editor. The download carries fact text, IDs, topics, validity dates, and rule markers. Use the SQLite backup workflow to preserve the complete database, including the commit ledger. Markdown downloads contain plaintext even when the database is encrypted.
+
+Upload a Markdown file up to 8 MiB and preview its additions, skipped IDs, rules, and parser warnings before confirming. The merge skips previously allocated IDs. Use a new ID to add a separate fact, or use the Inspector correction workflow to revise an existing memory.
+
+## Edit scoped Inspector policies
+
+In the policy editor, enter any applicable projects, environments, action words, and principals under **Scope**. Separate multiple values with commas. The verifier accepts a project, environment, and principal for a proposed action and reports how many scoped rules were skipped. A host hook uses the scope specified when it was installed.
+
+## Select a local embedding model
+
+The default is `Xenova/all-MiniLM-L6-v2`, bundled with CortexDB. Install the optional multilingual encoder into a model root outside the npm package directory. The installer verifies the fixed-revision SHA-256 of every file and reuses existing verified files. Add `--mirror` to fetch from HF-Mirror if the primary host is unreachable. The same checksums apply. Copy the bundled `Xenova/all-MiniLM-L6-v2` directory into the same root to switch between both encoders. [Pinned multilingual ONNX repository](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900)
+
+```sh
+cortexdb model-install ./local-models --dtype q8
+cortexdb model-install ./local-models --dtype q4
+```
+
+Set `CORTEXDB_MODEL_DIR` to the model root. The Inspector model panel lists the available models and lets you switch between installed encoders. The previous encoder serves requests until the selected model has warmed up successfully. Each model uses a separate vector cache in the same database. Inspector model selection lasts for the current process.
+
+For MCP and REST, set `CORTEXDB_NEURAL=1` and optionally `CORTEXDB_EMBEDDING_MODEL=Xenova/paraphrase-multilingual-MiniLM-L12-v2` before startup. The default is CPU inference with q8 weights. Set `CORTEXDB_EMBEDDING_DTYPE=q4` to select a separately installed q4 variant. Set `CORTEXDB_EMBEDDING_DEVICE` to `cuda`, `dml`, or `coreml` to request that execution provider from a compatible ONNX Runtime installation. Multilingual retrieval quality, quantization comparisons, and GPU execution remain acceptance items.
+
+Use the same evaluation corpus for both quantization runs, with separate output files. The JSON records the requested model, dtype, device and local file digests.
+
+```sh
+npm run benchmark -- --local-neural --model-dir ./local-models --model Xenova/paraphrase-multilingual-MiniLM-L12-v2 --dtype q8 --suffix -q8
+npm run benchmark -- --local-neural --model-dir ./local-models --model Xenova/paraphrase-multilingual-MiniLM-L12-v2 --dtype q4 --suffix -q4
+```
+
+The Inspector **Token usage** panel totals same-origin Inspector compile requests in the active SQLite database. The counters persist across restarts and can be reset from the panel. The counters store numeric usage by category and exclude query and context text.
+
+## Evaluate retrieval on public conversation datasets
+
+Download the LongMemEval_S JSON from the dataset authors and pass its local path. Each question uses its own in-memory database. The corpus contains only prior sessions and excludes evidence labels from indexed content. The report compares BM25, Blended, and Routed. Add `--local-neural` to also run the semantic mode and use the same local encoder in the other CortexDB modes. [LongMemEval dataset and schema](https://github.com/xiaowu0162/LongMemEval#-dataset-format)
+
+```sh
+npm run benchmark -- --longmemeval ./data/longmemeval_s.json --local-neural --top-k 10 --output-dir ./data/benchmarks
+npm run benchmark -- --locomo ./data/locomo10.json --local-neural --top-k 10 --output-dir ./data/benchmarks
+```
+
+LoCoMo evaluates evidence at the dialogue-turn level and includes existing image captions as text. Each conversation uses a separate in-memory database. Category 5 contributes to the abstention summary. [LoCoMo dataset](https://github.com/snap-research/locomo/tree/main/data)
+
+Each report includes ranked evidence IDs per question, Recall@K, MRR@K, and retrieval P95. It also counts empty results and false abstentions on answerable questions, alongside answerability verdicts on abstention cases. Model preparation time is reported separately. These metrics describe evidence retrieval. The runners generate no answers and make no inference API calls.
+
+## Suggest memory references from Agent hooks
+
+Add this entry to the project’s `.codex/hooks.json` for Codex or merge it into `.claude/settings.json` for Claude Code. Use the absolute path to the same local project database as the installed CortexDB MCP server.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cortexdb hook-context --db \"/absolute/path/to/project.db\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The hook queries the project database in read-only mode and returns up to five generated memory IDs for the client to inspect through MCP. It keeps the prompt and memory text out of its output and does not record an access event. For encrypted databases, make the existing key available to the hook process with `CORTEXDB_KEY_FILE` or `CORTEXDB_ENCRYPTION_KEY`. A missing database, unavailable key, or unmatched prompt leaves the client free to continue. [Codex hooks](https://learn.chatgpt.com/docs/hooks) · [Claude Code hooks](https://code.claude.com/docs/en/hooks#userpromptsubmit)
+
+## Enforce project rules before Agent shell calls
+
+In the same project hook configuration, merge this entry into the `hooks` object.
+
+```json
+{
+  "PreToolUse": [
+    {
+      "matcher": "Bash|PowerShell",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "cortexdb hook-guard --db \"/absolute/path/to/project.db\" --project my-project",
+          "timeout": 10
+        }
+      ]
+    }
+  ]
+}
+```
+
+The hook checks supported shell calls against the built-in rules and the active project rules, using the same evaluator as `memory_verify`. It denies a call when a rule blocks it, requires operator confirmation, or cannot be evaluated. A policy database error also denies the matched shell call. Other tool types remain governed by the host’s own permissions. Use `--principal` and `--environment` when your policies rely on those values. [Codex tool hooks](https://learn.chatgpt.com/docs/hooks#pretooluse) · [Claude Code tool hooks](https://code.claude.com/docs/en/hooks#pretooluse)
+
+## Install Roo Code and GitHub Copilot MCP configuration
+
+Use `cortexdb install --target roo-code` for the Roo Code global settings. For the native Copilot settings shared by VS Code and the Copilot CLI, use `cortexdb install --target copilot`. Add `--dry-run` to see the resolved destination. Copilot keeps any existing tool list for the CortexDB server. [Roo Code MCP](https://roocodeinc.github.io/Roo-Code/features/mcp/using-mcp-in-roo/) · [Copilot MCP configuration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+
+## Use CortexDB in Continue, OpenClaw, Hermes or LangChain
+
+From a Continue workspace, run `cortexdb install --target continue --create --db ./memory.db`. The installer writes only CortexDB’s dedicated workspace file. [Continue MCP setup](https://docs.continue.dev/customize/deep-dives/mcp)
+
+For the other clients, run `cortexdb mcp-config --target <client> --db ./memory.db`. The output includes the absolute MCP entry point and database path for this machine. For OpenClaw, merge the generated server entry into `mcp.servers`. For Hermes, merge it into the `mcp_servers` mapping in the selected profile’s `config.yaml`. For LangChain or LangGraph, load the JSON object and pass it to the MCP client constructor. The command only prints configuration. [OpenClaw MCP](https://docs.openclaw.ai/tools/mcp) · [Hermes MCP](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/mcp.md) · [LangChain MCP adapter](https://github.com/langchain-ai/langchain-mcp-adapters)
+
+## Audit Agent configuration installs
+
+Use `cortexdb install --target codex --audit-log ./config-changes.jsonl` to record the attempted target, outcome and backup path. The log excludes configuration contents. `--project` includes the project MCP file in the same audit. `--dry-run` leaves configuration and audit files untouched.
+
+For changes made outside the installer, run `cortexdb config-watch ./project/.mcp.json ./project/.claude/settings.json` and retain its JSON Lines output in your local logging system. The first scan emits a baseline. Later records report content or file-status changes. They contain paths and timestamps, with no file contents or claims about who made the change. Notifications and periodic scans detect replacements while the watcher is running. Add `--once` to inspect the current file status and exit.
 
 ## Consolidate project memories
 
@@ -24,7 +151,86 @@ cortexdb db-consolidate --db ./memory.db --policy 'archive-idle:2592000000'
 cortexdb db-consolidate --db ./memory.db --policy 'archive-idle:2592000000' --interval-ms 3600000 --archive
 ```
 
+Add `--semantic` to list pairs of currently valid memories with the same topic, session and memory type, ranked by cosine similarity. The preview uses cached local model vectors, with `--semantic-model` available to select a model. It examines at most 500 recent memories and reports how many were excluded or lacked cached vectors. Semantic pairs are suggestions for review, and the command never merges them automatically.
+
 The first command previews duplicate groups and retention decisions. The second evaluates the policy at startup and hourly, and applies archive decisions for expired memories. Guardrails and constraints are excluded. Duplicate facts remain available for review. Erasure is always a recommendation in consolidation and requires a separate explicit operation. You can restore an archived fact with `memory_manage`, `op=archive`, `archived=false` and its ID.
+
+To merge reviewed duplicates, run `cortexdb db-merge <duplicate-id> --keep <preferred-id> --db ./memory.db`. Review the selected facts and their history, then repeat with `--apply <preview-receipt>`. The merge writes a new version using the preferred text and links all of the selected versions to it. The original facts and commit history remain available for temporal queries and rollback. Guardrails, episodic facts, expired facts and archived facts are excluded from this workflow.
+
+## Set local backup retention
+
+```sh
+cortexdb db-backup --db ./memory.db --keep 7 --max-age-ms 2592000000 --dry-run
+cortexdb db-backup --db ./memory.db --keep 7 --max-age-ms 2592000000
+```
+
+The first command previews a new snapshot and the files that would be pruned. The second writes the snapshot before applying the count and age limits. This example keeps at most seven snapshots and removes backups older than 30 days while preserving the newest one.
+
+## Synchronize encrypted snapshots
+
+Create an existing directory managed by your sync provider and keep the database and a separate snapshot key outside that directory.
+
+```sh
+cortexdb sync-init-key --dir ./shared-snapshots --key-file ./snapshot.key
+cortexdb sync-export --db ./memory.db --dir ./shared-snapshots --key-file ./snapshot.key
+cortexdb sync-restore <snapshot-name> --db ./restored.db --dir ./shared-snapshots --key-file ./snapshot.key
+```
+
+Export takes a consistent SQLite snapshot and publishes an immutable AES-256-GCM file. The sync provider receives the encrypted archive, including its public filename and file size. Transfer the snapshot key separately to the receiving device. If the source database also uses row or vector encryption, the restored database still needs its original database key.
+
+Restore authenticates the archive and verifies the SQLite image before publishing the destination. Choose a new local database path. Keep each device’s live database outside the sync folder. Restoring a snapshot is explicit and does not merge divergent edits or synchronize individual writes.
+
+To migrate local backups created by automatic rotation, run `cortexdb sync-migrate-backups --db ./memory.db --dir ./shared-snapshots --key-file ./snapshot.key --dry-run`. Run the same command without `--dry-run` to publish the encrypted archives. Migration leaves the source backups in place, carries their original timestamps and authenticates an existing archive before reporting it as already migrated. Each archive can be restored independently.
+
+Run `cortexdb sync-watch --db ./memory.db --dir ./shared-snapshots --key-file ./snapshot.key` to publish an initial encrypted snapshot and new snapshots after committed fact or relationship changes. The interval defaults to one minute. Keep the command running for automatic publication. A restart publishes a new starting snapshot. Other devices still review and apply changes explicitly.
+
+## Reconcile changes from two devices
+
+Use an archive created by `sync-export` as the common starting point on both devices. After the other device creates its next archive, preview how it would merge into the current local database.
+
+```sh
+cortexdb sync-merge <base-snapshot> <remote-snapshot> --db ./memory.db --dir ./shared-snapshots --key-file ./snapshot.key
+```
+
+The report lists concurrent edits, policy changes, and deletion choices. A resolution JSON file maps each key to one of its allowed values. For a privacy erasure, choosing `"remote"` removes the memory from the merged copy and reserves its ID against later imports. Choosing `"local"` retains the local state. Review again with `--resolve ./choices.json`, then append `--apply <receipt> --out ./merged.db`. The receipt binds the reviewed inputs and choices. The original local database and older archives are separate copies and need their own retention and deletion handling.
+
+This workflow requires the same project lineage and the keys needed to open the archives. It exchanges explicit snapshots. It does not synchronize individual writes in the background.
+
+## Migrate a local Mem0 export
+
+Use a local JSON array or a JSON object with a `results` array, and give the source a stable slug. Use a separate CortexDB project database for each owner.
+
+```sh
+cortexdb db-import ./mem0.json --format mem0 --source personal --user owner-id --db ./project.db --dry-run
+cortexdb db-import ./mem0.json --format mem0 --source personal --user owner-id --db ./project.db
+```
+
+The converter screens memory text for sensitive data and imports it as ordinary inferred memory. Source IDs are mapped consistently for repeat imports. The recorded interval begins at the latest available source timestamp, or at import time for records without timestamps. Earlier versions, relationships and arbitrary source metadata are unavailable in this format. A mixed-owner export requires a user selection. [Mem0 result format](https://docs.mem0.ai/platform/quickstart)
+
+## Persist the graph index and run searches in workers
+
+Run `cortexdb db-graph-snapshot --db ./memory.db` to build or inspect the compressed adjacency for a database. Set `CORTEXDB_GRAPH_CACHE=1` on the service to reuse it between restarts. CortexDB checks the ordered topology and a checksum before opening the cached rows. Appending edges to an unchanged node order extends the cached index. Node changes, edge deletion and damaged snapshots rebuild from SQLite. Edge weights and temporal validity always come from the current corpus.
+
+Set `CORTEXDB_SEARCH_WORKERS=1` for a read-only search worker in the compiled CLI. Values up to eight increase the shared process pool. Queries that use the active neural encoder stay on the existing model path. Workers read SQLite directly and each holds its own graph and lexical index, so start with one on large databases. Cancelling a worker search ends that read without interrupting an active database write.
+
+Set `CORTEXDB_MEMORY_MODE=low` to use packed graph adjacency and lexical term counts. This mode loads only edges whose endpoints are in the searchable corpus and keeps a single transition plan. Archived records are still available through history and export. Use normal mode for neural embeddings. End-to-end memory and latency measurements need to use the target corpus.
+
+## Encrypt the active SQLite database
+
+Generate a 32-byte random file key outside the database and backup directories. The key generation command creates a new file and preserves any key at an existing path. Keep a separate protected copy of the key.
+
+```sh
+cortexdb db-file-key-init ./private/database-file.key
+export CORTEXDB_FILE_KEY_FILE=./private/database-file.key
+cortexdb db-file-encrypt ./encrypted-project.db --db ./project.db
+cortexdb db-check --db ./encrypted-project.db
+```
+
+To create a fresh encrypted database, set the same variable and point CortexDB at a new database path. For an existing plaintext database, migration writes a new encrypted copy and preserves the source. After migration, use the encrypted path and make the file key available to every CortexDB process that opens it. A copy made with `db-backup` preserves whole-file encryption, including the key requirement. An encrypted backup takes a complete SQLite checkpoint before copying. If active writers or readers prevent the checkpoint, close those connections and retry.
+
+To rotate only the whole-file key, generate a different key and run `cortexdb db-file-rotate ./rotated.db --db ./encrypted-project.db --new-key-file ./private/new-file.key` with the current key still configured. The original stays readable with the original key. The new database and future backups require the new file key. Existing row and vector keys remain independent.
+
+This mode uses the optional SQLite3 Multiple Ciphers addon with its ChaCha20-Poly1305 page cipher. Field and vector-cache encryption can still be configured separately. Existing plaintext backups and intentionally exported JSON or Markdown need their own protection. [SQLite3 Multiple Ciphers](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_chacha20/)
 
 ## Protect an existing vector cache
 

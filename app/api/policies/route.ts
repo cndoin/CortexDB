@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isLocalWrite } from "@/app/lib/local-write";
 import { getService } from "@/app/lib/service";
 import { BUILTIN_GUARDRAILS } from "@/src/engine/guardrails";
-import { MANAGED_POLICY_TOPIC, readManagedPolicy, managedPolicyContent } from "@/src/engine/managed-policy";
+import { MANAGED_POLICY_TOPIC, readManagedPolicy, managedPolicyContent, managedScope } from "@/src/engine/managed-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
           phrase.length <= 250 && description.length <= 1000 && !/[\r\n]/.test(phrase + description)) {
         service.upsert({
           id,
-          content: managedPolicyContent({ effect, match, phrase, description }),
+          content: managedPolicyContent({ effect, match, phrase, description, ...managedScope(body.scope, body.appliesTo) }),
           source: "USER_STATED",
           topic: MANAGED_POLICY_TOPIC,
           is_guardrail: true,

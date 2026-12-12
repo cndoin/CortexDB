@@ -110,6 +110,7 @@ export interface KeyLoadResult {
 export function loadOrCreateKey(
   dbPath: string,
   env: Record<string, string | undefined> = process.env,
+  options: { create?: boolean } = {},
 ): KeyLoadResult {
   const fromEnv = keyFromEnv(env);
   if (fromEnv) return { key: fromEnv, created: false, path: "" };
@@ -125,7 +126,7 @@ export function loadOrCreateKey(
     }
     return { key: bytes, created: false, path };
   };
-  if (existsSync(path)) return readKey();
+  if (options.create === false || existsSync(path)) return readKey();
 
   const key = randomBytes(KEY_BYTES);
   mkdirSync(dirname(path), { recursive: true });

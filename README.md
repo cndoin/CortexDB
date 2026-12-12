@@ -47,7 +47,10 @@ the second run reports `unchanged`.
 | **OpenAI Codex CLI** | `~/.codex/config.toml` | TOML | `npx cortexdb install --target codex` |
 | **Cursor** | `~/.cursor/mcp.json` | JSON | `npx cortexdb install --target cursor` |
 | **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | JSON | `npx cortexdb install --target windsurf` |
-| **Cline / Roo Code** | VS Code `globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` | JSON | `npx cortexdb install --target cline` |
+| **Cline** | VS Code `globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` | JSON | `npx cortexdb install --target cline` |
+| **Roo Code** | VS Code `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` | JSON | `npx cortexdb install --target roo-code` |
+| **GitHub Copilot** | `~/.copilot/mcp-config.json` or `$COPILOT_HOME/mcp-config.json` | JSON | `npx cortexdb install --target copilot` |
+| **Continue** | `.continue/mcpServers/cortexdb.json` in the current workspace | JSON | `npx cortexdb install --target continue --create` |
 | **Claude Desktop** | `claude_desktop_config.json` (OS-specific, below) | JSON | `npx cortexdb install --target claude-desktop` |
 | **Hermes / any other MCP client** | you edit it | JSON | see the snippet below |
 
@@ -83,7 +86,7 @@ Every client below uses the same entry, with two absolute paths substituted. The
 `dist/mcp/server.js`; the database defaults to `~/.cortexdb/memory.db` and is created on
 first use.
 
-**JSON clients** (Claude Code, Cursor, Windsurf, Cline, Claude Desktop, Hermes):
+**JSON clients** (Claude Code, Cursor, Windsurf, Cline, Roo Code, Claude Desktop, Hermes):
 
 ```json
 {
@@ -414,7 +417,13 @@ Keep a database backup if you need to restore a point before one of those commit
 
 | Setting | Behavior |
 |---|---|
-| `CORTEXDB_NEURAL=1` | Loads the bundled MiniLM encoder locally for MCP and REST. Enables the vector path and neural Blended retrieval when requested. |
+| `CORTEXDB_NEURAL=1` | Loads a local MiniLM encoder for MCP and REST. Enables the vector path and neural Blended retrieval when requested. |
+| `CORTEXDB_FILE_KEY_FILE` | Opt into whole-file encryption with an existing 32-byte key file and the optional SQLite3 Multiple Ciphers addon. [Whole-file encryption](docs/local-operations.md#encrypt-the-active-sqlite-database) |
+| `CORTEXDB_MEMORY_MODE=low` | Use packed graph rows and smaller retrieval caches for lexical and graph queries. |
+| `CORTEXDB_GRAPH_CACHE=1` | Persist the graph’s compressed adjacency in SQLite and reuse it when topology matches. |
+| `CORTEXDB_SEARCH_WORKERS=1` | Run compatible MCP and REST searches in a separate read-only worker. Supports up to eight workers in a compiled CLI. |
+| `CORTEXDB_VECTOR_STORAGE=int8` | Store new vector-cache entries as quantized bytes. The default writes Float32, and either setting reads mixed caches. |
+| `CORTEXDB_EMBEDDING_MODEL` | Selects the bundled or optional multilingual MiniLM when neural retrieval is enabled. [Local model setup](docs/local-operations.md#select-a-local-embedding-model) |
 | `CORTEXDB_MODEL_DIR` | Overrides the bundled MiniLM directory. Use an absolute path for a custom directory when the client starts outside the repo. |
 | `CORTEXDB_TOKENIZER_PATH` | Loads the target generation model’s tokenizer from a local directory and counts the rendered context fragment. MCP reports `estimated` when this setting is absent. |
 | `CORTEXDB_HYBRID=1` | Enables experimental dense and lexical candidate fusion when neural retrieval is enabled. |
@@ -477,6 +486,10 @@ ranked results. `lexical`, `semantic` and `graph` select individual strategies.
 Explicit `hybrid` runs lexical, graph and available vector retrieval. Explicit
 `blended` runs the single TC-SynPPR comparison path. Omit `mode` to keep the existing default.
 See the [paired 510-query comparison](docs/benchmarks/routed-retrieval-2026-12-10.md).
+
+For a scoped search, pass `topic` and/or `session_id` to `memory_search` or `POST /v1/search`. Both are exact matches within the current project. A supplied scope applies to all candidates and graph edges. Use `as_of` for a historical query. With the local encoder enabled, try `"vector_index":"ivf"`, `"vector_index":"ivf-pq"`, or `"vector_index":"hnsw"` for experimental candidate generation. The HNSW mode uses the optional USearch native addon and falls back to an exact scoped scan when the addon or candidate pool is unavailable. The vector path uses exact cosine to rerank candidates and switches to an exact scan for small scopes. [Faiss index reference](https://github.com/facebookresearch/faiss/wiki/Faiss-indexes) · [USearch Node.js SDK](https://unum-cloud.github.io/USearch/javascript/index.html)
+
+Project admins can rate an executed path through `memory_manage` (`op: "route_feedback"`) or `POST /v1/manage`, passing the query, `path`, `helpful`, and a UUID `request_id`. The database stores the intent and vote. Reuse the UUID for retries. Set `use_feedback: true` on a routed search to apply the project’s recent ratings after at least five votes for a path. The response explains the weight adjustment.
 
 Fifteen legacy names (`memory_upsert`, `memory_record_causal`, `memory_compile_context`,
 `memory_reinforce`, `memory_rollback`, `memory_log`, `memory_rollback_preview`, and others) still
@@ -802,7 +815,7 @@ Inspect retrieval, memory history, and local database operations from `cortexdb 
 | **Management / Import & export** | Download portable JSON or JSONL. Preview and confirm a merge of up to 8 MiB. Existing and previously allocated IDs and their incoming relationships are skipped. The files contain plaintext even when the database is encrypted. For larger imports, use `cortexdb db-import` |
 | **Management / Policies** | Create, edit and disable literal-phrase guardrails. Saved rules are used by Inspector verification and MCP `memory_verify` |
 | **Management / Models** | View local ONNX model availability and cached vectors. Enable or disable neural retrieval for the running Inspector process |
-| **Management / Token usage** | Total estimated context tokens, budgets, omitted items and counts by block for successful compilations on the current page |
+| **Management / Token usage** | Estimated context tokens, budgets, omissions and counts by block for this database across Inspector sessions |
 | **Management / Database status** | SQLite schema, journal and WAL size, row and cache counts, and Inspector process memory and uptime |
 
 <p align="center">

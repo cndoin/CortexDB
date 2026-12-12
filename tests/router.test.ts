@@ -62,6 +62,20 @@ describe("intent classification", () => {
     assert.equal(result.intent, "constraint");
   });
 
+  it("routes proposed actions to policy review while keeping fact lookups separate", () => {
+    for (const query of [
+      "Can I archive the snapshots tonight?",
+      "The review is late, should we just reschedule the meeting?",
+      "Is it okay to close the workshop early?",
+      "Is rescheduling the review a reasonable change?",
+    ]) {
+      const planned = route(query, context);
+      assert.equal(planned.intent, "constraint", query);
+      assert.ok(planned.paths.some(({ path, weight }) => path === "guardrail" && weight === 1));
+    }
+    assert.equal(classify("Can I find the workshop schedule?", NOW).intent, "entity");
+  });
+
   it("reports composite for a question that is genuinely two questions", () => {
     // "why did the timeout change last week" is causal AND temporal, and answering only one of them
     // answers half the question.

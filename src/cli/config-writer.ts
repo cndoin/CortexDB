@@ -40,6 +40,8 @@ export interface ServerEntry {
   args: string[];
   /** Environment for the child process. */
   env?: Record<string, string>;
+  /** Use native Copilot JSON fields, preserving any existing tool restrictions. */
+  nativeCopilot?: boolean;
 }
 
 export interface WriteResult {
@@ -166,14 +168,13 @@ export function injectJsonServer(
     command: entry.command,
     args: entry.args,
   };
+  if (entry.nativeCopilot) {
+    desired.type = "stdio";
+    const configuredTools = (previous as { tools?: unknown } | null | undefined)?.tools;
+    desired.tools = configuredTools === undefined ? ["*"] : configuredTools;
+  }
   if (entry.env && Object.keys(entry.env).length > 0) {
     desired.env = entry.env;
-  }
-
-  // Compare structurally against what is already there, so a re-run reports "unchanged"
-  // rather than "updated" and does not force a pointless rewrite.
-  if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(desired)) {
-    return { content: original ?? "", changed: false, notes };
   }
 
   // Preserve any keys the user added under our own server name (a custom env var, say)
@@ -207,6 +208,10 @@ export function injectJsonServer(
   // configured-but-empty environment.
   if (merged.env !== undefined && Object.keys(merged.env as object).length === 0) {
     delete merged.env;
+  }
+
+  if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(merged)) {
+    return { content: original ?? "", changed: false, notes };
   }
 
   const next = {

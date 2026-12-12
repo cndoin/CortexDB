@@ -40,9 +40,11 @@
 import { buildTermCounts, cosine, lexicalTokens, porterStem, tokenize, weigh } from "./text.js";
 import type { MemoryNode, ScoredNode, SynPPRConfig } from "./types.js";
 import { configForPlan, type RoutePlan, type RoutePath } from "./router.js";
-import { LEXICAL_BASELINE, SEED_ABSOLUTE_FLOOR, replacementDestinations, retrieve, termPostings, type IndexedCorpus } from "./tc-synppr.js";
+import { indexedGuardrails, LEXICAL_BASELINE, SEED_ABSOLUTE_FLOOR, replacementDestinations, retrieve, termPostings, type IndexedCorpus } from "./tc-synppr.js";
 import { cosineSimilarity } from "./embedder.js";
+import { searchApproximate, type DenseIndexMode } from "./dense-index.js";
 import { isAnswerableAt, isTrueAt, toMillis } from "./temporal.js";
+
 
 export interface RankedCandidate {
   id: string;
@@ -397,7 +399,14 @@ export function executeRetrievalPlan(
   query: string,
   plan: RoutePlan,
   config: SynPPRConfig,
-  options: { historical: boolean; adaptive?: boolean; queryEmbedding?: Float32Array; embeddingFailed?: boolean },
+  options: {
+    historical: boolean;
+    adaptive?: boolean;
+    queryEmbedding?: Float32Array;
+    embeddingFailed?: boolean;
+    vectorIndex?: DenseIndexMode;
+    indexVectors?: ReadonlyMap<string, Float32Array>;
+  },
 ) {
   const queryVector = weigh(buildTermCounts(query), corpus.idf);
   let lexical: { id: string; score: number }[] | undefined;
@@ -417,6 +426,18 @@ export function executeRetrievalPlan(
   }
   const getLexical = () => {
     if (lexical) return lexical;
+    if (corpus.lowMemory) {
+      const score = corpus.vectors.scorer(queryVector);
+      const ids = new Set(shortlist);
+      if (!ids.size) {
+        const postings = termPostings(corpus);
+        for (const term of queryVector.terms.keys()) {
+          for (const id of postings.get(term) ?? []) ids.add(id);
+        }
+      }
+      lexical = rank([...ids].map((id) => ({ id, score: score(id) })).filter((hit) => hit.score > 0));
+      return lexical;
+    }
     if (shortlist.size > 0) {
       lexical = rank([...shortlist].map((id) => ({
         id, score: cosine(queryVector, corpus.vectors.get(id)!),
@@ -515,9 +536,8 @@ export function executeRetrievalPlan(
         const graphConfig = configForPlan(plan, { ...config, topK: limit });
         const graphOptions = { config: graphConfig, fuseGuardrails: false };
         const graph = retrieve(corpus, query, { ...graphOptions, queryEmbedding: options.queryEmbedding });
-        const ranking = options.queryEmbedding && graph.seeds.length === 0
-          ? retrieve(corpus, query, graphOptions).ranked
-          : graph.ranked;
+        if (graph.seedFallback) plan.reasons.push("graph used lexical seeds after neural scoring returned none");
+        const ranking = graph.ranked;
         protectGraph = Boolean(structural && ranking.slice(0, config.topK)
           .some(({ via }) => via === "graph" || via === "redirect"));
         hits = ranking.map(({ node, score }) => ({ id: node.id, score }));
@@ -527,6 +547,29 @@ export function executeRetrievalPlan(
         const embedding = options.queryEmbedding;
         if (!embedding || !corpus.embeddings) {
           status = options.embeddingFailed ? "failed" : "skipped";
+          break;
+        }
+        const index = options.vectorIndex;
+        if (index && index !== "exact" && corpus.embeddings.size >= Math.max(256, limit * 8)) {
+          const approximate = searchApproximate(
+            index, options.indexVectors ?? corpus.embeddings, embedding,
+            (id) => corpus.nodes.has(id) && isCandidate(id), limit,
+          );
+          if (approximate) {
+            const best = approximate.reduce((score, candidate) => Math.max(score, candidate.score), 0);
+            hits = rank(approximate.filter(({ score }) => score >= Math.max(LEXICAL_BASELINE, best * 0.75))).slice(0, limit);
+            plan.reasons.push(`vector path used ${index} with scoped candidate filtering and exact reranking`);
+            break;
+          }
+          plan.reasons.push(`${index} was unavailable or returned too few scoped candidates`);
+        }
+        if (index) {
+          const dense = [...corpus.embeddings]
+            .filter(([id]) => isCandidate(id))
+            .map(([id, vector]) => ({ id, score: cosineSimilarity(embedding, vector) }));
+          const best = dense.reduce((score, candidate) => Math.max(score, candidate.score), 0);
+          hits = rank(dense.filter(({ score }) => score >= Math.max(LEXICAL_BASELINE, best * 0.75))).slice(0, limit);
+          plan.reasons.push("vector path used an exact scan of the eligible scope");
           break;
         }
         const dense: typeof hits = [];
@@ -549,7 +592,16 @@ export function executeRetrievalPlan(
       }
       case "guardrail":
         if (plan.intent === "constraint" || plan.intent === "composite") {
-          hits = getLexical().filter(({ id }) => isLive(id) && corpus.nodes.get(id)!.is_guardrail).slice(0, limit);
+          const scoreRule = corpus.lowMemory ? corpus.vectors.scorer(queryVector) : undefined;
+          const rules = indexedGuardrails(corpus).filter(({ id }) => isLive(id)).map(({ id }) => {
+            const lexicalScore = scoreRule ? scoreRule(id) : cosine(queryVector, corpus.vectors.get(id)!);
+            const vector = corpus.embeddings?.get(id);
+            const denseScore = vector && options.queryEmbedding
+              ? Math.max(0, cosineSimilarity(vector, options.queryEmbedding))
+              : 0;
+            return { id, score: Math.max(lexicalScore, 0.75 * denseScore) };
+          });
+          hits = rank(rules.filter(({ score }) => score >= SEED_ABSOLUTE_FLOOR)).slice(0, limit);
         } else {
           status = "skipped";
         }

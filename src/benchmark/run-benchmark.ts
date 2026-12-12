@@ -51,6 +51,7 @@ import {
   packVector,
   unpackVector,
   type Embedder,
+  type ModelEmbedderOptions,
 } from "../engine/embedder.js";
 
 /** Primary cutoff. */
@@ -208,6 +209,9 @@ export interface RunOptions {
   neural?: boolean;
   /** Where the ONNX weights live. */
   modelDir?: string;
+  model?: ModelEmbedderOptions["model"];
+  dtype?: ModelEmbedderOptions["dtype"];
+  device?: ModelEmbedderOptions["device"];
   /** Require the bundled neural model and disable remote fetch and sparse fallback. */
   localNeural?: boolean;
   seedMode?: SynPPRConfig["seedMode"];
@@ -341,6 +345,9 @@ async function runWithService(
 
     try {
       embedder = await loadNeuralEmbedder({
+        model: options.model,
+        dtype: options.dtype,
+        device: options.device,
         cacheDir: options.modelDir ?? "./models",
         allowRemote: !options.localNeural,
         localModelDir: options.localNeural ? options.modelDir ?? "./models" : undefined,

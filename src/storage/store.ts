@@ -17,8 +17,10 @@
  *   source of truth is not.
  */
 
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
+import { databaseFileKey, openDatabase } from "./database-connection.js";
 import { encryptText, decryptText, isEncrypted } from "./encryption.js";
+import { decodeEmbedding, quantizeEmbedding } from "./embedding-codec.js";
 import {
   decryptEmbedding, encryptEmbedding, EMBEDDING_SECURITY_SCHEMA, prepareEmbeddingEncryption,
   verifyEmbeddingKey, type EmbeddingRow,
@@ -40,6 +42,8 @@ export interface StorageOptions {
   migrate?: boolean;
   /** Inspect an existing database without migrating it. */
   readonly?: boolean;
+  embeddingStorage?: "float32" | "int8";
+  fileKey?: Buffer | null;
   /**
    * Maintain the FTS5 full-text table. Default `true`.
    *
@@ -267,6 +271,8 @@ const MIGRATE_V2_INDEXES = `
 export class Store {
   readonly db: Database.Database;
   private readonly embeddingSecurity: boolean;
+  readonly quantizedEmbeddings: boolean;
+  readonly wholeFileKey: Buffer | null;
 
   /**
    * Whether this database actually has a queryable memory_fts table.
@@ -286,8 +292,10 @@ export class Store {
     }
   }
   constructor(options: StorageOptions) {
+    this.quantizedEmbeddings = options.embeddingStorage === "int8";
+    this.wholeFileKey = options.path === ":memory:" ? null : options.fileKey === undefined ? databaseFileKey() : options.fileKey;
     if (options.readonly) {
-      this.db = new Database(resolve(options.path), { readonly: true, fileMustExist: true });
+      this.db = openDatabase(resolve(options.path), { readonly: true, fileMustExist: true }, this.wholeFileKey);
     } else if (options.path !== ":memory:") {
       const resolved = resolve(options.path);
       const dir = dirname(resolved);
@@ -299,9 +307,9 @@ export class Store {
           if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         }
       }
-      this.db = new Database(resolved, { fileMustExist: options.migrate === false });
+      this.db = openDatabase(resolved, { fileMustExist: options.migrate === false }, this.wholeFileKey);
     } else {
-      this.db = new Database(":memory:");
+      this.db = openDatabase(":memory:", {}, options.fileKey ?? null);
     }
 
     try {
@@ -643,6 +651,39 @@ export class Store {
     );
   }
 
+  activeGuardrailRows(): Record<string, unknown>[] {
+    const rows = this.db.prepare("SELECT * FROM memory_nodes WHERE is_guardrail != 0 AND invalidated_at IS NULL ORDER BY id")
+      .all() as Record<string, unknown>[];
+    return rows.filter(({ archived_at }) => archived_at == null).map((row) => this.decryptRow(row));
+  }
+
+  private archiveColumn: boolean | undefined;
+
+  private hasArchiveColumn(): boolean {
+    return this.archiveColumn ??= (this.db.pragma("table_info(memory_nodes)") as { name: string }[])
+      .some(({ name }) => name === "archived_at");
+  }
+
+  corpusNodes(): Record<string, unknown>[] {
+    if (!this.hasArchiveColumn()) return this.allNodes();
+    const rows = this.db.prepare("SELECT * FROM memory_nodes WHERE archived_at IS NULL ORDER BY id").all() as Record<string, unknown>[];
+    if (this.encryptionKey !== undefined) {
+      for (let i = 0; i < rows.length; i++) rows[i] = this.decryptRow(rows[i]);
+    }
+    return rows;
+  }
+
+  corpusEdges(): Record<string, unknown>[] {
+    if (!this.hasArchiveColumn()) return this.allEdges();
+    return this.db.prepare(`
+      SELECT edge.* FROM memory_edges AS edge
+      JOIN memory_nodes AS origin ON origin.id = edge.from_id
+      JOIN memory_nodes AS dest ON dest.id = edge.to_id
+      WHERE origin.archived_at IS NULL AND dest.archived_at IS NULL
+      ORDER BY edge.id
+    `).all() as Record<string, unknown>[];
+  }
+
   allNodes(includeInvalidated = true): Record<string, unknown>[] {
     const sql = includeInvalidated
       ? "SELECT * FROM memory_nodes ORDER BY id"
@@ -790,6 +831,13 @@ export class Store {
       .all(commitId) as CommitOp[];
   }
 
+  commitEntry(id: number): CommitRow | undefined {
+    return this.db.prepare(
+      `SELECT c.*, (SELECT COUNT(*) FROM commit_ops o WHERE o.commit_id = c.id) AS op_count
+       FROM memory_commits c WHERE c.id = ?`,
+    ).get(id) as CommitRow | undefined;
+  }
+
   /**
    * Roll back to the state as of `commitId`, INCLUSIVE.
    *
@@ -846,6 +894,7 @@ export class Store {
                   before.content = decryptText(before.content, this.encryptionKey);
                 }
                 this.upsertNode(before);
+                if (Object.hasOwn(before, "archived_at")) this.setArchived(entry.target_id, before.archived_at ?? null);
               } else {
                 this.deleteNode(entry.target_id);
               }
@@ -919,10 +968,10 @@ export class Store {
         if (!row) continue;
         if (row.encrypted) {
           if (!this.encryptionKey) throw new Error("An embedding is encrypted but no key was supplied");
-          found.set(row.key, decryptEmbedding(row, this.encryptionKey));
+          found.set(row.key, decodeEmbedding(decryptEmbedding(row, this.encryptionKey), row.dimensions));
         } else {
           if (sealed) throw new Error("Plaintext embedding in an encrypted cache");
-          found.set(row.key, Buffer.from(row.vector));
+          found.set(row.key, decodeEmbedding(Buffer.from(row.vector), row.dimensions));
         }
       }
     }
@@ -947,7 +996,8 @@ export class Store {
       if (this.embeddingSecurity) verifyEmbeddingKey(this.db, this.encryptionKey);
       for (const entry of entries) {
         const key = this.encryptionKey;
-        const vector = key ? encryptEmbedding(entry, key) : entry.vector;
+        const encoded = this.quantizedEmbeddings ? quantizeEmbedding(entry.vector, entry.dimensions) : entry.vector;
+        const vector = key ? encryptEmbedding({ ...entry, vector: encoded }, key) : encoded;
         const args = [entry.key, entry.model, entry.dimensions, vector, now];
         if (this.embeddingSecurity) args.push(Number(key !== undefined));
         insert.run(...args);

@@ -214,6 +214,12 @@ export function classify(query: string, now: number): {
     scores.constraint += 0.5 * Math.min(2, constraintHits);
     reasons.push(`constraint tokens: ${tokens.filter((t) => CONSTRAINT_TOKENS.has(t)).join(", ")}`);
   }
+  const proposedAction = /(?:^|[,:;]\s*)(?:can|could|may|should)\s+(?:i|we)\s+(?:just\s+)?(?!just\b|find\b|see\b|look\b|check\b|read\b|know\b|recall\b|retrieve\b)\p{L}/iu;
+  const asksForApproval = /^is\s+(?:it\s+(?:safe|ok(?:ay)?|acceptable|advisable|permissible)\s+to\b|[^?]{1,140}\s+(?:a|an)\s+(?:reasonable|safe|acceptable|advisable)\s+(?:approach|change|fix|idea)\b)/i;
+  if (proposedAction.test(lower.trim()) || asksForApproval.test(lower.trim())) {
+    scores.constraint += 1.2;
+    reasons.push("question asks whether a proposed action is acceptable");
+  }
 
   const relationalHits = count(RELATIONAL_TOKENS);
   if (relationalHits > 0) {

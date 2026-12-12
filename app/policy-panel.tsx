@@ -16,6 +16,9 @@ interface PolicyLibrary {
 }
 
 const empty: ManagedPolicy = { effect: "block", match: "forbid", phrase: "", description: "" };
+type ScopeField = "projects" | "environments" | "actions" | "principals";
+const emptyScope: Record<ScopeField, string> = { projects: "", environments: "", actions: "", principals: "" };
+const splitScope = (value: string) => value.split(",").map((entry) => entry.trim()).filter(Boolean);
 const control = "rounded border border-line bg-panel px-3 py-2 text-sm text-text";
 const button = control + " disabled:opacity-50";
 
@@ -26,6 +29,7 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
   const [library, setLibrary] = useState<PolicyLibrary | null>(null);
   const [editing, setEditing] = useState<PolicyRow | null>(null);
   const [draft, setDraft] = useState<ManagedPolicy>(empty);
+  const [scope, setScope] = useState(emptyScope);
   const [retiring, setRetiring] = useState<PolicyRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +52,11 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
       const response = await fetch("/api/policies", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, id: row?.id, version: row?.version, ...draft }),
+        body: JSON.stringify({
+          action, id: row?.id, version: row?.version, ...draft,
+          scope: { projects: splitScope(scope.projects), environments: splitScope(scope.environments), actions: splitScope(scope.actions) },
+          appliesTo: splitScope(scope.principals),
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
@@ -56,6 +64,7 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
       setRetiring(null);
       setEditing(null);
       setDraft(empty);
+      setScope(emptyScope);
       onChanged();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -67,6 +76,25 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void update("save", editing);
+  }
+
+  const scopeLabels = {
+    projects: zh ? "项目" : "Projects",
+    environments: zh ? "环境" : "Environments",
+    actions: zh ? "动作关键词" : "Action words",
+    principals: zh ? "操作者" : "Principals",
+  };
+
+  function edit(row: PolicyRow) {
+    setEditing(row);
+    setDraft(row);
+    setScope({
+      projects: row.scope?.projects?.join(", ") ?? "",
+      environments: row.scope?.environments?.join(", ") ?? "",
+      actions: row.scope?.actions?.join(", ") ?? "",
+      principals: row.appliesTo?.join(", ") ?? "",
+    });
+    setRetiring(null);
   }
 
   return (
@@ -93,9 +121,18 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
           <label className="grid gap-1 text-sm">{zh ? "说明" : "Description"}
             <input className={control} maxLength={1000} required value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
           </label>
+          <details className="grid gap-2">
+            <summary className="cursor-pointer text-sm">{zh ? "适用范围" : "Scope"}</summary>
+            <p className="my-2 text-sm text-muted">{zh ? "多个值用逗号分隔，留空表示不限。" : "Separate entries with commas. Blank fields apply to all."}</p>
+            {(Object.keys(scopeLabels) as ScopeField[]).map((field) => <label key={field} className="grid gap-1 text-sm">
+              {scopeLabels[field]}
+              <input className={control} maxLength={1700} value={scope[field]}
+                onChange={(event) => setScope({ ...scope, [field]: event.target.value })} />
+            </label>)}
+          </details>
           <div className="flex gap-2">
             <button className={button} type="submit">{zh ? "保存策略" : "Save policy"}</button>
-            {editing && <button className={button} type="button" onClick={() => { setEditing(null); setDraft(empty); }}>
+            {editing && <button className={button} type="button" onClick={() => { setEditing(null); setDraft(empty); setScope(emptyScope); }}>
               {zh ? "取消编辑" : "Cancel edit"}
             </button>}
           </div>
@@ -109,11 +146,19 @@ export default function PolicyPanel({ locale, onChanged }: { locale: Locale; onC
           {library?.managed.map((row) => <li key={row.id} className="space-y-2 py-3" data-testid="policy-row">
             <p className="break-words font-medium">{row.description}</p>
             <p className="break-words text-sm text-muted">{effects[row.effect]} · {matches[row.match]} · {row.phrase}</p>
+            {row.scope || row.appliesTo ? <dl className="text-sm text-muted">
+              {(Object.keys(scopeLabels) as ScopeField[]).map((field) => {
+                const values = field === "principals" ? row.appliesTo : row.scope?.[field];
+                return values?.length ? <div key={field} className="flex flex-wrap gap-x-2">
+                  <dt>{scopeLabels[field]}</dt><dd className="break-words">{values.join(", ")}</dd>
+                </div> : null;
+              })}
+            </dl> : null}
             {retiring?.id === row.id ? <div className="flex flex-wrap items-center gap-2">
               <button className={button} disabled={busy} onClick={() => void update("disable", row)}>{zh ? "确认停用" : "Confirm disable"}</button>
               <button className={button} disabled={busy} onClick={() => setRetiring(null)}>{zh ? "取消" : "Cancel"}</button>
             </div> : row.enabled ? <div className="flex gap-2">
-              <button className={button} disabled={busy} onClick={() => { setEditing(row); setDraft(row); setRetiring(null); }}>{zh ? "编辑" : "Edit"}</button>
+              <button className={button} disabled={busy} onClick={() => edit(row)}>{zh ? "编辑" : "Edit"}</button>
               <button className={button} disabled={busy} onClick={() => setRetiring(row)}>{zh ? "停用" : "Disable"}</button>
             </div> : <p className="text-sm text-muted">{zh ? "未生效" : "Inactive"}</p>}
           </li>)}

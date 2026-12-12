@@ -220,7 +220,9 @@ export class WebhookDispatcher {
         // Lets a receiver deduplicate a delivery it saw twice, and lets it tell this engine's deliveries apart from a
         // stranger's POST to the same URL.
         "x-cortexdb-event": event.type,
-        "x-cortexdb-delivery": createHash("sha256").update(`${event.commit.id}:${subscription.id}`).digest("hex").slice(0, 32),
+        "x-cortexdb-delivery": createHash("sha256")
+          .update(JSON.stringify([event.namespace, event.type, event.commit.id, subscription.id]))
+          .digest("hex").slice(0, 32),
       };
       if (subscription.secret !== undefined) headers["x-cortexdb-signature"] = signPayload(subscription.secret, body);
 

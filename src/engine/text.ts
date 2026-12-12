@@ -191,7 +191,7 @@ export interface SparseVector {
  */
 export function buildTermCounts(
   text: string,
-  weights = { word: 1.0, bigram: 0.55, trigram: 0.18 }
+  weights = { word: 1.0, bigram: 0.55, trigram: 0.18 },
 ): SparseVector {
   const counts = new Map<string, number>();
 
@@ -238,7 +238,8 @@ export function buildTermCounts(
  * receiving a zero or negative idf, which would let it subtract from similarity.
  */
 export class IdfTable {
-  private df = new Map<string, number>();
+  private readonly frequencies = new Map<string, number>();
+  private df: ReadonlyMap<string, number> = this.frequencies;
   private total = 0;
 
   constructor(documents: string[]) {
@@ -248,9 +249,16 @@ export class IdfTable {
       const { counts } = buildTermCounts(document);
       for (const term of counts.keys()) seen.add(term);
       for (const term of seen) {
-        this.df.set(term, (this.df.get(term) ?? 0) + 1);
+        this.frequencies.set(term, (this.frequencies.get(term) ?? 0) + 1);
       }
     }
+  }
+
+  static fromFrequencies(frequencies: ReadonlyMap<string, number>, total: number): IdfTable {
+    const table = new IdfTable([]);
+    table.df = frequencies;
+    table.total = total;
+    return table;
   }
 
   idf(term: string): number {
@@ -269,7 +277,7 @@ export interface WeightedVector {
 }
 
 /** Apply idf and produce a unit-length vector. */
-export function weigh(vector: SparseVector, idf: IdfTable): WeightedVector {
+export function weigh(vector: { counts: Iterable<[string, number]> }, idf: IdfTable): WeightedVector {
   const terms = new Map<string, number>();
   let norm = 0;
 

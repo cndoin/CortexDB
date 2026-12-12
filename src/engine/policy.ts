@@ -339,12 +339,14 @@ export function rulesFromMemories(
     const text = node.content;
     const managed = node.topic === MANAGED_POLICY_TOPIC ? readManagedPolicy(text) : null;
     if (managed) {
-      const { effect, match, phrase, description } = managed;
+      const { effect, match, phrase, description, scope, appliesTo } = managed;
       out.push({
         id: node.id,
         text: description,
         severity: effect === "block" ? "block" : "warn",
         effect,
+        scope,
+        appliesTo,
         antiPattern: match === "forbid" ? literalPattern(phrase) : undefined,
         requiredPattern: match === "require" ? literalPattern(phrase) : undefined,
         source: node.topic,

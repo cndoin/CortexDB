@@ -39,6 +39,8 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { Tool } from "@modelcontextprotocol/server";
 import { RETRIEVAL_MODES } from "../engine/router.js";
+import { DENSE_INDEX_MODES } from "../engine/dense-index.js";
+import { RATED_ROUTE_PATHS } from "../storage/route-feedback.js";
 
 const retrievalModeSchema = {
   type: "string",
@@ -76,6 +78,14 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         query: { type: "string", description: "What you are trying to find out." },
         top_k: { type: "number", description: "How many facts. Defaults to 20." },
+        topic: { type: "string", description: "Restrict retrieval to this exact topic in the active project." },
+        session_id: { type: "string", description: "Restrict retrieval to this exact session in the active project." },
+        use_feedback: { type: "boolean", description: "Apply the current project’s routing feedback in routed mode." },
+        vector_index: {
+          type: "string",
+          enum: [...DENSE_INDEX_MODES],
+          description: "Choose exact vector search or try an experimental approximate index. Requires a loaded encoder.",
+        },
         as_of: {
           type: "string",
           description:
@@ -331,10 +341,23 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote", "import-git", "import-docs"],
+          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote", "import-git", "import-docs", "route_feedback", "candidate_submit", "candidate_list", "candidate_review"],
           description: "Which maintenance operation.",
         },
-        id: { type: "string", description: "op=related: the fact to walk from." },
+        id: { type: "string", description: "op=related selects a fact, op=candidate_review selects a submitted candidate." },
+        content: { type: "string", description: "Candidate text for candidate_submit or the existing promote operation." },
+        provenance: { type: "string", description: "Source label for a candidate." },
+        evidence: { type: "array", maxItems: 8, items: { type: "object", properties: {
+          kind: { type: "string", enum: ["test", "commit", "user", "runtime"] },
+          ref: { type: "string" }, at: { type: "string" },
+        }, required: ["kind", "ref"] }, description: "Evidence references and their observation times." },
+        state: { type: "string", enum: ["pending", "approved", "rejected"], description: "Filter the candidate review list." },
+        after: { type: "string", description: "Page cursor from candidate_list." },
+        decision: { type: "string", enum: ["approve", "reject"], description: "Administrative decision on a candidate." },
+        query: { type: "string", description: "op=route_feedback: the original search query." },
+        path: { type: "string", enum: [...RATED_ROUTE_PATHS], description: "op=route_feedback: the path being rated." },
+        helpful: { type: "boolean", description: "op=route_feedback: whether this path helped answer the query." },
+        request_id: { type: "string", description: "Unique UUID for a routing rating or candidate submission. Reuse it on retry." },
         direction: {
           type: "string",
           enum: ["out", "in", "both"],

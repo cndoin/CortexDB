@@ -18,10 +18,11 @@ export default function PortabilityPanel({ locale, onImported }: { locale: Local
   const [report, setReport] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const format = file?.name.toLowerCase().endsWith(".jsonl") ? "jsonl" : "json";
 
   async function submit(confirm: boolean) {
     if (!file || (confirm && !preview)) return;
+    const extension = file.name.toLowerCase().split(".").at(-1);
+    const format = extension === "md" || extension === "markdown" ? "md" : extension === "jsonl" ? "jsonl" : "json";
     setBusy(true);
     setError(null);
     setReport(null);
@@ -57,20 +58,21 @@ export default function PortabilityPanel({ locale, onImported }: { locale: Local
       <div className="rounded-lg border border-line bg-panel p-5 space-y-3">
         <h2 className="font-semibold">{zh ? "导出记忆库" : "Export memory store"}</h2>
         <p className="text-sm text-muted">{zh
-          ? "文件以明文保存记忆、时间和图关系。提交历史和向量缓存不随文件导出。"
-          : "Files contain readable memories, timestamps and relationships. Commit history and cached embeddings are omitted."}</p>
+          ? "JSON 和 JSONL 保存记忆、时间和图关系。Markdown 便于阅读和编辑，只保留部分字段。所有下载均为明文。"
+          : "JSON and JSONL preserve memories, timestamps and relationships. Markdown carries fewer fields for easier reading and editing. All downloads are plaintext."}</p>
         <div className="flex flex-wrap gap-2">
           <a className={button} href="/api/portability?format=json" download>{zh ? "下载 JSON" : "Download JSON"}</a>
           <a className={button} href="/api/portability?format=jsonl" download>{zh ? "下载 JSONL" : "Download JSONL"}</a>
+          <a className={button} href="/api/portability?format=md" download>{zh ? "下载 Markdown" : "Download Markdown"}</a>
         </div>
       </div>
       <div className="rounded-lg border border-line bg-panel p-5 space-y-3">
         <h2 className="font-semibold">{zh ? "导入记忆库" : "Import memory store"}</h2>
         <p className="text-sm text-muted">{zh
-          ? "选择 CortexDB 导出的 JSON 或 JSONL，最大 8 MiB。遇到已用过的 ID 时，跳过该记忆及它在文件中的关系。更大的文件请使用 db-import。"
-          : "Choose a CortexDB JSON or JSONL export up to 8 MiB. An already allocated ID skips that memory and its relationships. Use db-import for larger files."}</p>
+          ? "选择 JSON、JSONL 或 Markdown 文件，最大 8 MiB。已用过的记忆 ID 及其关系会被跳过。"
+          : "Choose a JSON, JSONL or Markdown file up to 8 MiB. Previously allocated memory IDs and their relationships are skipped."}</p>
         <input type="file" aria-label={zh ? "选择导入文件" : "Choose import file"}
-          accept=".json,.jsonl" disabled={busy}
+          accept=".json,.jsonl,.md,.markdown" disabled={busy}
           className="block max-w-full rounded text-sm file:mr-3 file:rounded file:border file:border-line file:bg-panel file:px-3 file:py-2 file:text-text"
           onChange={(event) => {
             const next = event.currentTarget.files?.[0] ?? null;
@@ -95,6 +97,14 @@ export default function PortabilityPanel({ locale, onImported }: { locale: Local
           {preview.guardrails > 0 && <p>{zh
             ? `新增记忆中含 ${preview.guardrails} 条策略规则。`
             : `The new memories include ${preview.guardrails} guardrail rule(s).`}</p>}
+          {!!preview.warningCount && <details>
+            <summary>{zh
+              ? `解析提示（显示 ${preview.warnings.length} / ${preview.warningCount} 条）`
+              : `Parser warnings (${preview.warnings.length} of ${preview.warningCount} shown)`}</summary>
+            <ul className="list-disc pl-5">
+              {preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+            </ul>
+          </details>}
         </div>}
         {report && <p data-testid="import-result" role="status" className="text-sm">
           {zh

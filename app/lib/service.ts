@@ -10,6 +10,7 @@ import { resolve } from "node:path";
 import { databasePath } from "@/src/storage/location";
 import { ENCRYPTION_IMPLIED_OPTIONS, resolveEncryption } from "@/src/storage/encryption-policy";
 import { MemoryService } from "@/src/storage/service";
+import { embeddingStorage } from "@/src/storage/embedding-codec";
 
 const globalForDb = globalThis as unknown as {
   __cortexService?: MemoryService;
@@ -26,6 +27,7 @@ export function getService(): MemoryService {
     const encryption = resolveEncryption(path, { requested: process.env.CORTEXDB_ENCRYPT === "1" });
     const service = new MemoryService({
       dbPath: path,
+      embeddingStorage: embeddingStorage(process.env),
       encryptionKey: encryption.key,
       ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
     });

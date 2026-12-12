@@ -30,6 +30,38 @@ export const EMBEDDING_MODEL = "Xenova/all-MiniLM-L6-v2";
 export const EMBEDDING_DIMENSIONS = 384;
 /** Quantized ONNX weights: ~22MB on disk instead of ~90MB, with a small accuracy cost. */
 export const EMBEDDING_DTYPE = "q8";
+export const MULTILINGUAL_EMBEDDING_MODEL = "Xenova/paraphrase-multilingual-MiniLM-L12-v2";
+
+export const LOCAL_EMBEDDING_MODELS = {
+  [EMBEDDING_MODEL]: { dimensions: EMBEDDING_DIMENSIONS, dtype: EMBEDDING_DTYPE },
+  [MULTILINGUAL_EMBEDDING_MODEL]: { dimensions: 384, dtype: EMBEDDING_DTYPE },
+} as const;
+export type LocalEmbeddingModel = keyof typeof LOCAL_EMBEDDING_MODELS;
+export type EmbeddingDtype = "q8" | "q4";
+export type EmbeddingDevice = "cpu" | "cuda" | "dml" | "coreml";
+
+export function embeddingDtype(value: string = EMBEDDING_DTYPE): EmbeddingDtype {
+  if (value === "q8" || value === "q4") return value;
+  throw new Error(`Unsupported embedding dtype: ${value}. Choose q8 or q4.`);
+}
+
+export function embeddingDevice(value = "cpu"): EmbeddingDevice {
+  if (value === "cpu" || value === "cuda" || value === "dml" || value === "coreml") return value;
+  throw new Error(`Unsupported embedding device: ${value}. Choose cpu, cuda, dml or coreml.`);
+}
+
+export function embeddingModelFiles(dtype: EmbeddingDtype) {
+  const weights = dtype === "q8" ? "onnx/model_quantized.onnx" : "onnx/model_q4.onnx";
+  return ["config.json", "tokenizer.json", "tokenizer_config.json", weights];
+}
+
+export function embeddingModelKey(model: LocalEmbeddingModel, dtype: EmbeddingDtype, device: EmbeddingDevice): string {
+  return device === "cpu" ? `${model}@${dtype}` : `${model}@${dtype}-${device}`;
+}
+
+export function isLocalEmbeddingModel(model: unknown): model is LocalEmbeddingModel {
+  return typeof model === "string" && Object.hasOwn(LOCAL_EMBEDDING_MODELS, model);
+}
 
 export type EmbeddingVector = Float32Array;
 
@@ -123,6 +155,9 @@ export function createFallbackEmbedder(): Embedder {
 }
 
 export interface ModelEmbedderOptions {
+  model?: LocalEmbeddingModel;
+  dtype?: EmbeddingDtype;
+  device?: EmbeddingDevice;
   /** Where the ONNX weights live. Kept in-repo so a clone works offline after one download. */
   cacheDir?: string;
   /** Allow fetching from huggingface.co when the cache is cold. */
@@ -143,7 +178,9 @@ export interface ModelEmbedderOptions {
 export async function loadNeuralEmbedder(
   options: ModelEmbedderOptions = {}
 ): Promise<Embedder> {
-  const { cacheDir = "./models", allowRemote = true, onProgress } = options;
+  const { cacheDir = "./models", allowRemote = true, model = EMBEDDING_MODEL, device = "cpu", onProgress } = options;
+  const { dimensions } = LOCAL_EMBEDDING_MODELS[model];
+  const dtype = options.dtype ?? LOCAL_EMBEDDING_MODELS[model].dtype;
 
   const transformers = await import("@huggingface/transformers");
   const { pipeline, env } = transformers;
@@ -159,15 +196,18 @@ export async function loadNeuralEmbedder(
   const wasm = env.backends?.onnx?.wasm;
   if (wasm) wasm.numThreads = 1;
 
-  const extractor = await pipeline("feature-extraction", EMBEDDING_MODEL, {
-    dtype: EMBEDDING_DTYPE,
+  const extractor = await pipeline("feature-extraction", model, {
+    dtype,
+    device,
+    local_files_only: !allowRemote,
+    ...(device === "dml" ? { session_options: { enableMemPattern: false, executionMode: "sequential" as const } } : {}),
   });
 
-  onProgress?.(`loaded ${EMBEDDING_MODEL} (${EMBEDDING_DTYPE})`);
+  onProgress?.(`loaded ${model} (${dtype}, ${device})`);
 
   return {
-    model: `${EMBEDDING_MODEL}@${EMBEDDING_DTYPE}`,
-    dimensions: EMBEDDING_DIMENSIONS,
+    model: embeddingModelKey(model, dtype, device),
+    dimensions,
     isNeural: true,
     async embed(texts: string[]): Promise<EmbeddingVector[]> {
       if (texts.length === 0) return [];

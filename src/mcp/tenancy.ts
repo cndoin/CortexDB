@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import type { IncomingHttpHeaders } from "node:http";
 import { dirname, join, resolve } from "node:path";
-import { MemoryService } from "../storage/service.js";
+import { lowMemoryFromEnv, MemoryService } from "../storage/service.js";
 import { ENCRYPTION_IMPLIED_OPTIONS, resolveEncryption } from "../storage/encryption-policy.js";
+import { embeddingStorage } from "../storage/embedding-codec.js";
+import { databaseFileKey } from "../storage/database-connection.js";
 import { loadLocalModel, memoiseWithReset, seedModeFromEnv, shouldPrepareModel } from "./bootstrap.js";
 import { ProjectAudit, projectMutation } from "./project-audit.js";
 
@@ -14,6 +16,7 @@ export interface ProjectGrant {
   readonly role: ProjectRole;
   /** Hash of the credential, also used to bind MCP sessions and rate limits. */
   readonly credential: string;
+  readonly requireReview?: true;
 }
 
 const identifier = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -21,10 +24,11 @@ const roles = new Set(["reader", "writer", "admin"]);
 const readerTools = new Set(["memory_search", "memory_context", "memory_history", "memory_verify"]);
 const writerTools = new Set(["memory_write", "memory_link", "memory_feedback"]);
 const readerOps = new Set(["stats", "capture", "retention", "conflicts", "related", "rollback_preview"]);
-const adminOps = new Set(["archive", "rollback", "erase"]);
+const adminOps = new Set(["archive", "rollback", "erase", "route_feedback", "candidate_list", "candidate_review"]);
 
 /** Explicit allowlist. Host-file ingestion is reserved for the local operator. */
-export function permitsProjectTool(role: ProjectRole, tool: string, input: Record<string, unknown>): boolean {
+export function permitsProjectTool(role: ProjectRole, tool: string, input: Record<string, unknown>, requireReview = false): boolean {
+  if (requireReview && role === "writer" && (tool === "memory_write" || tool === "memory_manage" && input.op === "promote")) return false;
   if (readerTools.has(tool)) return true;
   if (writerTools.has(tool)) {
     if (role === "admin") return true;
@@ -32,7 +36,7 @@ export function permitsProjectTool(role: ProjectRole, tool: string, input: Recor
     return tool !== "memory_write" || (!input.is_guardrail && String(input.memory_type) !== "CONSTRAINT");
   }
   if (tool !== "memory_manage" || typeof input.op !== "string") return false;
-  return readerOps.has(input.op) || (role !== "reader" && input.op === "promote") ||
+  return readerOps.has(input.op) || (role !== "reader" && (input.op === "promote" || input.op === "candidate_submit")) ||
     (role === "admin" && adminOps.has(input.op));
 }
 
@@ -77,7 +81,8 @@ export class TenantAccess {
     }
     const projects = new Set<string>();
     for (const rawProject of config.projects) {
-      const { tenant, project, tokens } = object(rawProject);
+      const { tenant, project, tokens, requireReview } = object(rawProject);
+      if (requireReview !== undefined && typeof requireReview !== "boolean") throw new Error("requireReview must be a boolean");
       if (typeof tenant !== "string" || typeof project !== "string" ||
           !identifier.test(tenant) || !identifier.test(project) || !Array.isArray(tokens) || !tokens.length) {
         throw new Error("Each tenancy project requires valid tenant and project identifiers and at least one token");
@@ -91,7 +96,7 @@ export class TenantAccess {
           throw new Error("Each tenancy token requires a lowercase SHA-256 digest and a reader, writer or admin role");
         }
         if (this.credentials.has(sha256)) throw new Error("Duplicate tenancy token digest");
-        this.credentials.set(sha256, Object.freeze({ tenant, project, role: role as ProjectRole, credential: sha256 }));
+        this.credentials.set(sha256, Object.freeze({ tenant, project, role: role as ProjectRole, credential: sha256, ...(requireReview === true ? { requireReview: true as const } : {}) }));
       }
     }
     this.model = shouldPrepareModel(env, false) ? memoiseWithReset(() => loadLocalModel(env)) : undefined;
@@ -116,7 +121,7 @@ export class TenantAccess {
     input: Record<string, unknown>,
     invoke: () => Promise<T>,
   ): Promise<{ allowed: boolean; result?: T }> {
-    const allowed = permitsProjectTool(grant.role, tool, input);
+    const allowed = permitsProjectTool(grant.role, tool, input, grant.requireReview);
     const result = this.audit
       ? await this.audit.run(grant, transport, projectMutation(tool, input), allowed, invoke)
       : allowed ? await invoke() : undefined;
@@ -151,6 +156,10 @@ export class TenantAccess {
     const encryption = resolveEncryption(dbPath, { env: this.env, requested: this.env.CORTEXDB_ENCRYPT === "1" || undefined });
     const service = new MemoryService({
       dbPath,
+      embeddingStorage: embeddingStorage(this.env),
+      fileKey: databaseFileKey(this.env),
+      persistGraph: this.env.CORTEXDB_GRAPH_CACHE === "1",
+      lowMemory: lowMemoryFromEnv(this.env),
       encryptionKey: encryption.key,
       ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
       config: { seedMode: seedModeFromEnv(this.env) },

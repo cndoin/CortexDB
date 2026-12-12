@@ -30,6 +30,7 @@ import { timingSafeEqual } from "node:crypto";
 
 import { HANDLERS } from "./handlers.js";
 import { RateLimiter, type RateLimitOptions } from "./rate-limit.js";
+import { WorkQueue, WorkQueueFull, workQueueFromEnv, type WorkQueueOptions } from "./work-queue.js";
 import { createHash } from "node:crypto";
 import { normaliseInput } from "./handlers.js";
 import { commitEvent, type WebhookDispatcher } from "./webhooks.js";
@@ -206,6 +207,7 @@ export type RestServerOptions = {
   maxBodyBytes?: number;
   /** Per-request deadline. A handler that never returns must not hold a socket open forever. */
   requestTimeoutMs?: number;
+  workQueue?: WorkQueueOptions;
   /** Optional request clock for long-running servers. Embedded callers may pin context.now. */
   clock?: () => number;
   /** Reported by /health so a client can tell which build it reached. */
@@ -304,6 +306,7 @@ function clientErrorStatus(error: Error): number | undefined {
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
+  if (res.destroyed || res.writableEnded) return;
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
@@ -321,6 +324,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
   const host = options.host ?? "127.0.0.1";
   const maxBody = options.maxBodyBytes ?? 1024 * 1024;
   const timeoutMs = options.requestTimeoutMs ?? 30_000;
+  const queue = new WorkQueue(options.workQueue ?? workQueueFromEnv());
 
   if (options.tenancy && (options.token !== undefined || options.webhooks !== undefined || options.context !== undefined)) {
     throw new Error("Scoped REST cannot use a shared bearer token, context or webhook dispatcher");
@@ -336,24 +340,27 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
   const expected = options.token === undefined ? undefined : Buffer.from(options.token);
 
   const server = createServer((req, res) => {
-    // The deadline is per request, and `setTimeout` on the response closes the socket rather than leaving the
-    // handler running while the client has given up.
+    const abort = new AbortController();
     const timer = setTimeout(() => {
-      if (!res.writableEnded) {
-        send(res, 503, { error: "request timed out", timeout_ms: timeoutMs });
-      }
+      if (!req.complete) res.once("finish", () => req.destroy());
+      send(res, 503, { error: "request timed out", timeout_ms: timeoutMs });
+      abort.abort(new Error("request timed out"));
     }, timeoutMs);
-    res.on("close", () => clearTimeout(timer));
+    res.once("close", () => {
+      clearTimeout(timer);
+      if (!res.writableFinished) abort.abort(new Error("client disconnected"));
+    });
 
     void (async () => {
       try {
-        await route(req, res);
+        await route(req, res, abort.signal);
       } catch (error) {
         const thrown = error as Error;
         const status = clientErrorStatus(thrown) ?? 500;
         // A 5xx does not echo the message, because an unexpected throw can contain a file path or a query. A 4xx
         // does, because the caller needs to know which field was wrong.
-        const message = status >= 500 ? "internal error" : thrown.message;
+        if (thrown instanceof WorkQueueFull) res.setHeader("retry-after", "1");
+        const message = status >= 500 && !(thrown instanceof WorkQueueFull) ? "internal error" : thrown.message;
         if (!res.writableEnded) send(res, status, { error: message });
       } finally {
         clearTimeout(timer);
@@ -361,7 +368,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     })();
   });
 
-  async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function route(req: IncomingMessage, res: ServerResponse, signal: AbortSignal): Promise<void> {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
 
     // ------------------------------------------------------------------ version negotiation
@@ -487,6 +494,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     }
 
     const raw = await readBody(req, maxBody);
+    signal.throwIfAborted();
     let parsed: unknown;
     try {
       // An empty body is treated as an empty object rather than an error, because `memory_manage op=stats` needs no
@@ -511,12 +519,13 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       const context = grant
         ? { service: await options.tenancy!.service(grant), now }
         : { ...options.context!, now };
+      signal.throwIfAborted();
       if (grant || options.clock !== undefined) context.service.pinClock(context.now);
-      return handler(input, context);
+      return handler(input, { ...context, signal, allowSearchWorker: true });
     };
-    const outcome = grant
-      ? await options.tenancy!.runTool(grant, "rest", match.tool, input, invoke)
-      : { allowed: true, result: await invoke() };
+    const outcome = await queue.run(signal, async () => grant
+      ? await options.tenancy!.runTool(grant, "rest", match.tool!, input, invoke)
+      : { allowed: true, result: await invoke() });
     if (!outcome.allowed) {
       send(res, 403, { error: "Project operation denied" });
       return;
@@ -534,17 +543,18 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       const dispatcher = options.webhooks;
       if (dispatcher === undefined || match.tool === null) return;
 
-      // The handler's result shape is tool-specific. Rather than reach into it, the commit is read back from the ledger the
-      // handler just wrote -- which is also the only way to report a truthful id and hash.
-      const latest = options.context!.service.log(1)[0];
-      if (latest === undefined) return;
-
       const rolledBack = match.tool === "memory_manage" && (input as { op?: string }).op === "rollback";
       const isWrite = match.tool === "memory_write";
       if (!isWrite && !rolledBack) return;
+      const body = outcome.result as { commit?: { id: number }; content?: string; undone?: number };
+      if (rolledBack && !body.undone) return;
+      const id = isWrite ? body.commit?.id : Number(input.commit_id);
+      if (id === undefined || !Number.isSafeInteger(id)) return;
+      const commit = options.context!.service.store.commitEntry(id);
+      if (!commit) return;
 
       dispatcher.emit(
-        commitEvent(latest, {
+        commitEvent(commit, {
           at: new Date().toISOString(),
           // The namespace is a property of the PROCESS, not of a request: `CORTEXDB_NAMESPACE` selects a database file at
           // startup and no route can change it. Reading it here rather than from the service keeps that visible -- there is
@@ -552,8 +562,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
           namespace: process.env.CORTEXDB_NAMESPACE ?? "default",
           type: rolledBack ? "commit.rolled-back" : "commit.created",
         }),
-        // The content is the fact that was written, and only a subscription that opted in ever receives it.
-        isWrite ? String((input as { content?: unknown }).content ?? "") : undefined,
+        isWrite ? body.content : undefined,
       );
     };
 

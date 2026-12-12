@@ -15,7 +15,7 @@
  */
 
 import { fileURLToPath } from "node:url";
-import { loadNeuralEmbedder } from "../engine/embedder.js";
+import { EMBEDDING_MODEL, embeddingDevice, embeddingDtype, isLocalEmbeddingModel, loadNeuralEmbedder } from "../engine/embedder.js";
 
 /**
  * The embedding seed mode, from the environment.
@@ -46,7 +46,16 @@ export function shouldPrepareModel(env: Record<string, string | undefined>, read
 
 export function loadLocalModel(env: Record<string, string | undefined>) {
   const modelDir = env.CORTEXDB_MODEL_DIR ?? fileURLToPath(new URL("../../models/", import.meta.url));
-  return loadNeuralEmbedder({ cacheDir: modelDir, localModelDir: modelDir, allowRemote: false });
+  const model = env.CORTEXDB_EMBEDDING_MODEL ?? EMBEDDING_MODEL;
+  if (!isLocalEmbeddingModel(model)) throw new Error(`Unsupported CORTEXDB_EMBEDDING_MODEL: ${model}`);
+  return loadNeuralEmbedder({
+    model,
+    dtype: embeddingDtype(env.CORTEXDB_EMBEDDING_DTYPE),
+    device: embeddingDevice(env.CORTEXDB_EMBEDDING_DEVICE),
+    cacheDir: modelDir,
+    localModelDir: modelDir,
+    allowRemote: false,
+  });
 }
 
 /**

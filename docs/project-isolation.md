@@ -56,7 +56,7 @@ Send `Authorization: Bearer <project-token>` to REST at `http://127.0.0.1:7333` 
 |---|---|
 | `reader` | Search, context, history, action verification, stats, candidate capture, conflict lookup, related memories, and retention or rollback previews |
 | `writer` | Reader operations plus writing ordinary facts, recording links and feedback, and promoting candidates |
-| `admin` | Writer operations plus writing guardrails, archiving, rolling back, and erasing |
+| `admin` | Writer operations plus writing guardrails, archiving, rolling back, erasing, and rating retrieval paths |
 
 The services return HTTP 401 for missing or invalid credentials. REST returns HTTP 403 for denied operations. MCP returns a tool error for denied calls. REST `GET /health` is available without credentials and reports liveness.
 
@@ -65,6 +65,38 @@ Set `CORTEXDB_HTTP_RATE_LIMIT` and optionally `CORTEXDB_HTTP_RATE_WINDOW_MS` to 
 The same endpoint also accepts stateless MCP `2026-07-28` clients. Each stateless call supplies its own project credential. [MCP version compatibility](mcp-compatibility.md)
 
 Existing standalone databases continue to use their current settings in single-project mode. Tenancy uses its own storage roots and credentials. The network endpoints in tenancy mode exclude server-side file and Git imports and shared webhooks. Use the trusted local CLI with an explicit project database path for filesystem operations. For text and vector-cache encryption, configure the same pre-provisioned `CORTEXDB_ENCRYPTION_KEY` or existing `CORTEXDB_KEY_FILE` for both services. [Upgrade an existing cache](local-operations.md#protect-an-existing-vector-cache)
+
+## Connect a stdio Agent to the separate server process
+
+Run the MCP HTTP service under an account that owns the project data. Give the Agent process its own account with read access to one project token file. The proxy runs as the Agent and only opens that token file and the MCP connection. The data directory, tenancy configuration and database keys stay with the server account.
+
+Use this command and argument list in a stdio client’s MCP server entry, substituting the absolute path to the installed CortexDB CLI and the Agent’s token file.
+
+```json
+{
+  "command": "node",
+  "args": [
+    "/absolute/path/to/cortexdb/dist/cli.js",
+    "mcp-proxy",
+    "--upstream", "http://127.0.0.1:7334/mcp",
+    "--token-file", "/agent-private/project-token.txt"
+  ]
+}
+```
+
+The remote server enforces the token’s project and role for every forwarded tool operation. Use HTTPS for an upstream outside loopback. File and directory access for the two accounts is managed by the operating system.
+
+## Require review before project writers save memories
+
+Set `"requireReview": true` in a project entry and restart its services. Writer tokens use `memory_manage` or `POST /v1/manage` with `op: "candidate_submit"`, a UUID `request_id`, and candidate `content`. Optionally supply `topic`, `provenance`, and evidence records with `kind`, `ref`, and `at`. Reuse the request ID for a retry.
+
+Project admins can list the queue with `op: "candidate_list"` and decide with `op: "candidate_review"`, the submitted `id`, and `decision: "approve"` or `"reject"`. They can supply updated evidence while approving. Local Inspector operators can review the current database under **Management → Candidate review**. A candidate must still pass the evidence checks. Once decided, the queue clears its copy of the submitted text. A project may hold up to 1,000 pending candidates.
+
+## Bound concurrent work
+
+Each REST or MCP server process defaults to eight executing tool requests and 32 waiting requests. Set `CORTEXDB_MAX_INFLIGHT` and `CORTEXDB_MAX_QUEUED` to adjust those limits. A full queue returns REST 503 with `Retry-After`, or an MCP tool error. A disconnected, cancelled or expired request leaves the waiting queue before its tool runs.
+
+Asynchronous search stops at the next cancellation check. An in-progress synchronous SQLite transaction runs to completion. Use the fact write’s `request_id` to retry an operation whose response was lost. The request queue works alongside per-project rate limiting.
 
 ## Project audit
 

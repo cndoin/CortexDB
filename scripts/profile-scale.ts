@@ -13,13 +13,14 @@
  * Usage: npx tsx scripts/profile-scale.ts [--sizes 1000,10000,100000]
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
 import { MemoryService } from "../src/storage/service.js";
 
 const NOW = Date.parse("2026-06-01T12:00:00.000Z");
+const FIXTURE_REVISION = "scale-profile-v1";
 
 interface Row {
   facts: number;
@@ -27,8 +28,9 @@ interface Row {
   queryMs: number;
   p95Ms: number;
   rssMb: number;
+  settledRssMb?: number;
   /** Facts per second during ingest, which is what a user feels when importing a repository. */
-  ingestPerSec: number;
+  ingestPerSec: number | null;
 }
 
 function percentile(values: number[], fraction: number): number {
@@ -71,15 +73,33 @@ function buildCorpus(service: MemoryService, facts: number): number {
   return performance.now() - started;
 }
 
-function measure(facts: number): Row {
-  const dir = mkdtempSync(join(tmpdir(), `cortexdb-scale-${facts}-`));
-  const service = new MemoryService({ dbPath: join(dir, "s.db") });
+function measure(facts: number, fixture?: string): Row {
+  const dir = fixture ? undefined : mkdtempSync(join(tmpdir(), `cortexdb-scale-${facts}-`));
+  const reuse = fixture !== undefined && existsSync(fixture);
+  const service = new MemoryService({ dbPath: fixture ?? join(dir!, "s.db"), readonly: reuse });
 
   try {
     service.refresh(NOW);
-    const ingestMs = buildCorpus(service, facts);
+    let ingestPerSec: number | null = null;
+    const db = service.store.db;
+    if (reuse) {
+      const metadata = db.prepare("SELECT revision, facts FROM scale_profile_fixture").get() as
+        { revision: string; facts: number } | undefined;
+      const stats = service.stats();
+      if (metadata?.revision !== FIXTURE_REVISION || metadata.facts !== facts ||
+          stats.nodes !== facts || stats.edges !== Math.ceil(facts / 3)) {
+        throw new Error("Fixture does not match this benchmark workload.");
+      }
+    } else {
+      const ingestMs = buildCorpus(service, facts);
+      ingestPerSec = Math.round(facts / (ingestMs / 1000));
+      if (fixture) {
+        db.exec("CREATE TABLE scale_profile_fixture (revision TEXT NOT NULL, facts INTEGER NOT NULL)");
+        db.prepare("INSERT INTO scale_profile_fixture VALUES (?, ?)").run(FIXTURE_REVISION, facts);
+      }
+    }
 
-    // buildTransitions is rebuilt per query; measure it alone so its share is visible rather than inferred.
+    // Warm the lazy corpus index and query caches before timing.
     const buildStart = performance.now();
     for (let i = 0; i < 5; i++) service.query(`billing timeout service ${i}`, { topK: 10, now: NOW });
     const warmMs = (performance.now() - buildStart) / 5;
@@ -93,18 +113,27 @@ function measure(facts: number): Row {
     }
 
     const mean = timings.reduce((sum, value) => sum + value, 0) / timings.length;
+    const rssMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
+    const gc = (globalThis as { gc?: () => void }).gc;
+    let settledRssMb: number | undefined;
+    if (gc) {
+      gc();
+      gc();
+      settledRssMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
+    }
 
     return {
       facts,
       buildMs: Number(warmMs.toFixed(2)),
       queryMs: Number(mean.toFixed(2)),
       p95Ms: Number(percentile(timings, 0.95).toFixed(2)),
-      rssMb: Number((process.memoryUsage().rss / 1024 / 1024).toFixed(0)),
-      ingestPerSec: Math.round(facts / (ingestMs / 1000)),
+      rssMb,
+      settledRssMb,
+      ingestPerSec,
     };
   } finally {
     service.close();
-    rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -113,8 +142,14 @@ const sizes =
   sizesArg >= 0 && process.argv[sizesArg + 1]
     ? process.argv[sizesArg + 1].split(",").map(Number).filter((value) => Number.isFinite(value))
     : [1_000, 10_000, 50_000];
+const fixtureArg = process.argv.indexOf("--fixture-db");
+const fixtureValue = fixtureArg === -1 ? undefined : process.argv[fixtureArg + 1];
+if (fixtureArg !== -1 && (!fixtureValue || fixtureValue.startsWith("--") || sizes.length !== 1)) {
+  throw new Error("--fixture-db requires a database path and exactly one size.");
+}
+const fixture = fixtureValue ? resolve(fixtureValue) : undefined;
 
-console.log("scale profile — sparse lexical path, 10 results, fixed clock\n");
+console.log(`scale profile — sparse lexical path, 10 results, fixed clock, memory mode ${process.env.CORTEXDB_MEMORY_MODE ?? "normal"}\n`);
 console.log(
   `${"facts".padStart(8)} ${"per query".padStart(11)} ${"p95".padStart(9)} ${"rss".padStart(7)} ${"ingest".padStart(12)}`,
 );
@@ -122,19 +157,20 @@ console.log("-".repeat(54));
 
 const rows: Row[] = [];
 for (const facts of sizes) {
-  const row = measure(facts);
+  const row = measure(facts, fixture);
   rows.push(row);
   console.log(
     `${String(row.facts).padStart(8)} ${(row.queryMs.toFixed(2) + " ms").padStart(11)} ` +
       `${(row.p95Ms.toFixed(2) + " ms").padStart(9)} ${(row.rssMb + " MB").padStart(7)} ` +
-      `${(String(row.ingestPerSec) + " f/s").padStart(12)}`,
+      `${(row.ingestPerSec === null ? "reused" : row.ingestPerSec + " f/s").padStart(12)}`,
   );
+  if (row.settledRssMb !== undefined) console.log(`  RSS after explicit GC: ${row.settledRssMb} MiB`);
 }
 
-console.log("\ngrowth (query time against the smallest size):");
+if (rows.length > 1) console.log("\ngrowth (query time against the smallest size):");
 
 const base = rows[0];
-for (const row of rows) {
+for (const row of rows.length > 1 ? rows : []) {
   const ratio = row.queryMs / base.queryMs;
   const expected = row.facts / base.facts;
   // A linear scan of every fact would scale with `expected`; an indexed path should scale with log or stay flat.

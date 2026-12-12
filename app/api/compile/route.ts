@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getService } from "@/app/lib/service";
+import { isLocalWrite } from "@/app/lib/local-write";
+import { recordTokenUsage } from "@/app/lib/token-usage";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,8 @@ export async function POST(req: Request) {
       maxTokens: Number.isFinite(maxTokens) ? maxTokens : 400,
       guardrailReserve: Number(body.guardrail_reserve ?? 0.4),
     });
+
+    if (isLocalWrite(req, "application/json")) recordTokenUsage(service.store.db, compiled);
 
     return NextResponse.json({
       text: compiled.text,

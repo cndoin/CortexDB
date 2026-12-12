@@ -304,7 +304,8 @@ for (const system of [...fair, ours]) {
     ["OpenAI Codex CLI", "~/.codex/config.toml"],
     ["Cursor", "~/.cursor/mcp.json"],
     ["Windsurf", "~/.codeium/windsurf/mcp_config.json"],
-    ["Cline / Roo Code", "cline_mcp_settings.json"],
+    ["Cline", "cline_mcp_settings.json"],
+    ["Roo Code", "roo-cline/settings/mcp_settings.json"],
     ["Claude Desktop", "claude_desktop_config.json"],
   ];
 

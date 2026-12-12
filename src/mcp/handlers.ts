@@ -15,14 +15,16 @@
  * because an agent that reads the JSON and stops there must still not conclude it was approved.
  */
 
-import { BUILTIN_GUARDRAILS } from "../engine/guardrails.js";
+import { DENSE_INDEX_MODES, type DenseIndexMode } from "../engine/dense-index.js";
+import { workerSearch } from "./search-pool.js";
+import { RATED_ROUTE_PATHS, recordRouteFeedback, type RatedRoutePath } from "../storage/route-feedback.js";
 import { detectFactConflicts } from "../engine/conflict.js";
-import { evaluatePolicy, rulesFromMemories } from "../engine/policy.js";
 import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
 import { RETRIEVAL_MODES, type RetrievalMode } from "../engine/router.js";
 import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
 import { eraseFacts } from "../storage/erase.js";
 import { canPromote, extractCandidates, promotedAlpha } from "../engine/learning.js";
+import { listCandidates, reviewCandidate, submitCandidate } from "../storage/candidate-review.js";
 import { importGitHistory } from "../ingest/git.js";
 import { importDocuments, listDocuments } from "../ingest/documents.js";
 import { parseRetentionPolicy } from "../storage/retention.js";
@@ -33,6 +35,8 @@ export interface HandlerContext {
   now: number;
   /** Whether a real tokenizer is available; recorded in the response so a caller knows what counted. */
   countTokens?: (text: string) => number;
+  signal?: AbortSignal;
+  allowSearchWorker?: boolean;
 }
 
 
@@ -128,22 +132,53 @@ function routeForce(mode: RetrievalMode) {
  * who wanted ids paid for a token-budgeted envelope -- and hid the distinction that matters: search says
  * what the store knows, context fits it into what you can afford.
  */
-export const search = async (input: Record<string, unknown>, { service, now, countTokens }: HandlerContext) => {
+export type SearchPayload = Awaited<ReturnType<typeof searchInProcess>>;
+
+export const search = async (input: Record<string, unknown>, context: HandlerContext): Promise<SearchPayload> => {
+  if (context.allowSearchWorker && process.env.CORTEXDB_SEARCH_WORKERS !== undefined && process.env.CORTEXDB_SEARCH_WORKERS !== "0") {
+    const profile = context.service.searchWorkerProfile(input.mode);
+    const job = profile && workerSearch({ profile, input, now: context.now }, context.signal);
+    if (job) return { ...await job, count_mode: context.countTokens ? "tokenizer" : "estimated" };
+  }
+  return searchInProcess(input, context);
+};
+
+async function searchInProcess(input: Record<string, unknown>, { service, now, countTokens, signal }: HandlerContext) {
   const query = requires(input, "query");
   const topK = Math.max(1, Math.trunc(Number(input.top_k ?? 20)) || 20);
-  const asOf = optionalInstant(input, "as_of");
-  const mode = retrievalMode(input);
+  const asOf = optionalInstant(input, "as_of") ?? optionalInstant(input, "at");
+  const topic = input.topic;
+  const sessionId = input.session_id;
+  const vectorIndex = input.vector_index as DenseIndexMode | undefined;
+  if (topic !== undefined && typeof topic !== "string") throw new Error("topic must be a string");
+  if (sessionId !== undefined && typeof sessionId !== "string") throw new Error("session_id must be a string");
+  if (vectorIndex !== undefined && !DENSE_INDEX_MODES.includes(vectorIndex)) {
+    throw new Error("vector_index must be one of: " + DENSE_INDEX_MODES.join(", "));
+  }
+  const scoped = topic !== undefined || sessionId !== undefined;
+  if (input.use_feedback !== undefined && typeof input.use_feedback !== "boolean") throw new Error("use_feedback must be a boolean");
+  const useFeedback = input.use_feedback === true;
+  const mode = input.mode === undefined && (scoped || vectorIndex || useFeedback)
+    ? (vectorIndex && !useFeedback ? "semantic" : "routed")
+    : retrievalMode(input);
   const latencyBudgetMs =
     input.latency_budget_ms === undefined ? undefined : Number(input.latency_budget_ms);
 
   const started = performance.now();
   const usePaths = mode !== "auto" && mode !== "blended";
+  if ((scoped || vectorIndex) && !usePaths) throw new Error("scope and vector_index require a routed retrieval mode");
+  if (vectorIndex && (mode === "graph" || mode === "lexical")) {
+    throw new Error("vector_index requires a retrieval mode that can run the vector path");
+  }
+  if (useFeedback && mode !== "routed") throw new Error("use_feedback requires mode=routed");
   const routed = usePaths
-    ? await service.executeRoute(query, { topK, now, asOf, latencyBudgetMs, router: routeForce(mode) })
+    ? await service.executeRoute(query, {
+        topK, now, asOf, latencyBudgetMs, router: routeForce(mode), topic, sessionId, vectorIndex, useFeedback, signal,
+      })
     : undefined;
   const legacy = mode === "auto" ? service.routeQuery(query, { topK, now: asOf ?? now, latencyBudgetMs }) : undefined;
   const trace = routed ? undefined : legacy?.trace ??
-    await service.queryAsync(query, { topK, now: asOf ?? now, seedMode: "blended" });
+    await service.queryAsync(query, { topK, now: asOf ?? now, seedMode: "blended", signal });
   const plan = routed?.plan ?? legacy?.plan;
   const ranked = routed?.ranked ?? trace!.ranked;
   const tookMs = performance.now() - started;
@@ -179,6 +214,7 @@ export const search = async (input: Record<string, unknown>, { service, now, cou
       signals: answerability.signals,
     },
     retrieval_mode: mode,
+    ...(trace?.seedFallback ? { seed_fallback: trace.seedFallback } : {}),
     route: plan && {
       intent: plan.intent,
       confidence: Number(plan.confidence.toFixed(2)),
@@ -190,7 +226,7 @@ export const search = async (input: Record<string, unknown>, { service, now, cou
     error_bound: trace?.errorBound ?? null,
     count_mode: countTokens ? "tokenizer" : "estimated",
   };
-};
+}
 
 
 // ---------------------------------------------------------------------------- memory_write
@@ -294,18 +330,7 @@ export const verify: ToolHandler = async (input, { service, now }) => {
   const project = input.project === undefined ? undefined : String(input.project);
   const environment = input.environment === undefined ? undefined : String(input.environment);
 
-  // The FULL rule set, not a retrieved subset. An earlier version searched for rules with a context query,
-  // so a rule that did not rank was not applied -- the failure this module exists to remove.
-  const builtinIds = new Set(BUILTIN_GUARDRAILS.map((rule) => rule.id));
-  const stored = rulesFromMemories(
-    [...service.indexed.nodes.values()].filter((node) => !builtinIds.has(node.id)),
-    now,
-  );
-
-  const decision = evaluatePolicy(
-    { action, principal, project, environment, now },
-    [...BUILTIN_GUARDRAILS.map((rule) => ({ ...rule, effect: "block" as const })), ...stored],
-  );
+  const decision = service.verifyStoredAction({ action, principal, project, environment, now });
 
   return {
     verdict: decision.verdict,
@@ -371,7 +396,7 @@ function pageOmitted(
     next_offset: next < omitted.length ? next : null,
   };
 }
-export const context: ToolHandler = async (input, { service, now, countTokens }) => {
+export const context: ToolHandler = async (input, { service, now, countTokens, signal }) => {
   const query = requires(input, "query");
   const maxTokens = Number(input.max_tokens ?? 800);
   const topK = Number(input.top_k ?? 20);
@@ -387,6 +412,7 @@ export const context: ToolHandler = async (input, { service, now, countTokens })
   };
   const options = {
     ...budget,
+    signal,
     now: asOf ?? now,
     topK: Number.isFinite(topK) ? topK : 20,
     latencyBudgetMs:
@@ -513,6 +539,19 @@ export const manage: ToolHandler = async (input, { service, now }) => {
   const op = requires(input, "op");
 
   switch (op) {
+    case "route_feedback": {
+      const query = input.query;
+      const path = input.path as RatedRoutePath;
+      const requestId = input.request_id;
+      const helpful = input.helpful;
+      if (typeof query !== "string" || !query.trim() || query.length > 4096) throw new Error("query must contain 1–4096 characters");
+      if (!RATED_ROUTE_PATHS.includes(path)) throw new Error("path must be one of: " + RATED_ROUTE_PATHS.join(", "));
+      if (typeof requestId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(requestId)) {
+        throw new Error("request_id must be a UUID");
+      }
+      if (typeof helpful !== "boolean") throw new Error("helpful must be a boolean");
+      return recordRouteFeedback(service.store.db, { query, path, helpful, requestId: requestId.toLowerCase(), now });
+    }
     case "stats": {
       const stats = service.stats() as Record<string, unknown>;
       if (!input.topics) return stats;
@@ -636,6 +675,24 @@ export const manage: ToolHandler = async (input, { service, now }) => {
       };
     }
 
+    case "candidate_submit":
+      return submitCandidate(service, input, now);
+    case "candidate_list": {
+      const state = input.state ?? "pending";
+      const after = input.after ?? "";
+      const limit = input.limit ?? 25;
+      if (state !== "pending" && state !== "approved" && state !== "rejected") throw new Error("Candidate state must be pending, approved or rejected.");
+      if (typeof after !== "string" || after.length > 36 || typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+        throw new Error("Candidate pagination requires a valid cursor and a limit from 1 to 100.");
+      }
+      return listCandidates(service, state, after, limit);
+    }
+    case "candidate_review": {
+      const id = requires(input, "id");
+      const decision = input.decision;
+      if (decision !== "approve" && decision !== "reject") throw new Error("decision must be approve or reject.");
+      return reviewCandidate(service, id, decision, input, now);
+    }
     case "promote": {
       // MODULE 11's verification half. Promotion is HARD and rejection is easy, deliberately: a wrong fact damages
       // every future answer that touches it and is invisible, while a rejected candidate costs one review.
@@ -688,6 +745,7 @@ export const manage: ToolHandler = async (input, { service, now }) => {
       const written = service.upsert({
         content,
         source: "AI_INFERRED",
+        inferredAlpha: alpha,
         ...(input.topic === undefined ? {} : { topic: String(input.topic) }),
       });
 

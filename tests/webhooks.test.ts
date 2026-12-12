@@ -262,17 +262,19 @@ describe("webhooks, wired into the REST server", () => {
     });
 
     try {
+      const fixture = "sk-" + "ExampleFixtureA".repeat(2);
       const response = await fetch(`http://127.0.0.1:${running.port}/v1/write`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           id: "w1",
-          content: "the ledger has 42 entries",
+          content: `the ledger has 42 entries and a fixture token ${fixture}`,
           source: "USER_STATED",
           topic: "t",
         }),
       });
       assert.equal(response.status, 200, "the write must succeed regardless of delivery");
+      const saved = (await response.json()).result as { content: string; commit: { id: number; hash: string } };
 
       await webhooks.idle();
       assert.equal(received.length, 2, "one delivery per subscription");
@@ -282,9 +284,30 @@ describe("webhooks, wired into the REST server", () => {
       assert.ok(plain, "the non-opted subscription must receive a payload");
       assert.equal(plain.body.content, undefined, "content must not reach a subscription that did not opt in");
       assert.ok(opted, "the opted subscription must receive the content");
-      assert.equal(opted.body.content, "the ledger has 42 entries");
+      assert.equal(opted.body.content, saved.content);
+      assert.match(saved.content, /\[redacted:api-key\]/);
+      assert.ok(!JSON.stringify(received).includes(fixture));
       assert.ok(opted.headers["x-cortexdb-signature"], "an opted subscription with a secret is signed");
       assert.equal(opted.body.type, "commit.created");
+      assert.equal((opted.body.commit as { id: number }).id, saved.commit.id);
+
+      const other = service.upsert({ content: "Another record exists after the target commit." });
+      assert.notEqual(other.commit.id, saved.commit.id);
+      const rollback = await fetch(`http://127.0.0.1:${running.port}/v1/manage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "rollback", commit_id: saved.commit.id }),
+      });
+      assert.equal(rollback.status, 200);
+      await rollback.json();
+      await webhooks.idle();
+      const events = received.filter((entry) => entry.body.type === "commit.rolled-back");
+      assert.equal(events.length, 2);
+      for (const { body } of events) {
+        assert.equal((body.commit as { id: number }).id, saved.commit.id);
+        assert.equal(body.content, undefined);
+      }
+      assert.ok(events.every(({ headers }) => headers["x-cortexdb-delivery"] !== opted.headers["x-cortexdb-delivery"]));
     } finally {
       await running.close();
       receiver.close();

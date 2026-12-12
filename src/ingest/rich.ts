@@ -39,7 +39,7 @@ async function readRichText(path: string): Promise<string> {
   }
 }
 
-/** The local CLI can opt in to binary document parsing. Server-side imports keep the text-only path. */
+/** The local CLI can opt in to rich document parsing. Server-side imports keep the text-only path. */
 export async function captureFiles(paths: string[]): Promise<DocumentImportResult> {
   const now = Date.now();
   const roots = paths.map(resolveCapturePath);

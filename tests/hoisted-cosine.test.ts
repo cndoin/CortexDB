@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { MemoryService } from "../src/storage/service.js";
-import { buildSeedVector } from "../src/engine/tc-synppr.js";
+import { buildSeedVector, indexCorpus } from "../src/engine/tc-synppr.js";
 import { DEFAULT_CONFIG } from "../src/engine/types.js";
 import { buildTermCounts, cosine, weigh } from "../src/engine/text.js";
 
@@ -50,6 +50,32 @@ function withService<T>(body: (service: MemoryService) => T): T {
 }
 
 describe("the hoisted query-term walk", () => {
+  it("keeps low-memory seed scores equal to the weighted-map path", () => {
+    withService((service) => {
+      const config = { ...DEFAULT_CONFIG, now: NOW };
+      const { nodes, edges } = service.indexed;
+      const compact = indexCorpus([...nodes.values()], edges, undefined, undefined, undefined, undefined, true);
+      for (const query of ["term5 term9 cluster 3", "term2 cluster 4", ""]) {
+        const normal = buildSeedVector(service.indexed, query, config);
+        assert.deepEqual(buildSeedVector(compact, query, config), normal);
+        assert.deepEqual(buildSeedVector(compact, query, config), normal);
+      }
+      service.upsert({ id: "fact_5", content: "The observatory stores its calibration notes in drawer Nereid." });
+      const revised = service.indexed;
+      const updated = indexCorpus([...revised.nodes.values()], revised.edges, undefined, undefined, compact, undefined, true);
+      for (const query of ["Nereid observatory drawer", "term5 term9 cluster 3"]) {
+        assert.deepEqual(buildSeedVector(updated, query, config), buildSeedVector(revised, query, config));
+      }
+      service.upsert({ id: "fact_5", content: "The telescope calibration sheet is filed under Ariel." });
+      const newest = service.indexed;
+      const repacked = indexCorpus([...newest.nodes.values()], newest.edges, undefined, undefined, updated, undefined, true);
+      for (const query of ["Nereid observatory drawer", "Ariel telescope calibration"]) {
+        assert.deepEqual(buildSeedVector(repacked, query, config), buildSeedVector(newest, query, config));
+        assert.deepEqual(buildSeedVector(updated, query, config), buildSeedVector(revised, query, config));
+      }
+    });
+  });
+
   it("reproduces cosine exactly, for every candidate of a real query", () => {
     withService((service) => {
       // Warm the lazy inverted index.

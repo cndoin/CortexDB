@@ -9,7 +9,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
 
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
+import { databaseFileKey, openDatabase } from "./database-connection.js";
 
 import { KEY_BYTES, isEncrypted } from "./encryption.js";
 import { resolveEncryption } from "./encryption-policy.js";
@@ -43,6 +44,7 @@ export async function openDatabaseForRotation(
   options: { newKeyFile?: string; dryRun?: boolean; env?: Record<string, string | undefined> } = {},
 ): Promise<RotationOutcome> {
   const env = options.env ?? process.env;
+  const fileKey = databaseFileKey(env);
 
   // ---- the old key -------------------------------------------------------------------------------------------------
   const current = resolveEncryption(dbPath, { env });
@@ -50,14 +52,14 @@ export async function openDatabaseForRotation(
     return {
       ok: false,
       dryRun: options.dryRun === true,
-      before: countCopies(dbPath),
+      before: countCopies(dbPath, fileKey),
       error:
         "no encryption is configured for this database, so there is no key to rotate. Rotating is only meaningful for an " +
         "encrypted database; to encrypt a plaintext one, run any command with --encrypt.",
     };
   }
 
-  const db = new Database(dbPath, { fileMustExist: true, readonly: options.dryRun === true });
+  const db = openDatabase(dbPath, { fileMustExist: true, readonly: options.dryRun === true }, fileKey);
   try {
     const before = countPlaintext(db, dbPath);
 
@@ -115,7 +117,7 @@ export async function openDatabaseForRotation(
       return {
         ok: false,
         dryRun: options.dryRun === true,
-        before: countCopies(dbPath),
+        before: countCopies(dbPath, fileKey),
         error: error.message,
       };
     }
@@ -139,8 +141,8 @@ function countPlaintext(db: Database.Database, dbPath: string): { encrypted: num
   return { encrypted, plaintext, total: rows.length };
 }
 
-function countCopies(dbPath: string): { encrypted: number; plaintext: number; total: number } {
-  const db = new Database(dbPath, { fileMustExist: true, readonly: true });
+function countCopies(dbPath: string, fileKey: Buffer | null): { encrypted: number; plaintext: number; total: number } {
+  const db = openDatabase(dbPath, { fileMustExist: true, readonly: true }, fileKey);
   try {
     return countPlaintext(db, dbPath);
   } finally {

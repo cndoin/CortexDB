@@ -3,7 +3,11 @@ import { resolve } from "node:path";
 import { NextResponse } from "next/server";
 import { isLocalWrite } from "@/app/lib/local-write";
 import { getService } from "@/app/lib/service";
-import { EMBEDDING_DIMENSIONS, EMBEDDING_DTYPE, EMBEDDING_MODEL, loadNeuralEmbedder } from "@/src/engine/embedder";
+import {
+  EMBEDDING_MODEL, LOCAL_EMBEDDING_MODELS, MULTILINGUAL_EMBEDDING_MODEL, embeddingDevice,
+  embeddingModelFiles, embeddingModelKey, isLocalEmbeddingModel, loadNeuralEmbedder,
+  type EmbeddingDtype, type LocalEmbeddingModel,
+} from "@/src/engine/embedder";
 
 export const dynamic = "force-dynamic";
 
@@ -13,19 +17,30 @@ function modelDirectory(): string {
   return resolve(process.env.CORTEXDB_MODEL_DIR ?? "models");
 }
 
-function available(): boolean {
-  return ["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_quantized.onnx"]
-    .every((file) => existsSync(resolve(modelDirectory(), EMBEDDING_MODEL, file)));
+function available(model: LocalEmbeddingModel, dtype: EmbeddingDtype): boolean {
+  return embeddingModelFiles(dtype)
+    .every((file) => existsSync(resolve(modelDirectory(), model, file)));
 }
 
 function modelStatus() {
   const service = getService();
+  const device = embeddingDevice(process.env.CORTEXDB_EMBEDDING_DEVICE);
+  const models = (Object.keys(LOCAL_EMBEDDING_MODELS) as LocalEmbeddingModel[]).flatMap((model) =>
+    (["q8", "q4"] as const).flatMap((dtype) => {
+      const installed = available(model, dtype);
+      if (dtype === "q4" && model !== MULTILINGUAL_EMBEDDING_MODEL && !installed) return [];
+      return [{
+        model, dimensions: LOCAL_EMBEDDING_MODELS[model].dimensions, dtype, device,
+        available: installed, key: embeddingModelKey(model, dtype, device),
+      }];
+    }),
+  );
+  const activeModel = service.activeEmbeddingModel ?? null;
   return {
-    model: EMBEDDING_MODEL,
-    dimensions: EMBEDDING_DIMENSIONS,
-    dtype: EMBEDDING_DTYPE,
-    available: available(),
-    active: service.usesNeuralSeeds && !runtime.__cortexModelLoading,
+    ...models[0],
+    models,
+    activeModel,
+    active: activeModel !== null,
     busy: Boolean(runtime.__cortexModelLoading),
     cached: service.store.embeddingStats().by_model,
   };
@@ -45,23 +60,32 @@ export async function POST(request: Request) {
   if (body?.action !== "enable" && body?.action !== "disable") {
     return NextResponse.json({ error: "Choose enable or disable." }, { status: 400 });
   }
+  const model = body.model ?? EMBEDDING_MODEL;
+  const dtype = body.dtype ?? "q8";
+  if (body.action === "enable" && !isLocalEmbeddingModel(model)) {
+    return NextResponse.json({ error: "Choose a supported local model." }, { status: 400 });
+  }
   if (runtime.__cortexModelLoading) {
     return NextResponse.json({ error: "The model is warming up. Refresh its status shortly." }, { status: 409 });
   }
   const service = getService();
   if (body.action === "disable") {
     service.disableEmbedder();
-  } else if (!service.usesNeuralSeeds) {
-    if (!available()) return NextResponse.json({ error: "The local model files are missing." }, { status: 409 });
-    runtime.__cortexModelLoading = true;
-    const directory = modelDirectory();
-    try {
-      const embedder = await loadNeuralEmbedder({ cacheDir: directory, localModelDir: directory, allowRemote: false });
-      await service.useEmbedder(embedder);
-    } catch {
-      return NextResponse.json({ error: "The local ONNX model could not be loaded or run." }, { status: 500 });
-    } finally {
-      runtime.__cortexModelLoading = false;
+  } else if (isLocalEmbeddingModel(model)) {
+    if (dtype !== "q8" && dtype !== "q4") return NextResponse.json({ error: "Choose q8 or q4." }, { status: 400 });
+    const device = embeddingDevice(process.env.CORTEXDB_EMBEDDING_DEVICE);
+    if (service.activeEmbeddingModel !== embeddingModelKey(model, dtype, device)) {
+      if (!available(model, dtype)) return NextResponse.json({ error: "The local model files are missing." }, { status: 409 });
+      runtime.__cortexModelLoading = true;
+      const directory = modelDirectory();
+      try {
+        const embedder = await loadNeuralEmbedder({ model, dtype, device, cacheDir: directory, localModelDir: directory, allowRemote: false });
+        await service.useEmbedder(embedder);
+      } catch {
+        return NextResponse.json({ error: "The local ONNX model could not be loaded or run." }, { status: 500 });
+      } finally {
+        runtime.__cortexModelLoading = false;
+      }
     }
   }
   return NextResponse.json(modelStatus(), { headers: noCache });

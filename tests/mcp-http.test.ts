@@ -21,6 +21,57 @@ import { tmpdir } from "node:os";
 
 import { httpOptionsFromEnv, startHttpTransport, type RunningHttpTransport } from "../src/mcp/http.js";
 
+it("serves a stateless tool call and rejects a foreign Origin", async () => {
+  const { Server: ModernServer } = await import("@modelcontextprotocol/server");
+  const { Server: LegacyServer } = await import("@modelcontextprotocol/sdk/server/index.js");
+  const serverInfo = { name: "cortexdb-http-test", version: "1.0.0" };
+  const running = await startHttpTransport(() => new LegacyServer(serverInfo), {
+    port: 0,
+    modernServer() {
+      const server = new ModernServer(serverInfo, { capabilities: { tools: {} } });
+      server.setRequestHandler("tools/call", ({ params }) => ({
+        content: [{ type: "text", text: params.name }],
+      }));
+      return server;
+    },
+  });
+  try {
+    const version = "2026-07-28";
+    const send = (origin?: string) => fetch(`http://127.0.0.1:${running.port}${running.path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "Mcp-Protocol-Version": version,
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "memory_stats",
+        ...(origin ? { Origin: origin } : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: {
+          name: "memory_stats", arguments: {},
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": { name: "cortexdb-http-test-client", version: "1.0.0" },
+          },
+        },
+      }),
+    });
+    const response = await send();
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(body.result.content, [{ type: "text", text: "memory_stats" }]);
+    const rejected = await send("https://example.org");
+    assert.equal(rejected.status, 403);
+    await rejected.text();
+  } finally {
+    await running.close();
+  }
+});
+
 describe("configuration refuses an insecure bind", () => {
   it("throws when asked to bind a non-loopback host without a token", async () => {
     // The refusal is the feature. A warning in a log is not a control: the operator who needed to see it has

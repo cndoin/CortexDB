@@ -236,7 +236,16 @@ class Client:
         Erasure is not invalidation. An invalidated fact keeps its history on purpose; an erased one does not,
         because a user who asked for deletion did not ask for a version trail.
         """
-        return self._post("/v1/manage", {"op": "erase", "ids": list(memory_ids)})
+        return self._post("/v1/manage", {"op": "erase", "ids": list(memory_ids), "confirm": True})
+
+    def route_feedback(
+        self, query: str, path: str, helpful: bool, request_id: str
+    ) -> Dict[str, Any]:
+        """Rate a retrieval path in the current project. Reuse the request UUID on retry."""
+        return self._post("/v1/manage", {
+            "op": "route_feedback", "query": query, "path": path,
+            "helpful": helpful, "request_id": request_id,
+        })
 
     # ------------------------------------------------------------------ context manager
 

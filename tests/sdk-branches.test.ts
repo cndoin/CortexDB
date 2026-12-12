@@ -146,6 +146,27 @@ describe("feedback argument shaping", () => {
   });
 });
 
+it("forwards retrieval routing and the scope of a policy check", async () => {
+  const sent: Sent[] = [];
+  const client = new CortexClient({ transport: stubTransport({ "tools/call": toolResult({}) }, sent) });
+  const at = "2026-06-01T00:00:00Z";
+  await client.search("backup schedule", {
+    mode: "routed", topK: 5, topic: "infra", sessionId: "backup", at, vectorIndex: "ivf-pq", useFeedback: false,
+  });
+  await client.verify("review backup", { project: "publishing", principal: "reviewer", environment: "staging" });
+  await client.write({ content: "Backups need review.", guardrail: true });
+  assert.deepEqual(sent.filter(({ method }) => method === "tools/call").map(({ params }) => params), [
+    { name: "memory_search", arguments: {
+      query: "backup schedule", mode: "routed", top_k: 5, topic: "infra", session_id: "backup", at,
+      vector_index: "ivf-pq", use_feedback: false,
+    } },
+    { name: "memory_verify", arguments: {
+      action: "review backup", project: "publishing", principal: "reviewer", environment: "staging",
+    } },
+    { name: "memory_write", arguments: { content: "Backups need review.", is_guardrail: true } },
+  ]);
+});
+
 describe("the plain-text fallback", () => {
   it("returns a non-JSON tool result as a string instead of throwing", async () => {
     // A tool that returns prose is valid. Reached through the PUBLIC surface: `verify` is what a caller uses.

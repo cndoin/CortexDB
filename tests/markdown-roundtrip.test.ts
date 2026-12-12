@@ -152,18 +152,13 @@ describe("content that Markdown could mangle is preserved", () => {
     assert.equal(importMarkdown(markdown).facts[0].content, original);
   });
 
-  it("collapses multi-line content to one line, and the format says so", () => {
-    // MEASURED LIMITATION, not a bug to fix here: Markdown is a LINE-oriented format and this parser treats one list
-    // item as one fact, so an embedded newline comes back as a space. The export result reports `lossy` and the file
-    // header says "for human review and editing, not for backup. Use db-export for a lossless copy" -- this test pins
-    // the behaviour so a future change either fixes it deliberately or keeps the promise honest.
+  it("keeps original line breaks alongside the one-line preview", () => {
     const original = "the deploy steps are:\n1. build\n2. test\n3. release";
     const exported = exportMarkdown([makeNode({ id: "m", content: original })], { includeIds: true });
     assert.ok(exported.lossy.length > 0, "the export must name what it cannot carry");
 
     const parsed = importMarkdown(exported.markdown);
-    assert.equal(parsed.facts[0].content, "the deploy steps are: 1. build 2. test 3. release");
-    // The important half: no line is lost, only the separator. A reader still gets every step, in order.
-    assert.match(parsed.facts[0].content, /1\. build 2\. test 3\. release/);
+    assert.match(exported.markdown, /1\. build 2\. test 3\. release/);
+    assert.equal(parsed.facts[0].content, original);
   });
 });

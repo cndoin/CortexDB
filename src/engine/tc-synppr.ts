@@ -53,11 +53,12 @@ import {
 import {
   buildTermCounts,
   cosine,
-  IdfTable,
+  type IdfTable,
   lexicalTokens,
   weigh,
-  type WeightedVector,
 } from "./text.js";
+import { LexicalIndex } from "./lexical-index.js";
+import { packedLookups, type EdgeLookup, type PackedAdjacency } from "./graph-adjacency.js";
 
 /**
  * Instantaneous activity weight for one node.
@@ -170,10 +171,11 @@ export interface IndexedCorpus {
   nodes: Map<string, MemoryNode>;
   edges: MemoryEdge[];
   /** Adjacency in both directions, built once when the corpus changes. */
-  outEdges: Map<string, MemoryEdge[]>;
-  inEdges: Map<string, MemoryEdge[]>;
+  outEdges: EdgeLookup;
+  inEdges: EdgeLookup;
   idf: IdfTable;
-  vectors: Map<string, WeightedVector>;
+  vectors: LexicalIndex;
+  lowMemory?: boolean;
   /**
    * Neural embeddings, when the caller supplied them.
    *
@@ -206,11 +208,31 @@ export function indexCorpus(
   nodes: MemoryNode[],
   edges: MemoryEdge[],
   embeddings?: Map<string, Float32Array>,
-  embeddingModel?: string
+  embeddingModel?: string,
+  previous?: IndexedCorpus,
+  topology?: PackedAdjacency,
+  lowMemory = false,
 ): IndexedCorpus {
   const byId = new Map<string, MemoryNode>();
   for (const node of nodes) byId.set(node.id, node);
 
+  const lookups = topology ? packedLookups(byId.keys(), edges, topology) : mappedLookups(byId, edges);
+  const vectors = LexicalIndex.build(byId.values(), previous?.vectors, lowMemory ? 512 : undefined, lowMemory);
+  return {
+    nodes: byId,
+    edges,
+    ...lookups,
+    lowMemory,
+    idf: vectors.idf,
+    vectors,
+    embeddings: embeddings
+      ? new Map([...embeddings].filter(([id]) => byId.has(id)))
+      : undefined,
+    embeddingModel: embeddings ? (embeddingModel ?? "unknown") : null,
+  };
+}
+
+function mappedLookups(byId: ReadonlyMap<string, MemoryNode>, edges: MemoryEdge[]) {
   const outEdges = new Map<string, MemoryEdge[]>();
   const inEdges = new Map<string, MemoryEdge[]>();
 
@@ -225,28 +247,7 @@ export function indexCorpus(
     inEdges.set(edge.to_id, incoming);
   }
 
-  const contents = nodes.map((node) => node.content);
-  const idf = new IdfTable(contents);
-
-  const vectors = new Map<string, WeightedVector>();
-  for (const node of nodes) {
-    vectors.set(node.id, weigh(buildTermCounts(node.content), idf));
-  }
-
-  return {
-    nodes: byId,
-    edges,
-    outEdges,
-    inEdges,
-    idf,
-    vectors,
-    // Only keep embeddings for nodes that exist, so a stale map cannot inject a score for a
-    // fact that was deleted.
-    embeddings: embeddings
-      ? new Map([...embeddings].filter(([id]) => byId.has(id)))
-      : undefined,
-    embeddingModel: embeddings ? (embeddingModel ?? "unknown") : null,
-  };
+  return { outEdges, inEdges };
 }
 
 /**
@@ -366,6 +367,8 @@ export function buildSeedVector(
   }
 
   const queryVector = weigh(buildTermCounts(query), corpus.idf);
+  const useNeural = corpus.embeddings !== undefined && queryEmbedding !== undefined;
+  if (queryVector.terms.size === 0 && !useNeural) return new Map();
 
   // Collect every node with real semantic evidence first, so the floor can be computed from
   // the distribution rather than guessed before it.
@@ -393,8 +396,7 @@ export function buildSeedVector(
   // The same measurement rejected the obvious alternative: flattening the NODE's terms instead and scanning them was 12.79 /
   // 37.05 / 33.10 ms -- slower than the Map it replaced, because a linear scan over 100 terms loses to 43 hash probes.
   const queryTerms: [string, number][] = [...queryVector.terms.entries()];
-
-  const useNeural = corpus.embeddings !== undefined && queryEmbedding !== undefined;
+  const scoreCompact = corpus.lowMemory ? corpus.vectors.scorer(queryVector) : undefined;
 
   // ------------------------------------------------------------------ inverted index
   //
@@ -419,7 +421,8 @@ export function buildSeedVector(
   let candidateIds: string[];
 
   {
-    const index = termPostings(corpus);
+    const maxFrequency = corpus.nodes.size * 0.05;
+    const index = corpus.lowMemory ? corpus.vectors.seedPostings(maxFrequency) : termPostings(corpus);
     const touched = new Set<string>();
 
     // SKIP UNINFORMATIVE TERMS.
@@ -434,40 +437,16 @@ export function buildSeedVector(
     // contribution to a cosine is nearly uniform and skipping it does not change which
     // nodes win. The cutoff is a document-frequency ratio, not a fixed count, so it scales
     // with the corpus instead of being tuned to this one.
-    const nodeCount = corpus.nodes.size;
-
     for (const term of queryVector.terms.keys()) {
       const posting = index.get(term);
       if (!posting) continue;
-      if (posting.length > nodeCount * 0.05) continue;
+      if (posting.length > maxFrequency) continue;
       for (const id of posting) touched.add(id);
     }
 
-    if (useNeural) {
-      // THE NEURAL PATH USES THE SAME PRUNING, AND THE MEASUREMENT IS WHY.
-      //
-      // A neural cosine is never exactly zero for unrelated text, so the obvious argument is
-      // that every node must be scored. That argument is wrong for this system, and the
-      // numbers say so: on the multi-hop queries the CORRECT answer ranks ~1,504th of 1,820
-      // by neural similarity to the symptom question. It is not reached by semantic
-      // resemblance at all -- it is reached by walking CAUSED_BY edges from the symptom the
-      // query does name.
-      //
-      // So the seed does not need a semantic score for every node. It needs a good score for
-      // the nodes near the query's own vocabulary, because those are the ones that become
-      // the walk's starting points. Scoring the other 6,000 semantically is work whose
-      // output is discarded by the top-24 cut regardless.
-      //
-      // The candidate set is the vocabulary neighbourhood; the neural score then ranks
-      // WITHIN it, which is where the semantic signal actually helps (it is what lets
-      // "compliance records" reach a rule phrased as "audit trail").
-      candidateIds = touched.size > 0 ? [...touched] : [...corpus.nodes.keys()];
-    } else {
-      // Safety net: if every query term was uninformative, fall back to a full scan rather
-      // than returning an empty candidate set. A seed built from nothing would make the walk
-      // start from uniform, which is worse than slow.
-      candidateIds = touched.size > 0 ? [...touched] : [...corpus.nodes.keys()];
-    }
+    // Both seed modes rank within the vocabulary neighbourhood when it exists.
+    // If posting pruning found none, scan the corpus for eligible lexical or semantic evidence.
+    candidateIds = touched.size > 0 ? [...touched] : [...corpus.nodes.keys()];
   }
 
   for (const id of candidateIds) {
@@ -492,6 +471,8 @@ export function buildSeedVector(
       // right neighbourhood and the graph walk has somewhere to start.
       const embedding = corpus.embeddings!.get(id);
       similarity = embedding ? cosineOfUnit(embedding, queryEmbedding) : 0;
+    } else if (scoreCompact) {
+      similarity = scoreCompact(id);
     } else {
       // Same arithmetic as `cosine(queryVector, vector)`, with the query's map iterator hoisted. Bit-identical (measured, see
       // the note where `queryTerms` is built), and 19-30% cheaper on the candidates that carry the cost.
@@ -622,19 +603,20 @@ function cosineOfUnit(a: Float32Array, b: Float32Array): number {
  * benchmark's recall numbers are identical with and without it; only the time differs.
  */
 export function termPostings(corpus: IndexedCorpus): Map<string, string[]> {
-  if (corpus.inverted) return corpus.inverted;
-  const index = new Map<string, string[]>();
+  return corpus.inverted ??= corpus.vectors.termPostings();
+}
 
-  for (const [id, vector] of corpus.vectors) {
-    for (const term of vector.terms.keys()) {
-      const posting = index.get(term);
-      if (posting) posting.push(id);
-      else index.set(term, [id]);
-    }
+const guardrailsByNodes = new WeakMap<IndexedCorpus["nodes"], MemoryNode[]>();
+
+/** Cache the rule subset per corpus revision. Query time still determines which rules are live. */
+export function indexedGuardrails(corpus: IndexedCorpus): readonly MemoryNode[] {
+  let rules = guardrailsByNodes.get(corpus.nodes);
+  if (!rules) {
+    rules = [];
+    for (const node of corpus.nodes.values()) if (node.is_guardrail) rules.push(node);
+    guardrailsByNodes.set(corpus.nodes, rules);
   }
-
-  corpus.inverted = index;
-  return index;
+  return rules;
 }
 
 /**
@@ -867,6 +849,8 @@ export function buildTransitions(
       bucket = new Map();
       transitionCache.set(corpus, bucket);
     }
+    const limit = corpus.lowMemory || corpus.nodes.size > 100_000 ? 1 : 4;
+    if (bucket.size >= limit) bucket.delete(bucket.keys().next().value!);
     bucket.set(cacheKey, plan);
   }
 
@@ -1590,7 +1574,12 @@ export function retrieve(
   let nodeIds = corpusIdList(corpus);
 
 
-  const seed = buildSeedVector(corpus, query, config, options.queryEmbedding);
+  let seed = buildSeedVector(corpus, query, config, options.queryEmbedding);
+  let seedFallback: RetrievalTrace["seedFallback"];
+  if (!seed.size && options.queryEmbedding && config.seedMode !== "hybrid") {
+    seed = buildSeedVector(corpus, query, config);
+    if (seed.size) seedFallback = "lexical";
+  }
 
   // ---- NO SEED MEANS NO ANSWER. ----
   //
@@ -1756,8 +1745,7 @@ export function retrieve(
 
     const guardrailScores: { id: string; score: number }[] = [];
 
-    for (const node of corpus.nodes.values()) {
-      if (!node.is_guardrail) continue;
+    for (const node of indexedGuardrails(corpus)) {
       if (!isTrueAt(node, config.now)) continue;
 
       const ruleTokens = tokenSet(node.content);
@@ -1817,6 +1805,7 @@ export function retrieve(
     residual,
     frames,
     ranked: ranked.slice(0, config.topK),
+    ...(seedFallback ? { seedFallback } : {}),
     redirects,
     tookMs: Date.now() - started,
     // Reported so a caller can say "this answer is within X of the exact one" instead of "the

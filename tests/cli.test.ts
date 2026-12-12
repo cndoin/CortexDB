@@ -513,12 +513,12 @@ describe("rules generation", () => {
 // ------------------------------------------------------------------ agent registry
 
 describe("agent registry", () => {
-  it("defines all six agents with unique ids", () => {
+  it("defines all nine agents with unique ids", () => {
     const definitions = agentDefinitions();
     const ids = definitions.map((definition) => definition.id);
 
-    assert.equal(definitions.length, 6);
-    assert.equal(new Set(ids).size, 6);
+    assert.equal(definitions.length, 9);
+    assert.equal(new Set(ids).size, 9);
   });
 
   it("gives every agent at least one candidate path", () => {
@@ -536,7 +536,7 @@ describe("agent registry", () => {
     );
 
     assert.equal(formats.codex, "toml");
-    for (const id of ["claude-code", "cursor", "windsurf", "cline", "claude-desktop"]) {
+    for (const id of ["claude-code", "cursor", "windsurf", "cline", "roo-code", "copilot", "continue", "claude-desktop"]) {
       assert.equal(formats[id], "json", `${id} should be JSON`);
     }
   });
@@ -545,7 +545,8 @@ describe("agent registry", () => {
     assert.equal(normaliseAgentId("claude"), "claude-code");
     assert.equal(normaliseAgentId("Claude Code"), null, "spaces are not an alias");
     assert.equal(normaliseAgentId("cursor"), "cursor");
-    assert.equal(normaliseAgentId("roo-code"), "cline");
+    assert.equal(normaliseAgentId("roo-code"), "roo-code");
+    assert.equal(normaliseAgentId("github-copilot"), "copilot");
     assert.equal(normaliseAgentId("all"), "all");
     assert.equal(normaliseAgentId("nonsense"), null);
   });

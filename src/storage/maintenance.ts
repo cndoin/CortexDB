@@ -1,10 +1,13 @@
 /** File-level operations stay outside the service so a damaged database can be inspected read-only. */
-import Database from "better-sqlite3";
+import { constants, copyFileSync, existsSync, lstatSync } from "node:fs";
+import { databaseFileKey, rekeyDatabaseCopy, openDatabase, requireEncryptedDatabase } from "./database-connection.js";
+import type { ExportDocument } from "./portability.js";
+import { readErasedIds } from "./erase.js";
 import { chmod, link, lstat, mkdtemp, open, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
-export function inspectDatabase(path: string) {
-  const db = new Database(resolve(path), { fileMustExist: true, readonly: true });
+export function inspectDatabase(path: string, fileKey?: Buffer | null) {
+  const db = openDatabase(resolve(path), { fileMustExist: true, readonly: true }, fileKey);
   try {
     return db.transaction(() => {
       const schemaVersion = db.pragma("user_version", { simple: true }) as number;
@@ -64,8 +67,22 @@ export function inspectDatabase(path: string) {
   }
 }
 
+export function importCollisions(database: string, document: ExportDocument): Set<string> {
+  if (!existsSync(database)) return new Set();
+  const reader = openDatabase(database, { readonly: true, fileMustExist: true });
+  try {
+    const get = reader.prepare("SELECT 1 FROM memory_nodes WHERE id = ?");
+    return reader.transaction(() => {
+      const erased = readErasedIds(reader);
+      return new Set(document.nodes.filter(({ id }) => erased.has(id) || get.get(id)).map(({ id }) => id));
+    })();
+  } finally {
+    reader.close();
+  }
+}
+
 export function checkpointDatabase(path: string) {
-  const db = new Database(resolve(path), { fileMustExist: true });
+  const db = openDatabase(resolve(path), { fileMustExist: true });
   try {
     const [status] = db.pragma("wal_checkpoint(PASSIVE)") as {
       busy: number; log: number; checkpointed: number;
@@ -86,28 +103,62 @@ async function requireAbsent(path: string): Promise<void> {
   throw new Error(`Destination already exists: ${path}`);
 }
 
+function copyFrozenEncryptedDatabase(path: string, copy: string, key: Buffer): void {
+  const source = openDatabase(path, { fileMustExist: true }, key);
+  try {
+    const [checkpoint] = source.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
+    if (checkpoint?.busy) throw new Error("Encrypted backup needs a complete checkpoint. Close active readers and retry.");
+    source.exec("BEGIN IMMEDIATE");
+    // A writer could commit between truncation and BEGIN. Once the lock is held,
+    // reject any pending journal rather than copying an incomplete main file.
+    for (const suffix of ["-wal", "-journal"]) {
+      const sidecar = lstatSync(path + suffix, { throwIfNoEntry: false });
+      if (sidecar && (!sidecar.isFile() || sidecar.size > 0)) {
+        throw new Error("Encrypted backup found pending journal data. Close other writers and retry.");
+      }
+    }
+    copyFileSync(path, copy, constants.COPYFILE_EXCL);
+  } finally {
+    if (source.inTransaction) source.exec("ROLLBACK");
+    source.close();
+  }
+}
+
 /** Publish only a complete, checked SQLite snapshot, never overwrite a destination. */
-export async function copyDatabase(sourcePath: string, destinationPath: string): Promise<void> {
+export async function copyDatabase(
+  sourcePath: string, destinationPath: string,
+  options: { sourceFileKey?: Buffer | null; destinationFileKey?: Buffer | null } = {},
+): Promise<void> {
+  const key = options.sourceFileKey === undefined ? databaseFileKey() : options.sourceFileKey;
+  const destinationKey = options.destinationFileKey === undefined ? key : options.destinationFileKey;
+  if (key && !destinationKey) throw new Error("An encrypted source requires an encrypted destination.");
   const destination = resolve(destinationPath);
   for (const suffix of ["", "-wal", "-shm", "-journal"]) await requireAbsent(destination + suffix);
 
   const stage = await mkdtemp(join(dirname(destination), ".cortexdb-"));
   const temporary = join(stage, "snapshot.db");
   try {
-    const source = new Database(resolve(sourcePath), { fileMustExist: true, readonly: true });
-    try {
-      await source.backup(temporary);
-    } finally {
-      source.close();
+    const source = resolve(sourcePath);
+    if (key) {
+      copyFrozenEncryptedDatabase(source, temporary, key);
+    } else {
+      const reader = openDatabase(source, { fileMustExist: true, readonly: true }, null);
+      try {
+        await reader.backup(temporary);
+      } finally {
+        reader.close();
+      }
     }
 
-    const snapshot = new Database(temporary, { fileMustExist: true });
+    const snapshot = openDatabase(temporary, { fileMustExist: true }, key);
     try {
       snapshot.pragma("journal_mode = DELETE");
     } finally {
       snapshot.close();
     }
-    const result = inspectDatabase(temporary);
+    if (destinationKey && (!key || !destinationKey.equals(key))) rekeyDatabaseCopy(temporary, key, destinationKey);
+    if (destinationKey) requireEncryptedDatabase(temporary);
+    const result = inspectDatabase(temporary, destinationKey);
     if (!result.ok) throw new Error(`Snapshot failed integrity checks: ${result.issues.join(", ")}`);
     await chmod(temporary, 0o600);
     const descriptor = await open(temporary, "r+");

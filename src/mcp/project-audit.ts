@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import type { ProjectGrant } from "./tenancy.js";
 
 const changes = new Set(["memory_write", "memory_link", "memory_feedback"]);
-const maintenance = new Set(["archive", "rollback", "erase", "promote"]);
+const maintenance = new Set(["archive", "rollback", "erase", "promote", "route_feedback", "candidate_submit", "candidate_review"]);
 
 /** Identify mutations using canonical tool names and trusted operation labels only. */
 export function projectMutation(tool: string, input: Record<string, unknown>): string | undefined {

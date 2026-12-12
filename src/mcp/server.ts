@@ -25,6 +25,8 @@ import {
 
 import { databasePath } from "../storage/location.js";
 import { resolveEncryption, ENCRYPTION_IMPLIED_OPTIONS } from "../storage/encryption-policy.js";
+import { embeddingStorage } from "../storage/embedding-codec.js";
+import { WorkQueue, workQueueFromEnv } from "./work-queue.js";
 import { MemoryService } from "../storage/service.js";
 import { EDGE_KINDS } from "../engine/types.js";
 import { ALL_TOOLS, LEGACY_OP, resolveTool } from "./tools.js";
@@ -56,6 +58,7 @@ function openLegacyStore(): MemoryService {
   return new MemoryService({
     dbPath: DB_PATH,
     readonly: readOnly,
+    embeddingStorage: embeddingStorage(process.env),
     encryptionKey: encryption.key,
     ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
     config: { seedMode: seedModeFromEnv(process.env) },
@@ -309,34 +312,37 @@ function remapLegacy(name: string, input: Record<string, unknown>): Record<strin
 type ServiceProvider = () => Promise<MemoryService>;
 type ProjectConnection = { tenancy: TenantAccess; grant: ProjectGrant };
 const serverInfo = { name: "cortexdb", version: "0.1.0" };
+const toolQueue = new WorkQueue(workQueueFromEnv());
 
 function listTools(project?: ProjectConnection) {
   return { tools: ALL_TOOLS.filter((tool) => {
     if (!project) return !readOnly || !tool.writes;
     return tool.name === "memory_manage" ||
-      permitsProjectTool(project.grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] });
+      permitsProjectTool(project.grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] }, project.grant.requireReview);
   }) };
 }
 
 function createProtocolServer(getService: ServiceProvider, project?: ProjectConnection): Server {
   const server = new Server(serverInfo, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => listTools(project));
-  server.setRequestHandler(CallToolRequestSchema, ({ params }) => handleTool(params, getService, project));
+  server.setRequestHandler(CallToolRequestSchema, ({ params }, context) => handleTool(params, getService, context.signal, project));
   return server;
 }
 
 function createModernServer(getService: ServiceProvider, project?: ProjectConnection): ModernServer {
   const server = new ModernServer(serverInfo, { capabilities: { tools: {} } });
   server.setRequestHandler("tools/list", () => listTools(project));
-  server.setRequestHandler("tools/call", ({ params }) => handleTool(params, getService, project));
+  server.setRequestHandler("tools/call", ({ params }, { mcpReq }) => handleTool(params, getService, mcpReq.signal, project));
   return server;
 }
 
 async function handleTool(
   { name: requestedName, arguments: args }: { name: string; arguments?: Record<string, unknown> },
   getService: ServiceProvider,
+  cancellation: AbortSignal,
   project?: ProjectConnection,
 ) {
+  const signal = AbortSignal.any([cancellation, AbortSignal.timeout(30_000)]);
   const rawInput = (args ?? {}) as Record<string, unknown>;
 
   const ok = (payload: unknown) => ({
@@ -380,13 +386,16 @@ async function handleTool(
         prepareTokenizer(),
       ]);
       // The handler and service use the same clock for reads and writes.
+      signal.throwIfAborted();
       const now = Date.now();
       service.pinClock(now);
-      return handler(input, { service, now, countTokens: countTokens ?? undefined });
+      return handler(input, { service, now, countTokens: countTokens ?? undefined, signal, allowSearchWorker: true });
     };
-    if (!project) return ok(await invoke());
-    const outcome = await project.tenancy.runTool(project.grant, "mcp", name, input, invoke);
-    return outcome.allowed ? ok(outcome.result) : fail("Project role does not permit this operation");
+    return await toolQueue.run(signal, async () => {
+      if (!project) return ok(await invoke());
+      const outcome = await project.tenancy.runTool(project.grant, "mcp", name, input, invoke);
+      return outcome.allowed ? ok(outcome.result) : fail("Project role does not permit this operation");
+    });
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }

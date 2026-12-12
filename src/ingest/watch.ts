@@ -64,6 +64,7 @@ export async function watchCapture(
   intervalMs: number,
   signal: AbortSignal,
   cycle: (initial: boolean) => Promise<void>,
+  options: { directories?: boolean } = {},
 ): Promise<void> {
   await cycle(true);
   if (signal.aborted) return;
@@ -105,8 +106,9 @@ export async function watchCapture(
     for (const path of paths) {
       try {
         const info = lstatSync(path);
-        if (!info.isDirectory() && !info.isFile()) continue;
-        const watcher = watch(path, { recursive: info.isDirectory() }, schedule);
+        const recursive = options.directories !== false && info.isDirectory();
+        if (!recursive && !info.isFile()) continue;
+        const watcher = watch(path, { recursive }, schedule);
         watcher.on("error", () => watcher.close());
         watchers.push(watcher);
       } catch {

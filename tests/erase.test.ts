@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { MemoryService } from "../src/storage/service.js";
-import { eraseFacts } from "../src/storage/erase.js";
+import { eraseFacts, readErasedIds } from "../src/storage/erase.js";
 
 const NOW = Date.parse("2026-06-01T12:00:00.000Z");
 // A token with NO recognisable credential shape, on purpose.
@@ -159,10 +159,14 @@ describe("erasure", () => {
 
     const a = service.upsert({ content: SECRET });
     const b = service.upsert({ content: "the production key was rotated", replaces: [a.node.id] });
-    const withChain = eraseFacts(service.store.db, [{ id: b.node.id, include_chain: true }], { now: NOW });
+    const c = service.upsert({ content: "the production key now rotates automatically", replaces: [b.node.id] });
+    const staleExport = service.exportStore();
+    const withChain = eraseFacts(service.store.db, [{ id: c.node.id, include_chain: true }], { now: NOW });
 
-    assert.equal(withChain.erased[0].versions_removed, 2);
+    assert.equal(withChain.erased[0].versions_removed, 3);
+    assert.deepEqual(readErasedIds(service.store.db), new Set([a.node.id, b.node.id, c.node.id]));
     assert.deepEqual(survivingCopies(service.store.db, "zq7-x9k2-m4p8-w3n6-v5t1"), []);
+    assert.deepEqual(service.importStore(staleExport, { onCollision: "replace" }), { inserted: 0, skipped: 3, edges: 0 });
   });
 
   it("is atomic: a bad id in the batch does not leave a partial erase", async () => {

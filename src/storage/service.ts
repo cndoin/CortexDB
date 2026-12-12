@@ -61,7 +61,8 @@ import {
 import { nodeFromRow } from "../engine/node.js";
 import { canSupersede, classifyMemory, type MemoryType } from "../engine/memory-types.js";
 import { evaluateRetention, type RetentionPolicy } from "./retention.js";
-import { EXPORT_FORMAT, EXPORT_VERSION, buildExport, parseExport } from "./portability.js";
+import { EXPORT_FORMAT, EXPORT_VERSION, buildExport, parseExport, type ExportedNode, type ExportedEdge } from "./portability.js";
+import { readErasedIds } from "./erase.js";
 import { TemporalRedirectIndex } from "../engine/redirect-index.js";
 import {
   configForPlan,
@@ -72,10 +73,28 @@ import {
   type RouterOptions,
 } from "../engine/router.js";
 import { executeRetrievalPlan, toScoredNodes, type PathExecution } from "../engine/retrieval-mixed.js";
+import type { DenseIndexMode } from "../engine/dense-index.js";
+import { applyRouteFeedback } from "./route-feedback.js";
+import { GraphSnapshot } from "./graph-snapshot.js";
+import { buildPackedAdjacency } from "../engine/graph-adjacency.js";
+
+import { BUILTIN_GUARDRAILS } from "../engine/guardrails.js";
+import { evaluatePolicy, rulesFromMemories, type PolicyRequest } from "../engine/policy.js";
+
+export function lowMemoryFromEnv(env: Record<string, string | undefined>): boolean {
+  const mode = env.CORTEXDB_MEMORY_MODE;
+  if (mode === undefined || mode === "normal") return false;
+  if (mode === "low") return true;
+  throw new Error("CORTEXDB_MEMORY_MODE must be normal or low");
+}
 
 export interface ServiceOptions {
   dbPath: string;
   readonly?: boolean;
+  embeddingStorage?: "float32" | "int8";
+  fileKey?: Buffer | null;
+  persistGraph?: boolean;
+  lowMemory?: boolean;
   config?: Partial<SynPPRConfig>;
     /**
      * Maintain the FTS5 index. Default `true`.
@@ -148,6 +167,8 @@ export interface UpsertInput {
    * the type when you know it.
    */
   memory_type?: MemoryType;
+  /** Internal confidence assigned by the evidence gate to an inferred memory. */
+  inferredAlpha?: number;
 
   /** Ids this fact supersedes. Each gets a REPLACED_BY edge from the old node. */
   replaces?: string[];
@@ -222,6 +243,11 @@ interface RouteExecutionOptions {
   asOf?: number;
   latencyBudgetMs?: number;
   router?: RouterOptions;
+  topic?: string;
+  sessionId?: string;
+  vectorIndex?: DenseIndexMode;
+  useFeedback?: boolean;
+  signal?: AbortSignal;
 }
 
 export class MemoryService {
@@ -241,6 +267,10 @@ export class MemoryService {
   /** Version chain index. Rebuilt from the graph on demand; see module 04. */
   readonly redirects: TemporalRedirectIndex;
   private corpus: IndexedCorpus | undefined;
+  private corpusDirty = false;
+  private workerProfileId?: string;
+  private readonly graphSnapshot?: GraphSnapshot;
+  private readonly lowMemory: boolean;
   private dataVersion: number | undefined;
   private fixedNow: number | undefined;
 
@@ -253,7 +283,14 @@ export class MemoryService {
   };
 
   constructor(options: ServiceOptions) {
-    this.store = new Store({ path: options.dbPath, readonly: options.readonly, fullTextIndex: options.fullTextIndex, encryptionKey: options.encryptionKey });
+    this.lowMemory = options.lowMemory ?? lowMemoryFromEnv(process.env);
+    this.store = new Store({
+      path: options.dbPath, readonly: options.readonly, fullTextIndex: options.fullTextIndex,
+      encryptionKey: options.encryptionKey, embeddingStorage: options.embeddingStorage, fileKey: options.fileKey,
+    });
+    if (options.persistGraph ?? process.env.CORTEXDB_GRAPH_CACHE === "1") {
+      this.graphSnapshot = new GraphSnapshot(this.store.db);
+    }
     this.config = { ...DEFAULT_CONFIG, now: Date.now(), ...options.config };
     this.fixedNow = options.config?.now;
     // Whether ledger row images drop `content`. See ServiceOptions.redactLedgerContent and `ledgerImage`.
@@ -269,8 +306,8 @@ export class MemoryService {
       //
       // `allNodes` still returns them, so `getNode`, `history` and export keep working on an archived fact. Archiving hides a
       // fact from search; it does not make it disappear.
-      nodes: (this.store.allNodes() as unknown as NodeRow[]).filter((row) => row.archived_at === null || row.archived_at === undefined),
-      edges: this.store.allEdges(),
+      nodes: this.store.corpusNodes() as unknown as NodeRow[],
+      edges: this.lowMemory ? this.store.corpusEdges() : this.store.allEdges(),
     }));
   }
 
@@ -283,18 +320,26 @@ export class MemoryService {
     return this.neural !== undefined;
   }
 
+  get activeEmbeddingModel(): string | undefined {
+    return this.neural?.embedder.model;
+  }
+
+  private pendingEmbedder?: symbol;
+
   async useEmbedder(embedder: Embedder): Promise<{ computed: number; cached: number }> {
-    const corpus = this.indexed;
-    const snapshot = this.embedSnapshot(corpus, embedder);
-    const previous = this.neural;
-    const neural = { embedder, snapshots: new WeakMap([[corpus, snapshot]]) };
-    this.neural = neural;
+    if (this.lowMemory) throw new Error("Neural embeddings require CORTEXDB_MEMORY_MODE=normal.");
+    const pending = Symbol();
+    this.pendingEmbedder = pending;
     try {
+      const corpus = this.indexed;
+      const snapshot = this.embedSnapshot(corpus, embedder);
       const { computed, cached } = await snapshot;
+      if (this.pendingEmbedder === pending) {
+        this.neural = { embedder, snapshots: new WeakMap([[corpus, snapshot]]) };
+      }
       return { computed, cached };
-    } catch (error) {
-      if (this.neural === neural) this.neural = previous;
-      throw error;
+    } finally {
+      if (this.pendingEmbedder === pending) this.pendingEmbedder = undefined;
     }
   }
 
@@ -345,6 +390,9 @@ export class MemoryService {
       }
 
       this.store.saveEmbeddings(toPersist);
+      if (this.store.quantizedEmbeddings) {
+        for (const [key, blob] of this.store.loadEmbeddings(missing)) vectorsByHash.set(key, unpackVector(blob));
+      }
     }
 
     const embeddings = new Map<string, Float32Array>();
@@ -357,10 +405,12 @@ export class MemoryService {
   }
 
   disableEmbedder(): void {
+    this.pendingEmbedder = undefined;
     this.neural = undefined;
   }
 
-  async queryAsync(text: string, options?: { topK?: number; now?: number; seedMode?: SynPPRConfig["seedMode"] }): Promise<RetrievalTrace & { embeddingModel?: string }> {
+  async queryAsync(text: string, options?: { topK?: number; now?: number; seedMode?: SynPPRConfig["seedMode"]; signal?: AbortSignal }): Promise<RetrievalTrace & { embeddingModel?: string }> {
+    options?.signal?.throwIfAborted();
     const neural = this.neural;
     if (!neural) return this.query(text, options);
 
@@ -373,14 +423,15 @@ export class MemoryService {
       topK: options?.topK ?? this.config.topK,
       seedMode: options?.seedMode ?? this.config.seedMode,
     };
-    const encoded = await this.encodeQuery(corpus, text, neural);
+    const encoded = await this.encodeQuery(corpus, text, neural, options?.signal);
+    options?.signal?.throwIfAborted();
     return {
       ...retrieve(encoded.corpus, text, { config, queryEmbedding: encoded.queryEmbedding }),
       embeddingModel: neural.embedder.model,
     };
   }
 
-  private async encodeQuery(corpus: IndexedCorpus, text: string, neural: NonNullable<MemoryService["neural"]>) {
+  private async encodeQuery(corpus: IndexedCorpus, text: string, neural: NonNullable<MemoryService["neural"]>, signal?: AbortSignal) {
     let snapshot = neural.snapshots.get(corpus);
     if (!snapshot) {
       snapshot = this.embedSnapshot(corpus, neural.embedder).catch((error) => {
@@ -391,6 +442,7 @@ export class MemoryService {
     }
 
     const embedded = await snapshot;
+    signal?.throwIfAborted();
     const [queryEmbedding] = await neural.embedder.embed([text]);
     if (queryEmbedding?.length !== neural.embedder.dimensions) {
       throw new Error(`Invalid query embedding from ${neural.embedder.model}`);
@@ -404,15 +456,23 @@ export class MemoryService {
 
   refresh(now?: number): void {
     this.fixedNow = now;
-    this.corpus = undefined;
+    this.corpusDirty = true;
   }
 
   get indexed(): IndexedCorpus {
     const version = this.store.db.pragma("data_version", { simple: true }) as number;
-    if (!this.corpus || version !== this.dataVersion) {
+    if (!this.corpus || this.corpusDirty || version !== this.dataVersion) {
       const { nodes, edges } = this.readCorpusRows();
-      this.corpus = indexCorpus(nodes.map(rowToNode), edges.map(rowToEdge));
+      const facts = nodes.map(rowToNode);
+      const links = edges.map(rowToEdge);
+      let topology;
+      if (this.graphSnapshot || this.lowMemory) {
+        const ids = facts.map(({ id }) => id);
+        topology = this.graphSnapshot?.get(ids, links, version) ?? buildPackedAdjacency(ids, links);
+      }
+      this.corpus = indexCorpus(facts, links, undefined, undefined, this.corpus, topology, this.lowMemory);
       this.dataVersion = version;
+      this.corpusDirty = false;
     }
     return this.corpus;
   }
@@ -458,6 +518,10 @@ export class MemoryService {
         input.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
       const requestedId = input.id?.trim() || undefined;
       const requestId = input.request_id;
+      const alpha = input.inferredAlpha;
+      if (alpha !== undefined && (source !== "AI_INFERRED" || !Number.isFinite(alpha) || alpha < 0 || alpha > 0.58)) {
+        throw new Error("inferredAlpha must be between 0 and 0.58 for an inferred memory.");
+      }
       let fingerprint: string | undefined;
       if (requestId !== undefined) {
         if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId)) throw new Error("Invalid request_id");
@@ -466,6 +530,7 @@ export class MemoryService {
           input.valid_to ?? null, input.recorded_at ?? null,
           String(input.session_id ?? ""), String(input.topic ?? ""), input.replaces ?? [],
           (input.links ?? []).map(({ to, kind }) => [to, kind]),
+          ...(alpha === undefined ? [] : [alpha]),
         ])).digest("hex");
         const previous = this.store.writeRequest(requestId);
         if (previous) {
@@ -531,7 +596,7 @@ export class MemoryService {
         recorded_at: validity.recorded_at,
         invalidated_at: null,
         source_authority: source,
-        alpha: source === "USER_STATED" ? 1.0 : 0.6,
+        alpha: source === "USER_STATED" ? 1.0 : alpha ?? 0.6,
         validation_count: existing?.validation_count ?? 0,
         last_activated_at: existing?.last_activated_at ?? now,
         is_guardrail: Boolean(input.is_guardrail),
@@ -673,7 +738,7 @@ export class MemoryService {
         commit: { id: commit.commitId, hash: commit.hash },
       };
     }).immediate();
-    this.corpus = undefined;
+    this.corpusDirty = true;
     return result;
   }
 
@@ -722,7 +787,7 @@ export class MemoryService {
 
       return inserted;
     }).immediate();
-    this.corpus = undefined;
+    this.corpusDirty = true;
     return result;
   }
 
@@ -822,18 +887,14 @@ export class MemoryService {
         outcome,
       };
     }).immediate();
-    this.corpus = undefined;
+    this.corpusDirty = true;
     return result;
   }
 
   /**
    * Bulk load, for seeding a corpus.
    *
-   * `upsert()` rebuilds the whole index on every call, which is correct for interactive
-   * use (one write, then query) and quadratic when loading thousands of rows: the IDF
-   * table is rebuilt from every document on each insert. Measured at 56 seconds for ~800
-   * facts before this existed. This method writes every row inside ONE commit and indexes
-   * once at the end.
+   * This method writes every row inside one commit and refreshes the corpus once.
    */
   bulkLoad(
     rows: {
@@ -891,7 +952,7 @@ export class MemoryService {
       }
     }).immediate();
 
-    this.corpus = undefined;
+    this.corpusDirty = true;
     return rows.length;
   }
 
@@ -948,7 +1009,7 @@ export class MemoryService {
       return changed;
     }).immediate();
 
-    this.corpus = undefined;
+    this.corpusDirty = true;
     return entries.length;
   }
 
@@ -996,7 +1057,7 @@ export class MemoryService {
       return count;
     }).immediate();
 
-    this.corpus = undefined;
+    this.corpusDirty = true;
     return created;
   }
 
@@ -1070,8 +1131,21 @@ export class MemoryService {
     text: string,
     options: RouteExecutionOptions = {},
   ) {
+    options.signal?.throwIfAborted();
     const now = this.clock(options.now);
-    const original = this.indexed;
+    const base = this.indexed;
+    const scoped = options.topic !== undefined || options.sessionId !== undefined;
+    let original = base;
+    if (scoped) {
+      const nodes = [...base.nodes.values()].filter((node) =>
+        (options.topic === undefined || node.topic === options.topic) &&
+        (options.sessionId === undefined || node.session_id === options.sessionId),
+      );
+      const ids = new Set(nodes.map(({ id }) => id));
+      const edges = base.edges.filter(({ from_id, to_id }) => ids.has(from_id) && ids.has(to_id));
+      const topology = this.lowMemory ? buildPackedAdjacency([...ids], edges) : undefined;
+      original = indexCorpus(nodes, edges, undefined, undefined, undefined, topology, this.lowMemory);
+    }
     const neural = this.neural;
     const topK = Math.max(1, Math.trunc(options.topK ?? this.config.topK));
     const plan = route(text, {
@@ -1082,6 +1156,7 @@ export class MemoryService {
       latencyBudgetMs: options.latencyBudgetMs,
     }, { candidateLimit: Math.max(30, topK), ...options.router });
     const adaptive = options.router?.force === undefined;
+    if (adaptive && options.useFeedback) applyRouteFeedback(this.store.db, plan);
     const fullWalkLimit = options.router?.fullWalkNodeLimit ?? 20_000;
     if (adaptive && !options.latencyBudgetMs && !options.router?.latencyBudgetMs &&
         plan.paths.some(({ path }) => path === "graph") &&
@@ -1101,20 +1176,33 @@ export class MemoryService {
     let corpus = original;
     let queryEmbedding: Float32Array | undefined;
     let embeddingFailed = false;
+    let indexVectors: ReadonlyMap<string, Float32Array> | undefined;
     if (neural && plan.paths.some(({ path }) => path === "vector")) {
       try {
-        ({ corpus, queryEmbedding } = await this.encodeQuery(original, text, neural));
+        const encoded = await this.encodeQuery(base, text, neural, options.signal);
+        queryEmbedding = encoded.queryEmbedding;
+        const vectors = encoded.corpus.embeddings!;
+        indexVectors = vectors;
+        corpus = scoped ? {
+          ...original,
+          embeddings: new Map([...original.nodes.keys()].map((id) => [id, vectors.get(id)!])),
+          embeddingModel: encoded.corpus.embeddingModel,
+        } : encoded.corpus;
       } catch {
+        options.signal?.throwIfAborted();
         embeddingFailed = true;
         plan.reasons.push("dense encoding failed: remaining paths are still available");
       }
     }
 
+    options.signal?.throwIfAborted();
     const result = executeRetrievalPlan(corpus, text, plan, config, {
       historical: effectiveTime !== undefined && effectiveTime < now,
       adaptive,
       queryEmbedding,
       embeddingFailed,
+      vectorIndex: options.vectorIndex ?? (scoped ? "exact" : undefined),
+      indexVectors,
     });
     const fused = result.fused.slice(0, topK);
     const execution: PathExecution[] = result.paths.map(({ path, weight, status, candidates, tookMs }) => ({
@@ -1331,10 +1419,10 @@ export class MemoryService {
     };
   }
 
-  async compileBlendedForResponse(text: string, options: CompilerV2Options & { now?: number; topK?: number }) {
+  async compileBlendedForResponse(text: string, options: CompilerV2Options & { now?: number; topK?: number; signal?: AbortSignal }) {
     const now = this.clock(options.now);
     const nodes = this.indexed.nodes;
-    const trace = await this.queryAsync(text, { now, topK: options.topK, seedMode: "blended" });
+    const trace = await this.queryAsync(text, { now, topK: options.topK, seedMode: "blended", signal: options.signal });
     return compileResponseBudget(this.withGuardrails(trace.ranked, now, nodes), options);
   }
 
@@ -1392,6 +1480,15 @@ export class MemoryService {
   /** The engine clock. Fixed for benchmarks and tests, wall clock otherwise. */
   clock(now?: number): number {
     return now ?? this.fixedNow ?? Date.now();
+  }
+
+  verifyStoredAction(request: PolicyRequest) {
+    const builtinIds = new Set(BUILTIN_GUARDRAILS.map((rule) => rule.id));
+    const nodes = this.store.activeGuardrailRows().map(nodeFromRow).filter((node) => !builtinIds.has(node.id));
+    return evaluatePolicy(request, [
+      ...BUILTIN_GUARDRAILS.map((rule) => ({ ...rule, effect: "block" as const })),
+      ...rulesFromMemories(nodes, request.now),
+    ]);
   }
 
   allNodesAsNodes(): MemoryNode[] {
@@ -1574,7 +1671,7 @@ export class MemoryService {
 
   rollback(commitId: number) {
     const result = this.store.rollback(commitId);
-    this.corpus = undefined;
+    this.corpusDirty = true;
     // `memory_redirects` rows cascade away with their nodes, so the table self-heals; the
     // in-memory snapshot does not, and a stale one answers `current()` with a deleted node.
     this.redirects.reset();
@@ -1655,6 +1752,23 @@ export class MemoryService {
     return this.store.stats();
   }
 
+  searchWorkerProfile(mode: unknown) {
+    if (this.store.db.memory) return;
+    // Only forced sparse/graph modes bypass an active encoder. The worker uses
+    // a read-only connection and never starts a second model or embedding cache.
+    if (this.neural && mode !== "lexical" && mode !== "graph") return;
+    return {
+      id: this.workerProfileId ??= randomUUID(), path: this.store.db.name, config: this.config,
+      fieldKey: this.store.encryptionKeyForLedger, fileKey: this.store.wholeFileKey,
+      persistGraph: this.graphSnapshot !== undefined, lowMemory: this.lowMemory,
+    };
+  }
+
+  graphCacheStatus() {
+    const corpus = this.indexed;
+    return { status: this.graphSnapshot?.status ?? (this.lowMemory ? "memory-only" : "disabled"), nodes: corpus.nodes.size, edges: corpus.edges.length };
+  }
+
   /**
    * Evaluate a retention policy against the live store, WITHOUT changing anything (module 18).
    *
@@ -1733,7 +1847,7 @@ export class MemoryService {
     })();
 
     // Only when something moved: touching it unconditionally would rebuild the index for a no-op call.
-    if (changed > 0 || restored > 0) this.corpus = undefined;
+    if (changed > 0 || restored > 0) this.corpusDirty = true;
     return { archived: changed, restored, skipped };
   }
 
@@ -1768,6 +1882,45 @@ export class MemoryService {
    * populated store is usually a merge, and overwriting a live fact with a stale copy of itself is the failure a
    * merge must not have. `replace` exists for restoring into a wiped store.
    */
+  applyReplicaChanges(nodes: readonly ExportedNode[], edges: readonly ExportedEdge[]) {
+    if (!nodes.length && !edges.length) return null;
+    const result = this.store.db.transaction(() => {
+      const commit = this.store.beginCommit("merge synchronized project");
+      for (const node of nodes) {
+        const before = this.store.getNode(node.id);
+        if (!before && this.store.hasAllocatedId(node.id)) throw new Error("A synchronization result would reuse a previously allocated ID.");
+        if (node.is_guardrail && node.archived_at) throw new Error("A guardrail cannot be archived.");
+        const row = { ...node, is_guardrail: Number(node.is_guardrail), created_commit: before?.created_commit ?? commit.commitId };
+        this.store.upsertNode(row, before);
+        this.store.setArchived(node.id, node.archived_at ?? null);
+        commit.record({
+          seq: 0, op: before ? "update" : "insert", target_kind: "node", target_id: node.id,
+          before_json: before ? this.ledgerImageBefore(before) : null,
+          after_json: this.ledgerImage(row),
+        });
+      }
+      const update = this.store.db.prepare("UPDATE memory_edges SET weight = ?, coactivation_count = ? WHERE id = ?");
+      for (const edge of edges) {
+        const insertion = this.store.recordEdgeInsert(commit, {
+          from_id: edge.from, to_id: edge.to, kind: edge.kind, weight: edge.weight, coactivation_count: edge.coactivation_count,
+        });
+        if (insertion.created) continue;
+        const before = this.store.getEdge(insertion.id)!;
+        update.run(edge.weight, edge.coactivation_count, insertion.id);
+        commit.record({
+          seq: 0, op: "update", target_kind: "edge", target_id: String(insertion.id),
+          before_json: JSON.stringify(before),
+          after_json: JSON.stringify(this.store.getEdge(insertion.id)),
+        });
+      }
+      const rebuilt = this.redirects.rebuild();
+      if (rebuilt.cycles.length) throw new Error("The merged replacements form a cycle. Resolve their source memories before merging.");
+      return { id: commit.commitId, hash: commit.hash };
+    }).immediate();
+    this.refresh(this.fixedNow);
+    return result;
+  }
+
   importStore(
     document: ReturnType<typeof parseExport>,
     options: { onCollision?: "skip" | "replace"; now?: number } = {},
@@ -1778,8 +1931,13 @@ export class MemoryService {
     return this.store.db.transaction(() => {
       let inserted = 0;
       let skipped = 0;
+      const erased = readErasedIds(this.store.db);
 
       for (const node of document.nodes) {
+        if (erased.has(node.id)) {
+          skipped++;
+          continue;
+        }
         if (this.store.getNode(node.id) !== undefined) {
           if (onCollision === "skip") {
             skipped++;
@@ -1821,6 +1979,7 @@ export class MemoryService {
 
       let edges = 0;
       for (const edge of document.edges) {
+        if (erased.has(edge.from) || erased.has(edge.to)) continue;
         // Edges are keyed on (from, to, kind) by the store, so a re-import of the same document is idempotent
         // without a separate check here.
         this.store.upsertEdge({

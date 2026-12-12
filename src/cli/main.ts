@@ -34,9 +34,6 @@ import {
 } from "./agents.js";
 import {
   writeAgentConfig,
-  injectJsonServer,
-  atomicWrite,
-  backupFile,
   type ServerEntry,
   type WriteResult,
 } from "./config-writer.js";
@@ -49,6 +46,7 @@ import {
 } from "./rules.js";
 
 import { databasePath, globalDatabasePath } from "../storage/location.js";
+import { createInstallAudit } from "./install-audit.js";
 
 const SERVER_NAME = "cortexdb";
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -207,6 +205,7 @@ async function openService(
   flags: Map<string, string | true>,
 ): Promise<InstanceType<(typeof import("../storage/service.js"))["MemoryService"]>> {
   const { MemoryService } = await import("../storage/service.js");
+  const { embeddingStorage } = await import("../storage/embedding-codec.js");
   const { resolveEncryption, ENCRYPTION_IMPLIED_OPTIONS } = await import("../storage/encryption-policy.js");
   const encryption = resolveEncryption(dbPath, { requested: flags.has("encrypt") || undefined });
   if (encryption.key !== undefined) {
@@ -218,6 +217,8 @@ async function openService(
   // encrypted column with nothing readable beside it. See ENCRYPTION_IMPLIED_OPTIONS for why the flag implies them.
   return new MemoryService({
     dbPath,
+    embeddingStorage: embeddingStorage(process.env),
+    persistGraph: flags.get("graph-cache") === true || undefined,
     encryptionKey: encryption.key,
     ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
   });
@@ -244,6 +245,25 @@ export function buildServerEntry(
   };
 }
 
+function mcpConfigCommand(args: ParsedArgs): void {
+  const target = flagString(args.flags, "target");
+  if (args.positionals.length || (target !== "openclaw" && target !== "hermes" &&
+      target !== "langchain" && target !== "continue")) {
+    fail("usage: cortexdb mcp-config --target <openclaw|hermes|langchain|continue> [--db <file>]");
+  }
+  if (args.flags.has("db") && !flagString(args.flags, "db")?.trim()) fail("--db requires a path");
+  const server = resolveMcpServerPath();
+  const entry = buildServerEntry(server.path, server.runner, resolvedDbPath(args.flags));
+  const servers = { [SERVER_NAME]: entry };
+  const configs = {
+    openclaw: { mcp: { servers } },
+    hermes: { mcp_servers: servers },
+    langchain: { [SERVER_NAME]: { transport: "stdio", ...entry } },
+    continue: { mcpServers: servers },
+  };
+  line(JSON.stringify(configs[target], null, 2));
+}
+
 // ---------------------------------------------------------------------------- install
 
 interface InstallOutcome {
@@ -257,6 +277,13 @@ function installCommand(args: ParsedArgs): void {
   const create = args.flags.get("create") === true;
   const force = args.flags.get("force") === true;
   const dryRun = args.flags.get("dry-run") === true;
+  const auditPath = flagString(args.flags, "audit-log");
+  if (args.flags.has("audit-log") && !auditPath?.trim()) fail("--audit-log requires a JSON Lines file path");
+  const audit = !dryRun && auditPath ? createInstallAudit(auditPath, () => {
+    warn("Could not finish a configuration audit event. Inspect the configuration and audit log before retrying.");
+    process.exitCode = 1;
+  }) : undefined;
+  const audited = (target: string, path: string, write: () => WriteResult) => audit ? audit(target, path, write) : write();
 
   const normalised = normaliseAgentId(targetSpec);
   if (normalised === null) {
@@ -271,8 +298,9 @@ function installCommand(args: ParsedArgs): void {
   const entry = buildServerEntry(server.path, server.runner, dbPath);
 
   const all = resolveAllAgents();
-  const selected =
-    normalised === "all" ? all : all.filter((agent) => agent.definition.id === normalised);
+  const selected = normalised === "all"
+    ? all.filter((agent) => !agent.definition.projectScoped)
+    : all.filter((agent) => agent.definition.id === normalised);
 
   line();
   line(bold("cortexdb install"));
@@ -308,7 +336,7 @@ function installCommand(args: ParsedArgs): void {
         const agentRoot = dirname(agent.configPath);
         const rootExists = existsSync(agentRoot);
 
-        if (!rootExists && force !== true) {
+        if (!rootExists && force !== true && !agent.definition.projectScoped) {
           outcomes.push({
             agent,
             result: {
@@ -328,13 +356,10 @@ function installCommand(args: ParsedArgs): void {
         ensureParentDirectory(agent.configPath);
       }
 
-      const result = writeAgentConfig(
-        agent.configPath,
-        agent.definition.format,
-        SERVER_NAME,
-        entry,
-        { create }
-      );
+      const result = audited(agent.definition.id, agent.configPath, () => writeAgentConfig(
+        agent.configPath, agent.definition.format, SERVER_NAME,
+        { ...entry, nativeCopilot: agent.definition.nativeCopilot }, { create },
+      ));
 
       outcomes.push({ agent, result });
     } catch (error) {
@@ -352,22 +377,17 @@ function installCommand(args: ParsedArgs): void {
   // only option that can be committed alongside the code.
   if (args.flags.get("project") === true) {
     const projectPath = projectMcpJsonPath();
-    try {
-      const existed = existsSync(projectPath);
-      const original = existed ? readFileSync(projectPath, "utf8") : null;
-      const injected = injectJsonServer(original, SERVER_NAME, entry);
-
-      if (injected.changed) {
-        if (existed) backupFile(projectPath);
-        atomicWrite(projectPath, injected.content);
-        line(`  ${green("✓")} .mcp.json ${existed ? "updated" : "created"} ${dim(projectPath)}`);
-      } else {
-        line(`  ${dim("·")} .mcp.json unchanged ${dim(projectPath)}`);
+    if (dryRun) {
+      line(dim(`  project config: ${projectPath}`));
+    } else {
+      try {
+        const projectEntry = { ...entry, nativeCopilot: normalised === "copilot" };
+        const result = audited("project", projectPath, () => writeAgentConfig(projectPath, "json", SERVER_NAME, projectEntry, { create: true }));
+        line(`  ${result.changed ? green("✓") : dim("·")} .mcp.json ${result.action} ${dim(projectPath)}`);
+      } catch (error) {
+        warn(`.mcp.json not written: ${error instanceof Error ? error.message : String(error)}`);
+        process.exitCode = 1;
       }
-    } catch (error) {
-      warn(
-        `.mcp.json not written: ${error instanceof Error ? error.message : String(error)}`
-      );
     }
     line();
   }
@@ -635,6 +655,41 @@ async function captureFileCommand(args: ParsedArgs): Promise<void> {
   line(JSON.stringify(await captureFiles(args.positionals)));
 }
 
+async function captureLocalCandidatesCommand(args: ParsedArgs): Promise<void> {
+  const model = flagString(args.flags, "model")?.trim();
+  const rawPort = args.flags.get("port") ?? "11434";
+  const port = typeof rawPort === "string" && /^\d{1,5}$/.test(rawPort) ? Number(rawPort) : 0;
+  if (!args.positionals.length || args.positionals.length > 10 || !model || model.length > 128 || port < 1 || port > 65535) {
+    fail("usage: cortexdb capture-local-model <text-path...> --model <installed-model> [--port 11434]");
+  }
+  const { captureLocalCandidates } = await import("../ingest/local-candidates.js");
+  const report = await captureLocalCandidates(args.positionals, { model, port });
+  line(JSON.stringify(report));
+  if (!report.read.length) process.exitCode = 1;
+}
+
+async function captureOcrCommand(args: ParsedArgs): Promise<void> {
+  const { captureOcr, OCR_LANGUAGE } = await import("../ingest/ocr.js");
+  const language = flagString(args.flags, "lang") ?? (args.flags.has("lang") ? "" : "eng");
+  if (!args.positionals.length || args.positionals.length > 20 || !OCR_LANGUAGE.test(language)) {
+    fail("usage: cortexdb capture-ocr <image-or-pdf...> [--lang eng+chi_sim] (1–20 files)");
+  }
+  const report = captureOcr(args.positionals, language);
+  line(JSON.stringify(report));
+  if (!report.read.length) process.exitCode = 1;
+}
+
+async function captureGitDiffCommand(args: ParsedArgs): Promise<void> {
+  const repo = flagString(args.flags, "repo");
+  if (args.positionals.length > 20 || (args.flags.has("repo") && !repo?.trim())) {
+    fail("usage: cortexdb capture-git-diff [HEAD|commit ...] [--repo <path>]");
+  }
+  const { captureGitDiffs } = await import("../ingest/git-diff.js");
+  const result = captureGitDiffs(repo ? resolve(repo) : process.cwd(), args.positionals.length ? args.positionals : ["HEAD"]);
+  line(JSON.stringify(result));
+  if (!result.reports.length) process.exitCode = 1;
+}
+
 async function captureTestCommand(args: ParsedArgs): Promise<void> {
   if (args.positionals.length < 1 || args.positionals.length > 50) {
     fail("usage: cortexdb capture-tests <junit.xml...> (1–50 reports)");
@@ -693,6 +748,27 @@ async function captureWatchCommand(args: ParsedArgs): Promise<void> {
   }
 }
 
+async function mergeMemoriesCommand(args: ParsedArgs): Promise<void> {
+  const preferred = flagString(args.flags, "keep");
+  const apply = flagString(args.flags, "apply");
+  if (!preferred || !args.positionals.length || args.positionals.length > 19 ||
+      (args.flags.has("apply") && (!apply || !/^[a-f0-9]{64}$/.test(apply)))) {
+    fail("usage: cortexdb db-merge <duplicate-id...> --keep <preferred-id> --db <file> [--apply <preview-receipt>]");
+  }
+  if (!flagString(args.flags, "db")?.trim() && !process.env.CORTEXDB_PATH?.trim()) {
+    fail("db-merge requires an explicit --db path or CORTEXDB_PATH");
+  }
+  const path = resolvedDbPath(args.flags);
+  if (!existsSync(path)) fail("db-merge requires an existing database");
+  const { consolidateSelectedMemories } = await import("../storage/merge-memories.js");
+  const service = await openService(path, args.flags);
+  try {
+    line(JSON.stringify(consolidateSelectedMemories(service, preferred, args.positionals, apply)));
+  } finally {
+    service.close();
+  }
+}
+
 async function consolidateCommand(args: ParsedArgs): Promise<void> {
   if (!flagString(args.flags, "db")?.trim() && !process.env.CORTEXDB_PATH?.trim()) {
     fail("db-consolidate requires an explicit --db path or CORTEXDB_PATH");
@@ -708,11 +784,20 @@ async function consolidateCommand(args: ParsedArgs): Promise<void> {
   const { parseRetentionPolicy } = await import("../storage/retention.js");
   const policy = parseRetentionPolicy(flagString(args.flags, "policy") ?? process.env.CORTEXDB_RETENTION);
   const { consolidateMemories } = await import("../storage/consolidation.js");
+  const { EMBEDDING_MODEL, isLocalEmbeddingModel } = await import("../engine/embedder.js");
+  const model = flagString(args.flags, "semantic-model") ?? process.env.CORTEXDB_EMBEDDING_MODEL ?? EMBEDDING_MODEL;
+  if (args.flags.has("semantic-model") && !flagString(args.flags, "semantic-model")) fail("--semantic-model requires a model ID");
+  if (args.flags.has("semantic") && !isLocalEmbeddingModel(model)) fail("choose a supported local embedding model for --semantic");
+  const semantic = args.flags.has("semantic") && isLocalEmbeddingModel(model)
+    ? { model, preview: (await import("../storage/semantic-duplicates.js")).previewSemanticDuplicates } as const
+    : undefined;
   const path = resolvedDbPath(args.flags);
   if (!existsSync(path)) fail("db-consolidate requires an existing database");
   const service = await openService(path, args.flags);
   const publish = () => {
-    line(JSON.stringify(consolidateMemories(service, policy, { now: Date.now(), archive: archive === true })));
+    const now = Date.now();
+    const summary = consolidateMemories(service, policy, { now, archive: archive === true });
+    line(JSON.stringify({ ...summary, ...(semantic && { semantic_preview: semantic.preview(service, semantic.model, now) }) }));
   };
   try {
     publish();
@@ -1003,11 +1088,155 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
   }
 }
 
+async function watchConfigCommand(args: ParsedArgs): Promise<void> {
+  const rawInterval = args.flags.get("interval-ms");
+  const interval = rawInterval === undefined ? 5000 : Number(rawInterval);
+  if (args.positionals.length < 1 || args.positionals.length > 20 ||
+      !Number.isInteger(interval) || interval < 1000 || interval > 3600000) {
+    fail("usage: cortexdb config-watch <path...> [--interval-ms 1000–3600000] [--once] (1–20 files)");
+  }
+  const { configChangeScanner } = await import("./config-watch.js");
+  const scan = configChangeScanner(args.positionals);
+  const publish = () => {
+    for (const event of scan()) line(JSON.stringify(event));
+  };
+  if (args.flags.get("once") === true) {
+    publish();
+    return;
+  }
+  const { watchCapture } = await import("../ingest/watch.js");
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  try {
+    await watchCapture(args.positionals, interval, controller.signal, async () => publish(), { directories: false });
+  } finally {
+    process.removeListener("SIGINT", stop);
+    process.removeListener("SIGTERM", stop);
+  }
+}
+
+async function syncSnapshotCommand(args: ParsedArgs): Promise<void> {
+  const directory = flagString(args.flags, "dir");
+  const keyFile = flagString(args.flags, "key-file");
+  if (!directory?.trim() || !keyFile?.trim()) fail("--dir and --key-file require paths");
+  const sync = await import("../storage/sync-snapshot.js");
+  await sync.requireOutsideSyncDir(keyFile, directory);
+
+  if (args.command === "sync-init-key") {
+    if (args.positionals.length) fail("usage: cortexdb sync-init-key --dir <sync-folder> --key-file <local-key-file>");
+    await sync.initializeSyncKey(keyFile);
+    line(JSON.stringify({ key_file: resolve(keyFile) }));
+    return;
+  }
+
+  const db = flagString(args.flags, "db");
+  if (!db?.trim()) fail("--db requires an explicit local database path");
+  const key = await sync.syncKey(keyFile);
+  if (args.command === "sync-watch") {
+    const rawInterval = args.flags.get("interval-ms");
+    const intervalMs = rawInterval === undefined ? 60_000 : Number(rawInterval);
+    if (args.positionals.length || !Number.isSafeInteger(intervalMs) || intervalMs < 5000 || intervalMs > 3_600_000) {
+      fail("usage: cortexdb sync-watch --db <file> --dir <sync-folder> --key-file <file> [--interval-ms 5000–3600000] [--once]");
+    }
+    const { watchSyncExports } = await import("./sync-watch.js");
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    try {
+      await watchSyncExports({ database: resolve(db), directory, key, intervalMs,
+        once: args.flags.get("once") === true, signal: controller.signal, publish: (event) => line(JSON.stringify(event)),
+      });
+    } finally {
+      process.removeListener("SIGINT", stop);
+      process.removeListener("SIGTERM", stop);
+    }
+    return;
+  }
+  if (args.command === "sync-merge") {
+    const [base, remote] = args.positionals;
+    const resolutions = flagString(args.flags, "resolve");
+    const receipt = flagString(args.flags, "apply");
+    const output = flagString(args.flags, "out");
+    if (!base || !remote || args.positionals.length !== 2 || Boolean(receipt) !== Boolean(output) ||
+        (args.flags.has("resolve") && !resolutions) || (args.flags.has("apply") && !receipt) ||
+        (args.flags.has("out") && !output)) {
+      fail("usage: cortexdb sync-merge <base-snapshot> <remote-snapshot> --db <file> --dir <sync-folder> --key-file <file> [--resolve <json>] [--apply <receipt> --out <new-db>]");
+    }
+    const { mergeSnapshots } = await import("./sync-merge-command.js");
+    line(JSON.stringify(await mergeSnapshots({ base, remote, database: db, directory, key, resolutions, receipt, output })));
+    return;
+  }
+  if (args.command === "sync-migrate-backups") {
+    if (args.positionals.length) fail("usage: cortexdb sync-migrate-backups --db <file> --dir <sync-folder> --key-file <file> [--dry-run]");
+    const preview = args.flags.get("dry-run") === true;
+    const summary = await sync.migrateSyncBackups(resolve(db), directory, key, preview, (event) => line(JSON.stringify(event)));
+    line(JSON.stringify({ summary }));
+    if (summary.failed > 0) process.exitCode = 1;
+    return;
+  }
+  if (args.command === "sync-export") {
+    if (args.positionals.length) fail("usage: cortexdb sync-export --db <file> --dir <sync-folder> --key-file <file>");
+    const snapshot = await sync.exportSyncSnapshot(resolve(db), directory, key);
+    line(JSON.stringify({ snapshot }));
+    return;
+  }
+
+  const [snapshot] = args.positionals;
+  if (!snapshot || args.positionals.length !== 1) {
+    fail("usage: cortexdb sync-restore <snapshot-name> --db <new-file> --dir <sync-folder> --key-file <file>");
+  }
+  await sync.restoreSyncSnapshot(snapshot, directory, resolve(db), key);
+  line(JSON.stringify({ database: resolve(db) }));
+}
+
 async function databaseCommand(args: ParsedArgs): Promise<void> {
-  const { inspectDatabase, checkpointDatabase, copyDatabase } = await import("../storage/maintenance.js");
+  const { inspectDatabase, checkpointDatabase, copyDatabase, importCollisions } = await import("../storage/maintenance.js");
   const override = flagString(args.flags, "db");
   if (args.flags.has("db") && !override?.trim()) fail("--db requires a path");
   const database = resolvedDbPath(args.flags);
+
+  if (args.command === "db-graph-snapshot") {
+    if (!existsSync(database)) fail("db-graph-snapshot requires an existing database");
+    if (args.positionals.length) fail("usage: cortexdb db-graph-snapshot --db <file>");
+    const service = await openService(database, new Map([...args.flags, ["graph-cache", true]]));
+    try {
+      line(JSON.stringify(service.graphCacheStatus()));
+    } finally {
+      service.close();
+    }
+    return;
+  }
+
+  if (args.command === "db-file-rotate") {
+    const [destination] = args.positionals;
+    const newKeyFile = flagString(args.flags, "new-key-file");
+    if (!destination || args.positionals.length !== 1 || !newKeyFile?.trim() || !override?.trim()) {
+      fail("usage: cortexdb db-file-rotate <new-database> --db <encrypted-database> --new-key-file <existing-key-file>");
+    }
+    const { databaseFileKey } = await import("../storage/database-connection.js");
+    const oldKey = databaseFileKey();
+    const newKey = databaseFileKey({ CORTEXDB_FILE_KEY_FILE: newKeyFile })!;
+    if (!oldKey || oldKey.equals(newKey)) fail("Set the current file key and provide a different new key.");
+    await copyDatabase(database, resolve(destination), { sourceFileKey: oldKey, destinationFileKey: newKey });
+    line(JSON.stringify({ database: resolve(destination), file_key_rotated: true }));
+    return;
+  }
+
+  if (args.command === "db-file-encrypt") {
+    const [destination] = args.positionals;
+    if (!destination || args.positionals.length !== 1 || !override?.trim()) {
+      fail("usage: cortexdb db-file-encrypt <new-database> --db <existing-plaintext-database>");
+    }
+    const { databaseFileKey } = await import("../storage/database-connection.js");
+    const key = databaseFileKey();
+    if (!key) fail("Set CORTEXDB_FILE_KEY_FILE to an existing file key before migrating a database.");
+    await copyDatabase(database, resolve(destination), { sourceFileKey: null, destinationFileKey: key });
+    line(JSON.stringify({ database: resolve(destination), file_encrypted: true }));
+    return;
+  }
 
   if (args.command === "db-check") {
     if (args.positionals.length) fail("usage: cortexdb db-check [--db <path>]");
@@ -1134,7 +1363,6 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
     return;
   }
   if (args.command === "db-export" || args.command === "db-import") {
-    const { MemoryService } = await import("../storage/service.js");
     const { parseExport, parseJsonl, toJsonlLines, planImport } = await import("../storage/portability.js");
     const { readFileSync, writeFileSync } = await import("node:fs");
 
@@ -1162,30 +1390,45 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
 
     const [file] = args.positionals;
     if (!file || args.positionals.length !== 1) {
-      fail("usage: cortexdb db-import <file.json|file.jsonl> [--db <path>] [--replace] [--dry-run]");
+      fail("usage: cortexdb db-import <file.json|file.jsonl> [--db <path>] [--replace] [--dry-run] [--format mem0 --source <slug> [--user <id>]]");
     }
     const source = resolve(file.replace(/^~(?=$|[\\/])/, homedir()));
-    const raw = readFileSync(source, "utf8");
-    const document = source.endsWith(".jsonl") || source.endsWith(".ndjson")
-      ? parseJsonl(raw)
-      : parseExport(JSON.parse(raw));
+    const format = flagString(args.flags, "format");
+    if (args.flags.has("format") && format !== "mem0") fail("--format must be mem0 when supplied");
+    let document: ReturnType<typeof parseExport>;
+    let conversion: { redacted: number; excluded: number } | undefined;
+    if (format === "mem0") {
+      const namespace = flagString(args.flags, "source");
+      const user = flagString(args.flags, "user");
+      if (!namespace || (args.flags.has("user") && !user)) fail("Mem0 import requires --source <slug> and a value for --user when used");
+      if (!override?.trim() && !process.env.CORTEXDB_PATH?.trim()) fail("Mem0 import requires an explicit project database");
+      const { readBoundedFile } = await import("../ingest/bounded-file.js");
+      const { convertMem0 } = await import("../storage/mem0-import.js");
+      const bytes = readBoundedFile(source, 32 * 1024 * 1024, "Mem0 input is limited to 32 MiB per import.");
+      const converted = convertMem0(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), {
+        source: namespace, user, observedAt: new Date().toISOString(),
+      });
+      document = converted.document;
+      conversion = { redacted: converted.redacted, excluded: converted.excluded };
+    } else {
+      const raw = readFileSync(source, "utf8");
+      document = source.endsWith(".jsonl") || source.endsWith(".ndjson")
+        ? parseJsonl(raw) : parseExport(JSON.parse(raw));
+    }
 
-    // A dry run reports what WOULD happen without writing. Importing into a populated store is exactly the
-    // operation where a caller wants to know the collisions first.
     if (args.flags.has("dry-run")) {
-      const service = await openService(database, args.flags);
-      try {
-        const plan = planImport(document, new Set(service.allNodesAsNodes().map((node) => String(node.id))));
-        line(JSON.stringify({ ...plan, dry_run: true }, null, 2));
-      } finally {
-        service.close();
-      }
+      const plan = planImport(document, importCollisions(database, document));
+      line(JSON.stringify({ ...plan, ...conversion, dry_run: true }, null, 2));
       return;
     }
 
     const service = await openService(database, args.flags);
     try {
       const report = service.importStore(document, { onCollision: args.flags.has("replace") ? "replace" : "skip" });
+      if (conversion) {
+        line(JSON.stringify({ ...report, ...conversion }));
+        return;
+      }
       line(
         `imported ${report.inserted} facts (${report.skipped} skipped as existing) and ${report.edges} edges`,
       );
@@ -1203,18 +1446,19 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
   if (args.command === "db-backup" && file === undefined) {
     const { listSnapshots, planPrune, applyPrune, snapshotName } = await import("../storage/backup-retention.js");
     const keep = args.flags.has("keep") ? Number(flagString(args.flags, "keep")) : undefined;
-    const target = resolve(dirname(database), snapshotName(database, Date.now()));
+    const maxAgeMs = args.flags.has("max-age-ms") ? Number(flagString(args.flags, "max-age-ms")) : undefined;
+    const policy = { keep, maxAgeMs };
+    const invalid = planPrune([], policy).refused;
+    if (invalid !== undefined) fail(invalid);
 
-    // ORDER MATTERS AND IS THE POINT: write the new snapshot first, then prune. Pruning first would delete the old ones and
-    // leave nothing if the copy then failed -- and the moment a copy fails is the moment the old snapshots matter most.
-    await copyDatabase(database, target);
-    const plan = planPrune(listSnapshots(database), { keep });
-    if (plan.refused !== undefined) {
-      // The snapshot was still written; only the prune is refused. Reported on stderr so stdout stays parseable.
-      process.stderr.write(`snapshot written: ${target}\nretention refused: ${plan.refused}\n`);
-      return;
-    }
+    const takenAt = Date.now();
+    const target = resolve(dirname(database), snapshotName(database, takenAt));
     const dryRun = args.flags.get("dry-run") === true;
+    // Keep the old snapshots until a new copy is durable. Simulate that copy in a preview.
+    if (!dryRun) await copyDatabase(database, target);
+    const snapshots = listSnapshots(database);
+    if (dryRun && !existsSync(target)) snapshots.push({ path: target, takenAt, bytes: 0 });
+    const plan = planPrune(snapshots, policy, takenAt);
     const applied = dryRun ? plan : applyPrune(plan);
     line(
       JSON.stringify(
@@ -1233,6 +1477,9 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
   }
   if (!file || args.positionals.length !== 1) {
     fail(`usage: cortexdb ${args.command} <snapshot-path> [--db <path>]`);
+  }
+  if (args.command === "db-backup" && ["keep", "max-age-ms", "dry-run"].some((flag) => args.flags.has(flag))) {
+    fail("The rotation options --keep, --max-age-ms and --dry-run require a backup without a destination path.");
   }
   const snapshot = resolve(file.replace(/^~(?=$|[\\/])/, homedir()));
   const restore = args.command === "db-restore";
@@ -1258,16 +1505,33 @@ function helpCommand(): void {
   line(`               rate limiting: CORTEXDB_HTTP_RATE_LIMIT and CORTEXDB_HTTP_RATE_WINDOW_MS`);
   line(`  doctor       Check that the server, database and agent configs are in place`);
   line(`  capture-watch  Emit document candidates as JSON Lines (<path...>, --once, --state, --interval-ms, --max-files)`);
-  line(`  capture-file   Extract candidates from local text, PDF and DOCX files (<path...>)`);
+  line(`  capture-file   Extract candidates from local text, HTML, PDF and DOCX files (<path...>)`);
   line(`  capture-tests  Extract test outcomes and candidates from local JUnit XML reports (<path...>)`);
-  line(`  db-consolidate  Report duplicates and retention actions (--db, --policy, --archive, --interval-ms)`);
+  line(`  hook-context      Return local project memory references for an Agent prompt hook`);
+  line(`  hook-guard        Check project rules before supported Agent shell actions`);
+  line(`  mcp-config        Print an OpenClaw, Hermes, Continue or LangChain MCP configuration`);
+  line(`  mcp-proxy         Use a shared CortexDB from a stdio client without opening SQLite`);
+  line(`  capture-local-model  Select candidate lines with an installed local language model`);
+  line(`  capture-ocr    Extract candidates from local scans or images (<path...>, --lang)`);
+  line(`  capture-git-diff  Capture local commit file and line counts ([HEAD|commit ...], --repo)`);
+  line(`  db-merge       Preview or apply a manual duplicate merge (--db, --keep, --apply)`);
+  line(`  db-consolidate  Report duplicates and retention actions (--db, --policy, --archive, --interval-ms, --semantic)`);
   line(`  db-check     Inspect database and audit log integrity`);
   line(`  db-checkpoint  Run a passive WAL checkpoint`);
   line(`  md-export    Write an editable Markdown view of the memory`);
+  line(`  model-install <directory> [--dtype q8|q4] [--mirror]  Install verified multilingual ONNX weights`);
   line(`  md-import    Import facts from an edited Markdown file`);
   line(`  db-export    Write a portable JSON/JSONL export of every fact and edge`);
   line(`  db-import    Merge an export into a database (--dry-run reports first)`);
-  line(`  db-backup    Copy a live database to a new snapshot file`);
+  line(`  db-backup    Copy a live database or rotate snapshots with --keep and --max-age-ms`);
+  line(`  sync-init-key / sync-export / sync-restore   Share encrypted snapshots via a sync folder`);
+  line(`  sync-migrate-backups   Encrypt historical rotating backups in a sync folder`);
+  line(`  sync-merge            Preview and reconcile two synchronized SQLite replicas`);
+  line(`  sync-watch            Publish an encrypted snapshot when project data changes`);
+  line(`  config-watch      Report changes to explicitly selected local config files as JSON Lines`);
+  line(`  db-file-key-init / db-file-encrypt   Generate a whole-database key or encrypt a new copy`);
+  line(`  db-file-rotate        Copy a database under a new whole-file key`);
+  line(`  db-graph-snapshot  Build or inspect a reusable packed graph index`);
   line(`               with no path it rotates: writes a timestamped snapshot and keeps the newest 7 (--keep N)`);
   line(`  db-restore   Restore a snapshot to a new database file`);
   line(`  db-rotate-key  Rotate the key for facts, encrypted history and vectors (--dry-run reports first)`);
@@ -1279,6 +1543,7 @@ function helpCommand(): void {
   line(`  --target <name>   all (default), ${agentDefinitions().map((a) => a.id).join(", ")}`);
   line(`  --create          Write config files for agents that are not installed yet`);
   line(`  --project         Also write ./.mcp.json`);
+  line(`  --audit-log       Record install configuration operations in a local JSONL file`);
   line(`  --db <path>       Database location (default ${defaultDatabasePath()})`);
   line(`  --dry-run         Show what would change without writing`);
   line();
@@ -1321,6 +1586,47 @@ export async function run(argv: string[]): Promise<void> {
     case "serve":
       await serveCommand(args);
       return;
+    case "mcp-proxy": {
+      const upstream = flagString(args.flags, "upstream");
+      const tokenFile = flagString(args.flags, "token-file");
+      if (!upstream || !tokenFile || args.positionals.length) {
+        fail("usage: cortexdb mcp-proxy --upstream <mcp-url> --token-file <path>");
+      }
+      const { startProjectProxy } = await import("../mcp/project-proxy.js");
+      startProjectProxy(upstream, tokenFile);
+      return;
+    }
+    case "mcp-config":
+      mcpConfigCommand(args);
+      return;
+    case "hook-guard": {
+      const { hookGuard } = await import("./hook-context.js");
+      line(JSON.stringify(await hookGuard(flagString(args.flags, "db") ?? "", process.stdin, {
+        principal: flagString(args.flags, "principal"),
+        project: flagString(args.flags, "project"),
+        environment: flagString(args.flags, "environment"),
+      })));
+      return;
+    }
+    case "hook-context": {
+      const dbPath = flagString(args.flags, "db");
+      if (dbPath === undefined) {
+        line("{}");
+        return;
+      }
+      const { hookContext } = await import("./hook-context.js");
+      line(JSON.stringify(await hookContext(dbPath, process.stdin)));
+      return;
+    }
+    case "capture-local-model":
+      await captureLocalCandidatesCommand(args);
+      return;
+    case "capture-ocr":
+      await captureOcrCommand(args);
+      return;
+    case "capture-git-diff":
+      await captureGitDiffCommand(args);
+      return;
     case "capture-tests":
       await captureTestCommand(args);
       return;
@@ -1330,9 +1636,49 @@ export async function run(argv: string[]): Promise<void> {
     case "capture-file":
       await captureFileCommand(args);
       return;
+    case "db-merge":
+      await mergeMemoriesCommand(args);
+      return;
     case "db-consolidate":
       await consolidateCommand(args);
       return;
+    case "config-watch":
+      await watchConfigCommand(args);
+      return;
+    case "sync-init-key":
+    case "sync-export":
+    case "sync-restore":
+    case "sync-migrate-backups":
+    case "sync-merge":
+    case "sync-watch":
+      await syncSnapshotCommand(args);
+      return;
+    case "db-file-key-init": {
+      const [filename] = args.positionals;
+      if (!filename || args.positionals.length !== 1) fail("usage: cortexdb db-file-key-init <new-key-file>");
+      const { initializeSyncKey } = await import("../storage/sync-snapshot.js");
+      await initializeSyncKey(filename);
+      line(JSON.stringify({ key_file: resolve(filename) }));
+      return;
+    }
+    case "model-install": {
+      const [directory] = args.positionals;
+      const dtypeFlag = flagString(args.flags, "dtype");
+      if (!directory || args.positionals.length !== 1 || (args.flags.has("dtype") && !dtypeFlag)) {
+        fail("usage: cortexdb model-install <directory> [--dtype q8|q4] [--mirror]");
+      }
+      const { embeddingDtype } = await import("../engine/embedder.js");
+      const { installModel } = await import("./install-model.js");
+      const report = await installModel(directory, embeddingDtype(dtypeFlag), {
+        mirror: args.flags.get("mirror") === true,
+        progress: (message) => process.stderr.write(message + "\n"),
+      });
+      line(JSON.stringify(report));
+      return;
+    }
+    case "db-graph-snapshot":
+    case "db-file-encrypt":
+    case "db-file-rotate":
     case "db-check":
     case "db-checkpoint":
     case "md-export":

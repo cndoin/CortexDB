@@ -1,6 +1,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { createRequire } from "node:module";
 import { dirname, join, sep } from "node:path";
+import { readHtml } from "./html.js";
 
 const maxText = 1_000_000;
 
@@ -52,9 +53,17 @@ async function readDocx(data: Uint8Array): Promise<string> {
   return value;
 }
 
-const { format, data } = workerData as { format: ".pdf" | ".docx"; data: Uint8Array };
+const { format, data } = workerData as { format: string; data: Uint8Array };
 try {
-  parentPort!.postMessage({ text: await (format === ".pdf" ? readPdf(data) : readDocx(data)) });
+  let text: string;
+  switch (format) {
+    case ".pdf": text = await readPdf(data); break;
+    case ".docx": text = await readDocx(data); break;
+    case ".html":
+    case ".htm": text = readHtml(data, maxText); break;
+    default: throw new Error("unsupported document format");
+  }
+  parentPort!.postMessage({ text });
 } catch (error) {
   parentPort!.postMessage({ error: error instanceof Error ? error.message : "document parsing failed" });
 }

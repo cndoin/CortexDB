@@ -109,6 +109,15 @@ class TestHealth(ServerCase):
 
 
 class TestWriteAndSearch(ServerCase):
+    def test_erases_an_explicitly_selected_memory(self) -> None:
+        client = Client(self.base_url)
+        written = client.write("The fictional observatory has a silver door.", topic="erasure-fixture")
+        memory_id = written["id"]
+        report = client.erase([memory_id])
+        self.assertEqual([row["id"] for row in report["erased"]], [memory_id])
+        hits = client.search("fictional observatory silver door")["ranked"]
+        self.assertNotIn(memory_id, [row["id"] for row in hits])
+
     def test_round_trip(self) -> None:
         client = self.client()
         written = client.write("the deploy pipeline requires a manual approval", topic="deploy", source="USER_STATED")

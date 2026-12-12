@@ -43,7 +43,7 @@ test("shows actual database counters and corrects a fact with a confirmed, rever
   await expect(page.getByTestId(`live-${newId}`)).toHaveCount(0);
 });
 
-test("downloads both formats, previews a merge, and imports edges without overwriting existing IDs", async ({ page, request }) => {
+test("downloads JSON and JSONL and imports edges without overwriting existing IDs", async ({ page, request }) => {
   await page.goto("/");
   await page.getByTestId("tab-management").click();
   async function downloadExport(format: "JSON" | "JSONL") {
@@ -98,6 +98,28 @@ test("downloads both formats, previews a merge, and imports edges without overwr
   await expect(page.getByTestId("portability-panel").getByRole("alert")).toContainText("import expects a JSON object");
 });
 
+test("previews Markdown import and preserves multiline memory on export", async ({ page, request }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-management").click();
+  const id = `md-test-${randomUUID()}`;
+  const memory = "Deployment checklist\nFirst run the tests.";
+  const markdown = `## Deployments\n\n- Deployment checklist First run the tests.\n  - id: ${id}\n  - content_json: ${JSON.stringify(memory)}\n\nNote for reviewers.\n`;
+  await page.getByLabel("Choose import file").setInputFiles({ name: "memory.md", mimeType: "text/markdown", buffer: Buffer.from(markdown) });
+  await page.getByRole("button", { name: "Preview import" }).click();
+  const preview = page.getByTestId("import-preview");
+  await expect(preview).toContainText("Add 1 memories");
+  await expect(preview).toContainText("Parser warnings (1 of 1 shown)");
+  await page.getByRole("button", { name: "Confirm import" }).click();
+  await expect(page.getByTestId("import-result")).toContainText("Imported 1 memories");
+  const exported = parseExport(await (await request.get("/api/portability")).json());
+  expect(exported.nodes.find((node) => node.id === id)).toMatchObject({ content: memory, topic: "Deployments" });
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download Markdown" }).click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toBe("cortexdb-export.md");
+  expect(await readFile(await download.path(), "utf8")).toContain(`content_json: ${JSON.stringify(memory)}`);
+});
+
 test("rejects cross-origin or stale import confirmations without modifying the database", async ({ request }) => {
   const document = parseExport(await (await request.get("/api/portability")).json());
   const template = document.nodes.find(({ id }) => id === "mem_incident_1")!;
@@ -126,8 +148,8 @@ test("live policies can be created, edited, verified and disabled", async ({ pag
   const row = page.getByTestId("policy-row").filter({ hasText: name });
   await expect(row).toBeVisible();
 
-  async function verdict(action: string) {
-    const response = await request.post("/api/verify", { data: { action } });
+  async function verdict(action: string, project?: string) {
+    const response = await request.post("/api/verify", { data: { action, project } });
     expect(response.ok()).toBeTruthy();
     return (await response.json()).verdict;
   }
@@ -137,15 +159,18 @@ test("live policies can be created, edited, verified and disabled", async ({ pag
   await row.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByRole("textbox", { name: "Phrase", exact: true }).fill("green label");
   await page.getByRole("combobox", { name: "Effect" }).selectOption("confirm");
+  await page.getByText("Scope", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Projects", exact: true }).fill("publishing");
   await page.getByRole("button", { name: "Save policy" }).click();
   await expect(row).toContainText("green label");
   expect(await verdict("Please APPROVE[DEMO]")).toBe("PASS");
-  expect(await verdict("Please print the green label")).toBe("REQUIRE_CONFIRMATION");
+  expect(await verdict("Please print the green label", "publishing")).toBe("REQUIRE_CONFIRMATION");
+  expect(await verdict("Please print the green label", "example")).toBe("PASS");
 
   await row.getByRole("button", { name: "Disable", exact: true }).click();
   await row.getByRole("button", { name: "Confirm disable" }).click();
   await expect(row).toContainText("Inactive");
-  expect(await verdict("Please print the green label")).toBe("PASS");
+  expect(await verdict("Please print the green label", "publishing")).toBe("PASS");
 });
 
 test("activates the actual local ONNX model for Inspector retrieval", async ({ page, request }) => {
@@ -172,7 +197,9 @@ test("activates the actual local ONNX model for Inspector retrieval", async ({ p
   }
 });
 
-test("reports the tokens and budget from two actual context compilations", async ({ page }) => {
+test("reports persistent tokens and budget from two actual context compilations", async ({ page, request }) => {
+  const cleared = await request.post("/api/token-usage", { headers: { "Content-Type": "application/json" } });
+  expect(cleared.status()).toBe(204);
   await page.goto("/");
   await page.getByTestId("tab-context").click();
   let tokens = 0;
@@ -185,6 +212,7 @@ test("reports the tokens and budget from two actual context compilations", async
     tokens += compiled.tokens;
     budget += compiled.max_tokens;
   }
+  await page.reload();
   await page.getByTestId("tab-management").click();
   await page.getByTestId("management-tokens").click();
   const usage = page.getByTestId("token-usage-panel");

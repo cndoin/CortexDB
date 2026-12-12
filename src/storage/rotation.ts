@@ -7,6 +7,7 @@ export interface RotationReport {
   sealed: number;
   embeddings: number;
   history: number;
+  candidates?: number;
   from: string;
   to: string;
 }
@@ -22,7 +23,7 @@ export class RotationFailure extends Error {
 export function rotateKey(db: Database, oldKey: Buffer, newKey: Buffer, { dryRun = false } = {}): RotationReport {
   if (sameKey(oldKey, newKey)) throw new RotationFailure("no-rows", "the old and new keys are the same; nothing to rotate");
   const transaction = db.transaction((): RotationReport => {
-    const report = {
+    const report: RotationReport = {
       reencrypted: 0, sealed: 0, embeddings: 0, history: 0,
       from: keyFingerprint(oldKey).slice(0, 12), to: keyFingerprint(newKey).slice(0, 12),
     };
@@ -82,6 +83,14 @@ export function rotateKey(db: Database, oldKey: Buffer, newKey: Buffer, { dryRun
         report.embeddings++;
       }
     }
+    const candidates = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='candidate_review' AND type='table'").get()
+      ? db.prepare("SELECT id, payload, fingerprint FROM candidate_review WHERE payload IS NOT NULL").all() as { id: string; payload: string; fingerprint: string }[]
+      : [];
+    for (const row of candidates) {
+      if (isEncrypted(row.payload)) validate(`candidate ${row.id}`, () => decryptText(row.payload, oldKey));
+      if (isEncrypted(row.fingerprint)) validate(`candidate receipt ${row.id}`, () => decryptText(row.fingerprint, oldKey));
+    }
+    if (candidates.length) report.candidates = candidates.length;
     if (failed) {
       throw new RotationFailure(failed === checked ? "wrong-old-key" : "mixed-keys",
         `${failed} value(s) cannot be decrypted with the supplied old key: ${unreadable.join(", ")}. Nothing was written.`);
@@ -101,6 +110,13 @@ export function rotateKey(db: Database, oldKey: Buffer, newKey: Buffer, { dryRun
         const row = read.get(key) as EmbeddingRow;
         update.run(encryptEmbedding({ ...row, vector: decryptEmbedding(row, oldKey) }, newKey), key);
       }
+    }
+    if (candidates.length) {
+      const update = db.prepare("UPDATE candidate_review SET payload = ?, fingerprint = ? WHERE id = ?");
+      for (const row of candidates) update.run(
+        encryptText(decryptText(row.payload, oldKey), newKey),
+        encryptText(decryptText(row.fingerprint, oldKey), newKey), row.id,
+      );
     }
     if (hasKeyCheck) recordEmbeddingKey(db, newKey, false);
     return report;

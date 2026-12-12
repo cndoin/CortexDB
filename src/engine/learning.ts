@@ -260,7 +260,7 @@ export function canPromote(
   // 3. Evidence must be concrete. "A test passed" with no test named cannot be checked and therefore
   //    establishes nothing.
   for (const item of candidate.established_by) {
-    const authority = EVIDENCE_AUTHORITY[item.kind];
+    const authority = Object.hasOwn(EVIDENCE_AUTHORITY, item.kind) ? EVIDENCE_AUTHORITY[item.kind] : undefined;
     if (!authority) {
       return { promote: false, reason: `unknown evidence kind: ${String(item.kind)}` };
     }
@@ -278,7 +278,7 @@ export function canPromote(
   const maxAgeDays = options.maxEvidenceAgeDays ?? 90;
   const stale = candidate.established_by.filter((item) => {
     const at = Date.parse(item.at);
-    if (!Number.isFinite(at)) return true;
+    if (!Number.isFinite(at) || at > options.now) return true;
     return options.now - at > maxAgeDays * 86_400_000;
   });
   if (stale.length === candidate.established_by.length) {

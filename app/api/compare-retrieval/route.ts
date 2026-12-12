@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   const service = getService();
   const now = Date.now();
   const corpus = service.indexed;
-  const usesNeural = service.usesNeuralSeeds;
+  const activeModel = service.activeEmbeddingModel;
   const run = async (mode: ComparisonMode): Promise<ComparisonRun> => {
     const result = await search({ query: query.trim(), mode, top_k: 10 }, { service, now });
     return {
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
   // Time each strategy independently so its run does not overlap the other strategy.
   const first = await run(left as ComparisonMode);
   const second = await run(right as ComparisonMode);
-  if (corpus !== service.indexed || usesNeural !== service.usesNeuralSeeds) {
+  if (corpus !== service.indexed || activeModel !== service.activeEmbeddingModel) {
     return NextResponse.json({ error: "The corpus or model changed during comparison. Retry the query." }, { status: 409 });
   }
   const ids = new Set(first.ranked.map(({ id }) => id));

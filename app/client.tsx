@@ -28,7 +28,9 @@ import PortabilityPanel from "./portability-panel";
 import PolicyPanel from "./policy-panel";
 import ModelPanel from "./model-panel";
 import DatabaseStatusPanel from "./database-status-panel";
-import TokenUsagePanel, { emptyTokenUsage } from "./token-usage-panel";
+import TokenUsagePanel from "./token-usage-panel";
+import CandidateReviewPanel from "./candidate-review-panel";
+import GraphExplorer from "./graph-explorer";
 
 /** Short local time for a timeline label: date plus minute, no seconds. */
 function shortTime(iso: string): string {
@@ -43,7 +45,7 @@ function shortTime(iso: string): string {
 }
 
 type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff" | "comparison" | "management";
-type ManagementTab = "portability" | "policies" | "models" | "tokens" | "database";
+type ManagementTab = "portability" | "policies" | "models" | "tokens" | "database" | "candidates";
 
 interface RollbackPreview {
   commitId: number;
@@ -181,6 +183,7 @@ const EDGE_COLOR: Record<string, string> = {
 
 export default function Inspector() {
   const [verifyAction_, setVerifyAction_] = useState("git push --force origin main");
+  const [verifyScope, setVerifyScope] = useState({ project: "", environment: "", principal: "" });
   const [verifyResult, setVerifyResult] = useState<{
     verdict: "PASS" | "WARN" | "BLOCKED" | "REQUIRE_CONFIRMATION";
     enforced: boolean;
@@ -196,6 +199,7 @@ export default function Inspector() {
       explanation: string;
     }[];
     notices: string[];
+    skippedScopedRules: number;
   } | null>(null);
   const [verifyRules, setVerifyRules] = useState<
     {
@@ -267,17 +271,23 @@ export default function Inspector() {
       const response = await fetch("/api/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: verifyAction_ }),
+        body: JSON.stringify({
+          action: verifyAction_,
+          ...Object.fromEntries(Object.entries(verifyScope).filter(([, value]) => value.trim())),
+        }),
       });
       const data = await response.json();
       if (response.ok) {
         setVerifyResult(data);
         if (Array.isArray(data.rules)) setVerifyRules(data.rules);
+      } else {
+        setVerifyResult(null);
+        setError(data.error);
       }
     } finally {
       setVerifyBusy(false);
     }
-  }, [verifyAction_]);
+  }, [verifyAction_, verifyScope]);
 
   const [conflicts, setConflicts] = useState<{
     conflicts: {
@@ -366,7 +376,6 @@ export default function Inspector() {
   const [context, setContext] = useState<CompileResult | null>(null);
   const [budget, setBudget] = useState(300);
   const [managementTab, setManagementTab] = useState<ManagementTab>("portability");
-  const [tokenUsage, setTokenUsage] = useState(emptyTokenUsage);
 
   const [commits, setCommits] = useState<Commit[]>([]);
   const [rollbackMessage, setRollbackMessage] = useState<string | null>(null);
@@ -450,19 +459,7 @@ export default function Inspector() {
         setError(data.error ?? "compilation failed");
         return;
       }
-      const compiled: CompileResult = data;
-      setContext(compiled);
-      setTokenUsage((previous) => {
-        const byBlock = { ...previous.byBlock };
-        for (const block of compiled.blocks) byBlock[block.kind] = (byBlock[block.kind] ?? 0) + block.tokens;
-        return {
-          compilations: previous.compilations + 1,
-          tokens: previous.tokens + compiled.tokens,
-          budget: previous.budget + compiled.max_tokens,
-          omitted: previous.omitted + compiled.omitted.length,
-          byBlock,
-        };
-      });
+      setContext(data);
     } finally {
       setBusy(false);
     }
@@ -533,6 +530,7 @@ export default function Inspector() {
   const managementTabs = [
     ["portability", isChinese ? "导入导出" : "Import & export"],
     ["policies", isChinese ? "策略" : "Policies"],
+    ["candidates", isChinese ? "候选审批" : "Candidate review"],
     ["models", isChinese ? "模型" : "Models"],
     ["tokens", isChinese ? "Token 统计" : "Token usage"],
     ["database", isChinese ? "数据库状态" : "Database status"],
@@ -650,12 +648,14 @@ export default function Inspector() {
           </nav>
           {managementTab === "portability" && <PortabilityPanel locale={locale} onImported={refreshManagementData} />}
           {managementTab === "policies" && <PolicyPanel locale={locale} onChanged={refreshManagementData} />}
+          {managementTab === "candidates" && <CandidateReviewPanel locale={locale} onChanged={refreshManagementData} />}
           {managementTab === "models" && <ModelPanel locale={locale} />}
           {managementTab === "database" && <DatabaseStatusPanel locale={locale} />}
-          {managementTab === "tokens" && <TokenUsagePanel locale={locale} usage={tokenUsage} onReset={() => setTokenUsage(emptyTokenUsage)} />}
+          {managementTab === "tokens" && <TokenUsagePanel locale={locale} />}
         </div>}
         {tab === "graph" ? (
           <div className="mx-auto max-w-6xl">
+            <GraphExplorer locale={locale} mode={mode} />
             <div className="mb-3 flex gap-2">
               <input
                 data-testid="query-input"
@@ -1636,6 +1636,21 @@ export default function Inspector() {
                 </button>
               </div>
 
+              <details className="mt-2">
+                <summary className="cursor-pointer text-xs text-muted">{isChinese ? "校验范围" : "Verification scope"}</summary>
+                <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                  {([
+                    ["project", isChinese ? "项目" : "Project"],
+                    ["environment", isChinese ? "环境" : "Environment"],
+                    ["principal", isChinese ? "操作者" : "Principal"],
+                  ] as const).map(([key, label]) => <label key={key} className="grid gap-1 text-xs text-muted">
+                    {label}
+                    <input className="rounded border border-line bg-ink px-2 py-1.5 text-text"
+                      value={verifyScope[key]} maxLength={80}
+                      onChange={(event) => setVerifyScope({ ...verifyScope, [key]: event.target.value })} />
+                  </label>)}
+                </div>
+              </details>
               <div className="mt-2 flex flex-wrap gap-1">
                 {[
                   "git push --force origin main",
@@ -1668,6 +1683,9 @@ export default function Inspector() {
                       : "border-emerald-900 bg-emerald-950/20"
                 }`}
               >
+                {!!verifyResult.skippedScopedRules && <p className="mb-2 text-xs text-muted">{isChinese
+                  ? `有 ${verifyResult.skippedScopedRules} 条策略不适用于本次校验范围。`
+                  : `${verifyResult.skippedScopedRules} scoped policies did not apply to this verification.`}</p>}
                 <div className="flex items-center gap-2">
                   {verifyResult.verdict === "PASS" ? (
                     <ShieldCheck size={12} className="text-emerald-400" />

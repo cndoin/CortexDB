@@ -218,14 +218,12 @@ describe("the parser tolerates human editing", () => {
     assert.deepEqual(parsed.warnings, []);
   });
 
-  it("folds a multi-line fact into one line", () => {
-    // The exporter replaces newlines with spaces, because a list item cannot span lines in this format. Asserting
-    // the fold means an import cannot produce a fact that renders back as two.
+  it("preserves a multi-line fact through an editable JSON string", () => {
     const original = [makeNode({ id: "mem_multi", content: "line one\nline two", topic: "infra" })];
     const { markdown } = exportMarkdown(original);
     const parsed = importMarkdown(markdown);
     assert.equal(parsed.facts.length, 1);
-    assert.equal(parsed.facts[0].content, "line one line two");
+    assert.equal(parsed.facts[0].content, original[0].content);
   });
 
   it("handles an empty document without throwing", () => {

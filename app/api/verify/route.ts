@@ -6,7 +6,7 @@ import {
 } from "../../../src/engine/guardrails.js";
 import { getService } from "@/app/lib/service";
 import { MANAGED_POLICY_TOPIC, readManagedPolicy } from "@/src/engine/managed-policy";
-import { rulesFromMemories } from "@/src/engine/policy";
+import { rulesFromMemories, scopeMatches, type PolicyRequest } from "@/src/engine/policy";
 
 /**
  * Verify a proposed action against the guardrail library.
@@ -41,9 +41,21 @@ export async function POST(request: Request) {
     );
   }
 
-  const managed = activeManagedPolicies();
-  const rules = [...BUILTIN_GUARDRAILS, ...managed];
-  const result = verifyAction(action, rules);
+  const scopeInput: PolicyRequest = { action, now: Date.now() };
+  for (const field of ["principal", "project", "environment"] as const) {
+    const value = input[field];
+    if (value === undefined) continue;
+    if (typeof value !== "string" || !/^[\w.:-]{1,80}$/.test(value.trim())) {
+      return NextResponse.json({ error: `Invalid ${field} name.` }, { status: 400 });
+    }
+    scopeInput[field] = value.trim();
+  }
+  const library = activeManagedPolicies();
+  const managed = library.filter((rule) =>
+    scopeMatches(rule.scope, scopeInput).matches &&
+    (!rule.appliesTo?.length || rule.appliesTo.includes(scopeInput.principal ?? "")));
+  const rules = [...BUILTIN_GUARDRAILS, ...library];
+  const result = verifyAction(action, [...BUILTIN_GUARDRAILS, ...managed]);
   const confirmations = new Set(managed.filter((rule) => rule.effect === "confirm").map((rule) => rule.id));
   const verdict = result.verdict !== "BLOCKED" && result.violations.some(({ ruleId }) => confirmations.has(ruleId))
     ? "REQUIRE_CONFIRMATION"
@@ -66,6 +78,7 @@ export async function POST(request: Request) {
     violations: result.violations,
     notices: result.notices,
     evaluated: result.evaluated,
+    skippedScopedRules: library.length - managed.length,
     // The full rule library, so the panel can show what IS enforced rather than only what
     // fired. A user who cannot see the rules cannot tell a pass from a gap.
     rules: rules.map((rule: GuardrailRule) => ({

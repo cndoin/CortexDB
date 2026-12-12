@@ -1,0 +1,66 @@
+import { createRequire } from "node:module";
+import { cosineSimilarity } from "./embedder.js";
+
+interface NativeIndex {
+  add(keys: BigUint64Array, vectors: Float32Array, threads: number): void;
+  search(query: Float32Array, limit: number, threads: number): { keys: BigUint64Array };
+}
+
+type Native = { Index: new (options: {
+  dimensions: number; metric: "cos"; quantization: "f32"; connectivity: number;
+}) => NativeIndex };
+
+type Embeddings = ReadonlyMap<string, Float32Array>;
+const indexes = new WeakMap<Embeddings, { index: NativeIndex; ids: string[] }>();
+const require = createRequire(import.meta.url);
+let addon: Native | null | undefined;
+
+export function searchHnsw(
+  vectors: Embeddings, query: Float32Array, eligible: (id: string) => boolean, limit: number,
+): { id: string; score: number }[] | undefined {
+  if (addon === undefined) {
+    try {
+      addon = require("usearch") as Native;
+    } catch {
+      addon = null;
+    }
+  }
+  if (!addon || limit > 512) return;
+  let snapshot = indexes.get(vectors);
+  if (!snapshot) {
+    const index = new addon.Index({ dimensions: query.length, metric: "cos", quantization: "f32", connectivity: 16 });
+    const ids: string[] = [];
+    const batch = 256;
+    const buffer = new Float32Array(query.length * batch);
+    const keys = new BigUint64Array(batch);
+    let used = 0;
+    const flush = () => {
+      index.add(keys.subarray(0, used), buffer.subarray(0, used * query.length), 1);
+      used = 0;
+    };
+    for (const [id, vector] of vectors) {
+      if (vector.length !== query.length) continue;
+      ids.push(id);
+      keys[used] = BigInt(ids.length);
+      buffer.set(vector, used * query.length);
+      if (++used === batch) flush();
+    }
+    if (used) flush();
+    indexes.set(vectors, snapshot = { index, ids });
+  }
+  const target = Math.max(64, 4 * limit);
+  const max = Math.min(2048, snapshot.ids.length);
+  if (!max) return [];
+
+  for (let window = Math.min(target, max); ; window = Math.min(window * 2, max)) {
+    const hits = [];
+    for (const key of snapshot.index.search(query, window, 1).keys) {
+      const id = snapshot.ids[Number(key) - 1];
+      if (id !== undefined && eligible(id)) hits.push({ id, score: cosineSimilarity(query, vectors.get(id)!) });
+    }
+    if (hits.length >= target) return hits;
+    // Returning fewer hits solely because filters rejected neighbours can hide matches.
+    // Use the exact scoped path when widening could not supply the candidate pool.
+    if (window === max) return;
+  }
+}

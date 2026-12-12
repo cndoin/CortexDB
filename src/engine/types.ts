@@ -219,6 +219,7 @@ export interface ScoredNode {
 
 export interface RetrievalTrace {
   query: string;
+  seedFallback?: "lexical";
   seeds: { id: string; seedScore: number; activity: number }[];
   iterations: number;
   converged: boolean;

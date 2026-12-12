@@ -1,4 +1,4 @@
-﻿/**
+/**
  * TypeScript client for CortexDB (module 16).
  *
  * WHY A CLIENT AND NOT A WRAPPER AROUND `fetch`. A thin wrapper that takes a method name and an
@@ -26,6 +26,7 @@
 export type EdgeKind = "CAUSED_BY" | "SUPPORTS" | "CONSTRAINED_BY" | "REPLACED_BY";
 export type SourceAuthority = "USER_STATED" | "AI_INFERRED";
 export type Verdict = "PASS" | "WARN" | "BLOCKED";
+export type RetrievalMode = "auto" | "blended" | "routed" | "lexical" | "graph" | "semantic" | "hybrid";
 
 export interface MemoryHit {
   id: string;
@@ -45,6 +46,17 @@ export interface MemoryHit {
 export interface SearchResult {
   query: string;
   ranked: MemoryHit[];
+  retrieval_mode?: RetrievalMode;
+  seed_fallback?: "lexical";
+  route?: {
+    intent: string;
+    confidence: number;
+    paths: string[];
+    reasons: string[];
+    execution?: {
+      path: string; weight: number; status: "executed" | "skipped" | "failed"; candidates: number; tookMs: number;
+    }[];
+  };
   /** Which paths ran, in order, and why. Present so a surprising ranking can be explained. */
   trace: {
     intent: string;
@@ -103,12 +115,13 @@ export interface HistoryResult {
 
 export interface VerifyResult {
   /**
-   * `ALLOW`, `WARN`, `DENY` or `UNDECIDED`.
+   * `ALLOW`, `WARN`, `DENY`, `REQUIRE_CONFIRMATION` or `UNDECIDED`.
    *
    * `UNDECIDED` is not a soft allow: it means a stored rule is prose that could not be checked, so the
    * action was neither permitted nor blocked by it.
    */
-  verdict: "ALLOW" | "WARN" | "DENY" | "UNDECIDED";
+  verdict: "ALLOW" | "WARN" | "DENY" | "REQUIRE_CONFIRMATION" | "UNDECIDED";
+  confirmation?: { token: string; actionDigest: string; expiresAt: string };
   interpretation: string;
   summary: string;
   action: string;
@@ -422,12 +435,19 @@ export class CortexClient {
   /** Search without a token budget. Says what the store knows. */
   async search(
     query: string,
-    options: { topK?: number; topic?: string; at?: string } = {},
+    options: {
+      topK?: number; topic?: string; sessionId?: string; at?: string; mode?: RetrievalMode;
+      vectorIndex?: "exact" | "ivf" | "ivf-pq" | "hnsw"; useFeedback?: boolean;
+    } = {},
   ): Promise<SearchResult> {
     return (await this.call("memory_search", {
       query,
       ...(options.topK === undefined ? {} : { top_k: options.topK }),
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
       ...(options.topic === undefined ? {} : { topic: options.topic }),
+      ...(options.sessionId === undefined ? {} : { session_id: options.sessionId }),
+      ...(options.vectorIndex === undefined ? {} : { vector_index: options.vectorIndex }),
+      ...(options.useFeedback === undefined ? {} : { use_feedback: options.useFeedback }),
       ...(options.at === undefined ? {} : { at: options.at }),
     })) as SearchResult;
   }
@@ -463,7 +483,11 @@ export class CortexClient {
       replaces?: string[];
     },
   ): Promise<WriteResult> {
-    return (await this.call("memory_write", input)) as WriteResult;
+    const { guardrail, ...args } = input;
+    return (await this.call("memory_write", {
+      ...args,
+      ...(guardrail === undefined ? {} : { is_guardrail: guardrail }),
+    })) as WriteResult;
   }
 
   /** Link two facts. `weight` reaches the transition matrix; it is not decorative. */
@@ -500,8 +524,8 @@ export class CortexClient {
   }
 
   /** Check a proposed action against stored rules, before running it. */
-  async verify(action: string): Promise<VerifyResult> {
-    return (await this.call("memory_verify", { action })) as VerifyResult;
+  async verify(action: string, scope: { principal?: string; project?: string; environment?: string } = {}): Promise<VerifyResult> {
+    return (await this.call("memory_verify", { ...scope, action })) as VerifyResult;
   }
 
   /** A fact's version chain, replacements and conflicts. */
@@ -514,7 +538,7 @@ export class CortexClient {
 
   /** Maintenance: stats, conflicts, related, rollback, and erasure. */
   async manage(
-    op: "stats" | "conflicts" | "related" | "rollback" | "rollback_preview",
+    op: "stats" | "conflicts" | "related" | "rollback" | "rollback_preview" | "route_feedback",
     args: Record<string, unknown> = {},
   ): Promise<unknown> {
     return this.call("memory_manage", { op, ...args });
