@@ -140,6 +140,11 @@ const RELATIONAL_TOKENS = new Set([
 /** A token that looks like an identifier carries more signal than a word like "the". */
 const IDENTIFIER = /\b[A-Za-z][A-Za-z0-9]*(?:[_-][A-Za-z0-9]+)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b|["'`][^"'`]{2,}["'`]|\/[A-Za-z0-9_.\/-]{2,}|\b\d+(?:\.\d+)+\b/;
 
+export function nestedRelation(query: string): boolean {
+  const links = query.match(/\b(?:of|associated with|married to|owned by|connected to|linked to)\b/gi);
+  return (links?.length ?? 0) >= 2 || (query.match(/的/g)?.length ?? 0) >= 2;
+}
+
 /**
  * Classify the question.
  *
@@ -221,10 +226,12 @@ export function classify(query: string, now: number): {
     reasons.push("question asks whether a proposed action is acceptable");
   }
 
-  const relationalHits = count(RELATIONAL_TOKENS);
+  const nested = nestedRelation(query);
+  const relationalHits = count(RELATIONAL_TOKENS) + (nested ? 2 : 0);
+  if (nested) reasons.push("nested relationship query");
   if (relationalHits > 0) {
     scores.relational += 0.4 * Math.min(2, relationalHits);
-    reasons.push(`relational tokens: ${tokens.filter((t) => RELATIONAL_TOKENS.has(t)).join(", ")}`);
+    if (!nested) reasons.push(`relational tokens: ${tokens.filter((t) => RELATIONAL_TOKENS.has(t)).join(", ")}`);
   }
   if (/\bbetween\b.+\band\b/.test(lower)) {
     scores.relational += 0.3;

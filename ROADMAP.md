@@ -57,7 +57,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 04 版本索引 | 完成 | 持久化重定向、路径压缩、循环拒绝、历史定位 |
 | 05 混合检索 | 部分完成（EXPERIMENTAL） | RRF 秩级融合、确定性改写、无答案判定已实现并单测；已完成 510 条查询的 [Blended、Hybrid 和单系统基线对照](docs/benchmarks/retrieval-2026-12-10.md)，Hybrid 规则召回更高、总体召回更低。自适应多路融合已通过 MCP / REST 按请求启用。[510 条配对评测](docs/benchmarks/routed-retrieval-2026-12-10.md)显示其整体召回和延迟未达到默认启用条件 |
 | 06 查询路由 | 部分完成 | 路径执行已接入 MCP、REST 和 TypeScript SDK。多跳、旧词重定向、规则路径与管理员反馈均有回归测试。510 条配对评测中，Routed 整体及规则 Recall@10 分别为 99.22% 和 96.67%。LongMemEval_S 神经对照中 Routed 仍低于 BM25，拒答表现待改进，保留现有默认模式。 |
-| 07 Embedding | 部分完成 | 动态维度、离线 ONNX 和缓存已实测。多语 MiniLM q8、q4 固定版本文件均通过 SHA-256 校验和 CPU 推理。q8 通过 DirectML 推理，MCP / REST 可选量化与设备。已完成 [256 条中文候选重排的 q8 与 q4 对照](DEVELOPMENT_STATUS.md)，端到端中文检索仍待验证。 |
+| 07 Embedding | 部分完成 | 动态维度、离线 ONNX 和缓存已实测。多语 MiniLM q8、q4 固定版本文件均通过 SHA-256 校验和 CPU 推理。q8 通过 DirectML 推理，MCP / REST 可选量化与设备。已完成 [256 条中文候选重排的 q8 与 q4 对照](DEVELOPMENT_STATUS.md)，并在 4,171 篇去重文档上对比 Blended 与 Routed 的端到端中文检索。 |
 | 08 向量与图索引 | 部分完成 | 精确扫描基线**已实测**：50k 12.77 ms。**稀疏倒排索引已实现并实测**：1,000,000 条向量上查询 **13.28 ms**（目标 ≤100 ms，**达成，7.5× 余量**），索引构建 0.76 s，近 500 万条 posting（每向量 4.94 条），对比精确扫描 1M 外推 568 ms 为 **43× 加速**；且**结果精确**，与全量扫描逐行逐分一致（`tests/sparse-index.test.ts` 9 项）。**适用范围如实标注**：仅适用于稀疏向量（本项目 fallback embedder 为哈希词袋，384 维中仅 4 维非零）；神经模型输出稠密向量，对该索引不适用，`sparseIndexIsWorthwhile` 会拒绝而非静默退化。**本地实现，待验收**：MCP/REST 主题、会话和时间过滤，实验性 IVF / IVF-PQ 和可选 USearch HNSW，候选精确重排，新增可选 INT8 缓存存储并可与 Float32 共存；**本地实现，待验收**：词法文档频率与倒排表按变化记录增量更新。**本地实现，待验收**：可选 SQLite 持久化 CSR，按拓扑指纹复用并检查完整性，既有节点新增边时增量追加。可选内存冷热分层（`CORTEXDB_HOT_VECTORS`），冷层保留原编码，热层按内容哈希 LRU 淘汰。磁盘按需读取与大规模内存开销待验证。 |
 | 09 记忆类型 | 完成 | 六种生命周期、带类型的 supersession 强制；schema v3。**独立衰减此前是未接线的表**——`decayWeight` 从不读 `memory_type`，六类实测同一曲线；已修复并接入（CONSTRAINT 不衰减、PROCEDURAL > SEMANTIC > EPISODIC > WORKING） |
 | 10 自动捕获 | 部分完成 | 确定性抽取、候选区、置信度与来源已实现，**已通过 `op=capture` 可调用**；声明式信号正则此前只允许单词主语、漏掉绝大多数事实（已修复）。**Git 导入（`op=import-git`）与批量文档导入（`op=import-docs`）已实现**，均产出候选而非事实、均经 `screenForStorage` 脱敏；**补齐**：本地增量文件监听、错误日志分组、PDF/DOCX 文本候选导入。**已补齐**：可选 SQLite 持久检查点，重启后续扫新增、改动与删除的文件。JUnit 测试报告可生成带来源的结果统计和失败候选。**本地实现，待验收**：HTML 文本捕获、Git 提交差异统计与候选。**本地实现，待验收**：使用 Tesseract 和 Poppler 的图片及扫描 PDF 候选提取。可选本地语言模型可挑选可追溯的原文候选，待验收。**本地实现，待验收**：项目候选提交、管理员审批以及可选的写入前强制审查。常见中文与中英混合技术陈述已纳入候选抽取和固定样本验收，大规模标注质量评估待做 |
@@ -84,7 +84,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 - **覆盖率首次量化（历史记录，非当前值）**：那一刻测得核心行 92.40% / 分支 89.34% / 函数 92.41%，补上 `maintenance.ts`、`handlers.ts`、`redirect-index.ts` 三处真实缺口，并修掉 `optionalInstant` 拒绝 epoch 毫秒的缺陷。**当前值见上表与 DEVELOPMENT_STATUS.md**；保留这条是因为它是「覆盖率第一次被真正测量」这个事实的记录，而不是因为它还是现状。
 ## 评测与发布门槛
 
-- 回归保留 510 条查询。LongMemEval_S 的本地会话级评测入口已实现，公开语料结果待验收。公开评测继续覆盖 LongMemEval、LoCoMo、中文和真实代码经验，再接入 MemoryAgentBench、BEAM、PersonaMem 与 HaluMem。
+- 回归保留 510 条查询。已有 LongMemEval_S、LoCoMo、中文 T2、Git 历史回放和 MemoryAgentBench 部分检索结果，详见 DEVELOPMENT_STATUS.md。BEAM、PersonaMem、HaluMem 及真实编码任务成功率仍待验收。
 - 保留长上下文、BM25、向量和静态 PPR 作为比较基线。分开记录检索质量、任务成功率、数据摄取、Token 成本、p95、内存和磁盘。
 - 目标为合成 Recall@10 ≥98%、规则召回 ≥95%，在测试覆盖范围内已知过期事实泄漏为 0。核心热查询 P95 目标为 1 万条 ≤10 ms、10 万条 ≤20 ms、100 万条 ≤100 ms。Token 消耗目标为同等任务成功率下降低 30–50%。
 - 验收还包括关键权限与事务测试全部通过、核心分支覆盖率 ≥90%、轻量冷启动 ≤2 秒、空闲内存 ≤100 MB，以及连续运行 168 小时。记录硬件、查询形态、缓存和并发配置。

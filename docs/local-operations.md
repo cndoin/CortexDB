@@ -295,3 +295,22 @@ The probe starts REST with a temporary SQLite database and repeatedly checks liv
 ## Evaluate experience review and reuse
 
 Run `node --import tsx scripts/evaluate-learning.ts` from the checkout. The script creates a temporary SQLite database, submits twelve labeled synthetic cases and compares retrieval before review, after review and after reopening. Ranks use paraphrases, with zero indicating absence from the top five. A decision mismatch, premature exposure, storage error or rank change on reopen fails the command. Retrieval quality is reported separately. This measures the review queue and retrieval, excluding extraction and downstream coding performance.
+
+## Evaluate pooled Chinese retrieval
+
+After preparing the T2 sample above, run `node --import tsx scripts/evaluate-t2-retrieval.ts t2-256.json /path/to/models dml results.json`. Use `cpu` for a separate CPU run. The service indexes the union of candidate texts once and alternates Blended and Routed for each query. The output includes the input hash, ranked document IDs, known positives, path execution and online latency. Only the original per-query candidates have judgments. Report this as known-positive recall on a pooled sample.
+
+## Replay code history and MemoryAgentBench
+
+Run `node --import tsx scripts/evaluate-code-history.ts coding.json` in a full checkout. The default snapshot is `cc9c51e`. It walks non-merge commits in first-parent order, keeping changes to 1–10 TypeScript or Python files under src, app and sdk. Once ten paths have been seen, each new subject is queried against earlier subjects only. The last earlier change per touched path supplies a proxy relevance set. File overlap does not establish task success.
+
+Use [MemoryAgentBench revision 7ea0669](https://huggingface.co/datasets/ai-hyz/MemoryAgentBench/tree/7ea066982b140a19337e17e60d45d4076e042faf/data) and Python 3.10+ with DuckDB. Save the three Parquet files locally using the split names below. Preparation checks each SHA-256. Keep the intermediate files outside the repository.
+
+```sh
+python scripts/prepare-mab.py /data/Accurate_Retrieval.parquet /data/ruler.json
+python scripts/prepare-mab-tasks.py /data /data/tasks.json
+node --import tsx scripts/evaluate-mab.ts /data/ruler.json /data/ruler-results.json
+node --max-old-space-size=8192 --import tsx scripts/evaluate-mab.ts /data/tasks.json /data/tasks-results.json
+```
+
+The second command expects `Conflict_Resolution.parquet` and `Test_Time_Learning.parquet`. Each context has an independent database. RULER documents and numbered conflict facts are scored by normalized whole-phrase answer occurrence. Yes/no references are excluded. A hit may co-occur with an obsolete value, and matching a phrase does not demonstrate reasoning. For the five classification datasets, only the example text is indexed. The top result supplies a nearest-neighbor label, with top ten reported as an upper bound on label availability. The recommendation subset, model generation and official answer grading are outside these diagnostics.

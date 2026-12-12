@@ -39,7 +39,7 @@
 
 import { buildTermCounts, cosine, lexicalTokens, porterStem, tokenize, weigh } from "./text.js";
 import type { MemoryNode, ScoredNode, SynPPRConfig } from "./types.js";
-import { configForPlan, type RoutePlan, type RoutePath } from "./router.js";
+import { configForPlan, nestedRelation, type RoutePlan, type RoutePath } from "./router.js";
 import { indexedGuardrails, LEXICAL_BASELINE, SEED_ABSOLUTE_FLOOR, replacementDestinations, retrieve, termPostings, type IndexedCorpus } from "./tc-synppr.js";
 import { cosineSimilarity } from "./embedder.js";
 import { searchApproximate, type DenseIndexMode } from "./dense-index.js";
@@ -393,6 +393,43 @@ function effectiveReplacement(corpus: IndexedCorpus, start: string, now: number)
   }
 }
 
+// With no explicit edges, use rare shared terms as provisional links for
+// nested lookups. This never creates a stored relationship or changes truth.
+function expandNested(
+  corpus: IndexedCorpus, query: string, seeds: { id: string; score: number }[],
+  eligible: (id: string) => boolean, maxHops: number,
+) {
+  const postings = termPostings(corpus);
+  const ignored = new Set(tokenize(query));
+  const seen = new Set(seeds.map(hit => hit.id));
+  const cap = Math.min(32, Math.max(3, Math.ceil(corpus.nodes.size * 0.01)));
+  const expanded: typeof seeds = [];
+  let frontier = seeds;
+  for (let hop = 1; hop < Math.min(3, maxHops) && frontier.length; hop++) {
+    const scores = new Map<string, number>();
+    const used = new Set<string>();
+    for (const { id, score } of frontier) {
+      const tokens = new Set(tokenize(corpus.nodes.get(id)!.content.slice(0, 512)));
+      for (const token of tokens) {
+        if (ignored.has(token)) continue;
+        const ids = postings.get("w:" + token);
+        if (!ids || ids.length < 2 || ids.length > cap) continue;
+        used.add(token);
+        for (const next of ids) {
+          if (seen.has(next) || !eligible(next) || corpus.nodes.get(next)!.is_guardrail) continue;
+          scores.set(next, (scores.get(next) ?? 0) + score / ids.length);
+        }
+      }
+    }
+    for (const term of used) ignored.add(term);
+    frontier = [...scores].map(([id, score]) => ({ id, score }))
+      .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, 3);
+    for (const hit of frontier) seen.add(hit.id);
+    expanded.push(...frontier);
+  }
+  return expanded;
+}
+
 /** Execute the plan against the same immutable corpus used to classify it. */
 export function executeRetrievalPlan(
   corpus: IndexedCorpus,
@@ -493,6 +530,7 @@ export function executeRetrievalPlan(
   }
   const structural = options.adaptive &&
     (plan.intent === "causal" || plan.intent === "relational" || plan.intent === "procedural" || plan.intent === "composite");
+  let expandedOrder: string[] | undefined;
   let protectGraph = false;
 
   return runPlan(query, (_text, limit, path) => {
@@ -541,6 +579,19 @@ export function executeRetrievalPlan(
         protectGraph = Boolean(structural && ranking.slice(0, config.topK)
           .some(({ via }) => via === "graph" || via === "redirect"));
         hits = ranking.map(({ node, score }) => ({ id: node.id, score }));
+        if (structural && !options.historical && !corpus.edges.length && nestedRelation(query) &&
+            plan.intent === "relational" && !plan.local && plan.nodeBudget > 0) {
+          const seeds = hits.filter(h => isCandidate(h.id) && !corpus.nodes.get(h.id)!.is_guardrail &&
+            (shortlist.size === 0 || shortlist.has(h.id))).slice(0, 3);
+          const extra = expandNested(corpus, query, seeds, isCandidate, plan.maxHops);
+          if (extra.length) {
+            const prefix = [...seeds, ...extra];
+            const used = new Set(prefix.map(h => h.id));
+            hits = [...prefix, ...hits.filter(h => !used.has(h.id))].slice(0, limit);
+            expandedOrder = prefix.slice(0, config.topK).map(h => h.id);
+            plan.reasons.push("nested lookup expanded via rare shared terms without stored links");
+          }
+        }
         break;
       }
       case "vector": {
@@ -621,6 +672,7 @@ export function executeRetrievalPlan(
     limit: Math.max(config.topK, 30),
     protect(paths) {
       if (redirected) return [redirected.id];
+      if (expandedOrder) return expandedOrder;
       if (!protectGraph) return [];
       plan.reasons.push("graph-supported candidates retain the graph order within the result cutoff");
       return paths.find(({ path }) => path === "graph")!.candidates
