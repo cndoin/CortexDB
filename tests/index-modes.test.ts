@@ -111,3 +111,29 @@ test("packed snapshots extend, reopen, and recover from an invalid cache", () =>
     service.close();
   }
 });
+
+import { hotVectorLimit, TieredVectors } from "../src/storage/tiered-vectors.js";
+
+test("cold vectors decode on demand and LRU capacity counts distinct hashes", () => {
+  assert.equal(hotVectorLimit("0"), 0);
+  for (const invalid of ["", "1.5", -1, Infinity, "9007199254740992"]) {
+    assert.throws(() => hotVectorLimit(invalid), /HOT_VECTORS/);
+  }
+  const cold = new Map(["a", "b", "c"].map((key, index) =>
+    [key, packVector(Float32Array.of(index))] as const));
+  const ids = new Map([["a", "a"], ["duplicate", "a"], ["b", "b"], ["c", "c"]]);
+  const cache = new TieredVectors(ids, cold, 1, 2);
+  const a = cache.get("a");
+  const b = cache.get("b");
+  assert.equal(cache.get("duplicate"), a);
+  cache.get("c");
+  assert.equal(cache.get("a"), a);
+  assert.notEqual(cache.get("b"), b);
+  assert.equal(cache.get("unknown"), undefined);
+  assert.deepEqual([...cache.values()].map(v => v[0]), [0, 0, 1, 2]);
+  const seen = new Map();
+  cache.forEach((v, id) => seen.set(id, v));
+  assert.deepEqual(seen, new Map(cache));
+  const uncached = new TieredVectors(ids, cold, 1, 0);
+  assert.notEqual(uncached.get("a"), uncached.get("a"));
+});

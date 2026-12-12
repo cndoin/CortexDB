@@ -422,6 +422,7 @@ Keep a database backup if you need to restore a point before one of those commit
 | `CORTEXDB_MEMORY_MODE=low` | Use packed graph rows and smaller retrieval caches for lexical and graph queries. |
 | `CORTEXDB_GRAPH_CACHE=1` | Persist the graph’s compressed adjacency in SQLite and reuse it when topology matches. |
 | `CORTEXDB_SEARCH_WORKERS=1` | Run compatible MCP and REST searches in a separate read-only worker. Supports up to eight workers in a compiled CLI. |
+| `CORTEXDB_HOT_VECTORS=1024` | Keep up to 1024 decoded vectors per neural snapshot in LRU order. Cold bytes stay in RAM, compressed for INT8 entries. Zero disables decoded caching. Unset loads all vectors as before. Full scans and ANN construction still decode candidates. |
 | `CORTEXDB_VECTOR_STORAGE=int8` | Store new vector-cache entries as quantized bytes. The default writes Float32, and either setting reads mixed caches. |
 | `CORTEXDB_EMBEDDING_MODEL` | Selects the bundled or optional multilingual MiniLM when neural retrieval is enabled. [Local model setup](docs/local-operations.md#select-a-local-embedding-model) |
 | `CORTEXDB_MODEL_DIR` | Overrides the bundled MiniLM directory. Use an absolute path for a custom directory when the client starts outside the repo. |

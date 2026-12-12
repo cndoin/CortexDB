@@ -564,9 +564,11 @@ export function executeRetrievalPlan(
           plan.reasons.push(`${index} was unavailable or returned too few scoped candidates`);
         }
         if (index) {
-          const dense = [...corpus.embeddings]
-            .filter(([id]) => isCandidate(id))
-            .map(([id, vector]) => ({ id, score: cosineSimilarity(embedding, vector) }));
+          const dense: typeof hits = [];
+          for (const id of corpus.embeddings.keys()) {
+            if (!isCandidate(id)) continue;
+            dense.push({ id, score: cosineSimilarity(embedding, corpus.embeddings.get(id)!) });
+          }
           const best = dense.reduce((score, candidate) => Math.max(score, candidate.score), 0);
           hits = rank(dense.filter(({ score }) => score >= Math.max(LEXICAL_BASELINE, best * 0.75))).slice(0, limit);
           plan.reasons.push("vector path used an exact scan of the eligible scope");

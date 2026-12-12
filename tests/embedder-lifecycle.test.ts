@@ -155,3 +155,29 @@ describe("a failed swap restores the previous backend", () => {
     assert.ok(trace.ranked.length > 0, "and queries must still work through it");
   });
 });
+
+it("reopens encrypted mixed-precision snapshots with identical neural rankings after eviction", async () => {
+  const dbPath = join(dir, "tiered.db");
+  const encryptionKey = Buffer.alloc(32, 9);
+  const run = async (hotVectors?: number, initial = false) => {
+    const db = new MemoryService({ dbPath, encryptionKey, hotVectors,
+      embeddingStorage: initial ? "float32" : "int8", config: { now: NOW } });
+    const times = { valid_from: new Date(NOW).toISOString(), recorded_at: new Date(NOW).toISOString() };
+    try {
+      if (initial) db.bulkLoad([{ id: "a", content: "alpha", ...times }]);
+      else if (hotVectors === 1) db.bulkLoad([{ id: "b", content: "beta", ...times }, { id: "c", content: "gamma", ...times }]);
+      const stats = await db.useEmbedder(goodEmbedder(64));
+      assert.equal(stats.computed, initial ? 1 : hotVectors === 1 ? 2 : 0);
+      const trace = await db.queryAsync(initial ? "alpha" : "beta", { now: NOW, seedMode: "hybrid" });
+      assert.equal(trace.embeddingModel, "test-good");
+      assert.ok(trace.ranked.length);
+      return trace.ranked;
+    } finally {
+      db.close();
+    }
+  };
+  await run(undefined, true);
+  const tiered = await run(1);
+  assert.deepEqual(await run(0), tiered);
+  assert.deepEqual(await run(), tiered);
+});

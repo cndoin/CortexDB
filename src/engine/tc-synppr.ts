@@ -183,7 +183,7 @@ export interface IndexedCorpus {
    * model to run, and the seed vector falls back to TF-IDF when this is absent. The
    * benchmark always supplies it, and reports which representation produced its numbers.
    */
-  embeddings?: Map<string, Float32Array>;
+  embeddings?: ReadonlyMap<string, Float32Array>;
   /** Which embedder produced `embeddings`, or null for the TF-IDF fallback. */
   embeddingModel: string | null;
   /**

@@ -7,6 +7,7 @@
  * the behaviour to be wrong.
  */
 
+import { TieredVectors, hotVectorLimit } from "./tiered-vectors.js";
 import { createHash, randomUUID } from "node:crypto";
 import { screenForStorage, type SensitivityFinding } from "../engine/redact.js";
 import { Store } from "../storage/store.js";
@@ -91,6 +92,7 @@ export function lowMemoryFromEnv(env: Record<string, string | undefined>): boole
 export interface ServiceOptions {
   dbPath: string;
   readonly?: boolean;
+  hotVectors?: number;
   embeddingStorage?: "float32" | "int8";
   fileKey?: Buffer | null;
   persistGraph?: boolean;
@@ -270,6 +272,7 @@ export class MemoryService {
   private corpusDirty = false;
   private workerProfileId?: string;
   private readonly graphSnapshot?: GraphSnapshot;
+  private readonly hotVectors: number | undefined;
   private readonly lowMemory: boolean;
   private dataVersion: number | undefined;
   private fixedNow: number | undefined;
@@ -283,6 +286,7 @@ export class MemoryService {
   };
 
   constructor(options: ServiceOptions) {
+    this.hotVectors = hotVectorLimit(options.hotVectors ?? process.env.CORTEXDB_HOT_VECTORS);
     this.lowMemory = options.lowMemory ?? lowMemoryFromEnv(process.env);
     this.store = new Store({
       path: options.dbPath, readonly: options.readonly, fullTextIndex: options.fullTextIndex,
@@ -354,16 +358,19 @@ export class MemoryService {
     }
 
     const keys = [...unique.keys()];
-    const cachedRows = this.store.loadEmbeddings(keys);
+    const tiered = this.hotVectors !== undefined;
+    const cachedRows = this.store.loadEmbeddings(keys, tiered);
 
     const vectorsByHash = new Map<string, Float32Array>();
     for (const [hash, blob] of cachedRows) {
-      if (blob.length === embedder.dimensions * Float32Array.BYTES_PER_ELEMENT) {
+      if (tiered) {
+        if (!TieredVectors.valid(blob, embedder.dimensions)) cachedRows.delete(hash);
+      } else if (blob.length === embedder.dimensions * Float32Array.BYTES_PER_ELEMENT) {
         vectorsByHash.set(hash, unpackVector(blob));
       }
     }
 
-    const missing = keys.filter((key) => !vectorsByHash.has(key));
+    const missing = keys.filter((key) => !(tiered ? cachedRows : vectorsByHash).has(key));
     if (missing.length > 0) {
       const texts = missing.map((key) => unique.get(key)!);
       const vectors = await embedder.embed(texts);
@@ -380,7 +387,7 @@ export class MemoryService {
 
       for (let i = 0; i < missing.length; i++) {
         const vector = vectors[i];
-        vectorsByHash.set(missing[i], vector);
+        if (!tiered) vectorsByHash.set(missing[i], vector);
         toPersist.push({
           key: missing[i],
           model: embedder.model,
@@ -390,13 +397,19 @@ export class MemoryService {
       }
 
       this.store.saveEmbeddings(toPersist);
-      if (this.store.quantizedEmbeddings) {
+      if (tiered) {
+        for (const [key, blob] of this.store.loadEmbeddings(missing, true)) cachedRows.set(key, blob);
+      } else if (this.store.quantizedEmbeddings) {
         for (const [key, blob] of this.store.loadEmbeddings(missing)) vectorsByHash.set(key, unpackVector(blob));
       }
     }
 
-    const embeddings = new Map<string, Float32Array>();
-    for (const [id, hash] of hashesByNode) embeddings.set(id, vectorsByHash.get(hash)!);
+    const embeddings = this.hotVectors === undefined
+      ? new Map<string, Float32Array>()
+      : new TieredVectors(hashesByNode, cachedRows, embedder.dimensions, this.hotVectors);
+    if (embeddings instanceof Map) {
+      for (const [id, hash] of hashesByNode) embeddings.set(id, vectorsByHash.get(hash)!);
+    }
     return {
       corpus: { ...corpus, embeddings, embeddingModel: embedder.model },
       computed: missing.length,

@@ -31,13 +31,23 @@ export function quantizeEmbedding(data: Buffer, dimensions: number): Buffer {
   return encoded;
 }
 
-export function decodeEmbedding(data: Buffer, dimensions: number): Buffer {
+function packedScale(data: Buffer, dimensions: number): number | undefined {
   if (dimensions < MIN_DIMENSIONS || data.length !== dimensions + HEADER_BYTES ||
-      !data.subarray(0, MAGIC.length).equals(MAGIC)) return data;
+      !data.subarray(0, MAGIC.length).equals(MAGIC)) return undefined;
   const scale = data.readDoubleLE(MAGIC.length);
   if (!Number.isFinite(scale) || scale <= 0 || scale > 3.403e38 / 127) {
     throw new Error("Invalid quantized embedding scale");
   }
+  return scale;
+}
+
+export function validEmbedding(data: Buffer, dimensions: number) {
+  return data.length === dimensions * 4 || packedScale(data, dimensions) !== undefined;
+}
+
+export function decodeEmbedding(data: Buffer, dimensions: number): Buffer {
+  const scale = packedScale(data, dimensions);
+  if (scale === undefined) return data;
   const vector = new Float32Array(dimensions);
   for (let i = 0; i < dimensions; i++) vector[i] = scale * data.readInt8(HEADER_BYTES + i);
   return packVector(normalizeVector(vector));

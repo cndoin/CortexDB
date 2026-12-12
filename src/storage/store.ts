@@ -949,10 +949,11 @@ export class Store {
    * difference and writes it back. Deliberately not "return nulls in order": the caller has
    * to do the set arithmetic anyway to know which texts to send to the model.
    */
-  loadEmbeddings(keys: string[]): Map<string, Buffer> {
+  loadEmbeddings(keys: string[], packed = false): Map<string, Buffer> {
     const found = new Map<string, Buffer>();
     if (keys.length === 0) return found;
 
+    const read = packed ? (data: Buffer) => data : decodeEmbedding;
     const sealed = this.embeddingSecurity ? verifyEmbeddingKey(this.db, this.encryptionKey) : undefined;
     // Chunked so a 6,500-row corpus does not exceed SQLite's bound-parameter limit (999 by
     // default in older builds).
@@ -968,10 +969,10 @@ export class Store {
         if (!row) continue;
         if (row.encrypted) {
           if (!this.encryptionKey) throw new Error("An embedding is encrypted but no key was supplied");
-          found.set(row.key, decodeEmbedding(decryptEmbedding(row, this.encryptionKey), row.dimensions));
+          found.set(row.key, read(decryptEmbedding(row, this.encryptionKey), row.dimensions));
         } else {
           if (sealed) throw new Error("Plaintext embedding in an encrypted cache");
-          found.set(row.key, decodeEmbedding(Buffer.from(row.vector), row.dimensions));
+          found.set(row.key, read(Buffer.from(row.vector), row.dimensions));
         }
       }
     }
