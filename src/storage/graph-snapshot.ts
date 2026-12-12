@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import { appendPackedAdjacency, buildPackedAdjacency, type PackedAdjacency } from "../engine/graph-adjacency.js";
+import { appendPackedAdjacency, buildPackedAdjacency, remapPackedAdjacency, type PackedAdjacency } from "../engine/graph-adjacency.js";
 import type { MemoryEdge } from "../engine/types.js";
 
-const FORMAT = 2;
+const FORMAT = 3;
 const HEADER_BYTES = 12;
-type SnapshotStatus = "loaded" | "rebuilt" | "extended" | "reused" | "memory-only";
+type SnapshotStatus = "loaded" | "rebuilt" | "extended" | "remapped" | "reused" | "memory-only";
 
 function fingerprint(ids: readonly string[], edges: readonly MemoryEdge[], prefixLength?: number) {
   const hash = createHash("sha256");
@@ -13,12 +13,15 @@ function fingerprint(ids: readonly string[], edges: readonly MemoryEdge[], prefi
   // JSON framing preserves arbitrary IDs and edge order. Edge weights belong to
   // the current corpus and do not change which row or position an edge occupies.
   for (const id of ids) hash.update(JSON.stringify(id) + "\n");
+  const edgeHash = createHash("sha256");
   let prefix: string | undefined;
   for (const [index, edge] of edges.entries()) {
-    if (index === prefixLength) prefix = hash.copy().digest("hex");
-    hash.update(JSON.stringify([edge.from_id, edge.to_id]) + "\n");
+    if (index === prefixLength) prefix = edgeHash.copy().digest("hex");
+    edgeHash.update(JSON.stringify([edge.from_id, edge.to_id]) + "\n");
   }
-  return { key: hash.digest("hex"), prefix };
+  const topology = edgeHash.digest("hex");
+  if (prefixLength === edges.length) prefix = topology;
+  return { key: hash.update(topology).digest("hex"), prefix, topology };
 }
 
 function encode(graph: PackedAdjacency): Buffer {
@@ -58,13 +61,13 @@ function decode(data: Buffer, nodeCount: number, edgeCount: number): PackedAdjac
 }
 
 export class GraphSnapshot {
-  private last?: { fingerprint: string; edgeCount: number; adjacency: PackedAdjacency };
+  private last?: { fingerprint: string; ids: string[]; topology: string; edgeCount: number; adjacency: PackedAdjacency };
   status?: SnapshotStatus;
 
   constructor(private readonly db: Database.Database) {}
 
   get(ids: readonly string[], edges: readonly MemoryEdge[], revision: number): PackedAdjacency {
-    const { key, prefix } = fingerprint(ids, edges, this.last?.edgeCount);
+    const { key, prefix, topology } = fingerprint(ids, edges, this.last?.edgeCount);
     if (this.last?.fingerprint === key) {
       this.status = "reused";
       return this.last.adjacency;
@@ -77,7 +80,7 @@ export class GraphSnapshot {
         if (raw && createHash("sha256").update(raw.payload).digest("hex") === raw.checksum) {
           const adjacency = decode(raw.payload, ids.length, edges.length);
           if (adjacency) {
-            this.last = { fingerprint: key, edgeCount: edges.length, adjacency };
+            this.last = { fingerprint: key, ids: [...ids], topology, edgeCount: edges.length, adjacency };
             this.status = "loaded";
             return adjacency;
           }
@@ -88,11 +91,21 @@ export class GraphSnapshot {
     }
 
     const previous = this.last;
-    const extension = previous && previous.fingerprint === prefix;
-    const adjacency = extension
-      ? appendPackedAdjacency(ids, previous.adjacency, edges, previous.edgeCount)
-      : buildPackedAdjacency(ids, edges);
-    this.last = { fingerprint: key, edgeCount: edges.length, adjacency };
+    let update: SnapshotStatus;
+    let adjacency: PackedAdjacency;
+    if (previous && previous.topology === prefix) {
+      if (previous.ids.length === ids.length && ids.every((id, i) => id === previous.ids[i])) {
+        update = "extended";
+        adjacency = appendPackedAdjacency(ids, previous.adjacency, edges, previous.edgeCount);
+      } else {
+        update = "remapped";
+        adjacency = remapPackedAdjacency(previous.ids, ids, previous.adjacency, edges, previous.edgeCount);
+      }
+    } else {
+      update = "rebuilt";
+      adjacency = buildPackedAdjacency(ids, edges);
+    }
+    this.last = { fingerprint: key, ids: [...ids], topology, edgeCount: edges.length, adjacency };
     this.status = "memory-only";
     if (!this.db.readonly) {
       try {
@@ -112,7 +125,7 @@ export class GraphSnapshot {
             .run(key, payload, checksum);
           return true;
         }).immediate();
-        if (persisted) this.status = extension ? "extended" : "rebuilt";
+        if (persisted) this.status = update;
       } catch {
         // A readonly filesystem or a competing writer may make persistence unavailable.
       }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { searchApproximate } from "../src/engine/dense-index.js";
-import { packedLookups } from "../src/engine/graph-adjacency.js";
+import { buildPackedAdjacency, packedLookups } from "../src/engine/graph-adjacency.js";
 import type { MemoryEdge } from "../src/engine/types.js";
 import { GraphSnapshot } from "../src/storage/graph-snapshot.js";
 import { packVector, unpackVector } from "../src/engine/embedder.js";
@@ -44,6 +44,25 @@ test("INT8 storage reduces vector bytes and validates the encoding scale", () =>
   assert.equal(quantizeEmbedding(invalid, 64), invalid);
 });
 
+test("archiving and restoring a linked fact remaps the active graph without mutating old readers", () => {
+  const service = new MemoryService({ dbPath: ":memory:", persistGraph: true, lowMemory: false });
+  try {
+    service.bulkLoad([{ id: "a", content: "invoice records" }, { id: "b", content: "audit log" }]);
+    service.bulkLink([{ from: "a", to: "b", kind: "SUPPORTS" }]);
+    const before = service.indexed;
+    assert.equal(before.outEdges.get("a")?.length, 1);
+    service.archive(["b"]);
+    assert.equal(service.graphCacheStatus().status, "remapped");
+    assert.equal(service.indexed.outEdges.get("a"), undefined);
+    assert.equal(before.outEdges.get("a")?.length, 1);
+    service.archive(["b"], { archived: false });
+    assert.equal(service.graphCacheStatus().status, "remapped");
+    assert.deepEqual(service.indexed.inEdges.get("b"), before.inEdges.get("b"));
+  } finally {
+    service.close();
+  }
+});
+
 test("packed snapshots extend, reopen, and recover from an invalid cache", () => {
   const service = new MemoryService({ dbPath: ":memory:" });
   const db = service.store.db;
@@ -75,6 +94,19 @@ test("packed snapshots extend, reopen, and recover from an invalid cache", () =>
     const rebuilt = new GraphSnapshot(db);
     assert.deepEqual(rebuilt.get(ids, next, revision()), value);
     assert.equal(rebuilt.status, "rebuilt");
+    const changed = ["missing", "c", "a"];
+    const appended = [...next, edge("missing", "a"), edge("a", "a")];
+    assert.deepEqual(rebuilt.get(changed, appended, revision()), buildPackedAdjacency(changed, appended));
+    assert.equal(rebuilt.status, "remapped");
+    const reopened = new GraphSnapshot(db);
+    assert.deepEqual(reopened.get(changed, appended, revision()), buildPackedAdjacency(changed, appended));
+    assert.equal(reopened.status, "loaded");
+    for (const order of [["c", "b", "missing", "a"], ["a"], [], ids]) {
+      assert.deepEqual(reopened.get(order, appended, revision()), buildPackedAdjacency(order, appended));
+      assert.equal(reopened.status, "remapped");
+    }
+    assert.deepEqual(reopened.get(ids, next, revision()), buildPackedAdjacency(ids, next));
+    assert.equal(reopened.status, "rebuilt");
   } finally {
     service.close();
   }
