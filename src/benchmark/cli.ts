@@ -94,6 +94,7 @@ export function renderMarkdown(report: BenchmarkReport): string {
   );
   lines.push("");
 
+  lines.push("See the [paired retrieval runs](https://github.com/cndoin/CortexDB/blob/next/cortexdb-v2/docs/local-operations.md#complete-test-assertions-with-local-source-retrieval) and [Chinese holdout](https://github.com/cndoin/CortexDB/blob/next/cortexdb-v2/docs/local-operations.md#experimental-chinese-entity-retrieval) for separate experiments.", "");
   lines.push("## Corpus");
   lines.push("");
   lines.push("| property | value |");

@@ -1,0 +1,76 @@
+{
+  "environment": {
+    "node": "v26.13.1",
+    "platform": "win32",
+    "os_release": "10.0.26300",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-14700KF",
+    "logical_cpus": 20,
+    "ram_bytes": 34175897600,
+    "package_lock_sha256": "0b6797ea744328b3b92d133a5cdd8488be279c406f0d4693962b3972035112e0"
+  },
+  "t2": {
+    "dataset_revision": "961bdb293be4d697193d006dfd4a1b88a69b0d74",
+    "model_sha256": {
+      "config.json": "05b570bff786faa5c4604152aa16f19f77ed6dfc31e47dd0f3dd987078693ac7",
+      "tokenizer.json": "b60b6b43406a48bf3638526314f3d232d97058bc93472ff2de930d43686fa441",
+      "tokenizer_config.json": "3f5961b9ac86288cccdb97f32fb848d6187c78e1603958c53f3ea1f296b7d8a2",
+      "onnx/model_quantized.onnx": "66fc00f5f29afcaff34092e1bdd20008ca3918265a82fb9695a551e510cc4ebc"
+    }
+  },
+  "coding": {
+    "runner": "llama.cpp b13171",
+    "seed": 42,
+    "temperature": 0,
+    "threads": 6,
+    "max_tokens": 32
+  },
+  "notes": "Post-run inventory. HEAD references identify base revisions. Benchmark scripts and experimental code ran with local changes before commit. Live holdout used the original index cap. Replay used the revised cap. Model file hashes for T2 were collected after the run.",
+  "files": {
+    "a60766c-direct.json.gz": {
+      "sha256": "9d4597f31dc1b786747401b14dcbb86ede62f6e6d7f56ac20426bc45205014ca",
+      "base": "a60766c54c592b304354e784959b350b5b25e55c",
+      "published": "de09ed2ac116c49decd88a12fb62cb677c6eb320"
+    },
+    "a60766c.json.gz": {
+      "sha256": "e281b5dbd28ea27aefb70d83b369d60dc00426a78d8a8a75e9ae622d048dd94c",
+      "base": "a60766c54c592b304354e784959b350b5b25e55c",
+      "published": "de09ed2ac116c49decd88a12fb62cb677c6eb320"
+    },
+    "held-fused.json.gz": {
+      "sha256": "4dd7efd55f0325e35674345cbd1a9acb34cded462bd648f7074912d30a4742c1",
+      "base": "4fcf03442a4f32de991f90be7a46d101406c310d",
+      "published": "bb0d692a0818333217846ae8acbb2200537d3e40"
+    },
+    "held-paired.json.gz": {
+      "sha256": "e5a057dff98c8b354fcc4e7e8c87dbfc62f75454a6cf84a120e688c72f45576b",
+      "base": "4fcf03442a4f32de991f90be7a46d101406c310d",
+      "published": "bb0d692a0818333217846ae8acbb2200537d3e40"
+    },
+    "held-replay.json.gz": {
+      "sha256": "5ca2be1fc71f4797a105836b4c4c4d320be1c2d97b7eba95ed76bb00d47c927b",
+      "base": "4fcf03442a4f32de991f90be7a46d101406c310d",
+      "published": "bb0d692a0818333217846ae8acbb2200537d3e40"
+    },
+    "mask.json.gz": {
+      "sha256": "d3c04dcf7d56091b6caf5736f0a4d3314024cc0bd5da80bbf16f45113193f2b5",
+      "base": "386c0e16cc1648239e22cc5b53c1bab77c900728",
+      "published": "de09ed2ac116c49decd88a12fb62cb677c6eb320"
+    },
+    "prefix.json.gz": {
+      "sha256": "ce296c4c9b348bc033b5d14c5fcfe307aa1d7a994030535d72fb78a1e1a25126",
+      "base": "386c0e16cc1648239e22cc5b53c1bab77c900728",
+      "published": "de09ed2ac116c49decd88a12fb62cb677c6eb320"
+    },
+    "t2-fused.json.gz": {
+      "sha256": "417c975cbb3ea6f164f47b9d3f482e291fedcf95e8caefbc9c9ed580fe1aa968",
+      "base": "de09ed2ac116c49decd88a12fb62cb677c6eb320",
+      "published": "4fcf03442a4f32de991f90be7a46d101406c310d"
+    },
+    "t2-paired.json.gz": {
+      "sha256": "3d3452da7c462fb0f28a449f98029404a173505835e79278e0e41c553a980358",
+      "base": "de09ed2ac116c49decd88a12fb62cb677c6eb320",
+      "published": "4fcf03442a4f32de991f90be7a46d101406c310d"
+    }
+  }
+}

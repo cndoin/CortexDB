@@ -64,6 +64,14 @@ async function post(base: string, path: string, body: unknown): Promise<{ status
 }
 
 describe("every error-classification pattern is reachable and correct", () => {
+  it("returns bad request for malformed retention plans", async () => {
+    const base = await start();
+    for (const policy of ["erase-old:/erase", "archive-idle:-1", "erase-old:1/erase/work/other"]) {
+      const reply = await post(base, "/v1/manage", { op: "retention", policy });
+      assert.equal(reply.status, 400);
+    }
+  });
+
   it("classifies an `unknown op` message as the caller's fault", async () => {
     // MEASURED DEFECT: the handler throws "unknown op: not-a-real-op", and no classification pattern matched it, so
     // the surface returned a 500. A caller who sent a typo was told the server broke and should retry a call that

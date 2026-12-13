@@ -170,6 +170,14 @@ describe("manage: commit operations", () => {
       ctx,
     )) as { decisions: { id: string }[]; applied: boolean; note: string; summary: Record<string, number> };
 
+    assert.match(plan.note, /op=erase/);
+    assert.doesNotMatch(plan.note, /op=archive/);
+    const archive = await HANDLERS.memory_manage(
+      { op: "retention", policy: "erase-old:31536000000/archive" }, ctx,
+    ) as { applied: boolean; note: string };
+    assert.equal(archive.applied, false);
+    assert.match(archive.note, /op=archive/);
+    assert.doesNotMatch(archive.note, /op=erase|confirm: true/);
     assert.equal(plan.applied, false);
     assert.match(plan.note, /NOTHING WAS CHANGED|No data was changed/);
     assert.equal(service.allNodesAsNodes().length, before, "a plan must not delete");

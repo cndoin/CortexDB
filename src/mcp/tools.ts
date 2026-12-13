@@ -429,9 +429,8 @@ export const CORE_TOOLS: ToolDefinition[] = [
         policy: {
           type: "string",
           description:
-            "op=retention: a retention policy spec. archive-idle:<ms> archives facts idle that long; " +
-            "erase-old:<ms>/erase plans erasure for facts whose validity ended that long ago; an optional " +
-            "/<topic> suffix restricts either to one topic. " +
+            "op=retention previews a policy. Use archive-idle:<ms>/archive/<topic> for reversible archiving " +
+            "or erase-old:<ms>/erase/<topic> for permanent deletion review. Omit the final /<topic> for all topics. " +
             "Returns a PLAN only; nothing is deleted. Guardrails and facts whose validity is still open are never planned for removal.",
         },
         include_chain: {

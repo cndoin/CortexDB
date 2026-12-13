@@ -228,6 +228,9 @@ describe("parsing refuses rather than dropping a rule", () => {
 
   it("refuses a non-numeric or negative duration", () => {
     assert.throws(() => parseRetentionPolicy("archive-idle:soon"), /non-numeric/);
+    for (const spec of ["archive-idle:", "erase-old: /erase", "erase-old:1:20", "erase-old:1/erase/", "archive-idle:0/archive/team/a"]) {
+      assert.throws(() => parseRetentionPolicy(spec), /retention rule/);
+    }
     assert.throws(() => parseRetentionPolicy("archive-idle:-5"), /non-numeric or negative/);
   });
 

@@ -212,9 +212,12 @@ export function parseRetentionPolicy(spec: string | undefined): RetentionPolicy 
     const entry = raw.trim();
     if (entry === "") continue;
 
-    const [head, action = "archive", topic] = entry.split("/");
-    const [kind, value] = head.split(":");
-    if (value === undefined) throw new Error(`retention rule "${entry}" must be <kind>:<milliseconds>`);
+    const [head, action = "archive", topic, extra] = entry.split("/");
+    if (extra !== undefined || (topic !== undefined && !topic.trim())) {
+      throw new Error("retention rule requires a single non-empty topic when scoped");
+    }
+    const [kind, value, suffix] = head.split(":");
+    if (!value?.trim() || suffix !== undefined) throw new Error(`retention rule "${entry}" must be <kind>:<milliseconds>`);
 
     const ms = Number(value);
     if (!Number.isFinite(ms) || ms < 0) {

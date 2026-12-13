@@ -161,6 +161,9 @@ jobs:
       - name: README matches BENCHMARK_RESULTS.json
         run: npx tsx scripts/verify-readme.ts
 
+      - name: Verify archived paired benchmarks
+        run: node scripts/check-paired-results.mjs
+
       # The installer writes into other people's files. These assertions are the difference between "the tests
       # pass" and "the tests pass on a machine shaped like the one that will break it".
       - name: Installer isolation checks

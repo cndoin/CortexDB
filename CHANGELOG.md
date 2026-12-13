@@ -2,7 +2,16 @@
 
 ## Unreleased (next/cortexdb-v2)
 
+### Fixed
+
+- Retention previews now distinguish reversible archive actions from permanent removal. Empty durations and malformed topic scopes return validation errors.
+
 ### Added
+
+- Optional Han character and bigram BM25 in adaptive entity retrieval. Set `CORTEXDB_HAN_BM25=1` to enable it in normal memory mode.
+- Compact MCP discovery with `--core-tools`, including configuration output and project proxy filtering. Legacy calls retain their permission checks.
+- Read-only by default local Node client via `cortexdb/stdio`.
+- Offline replay of code completions, paired Chinese retrieval with Qdrant and lexical baselines, and disjoint query sampling.
 
 - MCP 2026-07-28 stateless discovery and tool calls over HTTP and stdio, with the existing session protocol and project roles available on the same HTTP endpoint.
 - Inspector panel for side-by-side comparison of retrieval strategies using the current database.

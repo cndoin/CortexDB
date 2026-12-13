@@ -846,8 +846,12 @@ export const manage: ToolHandler = async (input, { service, now }) => {
         // conclude anything was deleted.
         note:
           plan.decisions.length === 0
-            ? "Nothing matched. No data was changed, and nothing will be: this operation only reports."
-            : `${plan.decisions.length} fact(s) match the policy. NOTHING WAS CHANGED. Apply decisions individually with op=erase and confirm: true.`,
+            ? "Nothing matched. No data was changed. This operation only reports."
+            : [
+                "NOTHING WAS CHANGED. Review each decision separately.",
+                plan.summary.archive ? `For the ${plan.summary.archive} archive decision(s), use op=archive with only the reviewed archive IDs. This is reversible.` : "",
+                plan.summary.erase ? `The ${plan.summary.erase} erase decision(s) require separate explicit approval. Only op=erase permanently deletes data. Never include archive IDs.` : "",
+              ].filter(Boolean).join(" "),
       };
     }
 
