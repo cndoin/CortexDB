@@ -362,6 +362,9 @@ export const CORE_TOOLS: ToolDefinition[] = [
         provenance: { type: "string", description: "Source label for a candidate." },
         task_id: { type: "string", description: "Shared UUID for candidate_submit and task_history. Use an opaque task ID." },
         task_stage: { type: "string", enum: ["plan", "outcome", "failure", "cause", "fix", "verification"] },
+        runtime: { type: "object", additionalProperties: false, minProperties: 1,
+          description: "Exact task constraints for candidate_submit or current runtime for task_history. Version requires engine.",
+          properties: { os: { type: "string" }, arch: { type: "string" }, engine: { type: "string" }, version: { type: "string" } } },
         after_commit: { type: "integer", minimum: 0, description: "Cursor returned by task_history." },
         evidence: { type: "array", maxItems: 8, items: { type: "object", properties: {
           kind: { type: "string", enum: ["test", "commit", "user", "runtime"] },

@@ -27,6 +27,13 @@ import type { MemoryNode } from "./types.js";
 import { detectInjection, trustClassOf, type TrustClass } from "./injection.js";
 
 /** What established a memory. Closed set: a value outside this list cannot promote anything. */
+export const DEFAULT_EVIDENCE_DAYS = 90;
+
+export function freshEvidence(item: Evidence, now: number, days = DEFAULT_EVIDENCE_DAYS): boolean {
+  const age = now - Date.parse(item.at);
+  return age >= 0 && age <= days * 86_400_000;
+}
+
 export type EvidenceKind = "test" | "commit" | "user" | "runtime";
 
 export interface Evidence {
@@ -280,13 +287,8 @@ export function canPromote(
 
   // 4. Stale evidence is not evidence. A test that passed six months ago says nothing about today, and a
   //    store that keeps promoting on it accumulates claims nobody has checked recently.
-  const maxAgeDays = options.maxEvidenceAgeDays ?? 90;
-  const stale = candidate.established_by.filter((item) => {
-    const at = Date.parse(item.at);
-    if (!Number.isFinite(at) || at > options.now) return true;
-    return options.now - at > maxAgeDays * 86_400_000;
-  });
-  if (stale.length === candidate.established_by.length) {
+  const maxAgeDays = options.maxEvidenceAgeDays ?? DEFAULT_EVIDENCE_DAYS;
+  if (!candidate.established_by.some(item => freshEvidence(item, options.now, maxAgeDays))) {
     return {
       promote: false,
       reason: `every piece of evidence is older than ${maxAgeDays} days: a stale test says nothing about today`,

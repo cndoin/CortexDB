@@ -98,6 +98,7 @@ export interface ContextResult {
 }
 
 export type TaskReference = {
+  runtime?: Partial<Record<"os" | "arch" | "engine" | "version", string>>;
   id: string;
   stage: "plan" | "outcome" | "failure" | "cause" | "fix" | "verification";
 };
@@ -562,14 +563,14 @@ export class CortexClient {
   }): Promise<CandidateStatus & { created: boolean }> {
     return await this.call("memory_manage", {
       op: "candidate_submit", request_id: options.requestId, content,
-      task_id: options.task?.id, task_stage: options.task?.stage,
+      task_id: options.task?.id, task_stage: options.task?.stage, runtime: options.task?.runtime,
       topic: options.topic, provenance: options.provenance, evidence: options.evidence,
     }) as CandidateStatus & { created: boolean };
   }
 
-  async taskHistory(taskId: string, options: { afterCommit?: number; limit?: number } = {}) {
+  async taskHistory(taskId: string, options: { runtime?: TaskReference["runtime"]; afterCommit?: number; limit?: number } = {}) {
     return await this.call("memory_manage", {
-      op: "task_history", task_id: taskId, after_commit: options.afterCommit, limit: options.limit,
+      op: "task_history", task_id: taskId, runtime: options.runtime, after_commit: options.afterCommit, limit: options.limit,
     }) as { task_id: string; next: number | null; entries: {
       node_id: string; stage: TaskReference["stage"]; content: string; commit_id: number; reviewed_at: string;
     }[] };

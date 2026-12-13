@@ -118,6 +118,11 @@ class TestWriteAndSearch(ServerCase):
         self.assertEqual(result["state"], "approved")
         self.assertIn(result["node_id"], [row["id"] for row in client.search("Lapislazuli")["ranked"]])
         self.assertEqual(client.task_history(request)["entries"][0]["stage"], "fix")
+        pins = {"os": "linux"}
+        scoped = client.submit_candidate("Use linux adapter", str(uuid4()), task_id=request, task_stage="fix", runtime=pins)
+        client.review_candidate(scoped["id"], "approve", [{"kind": "test", "ref": "local suite"}])
+        self.assertEqual(len(client.task_history(request)["entries"]), 1)
+        self.assertEqual(len(client.task_history(request, runtime=pins)["entries"]), 2)
 
     def test_context_session_and_feedback(self) -> None:
         client = self.client()

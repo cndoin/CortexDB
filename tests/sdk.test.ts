@@ -134,6 +134,13 @@ describe("the SDK against a real server", () => {
     const task = await client.taskHistory(options.task.id);
     assert.equal(task.entries[0].node_id, approved.node_id);
     assert.equal(task.entries[0].stage, "plan");
+    const runtime = { engine: "node", version: "22" };
+    const fix = await client.submitCandidate("Install compatible adapter", {
+      requestId: randomUUID(), task: { id: options.task.id, stage: "fix", runtime },
+    });
+    await client.reviewCandidate(fix.id, "approve", [{ kind: "runtime", ref: "local run" }]);
+    assert.equal((await client.taskHistory(options.task.id)).entries.length, 1);
+    assert.equal((await client.taskHistory(options.task.id, { runtime })).entries.length, 2);
     const history = await client.listCandidates({ state: "approved" });
     assert.equal(history.entries.find(item => item.id === first.id)?.evidence?.[0].ref, "design review");
   });

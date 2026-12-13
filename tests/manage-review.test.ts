@@ -102,3 +102,35 @@ test("task history requires matching approval receipts and current facts, in com
   service.upsert({ id: second.entries[0].node_id, session_id: "task:" + task_id, content: "Replacement text not reviewed" });
   assert.deepEqual((await read()).entries.map(item => item.stage), ["cause", "verification", "outcome"]);
 });
+
+test("reviewed runtime-specific fixes stay out of general recall and expire with their evidence", async t => {
+  const { service, call } = setup(t);
+  const task_id = randomUUID();
+  const runtime = { engine: "node", version: "22.1", os: "linux" };
+  const base = { task_id, task_stage: "fix", request_id: randomUUID(), content: "Use the compatible runtime adapter" };
+  for (const invalid of [{}, { version: "22" }, { engine: "*" }, { unknown: "linux" }]) {
+    await assert.rejects(call("candidate_submit", { ...base, runtime: invalid }), /runtime/);
+  }
+  await assert.rejects(call("candidate_submit", { ...base, task_id: undefined, task_stage: undefined, runtime }), /requires/);
+  const { id } = await call("candidate_submit", { ...base, runtime });
+  await assert.rejects(call("candidate_submit", { ...base, runtime: { os: "linux" } }), /different/);
+  const { node_id } = await call("candidate_review", { id, decision: "approve", evidence: [{ kind: "test", ref: "adapter suite" }] });
+  assert.ok(node_id);
+  assert.equal(service.indexed.nodes.has(String(node_id)), false);
+  const read = async (pins?: object, days = 0) => (await manage({ op: "task_history", task_id, runtime: pins },
+    { service, now: Date.now() + days * 86400000 }) as { entries: unknown[] }).entries.length;
+  assert.equal(await read(), 0);
+  assert.equal(await read({ ...runtime, version: "22.2" }), 0);
+  assert.equal(await read({ ...runtime, arch: "arm64" }), 1);
+  assert.equal(await read(runtime, 91), 0);
+});
+
+test("low-memory task filtering keeps mandatory guardrails and excludes scoped fixes", t => {
+  const service = new MemoryService({ dbPath: ":memory:", lowMemory: true });
+  t.after(() => service.close());
+  const session_id = "scoped-task:" + randomUUID();
+  service.upsert({ id: "fix", session_id, content: "Specific fix" });
+  service.upsert({ id: "rule", session_id, content: "Keep backups", is_guardrail: true });
+  assert.equal(service.indexed.nodes.has("fix"), false);
+  assert.equal(service.indexed.nodes.has("rule"), true);
+});

@@ -55,6 +55,10 @@ To read accepted observations in commit order, send the following body to the sa
 
 Pass a non-null `next` as `after_commit`. SDK methods are `taskHistory` and `task_history`. Project readers see current approved text and stage, without the evidence references reserved for administrators. The result omits archived, invalidated, superseded and edited text. It is a current view of reviewed observations. Use the commit ledger for historical changes. A common task identifier groups observations without asserting causation.
 
+Task history requires at least one piece of evidence from the last 90 days. For a fix that depends on a specific runtime, include for example `"runtime":{"os":"linux","engine":"node","version":"22.1"}` in both requests. Each specified field must match exactly, including case. Extra caller fields are allowed. The optional fields are `os`, `arch`, `engine` and `version`. A version requires an engine. TypeScript uses `task.runtime` on submission and `taskHistory(id, {runtime})` on read. Python takes the keyword `runtime` on both calls.
+
+The reserved session prefix `scoped-task:` keeps these fixes out of ordinary ranked search. Explicit history and administrative exports can still include them. Caller-supplied runtime labels filter relevance and confer no access rights. Ordinary unscoped facts retain their normal search lifetime.
+
 ### Watcher behavior
 
 The first scan emits a JSON Lines record with source paths, skipped paths and extracted candidates. Later records reflect changed files or confirmed removals. The command uses filesystem notifications and rescans every 30 seconds to catch missed events. Adjust the interval with `--interval-ms` and the per-scan file limit with `--max-files`. Use `--state <file>` to resume across restarts, including with `--once`. Reuse the same input roots and state file to report files added, edited, or deleted while the watcher was stopped. Without `--state`, each run begins with a fresh scan.

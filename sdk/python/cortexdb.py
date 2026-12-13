@@ -199,20 +199,20 @@ class Client:
 
     def submit_candidate(self, content: str, request_id: str, *, topic: Optional[str] = None,
                          provenance: Optional[str] = None, task_id: Optional[str] = None,
-                         task_stage: Optional[str] = None,
+                         task_stage: Optional[str] = None, runtime: Optional[Dict[str, str]] = None,
                          evidence: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
         """Reuse the same request UUID for retries of this submission."""
         fields = {"topic": topic, "provenance": provenance, "evidence": evidence,
-                  "task_id": task_id, "task_stage": task_stage}
+                  "task_id": task_id, "task_stage": task_stage, "runtime": runtime}
         return self._post("/v1/manage", {
             "op": "candidate_submit", "content": content, "request_id": request_id,
             **{key: value for key, value in fields.items() if value is not None},
         })
 
-    def task_history(self, task_id: str, *, after_commit: int = 0, limit: int = 25) -> Dict[str, Any]:
+    def task_history(self, task_id: str, *, runtime: Optional[Dict[str, str]] = None, after_commit: int = 0, limit: int = 25) -> Dict[str, Any]:
         """Read current approved task observations in commit order."""
         return self._post("/v1/manage", {"op": "task_history", "task_id": task_id,
-                                         "after_commit": after_commit, "limit": limit})
+                                         "after_commit": after_commit, "limit": limit, **({"runtime": runtime} if runtime is not None else {})})
 
     def list_candidates(self, state: str = "pending", *, after: str = "", limit: int = 25) -> Dict[str, Any]:
         """Read one page. Pass a non-null next value as after for the following page."""

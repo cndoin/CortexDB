@@ -6,7 +6,7 @@ import type { Locale } from "./i18n";
 type State = "pending" | "approved" | "rejected";
 type Entry = {
   id: string; node_id: string | null; created_at: string; content?: string;
-  task?: { id: string; stage: string };
+  task?: { runtime?: Record<string, string>; id: string; stage: string };
   provenance?: string; evidence?: { kind: string; ref: string; at: string }[];
 };
 const button = "rounded border border-line px-3 py-1 text-sm disabled:opacity-40";
@@ -92,6 +92,7 @@ export default function CandidateReviewPanel({ locale, onChanged }: { locale: Lo
           {zh ? "任务" : "Task"} · {entry.task.id} · {zh ? ({
             plan: "计划", outcome: "结果", failure: "失败", cause: "原因", fix: "修复", verification: "验证",
           } as Record<string, string>)[entry.task.stage] : entry.task.stage}
+          {entry.task.runtime && " · " + JSON.stringify(entry.task.runtime)}
         </p>}
         {entry.evidence?.length ? <ul className="list-inside list-disc break-all text-xs text-muted">
           {entry.evidence.map((item, index) => <li key={index}>{item.kind} · {item.ref}</li>)}

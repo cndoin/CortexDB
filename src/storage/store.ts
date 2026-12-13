@@ -666,7 +666,7 @@ export class Store {
 
   corpusNodes(): Record<string, unknown>[] {
     if (!this.hasArchiveColumn()) return this.allNodes();
-    const rows = this.db.prepare("SELECT * FROM memory_nodes WHERE archived_at IS NULL ORDER BY id").all() as Record<string, unknown>[];
+    const rows = this.db.prepare("SELECT * FROM memory_nodes WHERE archived_at IS NULL AND (is_guardrail = 1 OR session_id NOT GLOB 'scoped-task:*') ORDER BY id").all() as Record<string, unknown>[];
     if (this.encryptionKey !== undefined) {
       for (let i = 0; i < rows.length; i++) rows[i] = this.decryptRow(rows[i]);
     }
@@ -680,6 +680,8 @@ export class Store {
       JOIN memory_nodes AS origin ON origin.id = edge.from_id
       JOIN memory_nodes AS dest ON dest.id = edge.to_id
       WHERE origin.archived_at IS NULL AND dest.archived_at IS NULL
+        AND (origin.is_guardrail = 1 OR origin.session_id NOT GLOB 'scoped-task:*')
+        AND (dest.is_guardrail = 1 OR dest.session_id NOT GLOB 'scoped-task:*')
       ORDER BY edge.id
     `).all() as Record<string, unknown>[];
   }

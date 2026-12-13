@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { canPromote, promotedAlpha, type CapturedCandidate, type Evidence } from "../engine/learning.js";
+import { canPromote, freshEvidence, promotedAlpha, type CapturedCandidate, type Evidence } from "../engine/learning.js";
 import { screenForStorage } from "../engine/redact.js";
 import { decryptText, encryptText } from "./encryption.js";
 import type { MemoryService } from "./service.js";
@@ -45,6 +45,9 @@ export function submitCandidate(service: MemoryService, input: Record<string, un
   const topic = input.topic === undefined ? "" : text(input.topic, "topic", 256);
   const evidence = evidenceFor(input.evidence ?? [], now);
   const task = taskReference(input.task_id, input.task_stage);
+  const pins = runtimePins(input.runtime);
+  if (pins && !task) throw new Error("runtime requires task_id and task_stage");
+  if (pins && task) task.runtime = pins;
   // Omitted timestamps are normalized for retry comparison without losing the
   // original timestamp used by the reviewer on an actual submission.
   const original = input.evidence as Partial<Evidence>[] | undefined;
@@ -126,7 +129,7 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
       if (!verdict.promote) return { ...summary(entry), reason: verdict.reason };
       // Retain only the evidence actually used by the reviewer, never the draft text.
       const key = service.store.encryptionKeyForLedger;
-      const written = service.upsert({ content, topic, session_id: task && "task:" + task.id, inferredAlpha: promotedAlpha(candidate) });
+      const written = service.upsert({ content, topic, session_id: task && (task.runtime ? "scoped-task:" : "task:") + task.id, inferredAlpha: promotedAlpha(candidate) });
       const approved_digest = task && createHash("sha256").update(written.node.content).digest("hex");
       const payload = JSON.stringify({ evidence: candidate.established_by, task, approved_digest });
       receipt = key ? encryptText(payload, key) : payload;
@@ -142,7 +145,21 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
 }
 
 export const TASK_STAGES = ["plan", "outcome", "failure", "cause", "fix", "verification"] as const;
-export type TaskReference = { id: string; stage: typeof TASK_STAGES[number] };
+type RuntimePins = Partial<Record<"os" | "arch" | "engine" | "version", string>>;
+
+function runtimePins(input: unknown): RuntimePins | undefined {
+  if (input === undefined) return undefined;
+  const fields = ["os", "arch", "engine", "version"];
+  if (!input || typeof input !== "object" || Array.isArray(input) || !Object.keys(input).length ||
+      Object.entries(input).some(([k,v]) => !fields.includes(k) || typeof v !== "string" || !/^[a-z0-9][a-z0-9._+-]{0,63}$/i.test(v))) {
+    throw new Error("runtime requires exact os, arch, engine or version identifiers");
+  }
+  const pins = Object.fromEntries(Object.entries(input).sort()) as RuntimePins;
+  if (pins.version && !pins.engine) throw new Error("runtime version requires engine");
+  return pins;
+}
+
+export type TaskReference = { runtime?: RuntimePins; id: string; stage: typeof TASK_STAGES[number] };
 
 function taskId(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)) {
@@ -162,6 +179,7 @@ export function taskReference(id: unknown, stage: unknown): TaskReference | unde
 /** Session names alone never establish approval. Only return current facts with matching receipts. */
 export function taskHistory(service: MemoryService, input: Record<string, unknown>, now: number) {
   const id = taskId(input.task_id);
+  const runtime = runtimePins(input.runtime);
   const after = input.after_commit ?? 0;
   const limit = input.limit ?? 25;
   if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0 ||
@@ -175,13 +193,16 @@ export function taskHistory(service: MemoryService, input: Record<string, unknow
     const instant = new Date(now).toISOString();
     const rows = db.prepare(`SELECT c.*, n.created_commit FROM memory_nodes n
       JOIN candidate_review c ON c.node_id = n.id
-      WHERE n.session_id = ? AND n.created_commit > ? AND n.archived_at IS NULL AND n.invalidated_at IS NULL
+      WHERE n.session_id IN (?, ?) AND n.created_commit > ? AND n.archived_at IS NULL AND n.invalidated_at IS NULL
         AND n.valid_from <= ? AND (n.valid_to IS NULL OR n.valid_to > ?) AND n.recorded_at <= ?
         AND c.state = 'approved' AND c.payload IS NOT NULL
-      ORDER BY n.created_commit, n.id`).iterate("task:" + id, after, instant, instant, instant) as Iterable<Entry & { created_commit: number }>;
+      ORDER BY n.created_commit, n.id`).iterate("task:" + id, "scoped-task:" + id, after, instant, instant, instant) as Iterable<Entry & { created_commit: number }>;
     for (const row of rows) {
-      const { task, approved_digest } = decode(service, row);
+      const { task, approved_digest, evidence } = decode(service, row);
       if (task?.id !== id) continue;
+      if (task.runtime && Object.entries(task.runtime).some(([key,value]) =>
+        runtime?.[key as keyof RuntimePins] !== value)) continue;
+      if (!evidence.some(item => freshEvidence(item, now))) continue;
       const node = service.store.getNode(row.node_id!)!;
       // A correction may retain the same ID and session. Approval covers the reviewed text only.
       if (approved_digest !== createHash("sha256").update(String(node.content)).digest("hex")) continue;

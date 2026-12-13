@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import {
+  embeddingDtype, embeddingDevice, embeddingModelFiles, embeddingModelKey,
   EMBEDDING_DIMENSIONS,
   EMBEDDING_MODEL,
   cosineSimilarity,
@@ -306,4 +307,22 @@ describe("neural embedder", async () => {
 
     assert.ok(cosineSimilarity(a, b) < 0.99, "distinct sentences mapped to the same vector");
   });
+});
+
+it("isolates model caches by device and weight precision without changing legacy CPU keys", () => {
+  assert.equal(embeddingDevice(), "cpu");
+  assert.equal(embeddingDtype(), "q8");
+  const keys = new Set<string>();
+  for (const device of ["cpu", "cuda", "dml", "coreml"]) {
+    for (const precision of ["q4", "q8"]) {
+      const dtype = embeddingDtype(precision);
+      const key = embeddingModelKey(EMBEDDING_MODEL, dtype, embeddingDevice(device));
+      if (device === "cpu") assert.equal(key, EMBEDDING_MODEL + "@" + dtype);
+      keys.add(key);
+      assert.ok(embeddingModelFiles(dtype).includes(dtype === "q4" ? "onnx/model_q4.onnx" : "onnx/model_quantized.onnx"));
+    }
+  }
+  assert.equal(keys.size, 8);
+  assert.throws(() => embeddingDtype("int2"), /Unsupported/);
+  assert.throws(() => embeddingDevice("unknown"), /Unsupported/);
 });
