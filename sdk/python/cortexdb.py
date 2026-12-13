@@ -257,9 +257,9 @@ class Client:
         """Store statistics."""
         return self._post("/v1/manage", {"op": "stats"})
 
-    def conflicts(self) -> Dict[str, Any]:
+    def conflicts(self, *, entities: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """Facts whose values are incompatible with each other."""
-        return self._post("/v1/manage", {"op": "conflicts"})
+        return self._post("/v1/manage", {"op": "conflicts", **({"entities": entities} if entities is not None else {})})
 
     def erase(self, memory_ids: List[str]) -> Dict[str, Any]:
         """Destroy facts, including their history.

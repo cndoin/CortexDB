@@ -141,3 +141,20 @@ test("low-memory task filtering keeps mandatory guardrails and excludes scoped f
   assert.equal(service.indexed.nodes.has("fix"), false);
   assert.equal(service.indexed.nodes.has("rule"), true);
 });
+
+test("explicit entity IDs group aliases only for the requested conflict report", async t => {
+  const { service, call } = setup(t);
+  service.upsert({ content: "Gateway timeout is 10 seconds." });
+  service.upsert({ content: "Ingress timeout is 30 seconds." });
+  const entities = [{ id: "edge-1", aliases: ["gateway", "INGRESS"] }];
+  const report = async (fields = {}) => (await call("conflicts", fields)).conflicts as unknown[];
+  assert.equal((await report()).length, 0);
+  assert.equal((await report({ entities })).length, 1);
+  assert.equal((await report()).length, 0);
+  service.upsert({ content: "Gateways timeout is 20 seconds." });
+  assert.equal((await report({ entities })).length, 1);
+  for (const invalid of [null, [], [null], [...entities, ...entities], [{ id: "x" }],
+    [{ id: "x", aliases: [" "] }], [...entities, { id: "ingress", aliases: [] }]]) {
+    await assert.rejects(report({ entities: invalid }), /entit|alias/);
+  }
+});

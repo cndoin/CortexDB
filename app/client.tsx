@@ -310,16 +310,29 @@ export default function Inspector() {
   } | null>(null);
   const [conflictsBusy, setConflictsBusy] = useState(false);
 
+  const [aliasRows, setAliasRows] = useState("");
+  const [scanError, setScanError] = useState("");
   const loadConflicts = useCallback(async () => {
     setConflictsBusy(true);
     try {
-      const response = await fetch("/api/conflicts");
+      setScanError("");
+      const entities = aliasRows.split(/\r?\n/).filter(row => row.trim()).map(row => {
+        const [id, ...aliases] = row.split(/[,，]/).map(name => name.trim());
+        return { id, aliases };
+      });
+      const response = await fetch("/api/conflicts", entities.length ? {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(entities),
+      } : undefined);
       const data = await response.json();
-      if (response.ok) setConflicts(data);
+      if (!response.ok) throw new Error(data.error || "Scan failed");
+      setConflicts(data);
+    } catch (error) {
+      setScanError(error instanceof Error ? error.message : "Scan failed");
+      setConflicts(null);
     } finally {
       setConflictsBusy(false);
     }
-  }, []);
+  }, [aliasRows]);
   const [tab, setTab] = useState<Tab>("graph");
   // The locale starts from the browser's own value rather than defaulting to English: a Chinese user opening this page
   // should not have to find a toggle first. It is read once on mount because a client component cannot read
@@ -408,8 +421,8 @@ export default function Inspector() {
   useEffect(() => {
     // Loaded on first open rather than on mount: the detector parses every live node, and a
     // visitor who never opens this panel should not pay for it.
-    if (tab === "conflicts" && conflicts === null && !conflictsBusy) loadConflicts();
-  }, [tab, conflicts, conflictsBusy, loadConflicts]);
+    if (tab === "conflicts" && conflicts === null && !conflictsBusy && !scanError) loadConflicts();
+  }, [tab, conflicts, conflictsBusy, loadConflicts, scanError]);
 
   useEffect(() => {
     loadMemories();
@@ -1366,7 +1379,7 @@ export default function Inspector() {
               <div className="mb-2 flex items-center gap-2">
                 <AlertTriangle size={12} className="text-amber-400" />
                 <h2 className="text-[11px] font-medium uppercase tracking-wide text-muted">
-                  Fact conflicts
+                  {isChinese ? "事实冲突" : "Fact conflicts"}
                 </h2>
                 <button
                   data-testid="conflicts-refresh"
@@ -1374,9 +1387,17 @@ export default function Inspector() {
                   disabled={conflictsBusy}
                   className="ml-auto rounded border border-line px-2 py-0.5 text-[10px] text-text hover:bg-line/40 disabled:opacity-50"
                 >
-                  {conflictsBusy ? "scanning…" : "Rescan"}
+                  {conflictsBusy ? (isChinese ? "扫描中…" : "scanning…") : (isChinese ? "重新扫描" : "Rescan")}
                 </button>
               </div>
+              <label className="block text-xs text-muted">
+                {isChinese ? "本次扫描的实体别名 · 每行一个标识及别名，用逗号分隔。编辑后重新扫描。" :
+                  "Aliases for this scan · One ID and its aliases per line, comma separated. Rescan after editing."}
+                <textarea data-testid="conflict-aliases" rows={2} maxLength={32768} disabled={conflictsBusy} value={aliasRows}
+                  onChange={event => setAliasRows(event.target.value)} placeholder="edge-1, gateway, 网关"
+                  className="my-2 block w-full rounded border border-line bg-transparent p-2 text-text" />
+              </label>
+              {scanError && <p role="alert" className="text-xs text-red-400">{scanError}</p>}
               <p className="text-[11px] leading-relaxed text-muted">
                 Two facts conflict when they assert <em>incompatible values</em> for the same
                 subject and attribute while both are live. Temporal overlap alone is not a

@@ -421,6 +421,19 @@ test.describe("inspector", () => {
 });
 
 test.describe("conflicts panel", () => {
+  test("ambiguous aliases can be corrected without reloading", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-conflicts").click();
+    const names = page.getByTestId("conflict-aliases");
+    const refresh = page.getByTestId("conflicts-refresh");
+    await names.fill("edge-1, gateway\nedge-2, Gateway");
+    await refresh.click();
+    await expect(page.getByText("Ambiguous entity alias")).toBeVisible();
+    await names.fill("edge-1, gateway, 网关");
+    await refresh.click();
+    await expect(page.getByTestId("conflicts-empty").or(page.getByTestId("conflicts-list"))).toBeVisible();
+    await expect(page.getByText("Ambiguous entity alias")).toHaveCount(0);
+  });
   test("opens from the tab bar and reports what it examined", async ({ page }) => {
     await page.goto("/");
 

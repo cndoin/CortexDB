@@ -1,6 +1,6 @@
 ﻿import { NextResponse } from "next/server";
 import { getService } from "@/app/lib/service";
-import { detectFactConflicts } from "../../../src/engine/conflict.js";
+import { detectFactConflicts, EntityDirectoryError } from "../../../src/engine/conflict.js";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +18,16 @@ export const dynamic = "force-dynamic";
  * and `suggestResolution` reports its own confidence so an operator can triage instead of trust.
  */
 export async function GET(req: Request) {
+  return reportFor(req);
+}
+
+export async function POST(req: Request) {
+  const entities = await req.json().catch(() => null);
+  if (!Array.isArray(entities)) return NextResponse.json({ error: "Expected an entity list" }, { status: 400 });
+  return reportFor(req, entities);
+}
+
+function reportFor(req: Request, entities?: unknown[]) {
   const url = new URL(req.url);
   const topic = url.searchParams.get("topic");
   const at = url.searchParams.get("at");
@@ -32,7 +42,15 @@ export async function GET(req: Request) {
     .allNodesAsNodes()
     .filter((node) => topic === null || topic.trim() === "" || node.topic === topic);
 
-  const report = detectFactConflicts(nodes, now);
+  let report;
+  try {
+    report = detectFactConflicts(nodes, now, { entities });
+  } catch (error) {
+    if (error instanceof EntityDirectoryError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    throw error;
+  }
 
   return NextResponse.json({
     ...report,

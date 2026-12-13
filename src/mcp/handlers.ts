@@ -852,6 +852,7 @@ export const manage: ToolHandler = async (input, { service, now }) => {
       const report = detectFactConflicts(
         service.allNodesAsNodes().filter((node) => topic === undefined || node.topic === topic),
         asOf,
+        { entities: input.entities },
       );
 
       const minimum = String(input.severity ?? "all");

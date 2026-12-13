@@ -170,7 +170,7 @@ function valueTokens(value: string): string[] {
   return value
     .toLowerCase()
     .normalize("NFKC")
-    .match(/[a-z0-9%]+(?:[.-][a-z0-9]+)*/g) ?? [];
+    .match(/-?\d+(?:[.-][a-z0-9]+)*(?:[a-z%]+)?|[a-z0-9%]+(?:[.-][a-z0-9]+)*|[\p{Script=Han}]+/gu) ?? [];
 }
 
 /** Recognised words for the negation signal. */
@@ -204,9 +204,42 @@ interface PatternMatch {
  * a report.
  */
 export function extractAssertion(node: MemoryNode): Assertion | null {
+  return readAssertion(node);
+}
+
+function entityKey(name: string) {
+  return name.normalize("NFKC").trim().toLowerCase().replace(/[\s_]+/g, " ");
+}
+
+export class EntityDirectoryError extends Error {}
+
+/** Request-local, explicit identities. No fuzzy alias inference or persistent edits. */
+function entityDirectory(input: unknown) {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input) || !input.length || input.length > 100) throw new EntityDirectoryError("entities requires 1 to 100 records");
+  const directory = new Map<string, string>();
+  const ids = new Set<string>();
+  for (const record of input) {
+    const { id, aliases } = record ?? {};
+    if (typeof id !== "string" || !/^[a-zA-Z0-9.-]{1,80}$/.test(id) || ids.has(entityKey(id))) {
+      throw new EntityDirectoryError("Each entity requires a unique identifier");
+    }
+    ids.add(entityKey(id));
+    if (!Array.isArray(aliases) || aliases.length > 32) throw new EntityDirectoryError("Expected up to 32 aliases per entity");
+    for (const name of [id, ...aliases]) {
+      if (typeof name !== "string" || name.length > 128 || !entityKey(name)) throw new EntityDirectoryError("Invalid entity alias");
+      const key = entityKey(name);
+      if (directory.has(key) && directory.get(key) !== id) throw new EntityDirectoryError("Ambiguous entity alias");
+      directory.set(key, id);
+    }
+  }
+  return directory;
+}
+
+function readAssertion(node: MemoryNode, directory?: Map<string, string>): Assertion | null {
   // A single sentence, because a paragraph may contain several assertions and picking one out of it
   // would attribute the wrong value to the subject.
-  const firstSentence = node.content.split(/(?<=[.!?])\s+/)[0]?.trim() ?? node.content.trim();
+  const firstSentence = node.content.split(/(?<=[.!?])\s+|[。！？]/)[0]?.trim() ?? node.content.trim();
   if (firstSentence.length === 0) return null;
 
   const match = matchPattern(firstSentence, node.topic);
@@ -218,18 +251,22 @@ export function extractAssertion(node: MemoryNode): Assertion | null {
 
   // The copula pattern already decided polarity; the value-level check remains as a safety net for the
   // colon form and for values like "disabled" that carry their own negation.
+  const stripped = stripNegation(match.value);
+  const version = /^(?:version|版本|版本号)$/i.test(match.attribute);
   const negated = match.negated || valueTokens(match.value).some((token) => NEGATIONS.has(token));
 
   return {
     nodeId: node.id,
-    subject: normaliseSubject([...entityTokens, ...tokens]),
+    subject: directory
+      ? JSON.stringify([directory.get(entityKey(match.entity)) ?? entityKey(match.entity), normaliseSubject(tokens)])
+      : normaliseSubject([...entityTokens, ...tokens]),
     attribute: match.attribute.toLowerCase(),
     // The negation is removed from the value before comparison. Leaving it in made
     // "the cache is enabled" compare as value `enabl` against `enabl not`, which is a plain value
     // difference -- so the polarity branch, the one that names the most common real contradiction,
     // could never fire. Polarity is carried by the `negated` flag and by nothing else.
-    value: normaliseValue(stripNegation(match.value)),
-    numeric: parseMeasurement(stripNegation(match.value)),
+    value: version ? stripped : normaliseValue(stripped),
+    numeric: version ? undefined : parseMeasurement(stripped),
     negated,
     authority: node.source_authority === "USER_STATED" || node.source_authority === "AI_INFERRED"
       ? node.source_authority
@@ -246,6 +283,18 @@ function stripNegation(value: string): string {
 }
 
 function matchPattern(sentence: string, topicFallback?: string): PatternMatch | null {
+  // Explicit configuration statements only. Keep free-form Chinese prose unparsed.
+  const config = /^([\p{L}\d._-]{1,80}?)(?:的|\s+)?(超时时间|超时|版本号|版本|副本数|端口|容量|延迟|状态)\s*(不是|是|为|[:：])\s*(.+)$/u.exec(sentence);
+  if (config) {
+    const attributes: Record<string, string> = {
+      超时时间: "timeout", 超时: "timeout", 版本号: "version", 版本: "version", 副本数: "replicas",
+      端口: "port", 容量: "capacity", 延迟: "latency", 状态: "status",
+    };
+    const units: Record<string, string> = { 毫秒: "ms", 秒: "s", 分钟: "min", 小时: "h", 天: "d", 字节: "bytes" };
+    const value = config[4].normalize("NFKC").trim().replace(/^(-?\d+(?:\.\d+)?)\s*(毫秒|秒|分钟|小时|天|字节)$/,
+      (_, number, unit) => number + " " + units[unit]);
+    return { entity: config[1], attribute: attributes[config[2]], value, negated: config[3] === "不是" };
+  }
   // "<entity> <attribute> is <value>" and "<entity> <attribute> is not <value>".
   //
   // The "not" is part of the value side of the copula, not of the subject, and it is CAPTURED so polarity
@@ -411,13 +460,14 @@ export function valuesCompatible(
 export function detectFactConflicts(
   nodes: MemoryNode[],
   reference: number,
-  options: { includeClosed?: boolean } = {},
+  options: { includeClosed?: boolean; entities?: unknown } = {},
 ): ConflictReport {
+  const directory = entityDirectory(options.entities);
   const assertions: Assertion[] = [];
   const unparsed: string[] = [];
 
   for (const node of nodes) {
-    const assertion = extractAssertion(node);
+    const assertion = readAssertion(node, directory);
     if (!assertion) {
       unparsed.push(node.id);
       continue;

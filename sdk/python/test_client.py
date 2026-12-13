@@ -124,6 +124,15 @@ class TestWriteAndSearch(ServerCase):
         self.assertEqual(len(client.task_history(request)["entries"]), 1)
         self.assertEqual(len(client.task_history(request, runtime=pins)["entries"]), 2)
 
+    def test_bilingual_conflict_aliases(self) -> None:
+        client = self.client()
+        client.write("网关的版本为 1.10。", topic="edge")
+        client.write("Ingress version is 1.1.", topic="edge")
+        before = len(client.conflicts()["conflicts"])
+        report = client.conflicts(entities=[{"id": "edge-1", "aliases": ["网关", "ingress"]}])
+        self.assertEqual(len(report["conflicts"]), before + 1)
+        self.assertEqual(len(client.conflicts()["conflicts"]), before)
+
     def test_context_session_and_feedback(self) -> None:
         client = self.client()
         first = client.write("Quartz routing uses Osaka.", topic="routing", session_id="one")

@@ -334,3 +334,22 @@ describe("entity identity", () => {
     assert.equal(sameEntity("billing", "ledger").verdict, "different");
   });
 });
+
+describe("configuration assertions across languages", () => {
+  const compare = (left: string, right: string) => detectFactConflicts(
+    [node("a", left), node("b", right)], NOW, { entities: [{ id: "gateway", aliases: ["网关"] }] });
+  it("distinguishes version components from decimal measurements and preserves signed offsets", () => {
+    assert.equal(compare("网关的版本号为 1.10。", "Gateway version is 1.1.").conflicts.length, 1);
+    assert.equal(compare("网关版本是 1.10。", "Gateway version is 1.10.").conflicts.length, 0);
+    assert.equal(compare("Gateway offset is -5 ms.", "Gateway offset is 5 ms.").conflicts.length, 1);
+    assert.equal(compare("Gateway offset is -0.5 s.", "Gateway offset is -500 ms.").conflicts.length, 0);
+  });
+  it("reconciles duration units and detects Chinese polarity and changed status", () => {
+    const same = compare("网关的超时时间为 1000 毫秒。下文无关。", "Gateway timeout is 1 second.");
+    assert.equal(same.unparsed.length, 0);
+    assert.equal(same.conflicts.length, 0);
+    assert.equal(compare("网关超时：2秒", "Gateway timeout is 1 second.").conflicts.length, 1);
+    assert.equal(compare("网关状态不是就绪。", "网关状态是就绪。").conflicts.length, 1);
+    assert.equal(compare("网关状态是停止。", "网关状态是就绪。").conflicts.length, 1);
+  });
+});

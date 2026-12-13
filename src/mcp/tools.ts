@@ -389,6 +389,14 @@ export const CORE_TOOLS: ToolDefinition[] = [
           description: "op=related: restrict to these edge kinds. Omit for all.",
         },
         topic: { type: "string", description: "op=conflicts: restrict to one topic." },
+        entities: {
+          type: "array", minItems: 1, maxItems: 100,
+          description: "Explicit identities for this conflicts report only. Each name must belong to one ID.",
+          items: { type: "object", required: ["id", "aliases"], properties: {
+            id: { type: "string", maxLength: 80 },
+            aliases: { type: "array", maxItems: 32, items: { type: "string", maxLength: 128 } },
+          } },
+        },
         severity: {
           type: "string",
           enum: ["critical", "warning", "info", "all"],

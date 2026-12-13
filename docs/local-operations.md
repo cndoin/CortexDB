@@ -421,3 +421,15 @@ node --max-old-space-size=8192 --import tsx scripts/evaluate-beam.ts /data/beam.
 ### Project activity and commit receipts
 
 Set `auditLog` in the tenancy file to a dedicated JSONL file outside the project stores. Inspector shows a short request identifier for matching attempts to outcomes, including candidate reviews and route feedback. When a handler returns a commit receipt, the returned event includes its ledger ID and hash. An idempotent retry can refer to an earlier commit. A returned event alone does not prove a new write. A started event without an outcome requires checking the ledger before retrying. Actor labels identify credentials, not OS accounts.
+
+## Check facts across names and languages
+
+For one conflict report, supply an explicit directory to MCP memory_manage or REST POST /v1/manage.
+
+```json
+{"op":"conflicts","entities":[{"id":"edge-1","aliases":["gateway","网关"]}]}
+```
+
+TypeScript accepts `client.manage("conflicts", { entities })` and Python accepts `client.conflicts(entities=entities)`. In Inspector, enter `edge-1, gateway, 网关` in the Conflicts panel and rescan. Use a separate line per entity. Up to 100 IDs with up to 32 aliases each are supported. The same normalized name on different IDs invalidates the report. These mappings affect only the request and leave project data untouched. With a directory, unlisted names require an exact normalized match.
+
+The parser handles a limited set of explicit Chinese configuration statements, including timeout, latency, port, version, replica count, capacity and status. For example, `网关超时为1000毫秒` agrees with `Gateway timeout is 1 second` using the directory above. Version components remain distinct even when their decimal interpretations agree. Review unparsed entries before drawing conclusions.
