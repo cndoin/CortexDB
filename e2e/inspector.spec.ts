@@ -422,9 +422,35 @@ test.describe("inspector", () => {
 
 test.describe("conflicts panel", () => {
   test("ambiguous aliases can be corrected without reloading", async ({ page }) => {
+    // Delay just the initial directory read. The editor must stay locked until
+    // its persisted value and revision arrive together.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/conflicts", async route => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
     await page.goto("/");
+    const firstPaint = page.evaluate(() => new Promise<boolean>(resolve => {
+      const observer = new MutationObserver(() => {
+        const editor = document.querySelector<HTMLTextAreaElement>('[data-testid="conflict-aliases"]');
+        if (!editor) return;
+        observer.disconnect();
+        resolve(editor.disabled);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }));
+    const loading = page.waitForRequest(r => r.url().endsWith("/api/conflicts"));
     await page.getByTestId("tab-conflicts").click();
     const names = page.getByTestId("conflict-aliases");
+    try {
+      await loading;
+      expect(await firstPaint).toBe(true);
+      await expect(names).toBeDisabled();
+    } finally {
+      release();
+    }
+    await expect(names).toBeEnabled();
     const refresh = page.getByTestId("conflicts-refresh");
     await names.fill("edge-1, gateway\nedge-2, Gateway");
     await refresh.click();

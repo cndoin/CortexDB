@@ -313,6 +313,9 @@ export default function Inspector() {
   const [aliasRows, setAliasRows] = useState("");
   const [scanError, setScanError] = useState("");
   const [directoryRevision, setDirectoryRevision] = useState<number | null>(null);
+  // The editor mounts one render before its initial fetch starts. Keep the
+  // draft locked until a persisted revision has actually been loaded.
+  const aliasesLocked = conflictsBusy || directoryRevision === null || (conflicts === null && !scanError);
   const loadConflicts = useCallback(async (mode: "reload" | "preview" | "save" = "reload") => {
     setConflictsBusy(true);
     try {
@@ -1391,7 +1394,7 @@ export default function Inspector() {
                 <button
                   data-testid="conflicts-refresh"
                   onClick={() => loadConflicts("preview")}
-                  disabled={conflictsBusy}
+                  disabled={aliasesLocked}
                   className="ml-auto rounded border border-line px-2 py-0.5 text-[10px] text-text hover:bg-line/40 disabled:opacity-50"
                 >
                   {conflictsBusy ? (isChinese ? "扫描中…" : "scanning…") : (isChinese ? "重新扫描" : "Rescan")}
@@ -1400,12 +1403,12 @@ export default function Inspector() {
               <label className="block text-xs text-muted">
                 {isChinese ? "本次扫描的实体别名 · 每行一个标识及别名，用逗号分隔。编辑后重新扫描。" :
                   "Aliases for this scan · One ID and its aliases per line, comma separated. Rescan after editing."}
-                <textarea data-testid="conflict-aliases" rows={2} maxLength={32768} disabled={conflictsBusy} value={aliasRows}
+                <textarea data-testid="conflict-aliases" rows={2} maxLength={32768} disabled={aliasesLocked} value={aliasRows}
                   onChange={event => setAliasRows(event.target.value)} placeholder="edge-1, gateway, 网关"
                   className="my-2 block w-full rounded border border-line bg-transparent p-2 text-text" />
               </label>
               <div className="mb-2 flex items-center gap-3 text-xs">
-                <button disabled={conflictsBusy || directoryRevision === null} data-testid="aliases-save"
+                <button disabled={aliasesLocked} data-testid="aliases-save"
                   onClick={() => {
                     if (window.confirm(isChinese ? "替换此项目的别名表？留空将清空。" : "Replace this project's aliases? Empty input clears the directory.")) void loadConflicts("save");
                   }}>{isChinese ? "保存到项目" : "Save to project"}</button>
