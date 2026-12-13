@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { embeddingDevice, loadNeuralEmbedder, MULTILINGUAL_EMBEDDING_MODEL } from "../src/engine/embedder.js";
 import { MemoryService } from "../src/storage/service.js";
 
-const [file, root, device, output] = process.argv.slice(2);
+const [file, root, device, output, vectorFile] = process.argv.slice(2);
 if (!file || !root || !device || !output) throw new Error("Supply T2 sample, model directory, device and output");
 const data = readFileSync(file);
 type Question = { id: string; query: string; documents: { text: string; score: number }[] };
@@ -25,7 +25,24 @@ try {
     localModelDir: resolve(root), allowRemote: false,
   });
   console.error("Indexing", ids.size, "documents");
-  console.error(await service.useEmbedder(model));
+  const vectors = new Map<string, Float32Array>();
+  const indexing = performance.now();
+  console.error(await service.useEmbedder(vectorFile ? {
+    model: model.model, dimensions: model.dimensions, isNeural: model.isNeural,
+    async embed(texts) {
+      const batch = await model.embed(texts);
+      texts.forEach((text, i) => vectors.set(text, batch[i]));
+      return batch;
+    },
+  } : model));
+  const index_ms = performance.now() - indexing;
+  function values(text: string) {
+    const vector = vectors.get(text);
+    if (!vector) throw Error("Missing paired vector");
+    return Array.from(vector);
+  }
+  const corpus = vectorFile ? [...ids.keys()].map(values) : [];
+  vectors.clear();
   const trials: {
     mode: string; id: string; ms: number; rank: number; top: string[];
     positives: string[]; recall: number; paths?: unknown;
@@ -55,7 +72,13 @@ try {
       empty: rows.filter(t => !t.top.length).length,
       p95_ms: rows.map(t => t.ms).sort((a, b) => a - b)[Math.ceil(n * 0.95) - 1] };
   });
-  writeFileSync(output, JSON.stringify({ sha256: createHash("sha256").update(data).digest("hex"),
+  const sha256 = createHash("sha256").update(data).digest("hex");
+  if (vectorFile) {
+    const queries = questions.map(({ id, query }) => ({ id, vector: values(query) }));
+    writeFileSync(vectorFile, JSON.stringify({ sha256, model: model.model, device, corpus, queries }),
+      { flag: "wx", mode: 0o600 });
+  }
+  writeFileSync(output, JSON.stringify({ sha256, index_ms,
     model: model.model, device, documents: ids.size, summary, trials }, null, 2));
   console.log(summary);
 } finally {

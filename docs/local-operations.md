@@ -397,6 +397,20 @@ Run `node --import tsx scripts/evaluate-learning.ts` from the checkout. The scri
 
 After preparing the T2 sample above, run `node --import tsx scripts/evaluate-t2-retrieval.ts t2-256.json /path/to/models dml results.json`. Use `cpu` for a separate CPU run. The service indexes the union of candidate texts once and alternates Blended and Routed for each query. The output includes the input hash, ranked document IDs, known positives, path execution and online latency. Only the original per-query candidates have judgments. Report this as known-positive recall on a pooled sample.
 
+### Compare with local Qdrant
+
+An optional fifth argument captures the actual embedding batches for offline comparison. Store the vector file in a private location outside the repository. It contains unencrypted vectors and the exporter requires a new filename. Use a fresh Python environment for the optional dependency.
+
+```sh
+python -m pip install qdrant-client==1.20.1
+node --import tsx scripts/evaluate-t2-retrieval.ts t2-256.json /path/to/models dml cortex.json /private/t2-vectors.json
+python scripts/compare-qdrant.py cortex.json /private/t2-vectors.json t2-256.json qdrant.json
+```
+
+Qdrant runs in memory via its Python local implementation with cosine distance. It receives the same document vectors and final query embedding for each query. The comparator checks dataset identity, question order, judgments and reported recall. It pairs queries for 10,000 bootstrap resamples with seed 42. The interval describes variation within this sample. The Qdrant timer excludes encoding, while CortexDB includes online query encoding. This comparison measures retrieval quality only. It does not benchmark the Qdrant server or a complete agent memory system.
+
+On the first 256 questions, [CortexDB](benchmarks/results/2026-12-14/t2-paired.json.gz) achieved 38.78% (Blended) and 61.11% (Routed) known-positive Recall@10. [External baselines](benchmarks/results/2026-12-14/t2-fused.json.gz) reached 30.51% for dense cosine, 68.51% for BM25 and 49.45% for equal-weight reciprocal rank fusion. BM25 uses individual Chinese characters and adjacent pairs plus ASCII words, k1 1.2 and b 0.75. The comparator fuses the top 100 from each path with rank constant 60. Routed trails BM25 by 7.40 percentage points (paired 95% interval for Routed minus BM25, −10.92 to −3.98). No raw vectors are included.
+
 ## Complete test assertions with local source retrieval
 
 Use a checkout containing commit `386c0e16cc1648239e22cc5b53c1bab77c900728`. The following replay checks the fixed inputs, the top three source snippets in order, and each score against [recorded mask outputs](benchmarks/results/2026-12-14/mask.json.gz) and [recorded prefix outputs](benchmarks/results/2026-12-14/prefix.json.gz). Replay uses recorded model text, prompt counts and generation times. It measures retrieval again.
