@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,11 +29,27 @@ function run(tool: "tesseract" | "pdftoppm", args: string[], input: Buffer): Buf
   return result.stdout;
 }
 
-function readOcr(input: Buffer, language: string): string {
+function readOcr(input: Buffer, language: string, wasm: boolean): string {
+  if (wasm) {
+    const worker = fileURLToPath(new URL("./ocr-wasm.js", import.meta.url));
+    const directory = mkdtempSync(join(tmpdir(), "cortex-ocr-data-"));
+    try {
+      const result = spawnSync(process.execPath, ["--max-old-space-size=256", worker, language, directory], {
+        input, timeout: 30_000, maxBuffer: 1024 * 1024, windowsHide: true, shell: false,
+      });
+      if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") throw new Error("Offline OCR timed out");
+      if (result.status === 2) throw new Error("Install tesseract.js and the requested @tesseract.js-data language packages");
+      if (result.error || result.status !== 0) throw new Error("Offline OCR could not read the image");
+      return result.stdout.toString("utf8");
+    } finally {
+      for (const name of readdirSync(directory)) unlinkSync(join(directory, name));
+      rmdirSync(directory);
+    }
+  }
   return run("tesseract", ["stdin", "stdout", "-l", language], input).toString("utf8");
 }
 
-function readPdf(input: Buffer, language: string): { text: string; page: number }[] {
+function readPdf(input: Buffer, language: string, wasm: boolean): { text: string; page: number }[] {
   const directory = mkdtempSync(join(tmpdir(), "cortexdb-ocr-"));
   try {
     run("pdftoppm", [
@@ -44,14 +61,14 @@ function readPdf(input: Buffer, language: string): { text: string; page: number 
     })).filter(({ page }) => Number.isInteger(page)).sort((a, b) => a.page - b.page);
     if (!files.length) throw new Error("PDF produced no pages");
     if (files.length > maxPages) throw new Error(`PDF has more than ${maxPages} OCR pages; split it before importing`);
-    return files.map(({ name, page }) => ({ page, text: readOcr(readFileSync(join(directory, name)), language) }));
+    return files.map(({ name, page }) => ({ page, text: readOcr(readFileSync(join(directory, name)), language, wasm) }));
   } finally {
     for (const name of readdirSync(directory)) unlinkSync(join(directory, name));
     rmdirSync(directory);
   }
 }
 
-export function captureOcr(paths: string[], language: string, now = Date.now()): DocumentImportResult {
+export function captureOcr(paths: string[], language: string, now = Date.now(), wasm = false): DocumentImportResult {
   const result: DocumentImportResult = { read: [], skipped: [], candidates: [] };
   const seen = new Set<string>();
   for (const path of new Set(paths.map(resolveCapturePath))) {
@@ -60,12 +77,14 @@ export function captureOcr(paths: string[], language: string, now = Date.now()):
       const format = extname(path).toLowerCase();
       if (!(imageFormats.has(format) || format === ".pdf")) throw new Error("expected a PNG, JPEG, BMP or PDF file");
       const input = readBoundedFile(path, maxBytes, "file exceeds the 10 MiB OCR cap");
-      const pages = format === ".pdf" ? readPdf(input, language) : [{ text: readOcr(input, language), page: 1 }];
+      const pages = format === ".pdf" ? readPdf(input, language, wasm) : [{ text: readOcr(input, language, wasm), page: 1 }];
       if (!pages.some(({ text }) => text.trim())) throw new Error("OCR found no text");
       result.read.push(label);
       for (const { page, text } of pages) {
         const source = format === ".pdf" ? `${label}#page=${page}` : label;
-        result.candidates.push(...extractFileCandidates(text, source, now, undefined, seen).map((candidate) => ({
+        // Tesseract inserts spaces between individual Han glyphs. Preserve line and Latin word boundaries.
+        const normalized = text.replace(/(\p{Script=Han})[ \t]+(?=[\p{Script=Han}，。；：！？])/gu, "$1");
+        result.candidates.push(...extractFileCandidates(normalized, source, now, undefined, seen).map((candidate) => ({
           ...candidate,
           confidence: Math.min(candidate.confidence, 0.5),
           because: `${candidate.because}; local OCR transcription`,

@@ -62,7 +62,20 @@ Start a local OpenAI-compatible server with the requested model installed. The c
 cortexdb capture-ocr ./scan.pdf ./whiteboard.png --lang eng+chi_sim
 ```
 
-Install Tesseract and the requested language data locally. PDF inputs also require Poppler's `pdftoppm` on PATH. The command accepts PNG, JPEG, BMP and PDFs. It processes up to 20 files, caps input at 10 MiB per file, and limits PDFs to 12 pages. Results contain reviewable candidates with source paths and PDF page numbers. Intermediate PDF images are removed after processing. [Tesseract language options](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html) · [Poppler rendering options](https://manpages.debian.org/bookworm/poppler-utils/pdftoppm.1.en.html)
+The default native engine requires Tesseract and the requested language data locally. PDF inputs also require Poppler's `pdftoppm` on PATH. The command accepts PNG, JPEG, BMP and PDFs. It processes up to 20 files, caps input at 10 MiB per file, and limits PDFs to 12 pages. Results contain reviewable candidates with source paths and PDF page numbers. Intermediate PDF images are removed after processing. [Tesseract language options](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html) · [Poppler rendering options](https://manpages.debian.org/bookworm/poppler-utils/pdftoppm.1.en.html)
+
+For machines without the Tesseract executable, install the optional offline WebAssembly engine and language packs in a private tools directory. The CLI resolves the packages through Node's module search path. The WebAssembly engine still needs Poppler for PDF input.
+
+```sh
+npm install --prefix ./ocr-tools --ignore-scripts tesseract.js@7.0.0 @tesseract.js-data/eng@1.0.0 @tesseract.js-data/chi_sim@1.0.0
+export NODE_PATH="$PWD/ocr-tools/node_modules"
+cortexdb capture-ocr ./scan.png --ocr-engine wasm --lang eng+chi_sim --queue --db ./notes.db
+```
+
+In PowerShell use `$env:NODE_PATH = (Resolve-Path ./ocr-tools/node_modules).Path` in place of the export. The worker loads local language files without CDN lookup, runs in a separate process with a 30-second deadline per image or page, and leaves its candidates pending. Adjacent Chinese characters split by horizontal OCR whitespace are rejoined before extraction. Preserve the source image for manual verification.
+
+To reproduce the bilingual integration check from a built checkout, run `node scripts/check-ocr.mjs` with the same NODE_PATH. Use `--image-only` if Poppler is absent. The fixture tests two sentences, with no claim about noisy scans, handwriting or general OCR accuracy.
+
 
 ## Import and export Markdown in Inspector
 

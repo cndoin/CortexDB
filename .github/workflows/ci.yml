@@ -100,6 +100,17 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: python3 -B -m unittest discover -s sdk/python -p 'test_*.py'
 
+      - name: Verify offline bilingual OCR and candidate review
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ocr" --ignore-scripts --no-audit --no-fund tesseract.js@7.0.0 @tesseract.js-data/eng@1.0.0 @tesseract.js-data/chi_sim@1.0.0
+          export NODE_PATH="$RUNNER_TEMP/ocr/node_modules"
+          if command -v pdftoppm >/dev/null; then
+            node scripts/check-ocr.mjs
+          else
+            node scripts/check-ocr.mjs --image-only
+          fi
+
       - name: Verify systemd project units and configuration
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: |

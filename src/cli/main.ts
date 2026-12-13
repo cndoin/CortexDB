@@ -723,12 +723,14 @@ async function captureLocalCandidatesCommand(args: ParsedArgs): Promise<void> {
 
 async function captureOcrCommand(args: ParsedArgs): Promise<void> {
   const { captureOcr, OCR_LANGUAGE } = await import("../ingest/ocr.js");
+  const engine = args.flags.get("ocr-engine") ?? "native";
+  if (engine !== "native" && engine !== "wasm") fail("--ocr-engine must be native or wasm");
   const language = flagString(args.flags, "lang") ?? (args.flags.has("lang") ? "" : "eng");
   if (!args.positionals.length || args.positionals.length > 20 || !OCR_LANGUAGE.test(language)) {
-    fail("usage: cortexdb capture-ocr <image-or-pdf...> [--lang eng+chi_sim] (1–20 files)");
+    fail("usage: cortexdb capture-ocr <image-or-pdf...> [--lang eng+chi_sim] [--ocr-engine native|wasm] (1–20 files)");
   }
   await emitCapture(args, async () => {
-    const result = captureOcr(args.positionals, language);
+    const result = captureOcr(args.positionals, language, Date.now(), engine === "wasm");
     if (!result.read.length) process.exitCode = 1;
     return result;
   });
@@ -1583,7 +1585,7 @@ function helpCommand(): void {
   line(`  project-init      Create private project credentials (--dir, --tenant, --project, --require-review, --systemd)`);
   line(`  mcp-proxy         Use a shared CortexDB from a stdio client without opening SQLite`);
   line(`  capture-local-model  Select candidate lines with an installed local language model`);
-  line(`  capture-ocr    Extract candidates from local scans or images (<path...>, --lang)`);
+  line(`  capture-ocr    Extract candidates from local scans or images (<path...>, --lang, --ocr-engine)`);
   line(`  capture-git-diff  Capture local commit file and line counts ([HEAD|commit ...], --repo)`);
   line(`  db-merge       Preview or apply a manual duplicate merge (--db, --keep, --apply)`);
   line(`  db-consolidate  Report duplicates and retention actions (--db, --policy, --archive, --interval-ms, --semantic)`);

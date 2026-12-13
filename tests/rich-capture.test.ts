@@ -56,3 +56,16 @@ test("compiled CLI extracts PDF and DOCX facts locally and reports malformed fil
   assert.doesNotMatch(queued.stdout, /silver index|ivory queue/);
   assert.equal(JSON.parse(queued.stdout).review.created, report.candidates.length);
 });
+
+test("offline OCR rejects invalid engines, invalid language paths and unavailable local packs", () => {
+  const cli = resolve("dist/cli.js");
+  const run = (...args: string[]) => spawnSync(process.execPath,
+    [cli, "capture-ocr", "tests/fixtures/ocr-bilingual.png", ...args], { encoding: "utf8", timeout: 15000 });
+  assert.match(run("--ocr-engine", "unknown").stderr, /native or wasm/);
+  assert.match(run("--ocr-engine", "wasm", "--lang", "../eng").stderr, /usage/);
+  const missing = run("--ocr-engine", "wasm", "--lang", "missingfixture");
+  assert.equal(missing.status, 1);
+  const report = JSON.parse(missing.stdout);
+  assert.deepEqual(report.candidates, []);
+  assert.match(report.skipped[0].reason, /language packages/);
+});
