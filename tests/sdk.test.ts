@@ -10,6 +10,7 @@
  * the same rejected promise as a dead socket is how a caller ends up retrying a typo.
  */
 
+import { listenHttp } from "../src/mcp/listen.js";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -21,11 +22,9 @@ import { startHttpTransport, type RunningHttpTransport } from "../src/mcp/http.j
 
 it("interrupts an in-flight handshake on caller cancellation", { timeout: 5000 }, async () => {
   const { createServer } = await import("node:http");
-  const { once } = await import("node:events");
   const controller = new AbortController();
   const server = createServer(() => controller.abort());
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  await listenHttp(server, "127.0.0.1", 0);
   try {
     const address = server.address();
     assert.ok(address && typeof address !== "string");

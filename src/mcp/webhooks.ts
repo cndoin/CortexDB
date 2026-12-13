@@ -230,12 +230,14 @@ export class WebhookDispatcher {
       try {
         const response = await this.fetchImpl(subscription.url, {
           method: "POST",
+          redirect: "manual",
           headers,
           body,
           signal: AbortSignal.timeout(this.timeoutMs),
         });
         if (response.ok) this.counts.delivered += 1;
         else this.counts.rejected += 1;
+        await response.body?.cancel().catch(() => undefined);
       } catch {
         // A failed delivery is counted and dropped. No retry: a retry queue is a second store with its own durability
         // problem, and the plan's scope for this feature is notification, not message delivery.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
+import { listenHttp } from "../src/mcp/listen.js";
 import { execFile } from "node:child_process";
-import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -34,8 +34,7 @@ test("local line selection queues only screened source lines and rejects invente
     if (!replies.length) res.writeHead(503).end();
     else res.end(replies.shift());
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  await listenHttp(server, "127.0.0.1", 0);
   t.after(() => { server.closeAllConnections(); server.close(); });
   const addr = server.address();
   assert.ok(addr && typeof addr !== "string");

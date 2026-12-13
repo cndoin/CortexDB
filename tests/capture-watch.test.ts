@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { listenHttp } from "../src/mcp/listen.js";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -211,8 +212,7 @@ test("remote review honors rate limits, preserves retry IDs and rejects invalid 
     if (ids.length === 1) res.writeHead(429, { "retry-after": "1" }).end();
     else res.end(replies.shift());
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  await listenHttp(server, "127.0.0.1", 0);
   t.after(() => { server.closeAllConnections(); server.close(); });
   const address = server.address();
   assert.ok(address && typeof address !== "string");

@@ -18,6 +18,7 @@
  *
  * Each of those is a test below, and each was verified by breaking the implementation.
  */
+import { listenHttp } from "../src/mcp/listen.js";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -229,6 +230,28 @@ describe("webhook dispatch", () => {
 });
 
 describe("webhooks, wired into the REST server", () => {
+  it("does not forward an opted-in body or signature to a redirected URL", async () => {
+    const paths: string[] = [];
+    const receiver = createServer((req, res) => {
+      paths.push(req.url!);
+      req.resume();
+      if (req.url === "/hook") res.writeHead(307, { location: "/other" }).end();
+      else res.writeHead(204).end();
+    });
+    await listenHttp(receiver, "127.0.0.1", 0);
+    try {
+      const port = (receiver.address() as { port: number }).port;
+      const hooks = new WebhookDispatcher();
+      hooks.subscribe({ id: "redirect", url: `http://127.0.0.1:${port}/hook`, includeContent: true, secret: "fixture" });
+      hooks.emit(event(), "fixture content");
+      await hooks.idle();
+      assert.deepEqual(paths, ["/hook"]);
+      assert.equal(hooks.stats().rejected, 1);
+    } finally {
+      receiver.close();
+    }
+  });
+
   it("notifies after a write, without content for a subscription that did not opt in", async () => {
     // The end-to-end property, which unit tests on the dispatcher cannot establish: that a real write through a real HTTP
     // route actually reaches a real receiver, and that the privacy default survives the wiring.
@@ -241,11 +264,20 @@ describe("webhooks, wired into the REST server", () => {
         res.writeHead(204).end();
       });
     });
-    await new Promise<void>((resolve) => receiver.listen(0, "127.0.0.1", () => resolve()));
-    const receiverPort = (receiver.address() as { port: number }).port;
+    const receiverPort = await listenHttp(receiver, "127.0.0.1", 0);
 
     const service = new MemoryService({ dbPath: ":memory:", config: { ...DEFAULT_CONFIG, now: NOW } });
-    const webhooks = new WebhookDispatcher();
+    const failures: string[] = [];
+    const webhooks = new WebhookDispatcher({
+      fetchImpl: async (url, init) => {
+        try {
+          return await fetch(url, init);
+        } catch (error) {
+          failures.push(String(error instanceof Error ? error.cause ?? error.message : error));
+          throw error;
+        }
+      },
+    });
     webhooks.subscribe({ id: "plain", url: `http://127.0.0.1:${receiverPort}/plain` });
     webhooks.subscribe({
       id: "opted",
@@ -277,7 +309,8 @@ describe("webhooks, wired into the REST server", () => {
       const saved = (await response.json()).result as { content: string; commit: { id: number; hash: string } };
 
       await webhooks.idle();
-      assert.equal(received.length, 2, "one delivery per subscription");
+      assert.equal(received.length, 2, "one delivery per subscription " +
+        JSON.stringify({ receiverPort, stats: webhooks.stats(), failures }));
 
       const plain = received.find((entry) => String(entry.headers.host) !== undefined && entry.body.content === undefined);
       const opted = received.find((entry) => entry.body.content !== undefined);
@@ -327,8 +360,7 @@ describe("webhooks, wired into the REST server", () => {
         res.writeHead(204).end();
       });
     });
-    await new Promise<void>((resolve) => receiver.listen(0, "127.0.0.1", () => resolve()));
-    const receiverPort = (receiver.address() as { port: number }).port;
+    const receiverPort = await listenHttp(receiver, "127.0.0.1", 0);
 
     const service = new MemoryService({ dbPath: ":memory:", config: { ...DEFAULT_CONFIG, now: NOW } });
     const webhooks = new WebhookDispatcher();
