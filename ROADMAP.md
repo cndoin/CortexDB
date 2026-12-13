@@ -84,7 +84,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 - **覆盖率首次量化（历史记录，非当前值）**：那一刻测得核心行 92.40% / 分支 89.34% / 函数 92.41%，补上 `maintenance.ts`、`handlers.ts`、`redirect-index.ts` 三处真实缺口，并修掉 `optionalInstant` 拒绝 epoch 毫秒的缺陷。**当前值见上表与 DEVELOPMENT_STATUS.md**；保留这条是因为它是「覆盖率第一次被真正测量」这个事实的记录，而不是因为它还是现状。
 ## 评测与发布门槛
 
-- 回归保留 510 条查询。已有 LongMemEval_S、LoCoMo、中文 T2、Git 历史回放和 MemoryAgentBench 部分检索结果，详见 DEVELOPMENT_STATUS.md。BEAM、PersonaMem、HaluMem 及真实编码任务成功率仍待验收。
+- 回归保留 510 条查询。已有 LongMemEval_S、LoCoMo、中文 T2、Git 历史回放和 MemoryAgentBench 部分检索结果，详见 DEVELOPMENT_STATUS.md。BEAM 1M、PersonaMem 32K、HaluMem Medium 已完成检索或选项排序诊断，长对话证据不足判定、生成答案及真实编码任务成功率仍待验收。
 - 保留长上下文、BM25、向量和静态 PPR 作为比较基线。分开记录检索质量、任务成功率、数据摄取、Token 成本、p95、内存和磁盘。
 - 目标为合成 Recall@10 ≥98%、规则召回 ≥95%，在测试覆盖范围内已知过期事实泄漏为 0。核心热查询 P95 目标为 1 万条 ≤10 ms、10 万条 ≤20 ms、100 万条 ≤100 ms。Token 消耗目标为同等任务成功率下降低 30–50%。
 - 验收还包括关键权限与事务测试全部通过、核心分支覆盖率 ≥90%、轻量冷启动 ≤2 秒、空闲内存 ≤100 MB，以及连续运行 168 小时。记录硬件、查询形态、缓存和并发配置。

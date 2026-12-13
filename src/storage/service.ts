@@ -423,9 +423,13 @@ export class MemoryService {
   }
 
   async queryAsync(text: string, options?: { topK?: number; now?: number; seedMode?: SynPPRConfig["seedMode"]; signal?: AbortSignal }): Promise<RetrievalTrace & { embeddingModel?: string }> {
+    return (await this.querySnapshotAsync(text, options)).trace;
+  }
+
+  async querySnapshotAsync(text: string, options?: Parameters<MemoryService["queryAsync"]>[1]) {
     options?.signal?.throwIfAborted();
     const neural = this.neural;
-    if (!neural) return this.query(text, options);
+
 
     // Capture one consistent graph and its content. Awaiting the model cannot mix vectors
     // from an older revision with a graph rebuilt by a concurrent write.
@@ -434,13 +438,17 @@ export class MemoryService {
       ...this.config,
       now: options?.now ?? this.fixedNow ?? Date.now(),
       topK: options?.topK ?? this.config.topK,
-      seedMode: options?.seedMode ?? this.config.seedMode,
+      seedMode: neural ? options?.seedMode ?? this.config.seedMode : this.config.seedMode,
     };
+    if (!neural) return { nodes: corpus.nodes, trace: retrieve(corpus, text, { config }) };
     const encoded = await this.encodeQuery(corpus, text, neural, options?.signal);
     options?.signal?.throwIfAborted();
     return {
-      ...retrieve(encoded.corpus, text, { config, queryEmbedding: encoded.queryEmbedding }),
-      embeddingModel: neural.embedder.model,
+      nodes: corpus.nodes,
+      trace: {
+        ...retrieve(encoded.corpus, text, { config, queryEmbedding: encoded.queryEmbedding }),
+        embeddingModel: neural.embedder.model,
+      },
     };
   }
 
@@ -1434,8 +1442,7 @@ export class MemoryService {
 
   async compileBlendedForResponse(text: string, options: CompilerV2Options & { now?: number; topK?: number; signal?: AbortSignal }) {
     const now = this.clock(options.now);
-    const nodes = this.indexed.nodes;
-    const trace = await this.queryAsync(text, { now, topK: options.topK, seedMode: "blended", signal: options.signal });
+    const { nodes, trace } = await this.querySnapshotAsync(text, { now, topK: options.topK, seedMode: "blended", signal: options.signal });
     return compileResponseBudget(this.withGuardrails(trace.ranked, now, nodes), options);
   }
 

@@ -132,6 +132,9 @@ function routeForce(mode: RetrievalMode) {
  * who wanted ids paid for a token-budgeted envelope -- and hid the distinction that matters: search says
  * what the store knows, context fits it into what you can afford.
  */
+// Every index rebuild creates a new node map. Scope the vocabulary to that
+// snapshot so reviews and tenant-scoped searches never share vocabulary.
+const vocabularies = new WeakMap<object, Set<string>>();
 export type SearchPayload = Awaited<ReturnType<typeof searchInProcess>>;
 
 export const search = async (input: Record<string, unknown>, context: HandlerContext): Promise<SearchPayload> => {
@@ -177,13 +180,17 @@ async function searchInProcess(input: Record<string, unknown>, { service, now, c
       })
     : undefined;
   const legacy = mode === "auto" ? service.routeQuery(query, { topK, now: asOf ?? now, latencyBudgetMs }) : undefined;
-  const trace = routed ? undefined : legacy?.trace ??
-    await service.queryAsync(query, { topK, now: asOf ?? now, seedMode: "blended", signal });
+  const snapshot = routed || legacy ? undefined :
+    await service.querySnapshotAsync(query, { topK, now: asOf ?? now, seedMode: "blended", signal });
+  const trace = legacy?.trace ?? snapshot?.trace;
   const plan = routed?.plan ?? legacy?.plan;
   const ranked = routed?.ranked ?? trace!.ranked;
-  const tookMs = performance.now() - started;
-
-  const nodes = routed?.nodes ?? service.indexed.nodes;
+  const nodes = routed?.nodes ?? snapshot?.nodes ?? service.indexed.nodes;
+  let vocabulary = vocabularies.get(nodes);
+  if (!vocabulary) {
+    vocabulary = corpusVocabulary(nodes.values());
+    vocabularies.set(nodes, vocabulary);
+  }
   const answerability = assessAnswerability(
     query,
     routed?.fused ?? ranked.map((entry) => ({
@@ -191,7 +198,7 @@ async function searchInProcess(input: Record<string, unknown>, { service, now, c
       score: entry.score,
       contributions: [{ path: entry.via ?? "graph", rank: 0, contribution: entry.score }],
     })),
-    { nodes, vocabulary: corpusVocabulary(nodes.values()) },
+    { nodes, vocabulary },
   );
 
   return {
@@ -222,7 +229,7 @@ async function searchInProcess(input: Record<string, unknown>, { service, now, c
       reasons: plan.reasons,
       ...(routed ? { execution: routed.execution } : {}),
     },
-    took_ms: Number(tookMs.toFixed(2)),
+    took_ms: Number((performance.now() - started).toFixed(2)),
     error_bound: trace?.errorBound ?? null,
     count_mode: countTokens ? "tokenizer" : "estimated",
   };

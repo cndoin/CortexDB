@@ -314,3 +314,19 @@ node --max-old-space-size=8192 --import tsx scripts/evaluate-mab.ts /data/tasks.
 ```
 
 The second command expects `Conflict_Resolution.parquet` and `Test_Time_Learning.parquet`. Each context has an independent database. RULER documents and numbered conflict facts are scored by normalized whole-phrase answer occurrence. Yes/no references are excluded. A hit may co-occur with an obsolete value, and matching a phrase does not demonstrate reasoning. For the five classification datasets, only the example text is indexed. The top result supplies a nearest-neighbor label, with top ten reported as an upper bound on label availability. The recommendation subset, model generation and official answer grading are outside these diagnostics.
+
+## Replay persona, update and long conversation diagnostics
+
+Download the named files into a separate local directory. The preparation scripts and HaluMem runner check the pinned SHA-256 values. Use Python 3.10+ with DuckDB and run the commands from the repository root. Keep the intermediate data private.
+
+- [PersonaMem v1](https://huggingface.co/datasets/bowen-upenn/PersonaMem-v1/tree/a8076d5608c93ba2a28983cd78aa99b01a163ae7) uses `questions_32k.csv` and `shared_contexts_32k.jsonl`. Each prefix ends before the specified index. Only user messages enter the index. Score all four options by TF-IDF cosine against the question alone or the question plus the top ten retrieved messages. The IDF table comes from the available prefix in all conditions. Ties select the first option.
+- [HaluMem Medium](https://huggingface.co/datasets/IAAR-Shanghai/HaluMem/tree/cb04336aa1b732d4b24f5186c552456b4099806e) uses `HaluMem-Medium.jsonl`. Each person gets an independent store. Replay annotated memory points as semantic facts in session order with a logical clock. Apply only exact references to active originals. Score source evidence IDs after each session. Missing links, inactive evidence and retired hits are counted separately. The Memory Boundary group measures the search verdict only. This does not measure automatic extraction or generated hallucinations.
+- [BEAM](https://huggingface.co/datasets/Mohammadta/BEAM/tree/3205395e897e7318c7b094ef4e6047b9b82dbb03/data) uses `1M-00000-of-00001.parquet`. Index both roles for each conversation independently, excluding probes and reference answers. Flatten nested source IDs into sets and compute macro Recall@10 over queries with unambiguous evidence. Queries referencing repeated source IDs still run but do not contribute to recall. The dataset split name describes conversation scale, not a count of database rows.
+
+```sh
+python scripts/prepare-persona.py /data /data/persona.json
+node --import tsx scripts/evaluate-persona.ts /data/persona.json /data/persona-results.json
+node --import tsx scripts/evaluate-halumem.ts /data/HaluMem-Medium.jsonl /data/halumem-results.json
+python scripts/prepare-beam.py /data/1M-00000-of-00001.parquet /data/beam.jsonl
+node --max-old-space-size=8192 --import tsx scripts/evaluate-beam.ts /data/beam.jsonl /data/beam-results.json
+```

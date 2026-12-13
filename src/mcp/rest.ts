@@ -25,6 +25,7 @@
  *
  */
 
+import { listenHttp } from "./listen.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 
@@ -574,16 +575,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     notify();
   }
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(options.port ?? 0, host, () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
-
-  const address = server.address();
-  const port = typeof address === "object" && address !== null ? address.port : (options.port ?? 0);
+  const port = await listenHttp(server, host, options.port ?? 0);
 
   return {
     server,

@@ -209,6 +209,28 @@ export interface AnswerabilityReport {
   summary: string;
 }
 
+// A subject match alone says nothing about the property being requested.
+// Limit the heuristic to short, explicit attribute questions. Open-ended
+// requests and broader semantic paraphrases keep the general scoring path.
+function requestedAttribute(query: string): { subject: string; terms: string[] } | undefined {
+  const text = query.trim();
+  if (text.length > 180) return;
+  const english = /^(?:what|which) (?:is|was|are|were) ([^?]{1,80})['’]s ([\p{L}\p{N} -]{2,52})[?]?$/iu.exec(text);
+  if (english && !/\b(?:and|or)\b/i.test(english[2])) {
+    const phrase = english[2].replace(/^(?:current|latest|previous|new|former)\s+/i, "");
+    const terms = tokenize(phrase.split(/\s+(?:at|on|in|for|as|during|before|after|when|according)\s+/i)[0]);
+    if (terms.length && terms.length <= 3) {
+      const subject = /^[A-Z][a-z]+(?: [A-Z][a-z]+){0,2}$/.test(english[1]) ? english[1] : "";
+      return { subject, terms };
+    }
+  }
+  const chinese = /^([^的？?]{1,40})的([\p{Script=Han}]{2,8}?)是(?:什么|多少|哪[个位天年])(?:[？?])?$/u.exec(text);
+  if (chinese) return {
+    subject: /^(?:我|你|他|她|我们|用户)$/.test(chinese[1]) ? "" : chinese[1],
+    terms: lexicalTokens(chinese[2]),
+  };
+}
+
 /**
  * Decide whether the corpus can answer the question at all.
  *
@@ -277,15 +299,31 @@ export function assessAnswerability(
   //
   // Coverage of zero is not a weak signal; it is proof that the question cannot be answered from this store.
   const zeroCoverage = tokens.length > 0 && coverage === 0;
+  const attribute = requestedAttribute(query);
+  const unsupported = attribute && !ranked.some(({ id }) => {
+    const node = corpus.nodes.get(id);
+    if (!node) return false;
+    const terms = new Set(lexicalTokens(node.content).map(porterStem));
+    const subject = lexicalTokens(attribute.subject);
+    const sameSubject = !subject.length || (/\p{Script=Han}/u.test(attribute.subject)
+      ? node.content.includes(attribute.subject)
+      : subject.every(term => terms.has(porterStem(term))));
+    return sameSubject && attribute.terms.every(term => terms.has(porterStem(term)));
+  });
+  if (unsupported) {
+    signals.coverage.fired = true;
+    signals.coverage.note += "; no returned item supports the requested subject and attribute: " + attribute.terms.join(" ");
+  }
 
   const verdict: Answerability =
-    ranked.length === 0 || zeroCoverage || fired >= 2 ? "INSUFFICIENT" : fired === 1 ? "WEAK" : "ANSWERABLE";
+    ranked.length === 0 || zeroCoverage || unsupported || fired >= 2 ? "INSUFFICIENT" : fired === 1 ? "WEAK" : "ANSWERABLE";
 
   return {
     verdict,
     signals,
     missing_terms: missing,
     summary:
+      unsupported ? "The retrieved evidence does not establish the requested attribute: " + attribute.terms.join(" ") :
       verdict === "ANSWERABLE"
         ? "the corpus contains the query's distinctive terms and the ranking separates a top candidate"
         : verdict === "WEAK"

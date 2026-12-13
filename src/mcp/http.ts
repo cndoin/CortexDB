@@ -19,6 +19,7 @@
  * With tenancy enabled, a project credential selects the isolated store and owns the session.
  */
 
+import { listenHttp } from "./listen.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, timingSafeEqual, randomBytes } from "node:crypto";
 
@@ -249,16 +250,7 @@ export async function startHttpTransport(
     await transport.handleRequest(req, res, body);
   }
 
-  await new Promise<void>((resolve, reject) => {
-    httpServer.once("error", reject);
-    httpServer.listen(options.port, host, () => {
-      httpServer.removeListener("error", reject);
-      resolve();
-    });
-  });
-
-  const address = httpServer.address();
-  const actualPort = typeof address === "object" && address !== null ? address.port : options.port;
+  const actualPort = await listenHttp(httpServer, host, options.port ?? 0);
 
   return {
     port: actualPort,
