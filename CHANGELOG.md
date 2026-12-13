@@ -2,6 +2,10 @@
 
 ## Unreleased (next/cortexdb-v2)
 
+### Changed
+
+- The preview package is now `@cndoin/cortexdb`. Update Node imports and install from the V2 Git branch until registry publication. The `cortexdb` CLI and MCP server name stay the same.
+
 ### Fixed
 
 - Retention previews now distinguish reversible archive actions from permanent removal. Empty durations and malformed topic scopes return validation errors.

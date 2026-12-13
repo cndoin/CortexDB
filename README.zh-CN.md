@@ -5,9 +5,12 @@
 CortexDB 用 SQLite + MCP 给 AI Agent 提供长期记忆：事实有有效期和修订历史，规则不会被检索遗漏而失效，
 上下文在 Token 预算内编译，删掉的数据真的删掉。默认在本地运行，不需要任何付费 API。
 
+使用 Node.js 22 及以上版本和 Git。npm 上的无作用域同名包属于其他项目。当前预览版从开发分支安装，命令名仍为 `cortexdb`。
+
 ```bash
-npx cortexdb install     # 写入 Agent 配置
-npx cortexdb mcp         # 启动 MCP 服务器（stdio）
+npm install -g "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"
+cortexdb install     # 写入 Agent 配置
+cortexdb mcp         # 启动 MCP 服务器（stdio）
 ```
 
 ---
@@ -121,7 +124,7 @@ const check = await cortex.verify("reorder the imports in main.ts");
 需要 Node.js **22 或更新版本**。
 
 ```bash
-npm install -g cortexdb
+npm install -g "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"
 cortexdb install          # 自动检测并写入已安装 Agent 的配置
 cortexdb install --dry-run # 只显示会改什么，不动文件
 ```
@@ -134,7 +137,7 @@ cortexdb install --dry-run # 只显示会改什么，不动文件
 stdio 是一个进程一个库。多个 Agent 想共享同一份记忆时用 HTTP：
 
 ```bash
-CORTEXDB_HTTP_PORT=7777 CORTEXDB_HTTP_TOKEN=your-secret npx cortexdb mcp
+CORTEXDB_HTTP_PORT=7777 CORTEXDB_HTTP_TOKEN=your-secret cortexdb mcp
 ```
 
 它拒绝无令牌的非回环绑定，令牌常量时间比对，请求体有上限。**令牌是一个共享秘密，不是身份**——没有按用户
@@ -143,7 +146,8 @@ CORTEXDB_HTTP_PORT=7777 CORTEXDB_HTTP_TOKEN=your-secret npx cortexdb mcp
 ### 嵌入到代码里
 
 ```ts
-import { CortexClient, ToolError } from "cortexdb";
+// npm install "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"
+import { CortexClient, ToolError } from "@cndoin/cortexdb";
 
 const cortex = new CortexClient({ url: "http://127.0.0.1:7777/mcp", token: "your-secret" });
 

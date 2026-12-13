@@ -20,21 +20,18 @@ An agent's memory is not a document store. Facts get *corrected*, vocabularies *
 
 ---
 
-## Supported agents & 10-second setup
+## Install the V2 preview
+
+Use Node.js 22 or later and Git. The unscoped npm name belongs to a different project. This preview installs from the development branch and keeps a stable path for MCP clients.
 
 ```bash
-npx github:cndoin/CortexDB install      # works straight from GitHub, no clone
-npx github:cndoin/CortexDB init-rules   # teaches the agent WHEN to call the memory tools
+npm install -g "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"
+cortexdb install --dry-run
+cortexdb install
+cortexdb init-rules
 ```
 
-Because `dist/` is a build artifact and not committed, `package.json` carries a `prepare`
-script that compiles **only** the CLI and MCP bundle on install — roughly two seconds, not the
-Next.js web build. That is what makes the command above work on a machine that has never seen
-this repository.
-
-If you have already installed the package, the short forms are `npx cortexdb install` and
-`npx cortexdb ui`.
-
+For a local SDK dependency run `npm install "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"` in your Node project. Import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. The scoped package is a preview name. Registry publication is pending.
 
 `install` finds your agents by their standard config paths, backs up each file it touches as
 `<name>.<timestamp>.bak`, and prints what it changed. `init-rules` appends a fenced protocol
@@ -43,26 +40,26 @@ the second run reports `unchanged`.
 
 | Agent | Config file it writes | Format | One command |
 |---|---|---|---|
-| **Claude Code** | `~/.claude.json` | JSON | `npx cortexdb install --target claude-code` |
-| **OpenAI Codex CLI** | `~/.codex/config.toml` | TOML | `npx cortexdb install --target codex` |
-| **Cursor** | `~/.cursor/mcp.json` | JSON | `npx cortexdb install --target cursor` |
-| **Devin** | `%APPDATA%/devin/mcp_config.json` on Windows, `$XDG_CONFIG_HOME/devin/mcp_config.json` or `~/.config/devin/mcp_config.json` elsewhere | JSON | `npx cortexdb install --target devin` |
-| **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | JSON | `npx cortexdb install --target windsurf` |
-| **Cline** | `~/.cline/data/settings/cline_mcp_settings.json` or existing legacy VS Code settings | JSON | `npx cortexdb install --target cline` |
-| **Roo Code** | VS Code `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` | JSON | `npx cortexdb install --target roo-code` |
-| **GitHub Copilot** | `~/.copilot/mcp-config.json` or `$COPILOT_HOME/mcp-config.json` | JSON | `npx cortexdb install --target copilot` |
-| **Continue** | `.continue/mcpServers/cortexdb.json` in the current workspace | JSON | `npx cortexdb install --target continue --create` |
-| **Claude Desktop** | `claude_desktop_config.json` (OS-specific, below) | JSON | `npx cortexdb install --target claude-desktop` |
+| **Claude Code** | `~/.claude.json` | JSON | `cortexdb install --target claude-code` |
+| **OpenAI Codex CLI** | `~/.codex/config.toml` | TOML | `cortexdb install --target codex` |
+| **Cursor** | `~/.cursor/mcp.json` | JSON | `cortexdb install --target cursor` |
+| **Devin** | `%APPDATA%/devin/mcp_config.json` on Windows, `$XDG_CONFIG_HOME/devin/mcp_config.json` or `~/.config/devin/mcp_config.json` elsewhere | JSON | `cortexdb install --target devin` |
+| **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | JSON | `cortexdb install --target windsurf` |
+| **Cline** | `~/.cline/data/settings/cline_mcp_settings.json` or existing legacy VS Code settings | JSON | `cortexdb install --target cline` |
+| **Roo Code** | VS Code `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` | JSON | `cortexdb install --target roo-code` |
+| **GitHub Copilot** | `~/.copilot/mcp-config.json` or `$COPILOT_HOME/mcp-config.json` | JSON | `cortexdb install --target copilot` |
+| **Continue** | `.continue/mcpServers/cortexdb.json` in the current workspace | JSON | `cortexdb install --target continue --create` |
+| **Claude Desktop** | `claude_desktop_config.json` (OS-specific, below) | JSON | `cortexdb install --target claude-desktop` |
 | **Hermes / any other MCP client** | you edit it | JSON | see the snippet below |
 
-Run `npx cortexdb install --dry-run` to see what it would do, and `npx cortexdb doctor` to
+Run `cortexdb install --dry-run` to see what it would do, and `cortexdb doctor` to
 check the server path, the database location and which agents were detected.
 
 ### See what your agents actually remembered
 
 ```bash
-npx cortexdb ui              # http://localhost:3333
-npx cortexdb ui --port 4000  # somewhere else
+cortexdb ui              # http://localhost:3333
+cortexdb ui --port 4000  # somewhere else
 ```
 
 The memories Claude Code, Codex and Cursor write live in `~/.cortexdb/memory.db`. `ui` points
@@ -359,7 +356,7 @@ build prepares the CLI and Inspector. Run `node dist/cli.js ui` to open the Insp
 or `node dist/cli.js serve` to start REST. Run `node dist/cli.js install` when ready
 to write MCP configuration for the detected agents.
 
-For an installed npm package, `npx cortexdb init-rules` adds the memory instructions
+For an installed npm package, `cortexdb init-rules` adds the memory instructions
 to the current project. From the source checkout, use `node dist/cli.js init-rules`.
 
 For the engine itself:
@@ -466,7 +463,7 @@ The one-command path is at the top of this file. The manual equivalent, for any 
 }
 ```
 
-`npx cortexdb mcp` runs the same server on stdio without any config, which is the quickest
+`cortexdb mcp` runs the same server on stdio without any config, which is the quickest
 way to check that it starts on a machine where the paths are still unknown.
 
 | Tool | What it does |
@@ -637,11 +634,11 @@ it — it speaks MCP over HTTP to a server you start.
 
 ```bash
 # stdio is the default; setting a port switches to the HTTP transport.
-CORTEXDB_HTTP_PORT=7777 CORTEXDB_HTTP_TOKEN=secret npx cortexdb mcp
+CORTEXDB_HTTP_PORT=7777 CORTEXDB_HTTP_TOKEN=secret cortexdb mcp
 ```
 
 ```ts
-import { CortexClient, ToolError } from "cortexdb";
+import { CortexClient, ToolError } from "@cndoin/cortexdb";
 
 const cortex = new CortexClient({ url: "http://127.0.0.1:7777/mcp", token: "secret" });
 

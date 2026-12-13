@@ -82,7 +82,7 @@ jobs:
           mkdir -p /tmp/consumer && cd /tmp/consumer
           npm init -y > /dev/null
           npm install --ignore-scripts --no-audit --no-fund "$GITHUB_WORKSPACE/release-artifacts/$TARBALL" > /dev/null
-          node -e "import('cortexdb').then(m => {
+          node -e "import('@cndoin/cortexdb').then(m => {
             const names = Object.keys(m);
             if (!names.includes('CortexClient')) { console.error('CortexClient missing:', names); process.exit(1); }
             console.log('importable, exports:', names.length);
@@ -90,7 +90,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/scripts/check-stdio-sdk.mjs" .
           node check-stdio-sdk.mjs
           # And the CLI the package advertises must exist and answer.
-          npx cortexdb --version
+          ./node_modules/.bin/cortexdb --version
       - uses: actions/upload-artifact@v4
         with:
           name: cortexdb-npm-package

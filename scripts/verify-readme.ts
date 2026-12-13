@@ -284,6 +284,7 @@ for (const system of [...fair, ours]) {
 // promise: a developer who follows a wrong path concludes the tool is broken.
 {
   const packageJson = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    name: string;
     bin?: Record<string, string>;
     files?: string[];
     scripts?: Record<string, string>;
@@ -322,14 +323,20 @@ for (const system of [...fair, ours]) {
 
   // The one-command claim has to be the command that actually exists.
   must(
-    readme.includes("npx cortexdb install"),
-    "the README does not show `npx cortexdb install` as the one-command setup"
+    readme.includes("cortexdb install"),
+    "the README does not show `cortexdb install` as the one-command setup"
   );
   must(
-    readme.includes("npx cortexdb init-rules"),
-    "the README does not show `npx cortexdb init-rules`"
+    readme.includes("cortexdb init-rules"),
+    "the README does not show `cortexdb init-rules`"
   );
 
+  for (const document of [readme, readFileSync(join(root, "README.zh-CN.md"), "utf8")]) {
+    must(!/\bnpx cortexdb\b|npm install -g cortexdb\b/.test(document), "unscoped package belongs to another project");
+    must(document.includes('npm install -g "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"'),
+      "installation must select the V2 preview branch");
+  }
+  must(packageJson.name === "@cndoin/cortexdb", "unexpected npm package identity");
   // Zero-clone support is a claim about the repository, not about the local checkout: it only
   // holds if `prepare` compiles the bundle that `files[]` also ships the inputs for. Checking
   // both halves catches the failure where `prepare` exists but its inputs are excluded from
@@ -357,8 +364,8 @@ for (const system of [...fair, ours]) {
 
   // The README must point at the GitHub form, since that is the path that needs no clone.
   must(
-    readme.includes("npx github:cndoin/CortexDB install"),
-    "the README does not show `npx github:cndoin/CortexDB install`"
+    readme.includes('git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2'),
+    "the README must select the V2 preview branch"
   );
 
   // `cortexdb ui` is advertised in the commands table and the prose.

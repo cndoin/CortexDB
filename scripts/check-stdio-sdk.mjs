@@ -3,8 +3,8 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLocalClient } from "cortexdb/stdio";
-import { ToolError, TransportError } from "cortexdb";
+import { createLocalClient } from "@cndoin/cortexdb/stdio";
+import { ToolError, TransportError } from "@cndoin/cortexdb";
 
 const dir = mkdtempSync(join(tmpdir(), "cortex-stdio-"));
 try {

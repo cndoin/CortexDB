@@ -1,6 +1,6 @@
 # CortexDB — container image.
 #
-# WHAT THIS IMAGE IS FOR. The npm package is the normal install: `npx cortexdb mcp` needs Node and nothing
+# WHAT THIS IMAGE IS FOR. The npm package is the normal install: `cortexdb mcp` needs Node and nothing
 # else. A container exists for the case where you do not want Node on the host -- a shared memory server for
 # several agents on one machine, or a reproducible environment for the benchmark.
 #

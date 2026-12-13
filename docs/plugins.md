@@ -10,7 +10,7 @@ Install the package in a Node project. Save this example as `lookup.mjs`, then r
 `node lookup.mjs /absolute/path/project.db "billing timeout"`.
 
 ```js
-import { createLocalClient } from "cortexdb/stdio";
+import { createLocalClient } from "@cndoin/cortexdb/stdio";
 
 const [database, query] = process.argv.slice(2);
 const client = createLocalClient({
@@ -40,7 +40,7 @@ A timeout or cancellation may occur after a write was committed.
 ## Share a project across processes
 
 ```js
-import { CortexClient } from "cortexdb";
+import { CortexClient } from "@cndoin/cortexdb";
 
 const client = new CortexClient({
   url: "http://127.0.0.1:7777/mcp",
@@ -62,7 +62,7 @@ See [project isolation](project-isolation.md) for server setup.
 
 ## Transport contract
 
-A custom TypeScript `Transport` imported from `cortexdb` provides three methods.
+A custom TypeScript `Transport` imported from `@cndoin/cortexdb` provides three methods.
 
 | Method | Expected behavior |
 | --- | --- |

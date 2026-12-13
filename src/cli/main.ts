@@ -446,7 +446,7 @@ function installCommand(args: ParsedArgs): void {
     line(yellow("Heads up: this package is running from npm's npx cache."));
     line(dim("  The agent config points into that cache, which is temporary — `npm cache clean`"));
     line(dim("  removes it, and the server will then fail to start with a bare ENOENT."));
-    line(dim("  For a durable path: npm install -g cortexdb && cortexdb install"));
+    line(dim("  For a durable path: npm install -g \"git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2\" && cortexdb install"));
     line();
   }
 }
@@ -1649,12 +1649,12 @@ function helpCommand(): void {
   line(`  --db <path>       Database to inspect (default ${defaultDatabasePath()})`);
   line();
   line(bold("EXAMPLES"));
-  line(dim("  npx cortexdb install"));
-  line(dim("  npx cortexdb install --target cursor --create"));
-  line(dim("  npx cortexdb init-rules"));
-  line(dim("  npx cortexdb ui"));
-  line(dim("  npx cortexdb ui --port 4000"));
-  line(dim("  npx cortexdb doctor"));
+  line(dim("  cortexdb install"));
+  line(dim("  cortexdb install --target cursor --create"));
+  line(dim("  cortexdb init-rules"));
+  line(dim("  cortexdb ui"));
+  line(dim("  cortexdb ui --port 4000"));
+  line(dim("  cortexdb doctor"));
   line();
 }
 
