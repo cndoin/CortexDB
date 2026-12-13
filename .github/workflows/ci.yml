@@ -107,10 +107,18 @@ jobs:
           "$RUNNER_TEMP/cortex-frameworks/bin/python" -m pip install -r sdk/python/requirements-langchain.txt
           "$RUNNER_TEMP/cortex-frameworks/bin/python" -B sdk/python/check_langchain.py
 
+      - name: Select a supported interpreter for Hermes Agent
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        id: hermes-python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          update-environment: false
+
       - name: Verify Hermes MCP discovery and core tools
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: |
-          python3 -m venv "$RUNNER_TEMP/cortex-hermes"
+          "${{ steps.hermes-python.outputs.python-path }}" -m venv "$RUNNER_TEMP/cortex-hermes"
           "$RUNNER_TEMP/cortex-hermes/bin/python" -m pip install 'hermes-agent[mcp]==0.19.0'
           "$RUNNER_TEMP/cortex-hermes/bin/python" -B scripts/check-hermes.py
 
