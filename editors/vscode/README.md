@@ -12,3 +12,6 @@ For multiple projects, configure CortexDB’s tenant service and use a distinct 
 ## Install a development build
 
 From this directory, run `npm exec --yes --package=@vscode/vsce@4.1.1 -- vsce package --no-dependencies`. In VS Code, choose **Extensions: Install from VSIX** and select the generated file. [VS Code extension packaging](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)
+
+To pin a grant, set both `cortexdb.tenant` and `cortexdb.project` before saving the token.
+Switching either ID selects a separate SecretStorage entry. Upgrade the service before enabling this option, as older servers may ignore scope headers.

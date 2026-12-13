@@ -1,5 +1,11 @@
 # V2 验证状态
 
+## 2026-12-14 VS Code 工作区与项目隔离
+
+- Windows VS Code 1.146.0 在临时配置和工作区中加载开发扩展，真实 SecretStorage 保存令牌、保存选区、搜索、打开历史、切换项目后要求新令牌、错误项目令牌被服务端拦截。输入框、选择列表及提示由脚本处理。仅该测试实例使用 --disable-workspace-trust，扩展仍要求受信任工作区。
+- 复跑命令为 `npm run build:cli` 和 `node scripts/check-vscode.mjs [Code.exe路径]`。该测试不覆盖商店安装及手动交互。
+- c184e00 远端 CI 和发布预演通过。
+
 ## 2026-12-14 SDK 项目绑定
 
 - TypeScript MCP 和 Python REST 支持显式绑定租户和项目。真实 CLI 测试覆盖匹配、跨项目与跨租户令牌，单库 REST 拦截绑定请求。Node 1556 项通过，Python 23 项通过。

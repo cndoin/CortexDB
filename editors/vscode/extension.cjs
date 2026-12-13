@@ -21,18 +21,35 @@ function workspaceConnection(folder) {
     throw new Error("Configure an HTTPS endpoint or local HTTP endpoint without credentials or query parameters.");
   }
   const base = endpoint.href.replace(/\/+$/, "");
-  const scope = createHash("sha256").update(JSON.stringify([folder.uri.toString(), base])).digest("hex");
-  return { base, secretId: `project-token-${scope}`, topic: config.get("topic") };
+  const tenant = config.get("tenant");
+  const project = config.get("project");
+  const key = [folder.uri.toString(), base];
+  const headers = {};
+  if (tenant !== "" || project !== "") {
+    if (![tenant, project].every(id => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,62}$/.test(id))) {
+      throw new Error("Set both cortexdb.tenant and cortexdb.project to valid IDs.");
+    }
+    key.push(tenant, project);
+    headers["x-cortexdb-tenant"] = tenant;
+    headers["x-cortexdb-project"] = project;
+    headers["x-cortexdb-require-scope"] = "1";
+  }
+  const scope = createHash("sha256").update(JSON.stringify(key)).digest("hex");
+  return { base, headers, secretId: `project-token-${scope}`, topic: config.get("topic") };
 }
 
 async function request(context, connection, route, payload, cancellation) {
   const token = await context.secrets.get(connection.secretId);
+  if (!token && connection.headers["x-cortexdb-require-scope"]) {
+    throw new Error("Set the current workspace token with CortexDB: Set Project Token.");
+  }
   const deadline = AbortSignal.timeout(30_000);
   const response = await fetch(connection.base + route, {
     method: "POST",
     redirect: "error",
     signal: AbortSignal.any([cancellation, deadline]),
     headers: {
+      ...connection.headers,
       "content-type": "application/json",
       ...(token ? { authorization: `Bearer ${token}` } : {}),
     },
@@ -65,7 +82,7 @@ async function withProgress(title, work) {
     });
 }
 
-function activate(context) {
+function activate(context, dialogs = vscode.window) {
   const command = (name, action) => vscode.commands.registerCommand(name, async () => {
     if (!vscode.workspace.isTrusted) return;
     const editor = vscode.window.activeTextEditor;
@@ -73,13 +90,13 @@ function activate(context) {
       const folder = await pickWorkspace(editor);
       if (folder) await action(workspaceConnection(folder), folder, editor);
     } catch (error) {
-      await vscode.window.showErrorMessage(`CortexDB · ${error instanceof Error ? error.message : "Request failed."}`);
+      await dialogs.showErrorMessage(`CortexDB · ${error instanceof Error ? error.message : "Request failed."}`);
     }
   });
 
   context.subscriptions.push(
     command("cortexdb.setToken", async (connection, folder) => {
-      const token = await vscode.window.showInputBox({
+      const token = await dialogs.showInputBox({
         title: `CortexDB token for ${folder.name}`,
         prompt: `Endpoint ${connection.base}. Leave empty to clear the saved token.`,
         password: true,
@@ -90,11 +107,11 @@ function activate(context) {
       if (token === undefined) return;
       if (token.trim()) await context.secrets.store(connection.secretId, token.trim());
       else await context.secrets.delete(connection.secretId);
-      await vscode.window.showInformationMessage(token.trim() ? "CortexDB project token saved." : "CortexDB project token cleared.");
+      await dialogs.showInformationMessage(token.trim() ? "CortexDB project token saved." : "CortexDB project token cleared.");
     }),
 
     command("cortexdb.search", async (connection, folder) => {
-      const query = await vscode.window.showInputBox({
+      const query = await dialogs.showInputBox({
         title: `Search memory in ${folder.name}`,
         placeHolder: "Find a project decision or fact",
         validateInput: (input) => input.length > 4096 ? "Limit the query to 4,096 characters." : undefined,
@@ -106,10 +123,10 @@ function activate(context) {
       if (!result) return;
       const ranked = Array.isArray(result.ranked) ? result.ranked : [];
       if (!ranked.length) {
-        await vscode.window.showInformationMessage("CortexDB found no memories.");
+        await dialogs.showInformationMessage("CortexDB found no memories.");
         return;
       }
-      const chosen = await vscode.window.showQuickPick(ranked.map((hit) => ({
+      const chosen = await dialogs.showQuickPick(ranked.map((hit) => ({
         label: String(hit.content ?? hit.id).replace(/\s+/g, " ").slice(0, 120),
         description: String(hit.id),
         detail: String(hit.via ?? ""),
@@ -137,7 +154,7 @@ function activate(context) {
       const result = await withProgress(`Saving memory to ${folder.name}`, (signal) =>
         request(context, connection, "/v1/write", { content, topic: connection.topic, request_id: randomUUID() }, signal),
       );
-      if (result) await vscode.window.showInformationMessage("CortexDB saved the selection to project memory.");
+      if (result) await dialogs.showInformationMessage("CortexDB saved the selection to project memory.");
     }),
   );
 }

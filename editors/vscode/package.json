@@ -52,6 +52,18 @@
           "scope": "resource",
           "description": "Base URL of this workspace’s CortexDB REST service."
         },
+        "cortexdb.tenant": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "Expected tenant ID. Set together with cortexdb.project."
+        },
+        "cortexdb.project": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "Expected project ID for a multi-tenant server."
+        },
         "cortexdb.topic": {
           "type": "string",
           "default": "",
