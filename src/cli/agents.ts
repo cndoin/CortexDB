@@ -22,6 +22,7 @@ export type AgentId =
   | "codex"
   | "cursor"
   | "windsurf"
+  | "devin"
   | "cline"
   | "roo-code"
   | "copilot"
@@ -142,6 +143,16 @@ export function agentDefinitions(): AgentDefinition[] {
       hint: "Open Windsurf once to create ~/.codeium/windsurf, or pass --create.",
     },
     {
+      id: "devin",
+      label: "Devin",
+      format: "json",
+      candidates: [join(platform() === "win32"
+        ? process.env.APPDATA || join(homedir(), "AppData", "Roaming")
+        : process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
+        "devin", "mcp_config.json")],
+      hint: "Launch Devin once, then use --create for its user MCP configuration.",
+    },
+    {
       id: "cline",
       label: "Cline",
       format: "json",
@@ -234,6 +245,7 @@ export function normaliseAgentId(input: string): AgentId | "all" | null {
     cursor: "cursor",
     windsurf: "windsurf",
     codeium: "windsurf",
+    devin: "devin",
     cline: "cline",
     "roo-code": "roo-code",
     roo: "roo-code",

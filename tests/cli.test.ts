@@ -94,6 +94,14 @@ describe("JSON injection", () => {
     assert.throws(() => injectJsonServer(original.replace("stdio", "sse"), "cortexdb", entry), /not stdio/);
   });
 
+  it("targets distinct global settings for Devin and Windsurf", () => {
+    const devin = agentDefinitions().find(agent => agent.id === normaliseAgentId("Devin"))!;
+    const windsurf = agentDefinitions().find(agent => agent.id === normaliseAgentId("Windsurf"))!;
+    assert.ok(devin.candidates[0].endsWith(join("devin", "mcp_config.json")));
+    assert.ok(windsurf.candidates[0].endsWith(join(".codeium", "windsurf", "mcp_config.json")));
+    assert.notEqual(devin.candidates[0], windsurf.candidates[0]);
+  });
+
   it("prefers the Cline 4 profile and falls back to an existing legacy editor config", () => {
     const cline = agentDefinitions().find(item => item.id === "cline")!;
     assert.ok(cline.candidates[0].endsWith(join(".cline", "data", "settings", "cline_mcp_settings.json")));
@@ -547,12 +555,14 @@ describe("rules generation", () => {
 // ------------------------------------------------------------------ agent registry
 
 describe("agent registry", () => {
-  it("defines all nine agents with unique ids", () => {
+  it("defines each supported installation target exactly once", () => {
     const definitions = agentDefinitions();
     const ids = definitions.map((definition) => definition.id);
 
-    assert.equal(definitions.length, 9);
-    assert.equal(new Set(ids).size, 9);
+    assert.deepEqual(ids.sort(), [
+      "claude-code", "claude-desktop", "cline", "codex", "continue",
+      "copilot", "cursor", "devin", "roo-code", "windsurf",
+    ]);
   });
 
   it("gives every agent at least one candidate path", () => {
@@ -570,7 +580,7 @@ describe("agent registry", () => {
     );
 
     assert.equal(formats.codex, "toml");
-    for (const id of ["claude-code", "cursor", "windsurf", "cline", "roo-code", "copilot", "continue", "claude-desktop"]) {
+    for (const id of ["claude-code", "cursor", "windsurf", "devin", "cline", "roo-code", "copilot", "continue", "claude-desktop"]) {
       assert.equal(formats[id], "json", `${id} should be JSON`);
     }
   });

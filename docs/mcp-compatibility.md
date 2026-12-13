@@ -38,6 +38,7 @@ On 2026-12-13 the following clients connected over stdio to the compiled CortexD
 | --- | --- | --- |
 | Codex CLI `0.177.4` | `server/discover`, MCP `2026-07-28` | Codex App Server listed the thread's tools and called each with `mcpServer/tool/call`. |
 | Claude Code `2.1.341` | `server/discover`, MCP `2026-07-28` | Headless Claude Code loaded an explicit `--mcp-config` with `--strict-mcp-config`. |
+| Cursor Desktop `2.6.22` | `cursor-vscode`, `initialize`, MCP `2025-11-25` | Built-in `anysphere.cursor-mcp` discovered the user configuration and handled all nine calls through its MCP lease. |
 | Grok Build TUI `2.0.15` | `initialize` and `notifications/initialized`, MCP `2025-11-25` | Grok Build loaded the project's `.cursor/mcp.json`. Its actual tool calls identified the client as `Cursor`. |
 
 Claude Code and Grok Build received deterministic tool-selection responses from loopback model endpoints. Their own MCP runtimes negotiated the protocol and performed the calls against CortexDB and SQLite. This exercise covers local client compatibility. Cloud model sign-in and the Cursor desktop UI are outside the measured scope.
@@ -49,9 +50,17 @@ npm run build:cli
 node scripts/check-mcp-client.mjs codex /path/to/codex
 node scripts/check-mcp-client.mjs claude /path/to/claude
 node scripts/check-mcp-client.mjs grok /path/to/grok
+node scripts/check-cursor.mjs /path/to/Cursor.exe
+node scripts/check-cursor.mjs /path/to/Cursor.exe --wire
 node scripts/check-mcp-client.mjs codex /path/to/codex --hook
 node scripts/check-mcp-client.mjs claude /path/to/claude --hook
 ```
+
+Cursor Desktop runs a temporary extension test host with a disposable profile and workspace.
+The first pass uses the installed entry as written. The `--wire` pass inserts a stdio
+observer that checks the handshake, tool list and ordered calls on one server process.
+Both passes check returned content and IDs. The tests exercise the built-in client
+without interactive model selection or a signed-in cloud account.
 
 With `--hook`, both client checks verify that a prompt delivers the expected memory ID to a loopback model endpoint without including the corresponding stored text. Both hosts discover the generated project files under a temporary working directory. Codex uses a private CODEX_HOME, checks both generated commands and their source paths, then records their exact hashes in that disposable profile. Claude Code loads only the project settings source. Both clients must return the local PreToolUse rule's denial of a harmless echo marker. The checks leave the operator's settings unchanged and do not exercise interactive trust dialogs.
 

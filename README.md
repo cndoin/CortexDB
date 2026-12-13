@@ -46,6 +46,7 @@ the second run reports `unchanged`.
 | **Claude Code** | `~/.claude.json` | JSON | `npx cortexdb install --target claude-code` |
 | **OpenAI Codex CLI** | `~/.codex/config.toml` | TOML | `npx cortexdb install --target codex` |
 | **Cursor** | `~/.cursor/mcp.json` | JSON | `npx cortexdb install --target cursor` |
+| **Devin** | `%APPDATA%/devin/mcp_config.json` on Windows, `$XDG_CONFIG_HOME/devin/mcp_config.json` or `~/.config/devin/mcp_config.json` elsewhere | JSON | `npx cortexdb install --target devin` |
 | **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | JSON | `npx cortexdb install --target windsurf` |
 | **Cline** | `~/.cline/data/settings/cline_mcp_settings.json` or existing legacy VS Code settings | JSON | `npx cortexdb install --target cline` |
 | **Roo Code** | VS Code `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` | JSON | `npx cortexdb install --target roo-code` |
