@@ -54,7 +54,7 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 
 ## 模块交付状态
 
-最后更新：2026-12-10。详见表内「状态」列与 [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md)。
+最后更新：2026-12-14。详见表内「状态」列与 [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md)。
 
 **这张表与上面「工程任务与依赖」表的区别**：上面那张是**计划**（每模块要做什么、依赖谁），这张是**实际状态**
 （做完了什么、卡在哪）。两处出现同一模块编号是**有意的**，不是重复——但状态只能以这张为准，因为计划行描述的是意图。
@@ -65,9 +65,9 @@ CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长�
 | 02 双时间 | 完成 | 双时钟与半开区间、`asOf`/`history`/`timeline`、追溯修正、未来生效；schema v2；半开边界有专项测试 |
 | 03 TC-SynPPR 2.0 | 完成 | 五因子矩阵、精确参考解、谱收缩误差界、局部传播、消融实验（含负结果） |
 | 04 版本索引 | 完成 | 持久化重定向、路径压缩、循环拒绝、历史定位 |
-| 05 混合检索 | 部分完成（EXPERIMENTAL） | RRF 秩级融合、确定性改写、无答案判定已实现并单测；已完成 510 条查询的 [Blended、Hybrid 和单系统基线对照](docs/benchmarks/retrieval-2026-12-10.md)，Hybrid 规则召回更高、总体召回更低。自适应多路融合已通过 MCP / REST 按请求启用。[510 条配对评测](docs/benchmarks/routed-retrieval-2026-12-10.md)显示其整体召回和延迟未达到默认启用条件 |
-| 06 查询路由 | 部分完成 | 路径执行已接入 MCP、REST 和 TypeScript SDK。多跳、旧词重定向、规则路径与管理员反馈均有回归测试。510 条配对评测中，Routed 整体及规则 Recall@10 分别为 99.22% 和 96.67%。LongMemEval_S 神经对照中 Routed 仍低于 BM25，拒答表现待改进，保留现有默认模式。 |
-| 07 Embedding | 部分完成 | 动态维度、离线 ONNX 和缓存已实测。多语 MiniLM q8、q4 固定版本文件均通过 SHA-256 校验和 CPU 推理。q8 通过 DirectML 推理，MCP / REST 可选量化与设备。已完成 [256 条中文候选重排的 q8 与 q4 对照](DEVELOPMENT_STATUS.md)，并在 4,171 篇去重文档上对比 Blended 与 Routed 的端到端中文检索。 |
+| 05 混合检索 | 部分完成（EXPERIMENTAL） | RRF 秩级融合、确定性改写、无答案判定、确定性 MMR 多样性去冗余与可选 HTTP `/rerank` 重排接口（`src/engine/rerank.ts`）已实现并单测；已完成 510 条查询的 [Blended、Hybrid 和单系统基线对照](docs/benchmarks/retrieval-2026-12-10.md)，Hybrid 规则召回更高、总体召回更低。自适应多路融合已通过 MCP / REST 按请求启用。[510 条配对评测](docs/benchmarks/routed-retrieval-2026-12-10.md)显示其整体召回和延迟未达到默认启用条件 |
+| 06 查询路由 | 部分完成 | 路径执行已接入 MCP、REST 和 TypeScript SDK，已补齐中文因果/时间/流程/约束/关系意图与中文相对时间解析。多跳、旧词重定向、规则路径与管理员反馈均有回归测试。510 条配对评测中，Routed 整体及规则 Recall@10 分别为 99.22% 和 96.67%。LongMemEval_S 神经对照中 Routed 仍低于 BM25，拒答表现待改进，保留现有默认模式。 |
+| 07 Embedding | 部分完成 | 动态维度、离线 ONNX 和缓存已实测；已新增可插拔后端注册表、候选多语言模型目录（Granite R2 / Qwen3-Embedding-0.6B / BGE-M3）与可选 OpenAI-compatible API 适配器（`src/engine/embedder-registry.ts`）。多语 MiniLM q8、q4 固定版本文件均通过 SHA-256 校验和 CPU 推理。q8 通过 DirectML 推理，MCP / REST 可选量化与设备。已完成 [256 条中文候选重排的 q8 与 q4 对照](DEVELOPMENT_STATUS.md)，并在 4,171 篇去重文档上对比 Blended 与 Routed 的端到端中文检索；新候选模型权重横评待跑。 |
 | 08 向量与图索引 | 部分完成 | 精确扫描基线**已实测**：50k 12.77 ms。**稀疏倒排索引已实现并实测**：1,000,000 条向量上查询 **13.28 ms**（目标 ≤100 ms，**达成，7.5× 余量**），索引构建 0.76 s，近 500 万条 posting（每向量 4.94 条），对比精确扫描 1M 外推 568 ms 为 **43× 加速**；且**结果精确**，与全量扫描逐行逐分一致（`tests/sparse-index.test.ts` 9 项）。**适用范围如实标注**：仅适用于稀疏向量（本项目 fallback embedder 为哈希词袋，384 维中仅 4 维非零）；神经模型输出稠密向量，对该索引不适用，`sparseIndexIsWorthwhile` 会拒绝而非静默退化。**本地实现，待验收**：MCP/REST 主题、会话和时间过滤，实验性 IVF / IVF-PQ 和可选 USearch HNSW，候选精确重排，新增可选 INT8 缓存存储并可与 Float32 共存；**本地实现，待验收**：词法文档频率与倒排表按变化记录增量更新。**本地实现，待验收**：可选 SQLite 持久化 CSR，按拓扑指纹复用并检查完整性，既有节点新增边时增量追加。可选内存冷热分层（`CORTEXDB_HOT_VECTORS`），冷层保留原编码，热层按内容哈希 LRU 淘汰。磁盘按需读取与大规模内存开销待验证。 |
 | 09 记忆类型 | 完成 | 六种生命周期、带类型的 supersession 强制；schema v3。**独立衰减此前是未接线的表**——`decayWeight` 从不读 `memory_type`，六类实测同一曲线；已修复并接入（CONSTRAINT 不衰减、PROCEDURAL > SEMANTIC > EPISODIC > WORKING） |
 | 10 自动捕获 | 部分完成 | 确定性抽取、候选区、置信度与来源已实现，**已通过 `op=capture` 可调用**；声明式信号正则此前只允许单词主语、漏掉绝大多数事实（已修复）。**Git 导入（`op=import-git`）与批量文档导入（`op=import-docs`）已实现**，均产出候选而非事实、均经 `screenForStorage` 脱敏；**补齐**：本地增量文件监听、错误日志分组、PDF/DOCX 文本候选导入。**已补齐**：可选 SQLite 持久检查点，重启后续扫新增、改动与删除的文件。JUnit 测试报告可生成带来源的结果统计和失败候选。**本地实现，待验收**：HTML 文本捕获、Git 提交差异统计与候选。可选离线 Tesseract.js 与 Poppler 已在中英混排图片、纯图 PDF 上验证候选入队和页码，原生 Tesseract 路径待实测。本地 Qwen 0.5B 已验证原文行号选择和候选入队，10 份固定样本共命中 17/18，误选 0 条。项目候选提交、管理员审批和可选的写入前强制审查已接入。六个采集命令支持 --queue，本地库和指定项目 REST 端点均可提交候选，审核前不可检索。常见中文与中英混合技术陈述已纳入候选抽取和固定样本验收，大规模标注质量评估待做 |

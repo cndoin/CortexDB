@@ -116,6 +116,9 @@ describe("intent classification", () => {
     const constraintPlan = route("可以直接删除生产日志吗？", context);
     assert.equal(constraintPlan.intent, "constraint");
     assert.ok(constraintPlan.paths.some(({ path, weight }) => path === "guardrail" && weight === 1));
+    const zhTemporal = route("3天前和昨天的发布配置是什么？", context);
+    assert.equal(zhTemporal.intent, "temporal");
+    assert.ok((zhTemporal.temporal?.expressions.length ?? 0) >= 2);
   });
 });
 

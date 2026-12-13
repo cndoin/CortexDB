@@ -328,6 +328,8 @@ function extractTimeExpressions(query: string): string[] {
     /\b(?:yesterday|today|tomorrow)\b/gi,
     /\bin\s+\d{1,4}\s+(?:seconds?|minutes?|hours?|days?|weeks?)\b/gi,
     /\b(?:last|previous|earlier)\s+(?:week|month|year|tuesday|monday|wednesday|thursday|friday|saturday|sunday)\b/gi,
+    /\d{1,4}\s*(?:个)?(?:秒|分钟|小时|天|周)(?:前|后)/g,
+    /前天|昨天|今天|明天|上周|本周|下周/g,
   ];
   for (const pattern of patterns) {
     for (const match of query.matchAll(pattern)) {

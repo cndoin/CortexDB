@@ -299,10 +299,34 @@ export function parseTimeExpression(
     today: dayStart.getTime(),
     yesterday: dayStart.getTime() - UNIT_MS.day,
     tomorrow: dayStart.getTime() + UNIT_MS.day,
+    现在: reference,
+    今天: dayStart.getTime(),
+    昨天: dayStart.getTime() - UNIT_MS.day,
+    前天: dayStart.getTime() - 2 * UNIT_MS.day,
+    明天: dayStart.getTime() + UNIT_MS.day,
+    上周: dayStart.getTime() - UNIT_MS.week,
+    本周: dayStart.getTime(),
+    下周: dayStart.getTime() + UNIT_MS.week,
   };
   if (lower in named) {
     const at = named[lower];
     return { at, iso: new Date(at).toISOString(), kind: "named", expression: text };
+  }
+
+  // Chinese relative expressions: "3天前", "2周前", "5小时后", "10分钟前".
+  const zhRelative = /^(\d{1,6})\s*(?:个)?(秒|分钟|小时|天|周)(前|后)$/.exec(text);
+  if (zhRelative) {
+    const amount = Number(zhRelative[1]);
+    const zhUnits: Record<string, number> = {
+      秒: UNIT_MS.second,
+      分钟: UNIT_MS.minute,
+      小时: UNIT_MS.hour,
+      天: UNIT_MS.day,
+      周: UNIT_MS.week,
+    };
+    const direction = zhRelative[3] === "前" ? -1 : 1;
+    const at = reference + direction * amount * zhUnits[zhRelative[2]];
+    return { at, iso: new Date(at).toISOString(), kind: "relative", expression: text };
   }
 
   // "3 days ago", "2 weeks ago", "in 5 hours".

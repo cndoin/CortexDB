@@ -1480,24 +1480,34 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
 
     const [file] = args.positionals;
     if (!file || args.positionals.length !== 1) {
-      fail("usage: cortexdb db-import <file.json|file.jsonl> [--db <path>] [--replace] [--dry-run] [--format mem0 --source <slug> [--user <id>]]");
+      fail("usage: cortexdb db-import <file.json|file.jsonl> [--db <path>] [--replace] [--dry-run] [--format mem0|graphiti|claudemem --source <slug> [--user <id>|--group <id>|--project <name>]]");
     }
     const source = resolve(file.replace(/^~(?=$|[\\/])/, homedir()));
     const format = flagString(args.flags, "format");
-    if (args.flags.has("format") && format !== "mem0") fail("--format must be mem0 when supplied");
+    if (args.flags.has("format") && format !== "mem0" && format !== "graphiti" && format !== "claudemem") {
+      fail("--format must be mem0, graphiti, or claudemem when supplied");
+    }
     let document: ReturnType<typeof parseExport>;
     let conversion: { redacted: number; excluded: number } | undefined;
-    if (format === "mem0") {
+    if (format === "mem0" || format === "graphiti" || format === "claudemem") {
       const namespace = flagString(args.flags, "source");
       const user = flagString(args.flags, "user");
-      if (!namespace || (args.flags.has("user") && !user)) fail("Mem0 import requires --source <slug> and a value for --user when used");
-      if (!override?.trim() && !process.env.CORTEXDB_PATH?.trim()) fail("Mem0 import requires an explicit project database");
+      const group = flagString(args.flags, "group");
+      const project = flagString(args.flags, "project");
+      if (!namespace) fail(`${format} import requires --source <slug>`);
+      if (format === "mem0" && args.flags.has("user") && !user) fail("Mem0 import requires a value for --user when used");
+      if (format === "graphiti" && args.flags.has("group") && !group) fail("Graphiti import requires a value for --group when used");
+      if (format === "claudemem" && args.flags.has("project") && !project) fail("Claude-Mem import requires a value for --project when used");
+      if (!override?.trim() && !process.env.CORTEXDB_PATH?.trim()) fail(`${format} import requires an explicit project database`);
       const { readBoundedFile } = await import("../ingest/bounded-file.js");
-      const { convertMem0 } = await import("../storage/mem0-import.js");
-      const bytes = readBoundedFile(source, 32 * 1024 * 1024, "Mem0 input is limited to 32 MiB per import.");
-      const converted = convertMem0(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), {
-        source: namespace, user, observedAt: new Date().toISOString(),
-      });
+      const bytes = readBoundedFile(source, 32 * 1024 * 1024, `${format} input is limited to 32 MiB per import.`);
+      const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      const observedAt = new Date().toISOString();
+      const converted = format === "mem0"
+        ? (await import("../storage/mem0-import.js")).convertMem0(parsed, { source: namespace, user, observedAt })
+        : format === "graphiti"
+          ? (await import("../storage/importers.js")).convertGraphiti(parsed, { source: namespace, group, observedAt })
+          : (await import("../storage/importers.js")).convertClaudeMem(parsed, { source: namespace, project, observedAt });
       document = converted.document;
       conversion = { redacted: converted.redacted, excluded: converted.excluded };
     } else {
