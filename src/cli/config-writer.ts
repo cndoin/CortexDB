@@ -42,6 +42,8 @@ export interface ServerEntry {
   env?: Record<string, string>;
   /** Use native Copilot JSON fields, preserving any existing tool restrictions. */
   nativeCopilot?: boolean;
+  /** Cline 4 stores launch options under transport. */
+  nativeCline?: boolean;
 }
 
 export interface WriteResult {
@@ -188,12 +190,18 @@ export function injectJsonServer(
       ? (previous as Record<string, unknown>)
       : null;
 
+  const transport = entry.nativeCline ? previousRecord?.transport : undefined;
+  if (transport !== undefined && (!transport || typeof transport !== "object" || Array.isArray(transport)
+    || (transport as Record<string, unknown>).type !== "stdio")) {
+    throw new Error("Existing Cline transport is not stdio. Review it before installing CortexDB.");
+  }
+  const launch = (transport as Record<string, unknown> | undefined) ?? previousRecord;
   const previousEnv =
-    previousRecord !== null &&
-    typeof previousRecord.env === "object" &&
-    previousRecord.env !== null &&
-    !Array.isArray(previousRecord.env)
-      ? (previousRecord.env as Record<string, unknown>)
+    launch !== null &&
+    typeof launch.env === "object" &&
+    launch.env !== null &&
+    !Array.isArray(launch.env)
+      ? (launch.env as Record<string, unknown>)
       : {};
 
   const merged: Record<string, unknown> = previousRecord
@@ -207,6 +215,18 @@ export function injectJsonServer(
   // Drop an empty env rather than writing `"env": {}`, which some clients treat as a
   // configured-but-empty environment.
   if (merged.env !== undefined && Object.keys(merged.env as object).length === 0) {
+    delete merged.env;
+  }
+
+  if (entry.nativeCline) {
+    merged.transport = {
+      ...(transport as Record<string, unknown> | undefined),
+      type: "stdio",
+      ...desired,
+      ...(merged.env ? { env: merged.env } : {}),
+    };
+    delete merged.command;
+    delete merged.args;
     delete merged.env;
   }
 

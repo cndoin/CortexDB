@@ -47,7 +47,7 @@ the second run reports `unchanged`.
 | **OpenAI Codex CLI** | `~/.codex/config.toml` | TOML | `npx cortexdb install --target codex` |
 | **Cursor** | `~/.cursor/mcp.json` | JSON | `npx cortexdb install --target cursor` |
 | **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | JSON | `npx cortexdb install --target windsurf` |
-| **Cline** | VS Code `globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` | JSON | `npx cortexdb install --target cline` |
+| **Cline** | `~/.cline/data/settings/cline_mcp_settings.json` or existing legacy VS Code settings | JSON | `npx cortexdb install --target cline` |
 | **Roo Code** | VS Code `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` | JSON | `npx cortexdb install --target roo-code` |
 | **GitHub Copilot** | `~/.copilot/mcp-config.json` or `$COPILOT_HOME/mcp-config.json` | JSON | `npx cortexdb install --target copilot` |
 | **Continue** | `.continue/mcpServers/cortexdb.json` in the current workspace | JSON | `npx cortexdb install --target continue --create` |

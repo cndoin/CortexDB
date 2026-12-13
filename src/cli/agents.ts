@@ -145,7 +145,10 @@ export function agentDefinitions(): AgentDefinition[] {
       id: "cline",
       label: "Cline",
       format: "json",
-      candidates: editorExtensionCandidates("saoudrizwan.claude-dev", "cline_mcp_settings.json"),
+      candidates: [
+        join(homedir(), ".cline", "data", "settings", "cline_mcp_settings.json"),
+        ...editorExtensionCandidates("saoudrizwan.claude-dev", "cline_mcp_settings.json"),
+      ],
       hint: "Install the Cline extension in VS Code and open it once, or pass --create.",
     },
     {

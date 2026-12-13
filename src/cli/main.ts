@@ -364,7 +364,11 @@ function installCommand(args: ParsedArgs): void {
 
       const result = audited(agent.definition.id, agent.configPath, () => writeAgentConfig(
         agent.configPath, agent.definition.format, SERVER_NAME,
-        { ...entry, nativeCopilot: agent.definition.nativeCopilot }, { create },
+        {
+          ...entry,
+          nativeCopilot: agent.definition.nativeCopilot,
+          nativeCline: agent.definition.id === "cline" && agent.matchedIndex <= 0,
+        }, { create },
       ));
 
       outcomes.push({ agent, result });

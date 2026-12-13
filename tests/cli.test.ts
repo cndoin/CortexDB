@@ -71,6 +71,40 @@ function write(name: string, content: string): string {
 // ------------------------------------------------------------------ JSON injection
 
 describe("JSON injection", () => {
+  it("preserves Cline 4 tool permissions, nested environment and unrelated servers", () => {
+    const original = JSON.stringify({
+      mcpServers: {
+        cortexdb: {
+          disabled: true,
+          autoApprove: ["memory_search"],
+          transport: { type: "stdio", command: "old", args: [], env: { MY_FLAG: "keep", CORTEXDB_PATH: "old" } },
+        },
+        other: { disabled: true },
+      },
+    });
+    const entry = { ...ENTRY, nativeCline: true };
+    const { content } = injectJsonServer(original, "cortexdb", entry);
+    const { cortexdb, other } = JSON.parse(content).mcpServers;
+    assert.deepEqual(other, { disabled: true });
+    assert.deepEqual(cortexdb, {
+      disabled: true, autoApprove: ["memory_search"],
+      transport: { type: "stdio", command: ENTRY.command, args: ENTRY.args, env: { MY_FLAG: "keep", ...ENTRY.env } },
+    });
+    assert.equal(injectJsonServer(content, "cortexdb", entry).changed, false);
+    assert.throws(() => injectJsonServer(original.replace("stdio", "sse"), "cortexdb", entry), /not stdio/);
+  });
+
+  it("prefers the Cline 4 profile and falls back to an existing legacy editor config", () => {
+    const cline = agentDefinitions().find(item => item.id === "cline")!;
+    assert.ok(cline.candidates[0].endsWith(join(".cline", "data", "settings", "cline_mcp_settings.json")));
+    const definition = { ...cline, candidates: [file("current.json"), file("legacy.json")] };
+    assert.equal(resolveAgent(definition).configPath, file("current.json"));
+    write("legacy.json", "{}");
+    assert.equal(resolveAgent(definition).matchedIndex, 1);
+    write("current.json", "{}");
+    assert.equal(resolveAgent(definition).matchedIndex, 0);
+  });
+
   it("creates the servers object when the file is empty", () => {
     const { content, changed } = injectJsonServer(null, "cortexdb", ENTRY);
     assert.equal(changed, true);

@@ -98,3 +98,26 @@ not exercise cloud accounts, the OpenClaw Gateway UI or the Continue IDE extensi
 Generate a Continue CLI configuration fragment with
 `cortexdb mcp-config --target continue-cli --db /path/to/memory.db`.
 Merge its array into the assistant's `mcpServers` list, retaining the existing model definitions.
+
+## Cline and Roo Code
+
+The installer prefers `~/.cline/data/settings/cline_mcp_settings.json` for Cline 4.
+It writes the stdio command, arguments and environment under `transport`. Existing
+legacy editor settings remain a fallback when the new file is absent. To inspect
+the selected path first, run `cortexdb install --target cline --dry-run`.
+
+Run `npm run build:cli` and extract the official VSIX archives into separate directories.
+The test expects the extracted `extension` folder with its own `package.json`.
+
+```sh
+node scripts/check-editor-agent.mjs /path/to/roo-cline-3.54.0/extension
+node scripts/check-editor-agent.mjs /path/to/cline-4.1.28/extension
+```
+
+Pass the VS Code executable path as a second argument when needed. The harness runs a
+temporary VS Code profile with a generated workspace and writes the configuration there
+before first launch. Workspace trust prompts are disabled only in that instance.
+Roo Code exposes its MCP hub through its sidebar provider. Cline 4.1.28 exports task
+commands only, so the harness adds a reference to its MCP hub in a temporary copy.
+Both checks use the extension's own discovery and dispatch code. They cover nine calls
+across the eight core tools. They do not exercise model selection or interactive approvals.
