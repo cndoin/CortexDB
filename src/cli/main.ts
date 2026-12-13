@@ -248,8 +248,8 @@ export function buildServerEntry(
 function mcpConfigCommand(args: ParsedArgs): void {
   const target = flagString(args.flags, "target");
   if (args.positionals.length || (target !== "openclaw" && target !== "hermes" &&
-      target !== "langchain" && target !== "continue")) {
-    fail("usage: cortexdb mcp-config --target <openclaw|hermes|langchain|continue> [--db <file>]");
+      target !== "langchain" && target !== "continue" && target !== "continue-cli")) {
+    fail("usage: cortexdb mcp-config --target <openclaw|hermes|langchain|continue|continue-cli> [--db <file>]");
   }
   if (args.flags.has("db") && !flagString(args.flags, "db")?.trim()) fail("--db requires a path");
   const server = resolveMcpServerPath();
@@ -260,6 +260,7 @@ function mcpConfigCommand(args: ParsedArgs): void {
     hermes: { mcp_servers: servers },
     langchain: { [SERVER_NAME]: { transport: "stdio", ...entry } },
     continue: { mcpServers: servers },
+    "continue-cli": { mcpServers: [{ name: SERVER_NAME, type: "stdio", ...entry }] },
   };
   line(JSON.stringify(configs[target], null, 2));
 }
@@ -1592,7 +1593,7 @@ function helpCommand(): void {
   line(`  hooks             Preview project hooks --agent codex|claude --db <file> [--guard] [--remove] [--apply]`);
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);
   line(`  hook-guard        Check project rules before supported Agent shell actions`);
-  line(`  mcp-config        Print an OpenClaw, Hermes, Continue or LangChain MCP configuration`);
+  line(`  mcp-config        Print an OpenClaw, Hermes, Continue, Continue CLI or LangChain MCP configuration`);
   line(`  project-token     List, issue, rotate or revoke credentials (--dir, --tenant, --project, --role or --actor)`);
   line(`  project-init      Create private project credentials (--dir, --tenant, --project, --require-review, --systemd)`);
   line(`  mcp-proxy         Use a shared CortexDB from a stdio client without opening SQLite`);

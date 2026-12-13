@@ -1,5 +1,11 @@
 # V2 验证状态
 
+## 2026-12-14 OpenClaw 与 Continue CLI
+
+- OpenClaw 2026.12.10 的 CLI 探测与会话运行时均发现 23 个工具。Continue CLI 1.5.47 使用新配置目标 `continue-cli`，以数组形式合并到助手配置。原有工作区 JSON 在该 CLI 显式指定助手文件时没有加载出 MCP 工具。
+- 两个实际客户端各完成 8 个核心工具的 9 次调用，验证指定数据库存在、写入结果、关系与历史等。Continue 使用本地脚本选择工具。OpenClaw Gateway UI 与 Continue 编辑器插件未覆盖。
+- TypeScript 类型检查通过，Node 1556 项通过，核心分支覆盖率 90.70%。3323089 的远端 CI、发布预演通过。
+
 ## 2026-12-14 Hermes Agent
 
 - Windows Python 3.13.13、hermes-agent[mcp] 0.19.0、MCP 1.26.0。由 CLI 生成独立配置，Hermes 发现 23 个工具，8 个核心工具共 9 次真实调用通过。使用带空格的数据库路径，关联、历史和反馈使用真实写入返回的 ID。未测模型自动选工具。

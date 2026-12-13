@@ -71,3 +71,25 @@ The test writes the exact output of `mcp-config --target hermes` to a temporary 
 `config.yaml`. Hermes reads the profile, starts CortexDB over stdio and dispatches nine
 calls through its registry. The test checks the requested database file and reuses the
 generated memory IDs for linking, history and feedback. Tool selection is scripted.
+
+## OpenClaw and Continue CLI
+
+Run the following from the repository root with installed clients. The Windows run used Node 26.13.1.
+Pass paths to the OpenClaw package directory and the Continue CLI entry file.
+
+```sh
+npm run build:cli
+node scripts/check-openclaw.mjs /path/to/node_modules/openclaw
+node scripts/check-continue.mjs /path/to/node_modules/@continuedev/cli/dist/cn.js
+```
+
+OpenClaw 2026.12.10 checks the generated configuration with `mcp probe`. Its internal
+session runtime then dispatches all eight tools. The test depends on that version's
+internal module path. Continue CLI 1.5.47 runs in headless mode against a loopback
+OpenAI-compatible endpoint that selects the same tools and checks their responses.
+Both tests use temporary profiles and verify the target database exists. They do
+not exercise cloud accounts, the OpenClaw Gateway UI or the Continue IDE extension.
+
+Generate a Continue CLI configuration fragment with
+`cortexdb mcp-config --target continue-cli --db /path/to/memory.db`.
+Merge its array into the assistant's `mcpServers` list, retaining the existing model definitions.
