@@ -675,9 +675,15 @@ async function captureDestination(args: ParsedArgs, paths: string[], stateFile?:
     review.outsideCapture(paths, output);
     if (stateFile && resolveCapturePath(stateFile) === output) fail("Use a separate --state file");
   }
-  if (!review && (args.flags.has("task-id") || args.flags.has("task-stage"))) fail("Task association requires --queue");
+  const pins = Object.fromEntries(["os", "arch", "engine", "version"]
+    .filter(field => args.flags.has("task-" + field)).map(field => [field, args.flags.get("task-" + field)]));
+  if (!review && (Object.keys(pins).length || args.flags.has("task-id") || args.flags.has("task-stage"))) fail("Task association requires --queue");
   const task = review && (await import("../storage/candidate-review.js")).taskReference(
     args.flags.get("task-id"), args.flags.get("task-stage"));
+  if (Object.keys(pins).length) {
+    if (!task) fail("Runtime constraints require --task-id and --task-stage");
+    task.runtime = (await import("../storage/candidate-review.js")).runtimePins(pins);
+  }
   const destination = review && JSON.stringify([local, remote?.endpoint, remote?.tenant, remote?.project, topic, ...(task ? [task] : [])]);
   return { review, remote, local, task, topic, destination };
 }
@@ -1579,6 +1585,7 @@ function helpCommand(): void {
   line(`  doctor       Check that the server, database and agent configs are in place`);
   line(`  capture-watch  Watch documents, emit JSON Lines or submit for review (--queue with --db or --rest, --once, --state)`);
   line(`                 All capture commands support --queue --db <file> or --queue --rest <origin> --tenant <id> --project <id> --token-file <path>`);
+  line(`                 Optional exact constraints: --task-os, --task-arch, --task-engine, --task-version`);
   line(`                 Group submissions with --task-id <uuid> --task-stage plan|outcome|failure|cause|fix|verification`);
   line(`  capture-file   Extract candidates from local text, HTML, PDF and DOCX files (<path...>)`);
   line(`  capture-tests  Extract test outcomes and candidates from local JUnit XML reports (<path...>)`);

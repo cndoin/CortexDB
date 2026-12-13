@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryService } from "../src/storage/service.js";
-import { reviewCandidate, submitCandidate } from "../src/storage/candidate-review.js";
+import { reviewCandidate, submitCandidate, taskHistory, auditTaskReviews } from "../src/storage/candidate-review.js";
 
 // Human-authored labels and paraphrases. Never derive expectations from the promotion code.
 const cases = [
@@ -53,7 +53,41 @@ try {
     reopened: rank(content, query), stored: stored.has(content),
   }));
   const eligible = rows.filter(r => r.expected === "approved");
+  // Two agents with separate connections to an encrypted project. Labels are fixed
+  // independently of the service clock and the configured freshness window.
+  const project = { dbPath: join(dir, "runtime.db"), encryptionKey: randomBytes(32) };
+  const writer = new MemoryService(project);
+  writer.refresh(now);
+  const task_id = randomUUID();
+  const runtimes = [
+    { os: "linux", engine: "node", version: "20" },
+    { os: "linux", engine: "node", version: "22" },
+    { os: "win32", engine: "node", version: "22" },
+  ];
+  const probes = [
+    [undefined, 0, []], [runtimes[0], 0, [0]], [runtimes[1], 90, [1]],
+    [runtimes[2], 1, [2]], [runtimes[2], 91, []],
+    [{ os: "linux" }, 0, []], [{ ...runtimes[0], arch: "arm64" }, 2, [0]],
+  ] as const;
+  let runtimeErrors = 0;
+  try {
+    for (const [index, runtime] of runtimes.entries()) {
+      const submission = submitCandidate(writer, { request_id: randomUUID(), task_id, task_stage: "fix",
+        runtime, content: "Use adapter " + index, evidence: [{ kind: "test", ref: "adapter-suite-" + index }] }, now);
+      reviewCandidate(writer, submission.id, "approve", {}, now);
+    }
+    const reader = new MemoryService(project);
+    try {
+      for (const [runtime, days, expected] of probes) {
+        const result = taskHistory(reader, { task_id, runtime }, now + days * 86400000);
+        if (JSON.stringify(result.entries.map(row => row.content)) !==
+            JSON.stringify(expected.map(index => "Use adapter " + index))) runtimeErrors++;
+      }
+      if (reader.indexed.nodes.size || auditTaskReviews(reader, now + 91 * 86400000).stale !== 3) runtimeErrors++;
+    } finally { reader.close(); }
+  } finally { writer.close(); }
   const summary = {
+    runtime_probes: probes.length, runtime_errors: runtimeErrors,
     fixture: createHash("sha256").update(JSON.stringify(cases)).digest("hex"),
     cases: rows.length, wrong_decisions: rows.filter(r => r.expected !== r.decision).length,
     visible_before_review: rows.filter(r => r.before).length,
@@ -64,7 +98,7 @@ try {
     hits_at_5: eligible.filter(r => r.reopened > 0).length,
   };
   console.log(JSON.stringify({ summary, rows }, null, 2));
-  if (summary.wrong_decisions || summary.visible_before_review || summary.unapproved_stored ||
+  if (runtimeErrors || summary.wrong_decisions || summary.visible_before_review || summary.unapproved_stored ||
       summary.approved_missing || summary.rank_changes_on_reopen) process.exitCode = 1;
 } finally {
   db.close();

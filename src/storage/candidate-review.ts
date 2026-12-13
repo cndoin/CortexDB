@@ -147,7 +147,7 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
 export const TASK_STAGES = ["plan", "outcome", "failure", "cause", "fix", "verification"] as const;
 type RuntimePins = Partial<Record<"os" | "arch" | "engine" | "version", string>>;
 
-function runtimePins(input: unknown): RuntimePins | undefined {
+export function runtimePins(input: unknown): RuntimePins | undefined {
   if (input === undefined) return undefined;
   const fields = ["os", "arch", "engine", "version"];
   if (!input || typeof input !== "object" || Array.isArray(input) || !Object.keys(input).length ||
@@ -176,6 +176,33 @@ export function taskReference(id: unknown, stage: unknown): TaskReference | unde
   return { id: taskId(id), stage: stage as TaskReference["stage"] };
 }
 
+/** Read inside the consolidation transaction. Never include evidence or fact text in logs. */
+export function auditTaskReviews(service: MemoryService, now: number) {
+  const report = { checked: 0, stale: 0, changed: 0, examples: [] as { node_id: string; reason: "changed" | "stale" }[] };
+  if (!tableExists(service)) return report;
+  const instant = new Date(now).toISOString();
+  const rows = service.store.db.prepare(`SELECT c.*, n.session_id FROM candidate_review c
+    JOIN memory_nodes n ON n.id = c.node_id
+    WHERE c.state = 'approved' AND c.payload IS NOT NULL
+      AND n.archived_at IS NULL AND n.invalidated_at IS NULL AND n.recorded_at <= ?
+      AND n.valid_from <= ? AND (n.valid_to IS NULL OR n.valid_to > ?)
+    ORDER BY c.created_at, c.id`).iterate(instant, instant, instant) as Iterable<Entry & { session_id: string }>;
+  for (const row of rows) {
+    const { task, approved_digest, evidence } = decode(service, row);
+    if (!task) continue;
+    report.checked++;
+    const node_id = row.node_id!;
+    const expected = (task.runtime ? "scoped-task:" : "task:") + task.id;
+    const changed = row.session_id !== expected ||
+      approved_digest !== createHash("sha256").update(String(service.store.getNode(node_id)!.content)).digest("hex");
+    if (!changed && evidence.some(item => freshEvidence(item, now))) continue;
+    const reason = changed ? "changed" : "stale";
+    report[reason]++;
+    if (report.examples.length < 100) report.examples.push({ node_id, reason });
+  }
+  return report;
+}
+
 /** Session names alone never establish approval. Only return current facts with matching receipts. */
 export function taskHistory(service: MemoryService, input: Record<string, unknown>, now: number) {
   const id = taskId(input.task_id);
@@ -191,15 +218,15 @@ export function taskHistory(service: MemoryService, input: Record<string, unknow
   const db = service.store.db;
   return db.transaction(() => {
     const instant = new Date(now).toISOString();
-    const rows = db.prepare(`SELECT c.*, n.created_commit FROM memory_nodes n
+    const rows = db.prepare(`SELECT c.*, n.created_commit, n.session_id FROM memory_nodes n
       JOIN candidate_review c ON c.node_id = n.id
       WHERE n.session_id IN (?, ?) AND n.created_commit > ? AND n.archived_at IS NULL AND n.invalidated_at IS NULL
         AND n.valid_from <= ? AND (n.valid_to IS NULL OR n.valid_to > ?) AND n.recorded_at <= ?
         AND c.state = 'approved' AND c.payload IS NOT NULL
-      ORDER BY n.created_commit, n.id`).iterate("task:" + id, "scoped-task:" + id, after, instant, instant, instant) as Iterable<Entry & { created_commit: number }>;
+      ORDER BY n.created_commit, n.id`).iterate("task:" + id, "scoped-task:" + id, after, instant, instant, instant) as Iterable<Entry & { created_commit: number; session_id: string }>;
     for (const row of rows) {
       const { task, approved_digest, evidence } = decode(service, row);
-      if (task?.id !== id) continue;
+      if (task?.id !== id || row.session_id !== (task.runtime ? "scoped-task:" : "task:") + id) continue;
       if (task.runtime && Object.entries(task.runtime).some(([key,value]) =>
         runtime?.[key as keyof RuntimePins] !== value)) continue;
       if (!evidence.some(item => freshEvidence(item, now))) continue;

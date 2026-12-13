@@ -42,7 +42,7 @@ export async function queueCapture(
     const digest = key ? createHmac("sha256", key) : createHash("sha256");
     const hex = digest.update(JSON.stringify(["capture-review/v1", topic, provenance, content, ...(task ? [task] : [])])).digest("hex");
     const request_id = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-");
-    const item = { request_id, content, provenance, topic, task_id: task?.id, task_stage: task?.stage };
+    const item = { request_id, content, provenance, topic, task_id: task?.id, task_stage: task?.stage, runtime: task?.runtime };
     if ("service" in destination) {
       if (submitCandidate(destination.service, item, Date.now()).created) created++;
       continue;

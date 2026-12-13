@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { auditTaskReviews } from "../src/storage/candidate-review.js";
 import { manage } from "../src/mcp/handlers.js";
 import { MemoryService } from "../src/storage/service.js";
 
@@ -123,6 +124,12 @@ test("reviewed runtime-specific fixes stay out of general recall and expire with
   assert.equal(await read({ ...runtime, version: "22.2" }), 0);
   assert.equal(await read({ ...runtime, arch: "arm64" }), 1);
   assert.equal(await read(runtime, 91), 0);
+  assert.deepEqual(auditTaskReviews(service, Date.now()), { checked: 1, changed: 0, stale: 0, examples: [] });
+  assert.deepEqual(auditTaskReviews(service, Date.now() + 91 * 86400000),
+    { checked: 1, changed: 0, stale: 1, examples: [{ node_id, reason: "stale" }] });
+  service.upsert({ id: String(node_id), session_id: "task:" + task_id, content: base.content });
+  assert.equal(await read(runtime), 0);
+  assert.equal(auditTaskReviews(service, Date.now()).changed, 1);
 });
 
 test("low-memory task filtering keeps mandatory guardrails and excludes scoped fixes", t => {

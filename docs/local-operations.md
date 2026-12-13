@@ -57,6 +57,8 @@ Pass a non-null `next` as `after_commit`. SDK methods are `taskHistory` and `tas
 
 Task history requires at least one piece of evidence from the last 90 days. For a fix that depends on a specific runtime, include for example `"runtime":{"os":"linux","engine":"node","version":"22.1"}` in both requests. Each specified field must match exactly, including case. Extra caller fields are allowed. The optional fields are `os`, `arch`, `engine` and `version`. A version requires an engine. TypeScript uses `task.runtime` on submission and `taskHistory(id, {runtime})` on read. Python takes the keyword `runtime` on both calls.
 
+Queue capture accepts the corresponding flags `--task-os linux --task-arch arm64 --task-engine node --task-version 22.1`. Changing these constraints requires a separate watch state file.
+
 The reserved session prefix `scoped-task:` keeps these fixes out of ordinary ranked search. Explicit history and administrative exports can still include them. Caller-supplied runtime labels filter relevance and confer no access rights. Ordinary unscoped facts retain their normal search lifetime.
 
 ### Watcher behavior
@@ -261,6 +263,8 @@ cortexdb db-consolidate --db ./memory.db --policy 'archive-idle:2592000000' --in
 ```
 
 Add `--semantic` to list pairs of currently valid memories with the same topic, session and memory type, ranked by cosine similarity. The preview uses cached local model vectors, with `--semantic-model` available to select a model. It examines at most 500 recent memories and reports how many were excluded or lacked cached vectors. Semantic pairs are suggestions for review, and the command never merges them automatically.
+
+Each run includes `task_reviews` counts for current reviewed observations. `stale` means no evidence remains fresh. `changed` means text or session diverged from the approval and takes precedence over staleness. At most 100 example IDs and reasons are logged. Investigate and resubmit with current evidence as needed. This check leaves approvals intact. Runtime-specific observations are excluded from duplicate suggestions and manual merges.
 
 The first command previews duplicate groups and retention decisions. The second evaluates the policy at startup and hourly, and applies archive decisions for expired memories. Guardrails and constraints are excluded. Duplicate facts remain available for review. Erasure is always a recommendation in consolidation and requires a separate explicit operation. You can restore an archived fact with `memory_manage`, `op=archive`, `archived=false` and its ID.
 

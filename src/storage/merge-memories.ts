@@ -16,6 +16,7 @@ export function consolidateSelectedMemories(service: MemoryService, preferredId:
       const row = service.store.getNode(id);
       if (!row || row.archived_at != null) throw new Error(`Memory ${id} is missing or archived.`);
       const node = nodeFromRow(row);
+      if (node.session_id?.startsWith("scoped-task:")) throw new Error("Runtime-specific approvals must be reviewed separately.");
       if (node.is_guardrail || !isCurrentlyTrue(node, now) || (toMillis(node.recorded_at) ?? Infinity) > now) {
         throw new Error(`Memory ${id} is a guardrail or is not currently valid.`);
       }

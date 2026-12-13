@@ -16,7 +16,7 @@ export function previewSemanticDuplicates(service: MemoryService, model: LocalEm
       "SELECT id FROM memory_nodes WHERE archived_at IS NOT NULL",
     ).pluck().all() as string[]);
     const live = service.allNodesAsNodes().filter((node) =>
-      !node.is_guardrail && !archived.has(node.id) && canSupersede(node, node).allowed &&
+      !node.session_id?.startsWith("scoped-task:") && !node.is_guardrail && !archived.has(node.id) && canSupersede(node, node).allowed &&
       isCurrentlyTrue(node, now) && (toMillis(node.recorded_at) ?? Infinity) <= now,
     );
     const nodes = live.sort((a, b) => b.recorded_at.localeCompare(a.recorded_at) || a.id.localeCompare(b.id)).slice(0, maxMemories);

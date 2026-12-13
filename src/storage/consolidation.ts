@@ -1,3 +1,4 @@
+import { auditTaskReviews } from "./candidate-review.js";
 import { typeOf } from "../engine/memory-types.js";
 import { isCurrentlyTrue, isExpired } from "../engine/temporal.js";
 import type { MemoryService } from "./service.js";
@@ -16,7 +17,10 @@ export function consolidateMemories(
     const groups = new Map<string, string[]>();
     for (const node of nodes) {
       if (typeOf(node) === "CONSTRAINT" || !isCurrentlyTrue(node, options.now)) continue;
+      // Identical text can represent independent approvals for distinct runtimes.
+      if (node.session_id?.startsWith("scoped-task:")) continue;
       const key = JSON.stringify([
+        node.session_id,
         node.topic, typeOf(node), node.content.normalize("NFC").trim().replace(/\s+/g, " "),
       ]);
       const group = groups.get(key);
@@ -28,6 +32,7 @@ export function consolidateMemories(
     const archive = decisions.filter(({ action }) => action === "archive");
     return {
       at: new Date(options.now).toISOString(),
+      task_reviews: auditTaskReviews(service, options.now),
       duplicate_candidates: [...groups.values()].filter((ids) => ids.length > 1),
       archive_candidates: archive,
       erase_recommendations: decisions.filter(({ action }) => action === "erase"),

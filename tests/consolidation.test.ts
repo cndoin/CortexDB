@@ -18,6 +18,7 @@ test("compiled consolidation previews duplicates, archives expired facts and kee
   service.bulkLoad([
     { id: "duplicate-a", content: "The timeout is five seconds.", topic: "runtime", valid_from: dates.valid_from },
     { id: "duplicate-b", content: "The timeout is  five seconds.", topic: "runtime", valid_from: dates.valid_from },
+    { id: "separate", content: "The timeout is five seconds.", topic: "runtime", session_id: "other", valid_from: dates.valid_from },
     { id: "different-topic", content: "The timeout is five seconds.", topic: "tools", valid_from: dates.valid_from },
     { id: "archive", content: "The worker used version 1.", topic: "archive", ...dates },
     { id: "erase", content: "The worker used version 2.", topic: "manual", ...dates },
@@ -42,4 +43,28 @@ test("compiled consolidation previews duplicates, archives expired facts and kee
   assert.ok(service.store.getNode("erase"));
   assert.equal(service.store.getNode("guardrail")?.archived_at, null);
   assert.equal(run("--archive").archived, 0);
+});
+
+test("manual consolidation binds approval to unchanged rows and excludes runtime-specific fixes", async t => {
+  const { consolidateSelectedMemories: merge } = await import("../src/storage/merge-memories.js");
+  const service = new MemoryService({ dbPath: ":memory:" });
+  t.after(() => service.close());
+  for (const id of ["one", "two", "scoped", "rule", "other"]) {
+    service.upsert({ id, content: "Store logs for one week.", is_guardrail: id === "rule",
+      session_id: id === "scoped" ? "scoped-task:private" : id === "other" ? "separate" : "" });
+  }
+  assert.throws(() => merge(service, "one", ["one"]), /distinct/);
+  assert.throws(() => merge(service, "one", ["missing"]), /missing/);
+  assert.throws(() => merge(service, "one", ["rule"]), /guardrail/);
+  assert.throws(() => merge(service, "one", ["scoped"]), /Runtime-specific/);
+  assert.throws(() => merge(service, "one", ["other"]), /same type/);
+  const preview = merge(service, "one", ["two"]);
+  assert.ok("receipt" in preview);
+  service.upsert({ id: "two", content: "Store logs for seven days." });
+  assert.throws(() => merge(service, "one", ["two"], preview.receipt), /changed/);
+  const fresh = merge(service, "one", ["two"]);
+  assert.ok("receipt" in fresh);
+  const applied = merge(service, "one", ["two"], fresh.receipt);
+  assert.deepEqual(new Set(applied.superseded), new Set(["one", "two"]));
+  assert.throws(() => merge(service, "one", ["two"], fresh.receipt), /valid/);
 });
