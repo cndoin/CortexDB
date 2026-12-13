@@ -14,6 +14,23 @@ The command creates three separate token files, a digest-only tenancy configurat
 
 Set `CORTEXDB_TENANCY_FILE` to the absolute path of `private/tenancy.json` for REST and MCP. Give each client only its own token through a protected channel. Use the manual steps below for additional credentials. Keep admin credentials separate from normal agents. Omit `--require-review` to permit direct writer submissions.
 
+## Issue, rotate and revoke credentials
+
+Run these commands in the operator account against the private directory containing tenancy.json. Use the twelve-character actor ID from the list or Inspector. Replace the example IDs with the intended credentials.
+
+```sh
+cortexdb project-token list --dir ./private --tenant acme --project search
+cortexdb project-token issue --dir ./private --tenant acme --project search --role reader
+cortexdb project-token rotate --dir ./private --tenant acme --project search --actor aabbccddeeff
+cortexdb project-token revoke --dir ./private --tenant acme --project search --actor 112233445566
+```
+
+Issue and rotate write a new private token file under the new actor ID and report its path. Rotate retains the original role. No old token file is overwritten. Update clients to use the new file and restart any stdio proxy using the old one. For an overlap period, issue a replacement first, test the new client, then revoke the old actor. Keep a working administrator token. The final credential for a project can only be rotated.
+
+The CLI validates the complete configuration and replaces it atomically. Do not edit the file concurrently or share the private directory with agents. If an interrupted command leaves .token-update.lock, confirm no operator is updating credentials, inspect the current list and reconcile new token files before removing the stale lock. Treat files without an active actor as unused secrets.
+
+REST and MCP HTTP recheck the regular configuration file on authenticated requests and before queued tool dispatch. Use atomic replacement for manual edits. The file must be at most 4 MiB. Changed grants require a fresh MCP session. Unaffected clients can keep their sessions. Requests already executing may finish. A missing or malformed file suspends project access until repaired. Changes to the storage root or audit path require a restart. When using systemd LoadCredential the running processes receive snapshots, so deploy the updated configuration and restart both units after every change.
+
 ## Linux system services
 
 The packaged units in `deploy/systemd` target a fresh systemd host with DynamicUser and LoadCredential support. Reserve the name `cortexdb` and ensure there is no existing account, group or state directory by that name. Both units share a service identity. The state directory is private to that identity. Project grants still control access within the shared service.
@@ -53,7 +70,7 @@ Tenant and project identifiers are 1–63 lowercase ASCII letters, digits, dashe
 
 ## Start the services
 
-Run on loopback and terminate TLS at a reverse proxy for network clients. Restrict filesystem access to the service account and trusted operators. Restart every process using the file to apply token rotation or permission changes.
+Run on loopback and terminate TLS at a reverse proxy for network clients. Restrict filesystem access to the service account and trusted operators. For normal configuration files, token and role changes are applied on subsequent requests.
 
 REST in PowerShell
 
@@ -108,7 +125,7 @@ The remote server enforces the token’s project and role for every forwarded to
 
 ## Require review before project writers save memories
 
-Set `"requireReview": true` in a project entry and restart its services. Writer tokens use `memory_manage` or `POST /v1/manage` with `op: "candidate_submit"`, a UUID `request_id`, and candidate `content`. Optionally supply `topic`, `provenance`, and evidence records with `kind`, `ref`, and `at`. Reuse the request ID for a retry.
+Set `"requireReview": true` in a project entry and reconnect clients with changed grants. Writer tokens use `memory_manage` or `POST /v1/manage` with `op: "candidate_submit"`, a UUID `request_id`, and candidate `content`. Optionally supply `topic`, `provenance`, and evidence records with `kind`, `ref`, and `at`. Reuse the request ID for a retry.
 
 Project admins can list the queue with `op: "candidate_list"` and decide with `op: "candidate_review"`, the submitted `id`, and `decision: "approve"` or `"reject"`. They can supply updated evidence while approving. Local Inspector operators can review the current database under **Management → Candidate review**. A candidate must still pass the evidence checks. Once decided, the queue clears its copy of the submitted text. For new approvals, admins can read the evidence used in the decision with `candidate_list` and `state: "approved"`. The evidence and submission fingerprint rotate with the encryption key and are removed when the linked fact is erased. References are supplied by the reviewer or submitter. The service checks their format and age without fetching external systems. A project may hold up to 1,000 pending candidates.
 

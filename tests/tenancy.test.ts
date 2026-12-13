@@ -371,6 +371,33 @@ test("project-init provisions shared REST and MCP services with review enforced"
     assert.ok(!result.isError && JSON.stringify(result.content).includes(content));
     assert.ok(existsSync(join(root, "projects", "tenant-demo", "project-notes", "memory.db")));
     assert.match(readFileSync(join(root, "audit.jsonl"), "utf8"), /"stage":"returned"/);
+    const manage = (...args: string[]) => execFileSync(process.execPath, ["dist/cli.js", "project-token",
+      "--dir", root, "--tenant", "demo", "--project", "notes", ...args], { encoding: "utf8" });
+    const entries = JSON.parse(manage("list")) as { actor: string; role: string }[];
+    const reader = entries.find(entry => entry.role === "reader")!;
+    const request = async (headers: Record<string, string>) => {
+      const response = await fetch(rest + "/v1/manage", {
+        method: "POST", headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ op: "stats" }),
+      });
+      await response.text();
+      return response.status;
+    };
+    const issued = JSON.parse(manage("issue", "--role", "writer")).issued;
+    assert.ok((await client.listTools()).tools.length);
+    const fresh = { authorization: "Bearer " + readFileSync(issued.file, "utf8").trim() };
+    assert.equal(await request(fresh), 200);
+    manage("revoke", "--actor", issued.actor);
+    assert.equal(await request(fresh), 401);
+    const rotation = manage("rotate", "--actor", reader.actor);
+    const replacement = JSON.parse(rotation).issued;
+    const token = readFileSync(replacement.file, "utf8").trim();
+    assert.ok(!rotation.includes(token) && !readFileSync(file, "utf8").includes(token));
+    assert.equal(await request(auth("reader")), 401);
+    assert.equal(await request({ authorization: "Bearer " + token }), 200);
+    assert.equal((await fetch(mcp, { headers: auth("reader") })).status, 401);
+    await assert.rejects(client.listTools());
+    assert.equal(await request(auth("admin")), 200);
   } finally {
     await client.close();
   }

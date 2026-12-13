@@ -48,3 +48,53 @@ test("compiled project-init creates private independent role files and never rep
     await tenancy.close();
   }
 });
+
+test("stale queued grants are invalidated on role changes and invalid configurations fail closed", async t => {
+  const { initializeProject, manageProjectToken } = await import("../src/cli/project-init.js");
+  const { writeFileSync, renameSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "cortex-grants-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, "scope");
+  const file = initializeProject(root, "local", "notes", false, false);
+  const initial = readFileSync(file, "utf8");
+  const access = new TenantAccess(file, {});
+  const auth = (role: string) => access.authenticate({
+    authorization: "Bearer " + readFileSync(join(root, role + ".token"), "utf8").trim(),
+  });
+  const update = (text: string) => {
+    writeFileSync(file + ".next", text);
+    renameSync(file + ".next", file);
+  };
+  try {
+    const owner = auth("admin")!;
+    const reader = auth("reader")!;
+    update(initial.replace('"role": "admin"', '"role": "reader"'));
+    assert.deepEqual(await access.runTool(owner, "rest", "memory_write", {}, async () => assert.fail()), {
+      allowed: false, result: undefined,
+    });
+    assert.throws(() => access.service(owner), /unavailable/);
+    assert.equal(auth("admin")?.role, "reader");
+    assert.equal(auth("reader"), reader);
+    for (const invalid of ["{}", "{", initial.replace("./projects", "./other"), initial.replace("audit.jsonl", "other.jsonl")]) {
+      update(invalid);
+      assert.equal(auth("admin"), undefined);
+      assert.equal(auth("reader"), undefined);
+      update(initial);
+      assert.equal(auth("admin")?.role, "admin");
+      assert.notEqual(auth("reader"), reader);
+    }
+    const flags = new Map<string, string>([["dir", root], ["tenant", "local"], ["project", "notes"]]);
+    const run = (op: string, extra: Record<string, string> = {}) =>
+      manageProjectToken([op], new Map([...flags, ...Object.entries(extra)]));
+    assert.throws(() => run("issue", { role: "owner" }), /usage/);
+    assert.throws(() => run("rotate", { actor: "000000000000" }), /matching actor/);
+    assert.throws(() => run("list", { project: "elsewhere" }), /Unknown tenant/);
+    const entries = run("list");
+    assert.ok(Array.isArray(entries));
+    for (const { actor } of entries.slice(0, 2)) run("revoke", { actor });
+    assert.throws(() => run("revoke", { actor: entries[2].actor }), /final project token/);
+    assert.equal(auth("admin")?.role, "admin");
+  } finally {
+    await access.close();
+  }
+});

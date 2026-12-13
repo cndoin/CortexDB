@@ -27,6 +27,10 @@ export function projectMutation(tool: string, input: Record<string, unknown>): s
   return undefined;
 }
 
+export function projectActor(credential: string): string {
+  return createHash("sha256").update("cortexdb-project-audit:").update(credential).digest("hex");
+}
+
 export class ProjectAudit {
   constructor(private readonly file: string) {}
 
@@ -42,7 +46,7 @@ export class ProjectAudit {
       request_id: randomUUID(),
       tenant: grant.tenant,
       project: grant.project,
-      actor: createHash("sha256").update("cortexdb-project-audit:").update(grant.credential).digest("hex"),
+      actor: projectActor(grant.credential),
       role: grant.role,
       transport,
       operation,

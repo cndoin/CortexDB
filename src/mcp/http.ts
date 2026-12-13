@@ -108,7 +108,7 @@ export async function startHttpTransport(
   const legacyLimitKey = token === undefined ? "anonymous" : createHash("sha256").update(token).digest("hex");
 
   // Session id -> transport. Bounded by the number of live clients, and cleaned up on close.
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; credential?: string }>();
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; grant?: ProjectGrant }>();
   const modern = options.modernServer && modernHttp(options.modernServer, host, maxBody);
 
   const httpServer = createServer((req, res) => {
@@ -223,7 +223,7 @@ export async function startHttpTransport(
     const sessionId = req.headers["mcp-session-id"];
     const key = typeof sessionId === "string" ? sessionId : undefined;
     const session = key === undefined ? undefined : sessions.get(key);
-    if (sessionId !== undefined && (!session || session.credential !== grant?.credential)) {
+    if (sessionId !== undefined && (!session || session.grant !== grant)) {
       res.writeHead(404).end();
       return;
     }
@@ -233,7 +233,7 @@ export async function startHttpTransport(
         sessionIdGenerator: () => randomBytes(16).toString("hex"),
         enableJsonResponse: true,
         onsessioninitialized: (id) => {
-          sessions.set(id, { transport: created, credential: grant?.credential });
+          sessions.set(id, { transport: created, grant });
         },
         onsessionclosed: (id) => { sessions.delete(id); },
       });
@@ -251,6 +251,14 @@ export async function startHttpTransport(
   }
 
   const actualPort = await listenHttp(httpServer, host, options.port ?? 0);
+  const unsubscribe = options.tenancy?.onGrantChange(active => {
+    for (const [id, { grant, transport }] of sessions) {
+      if (grant && active.get(grant.credential) !== grant) {
+        sessions.delete(id);
+        void transport.close().catch(() => undefined);
+      }
+    }
+  });
 
   return {
     port: actualPort,
@@ -258,6 +266,7 @@ export async function startHttpTransport(
     path,
     token,
     close: async () => {
+      unsubscribe?.();
       await modern?.close();
       // Sessions first, then the listener: a transport still handling a request when the socket closes
       // would surface as a client-side reset rather than a clean shutdown.

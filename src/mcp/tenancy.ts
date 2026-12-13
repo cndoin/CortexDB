@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import type { IncomingHttpHeaders } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { lowMemoryFromEnv, MemoryService } from "../storage/service.js";
@@ -7,6 +7,7 @@ import { ENCRYPTION_IMPLIED_OPTIONS, resolveEncryption } from "../storage/encryp
 import { embeddingStorage } from "../storage/embedding-codec.js";
 import { databaseFileKey } from "../storage/database-connection.js";
 import { loadLocalModel, memoiseWithReset, seedModeFromEnv, shouldPrepareModel } from "./bootstrap.js";
+import { readBoundedFile } from "../ingest/bounded-file.js";
 import { ProjectAudit, projectMutation } from "./project-audit.js";
 
 export type ProjectRole = "reader" | "writer" | "admin";
@@ -56,55 +57,121 @@ function checkedDirectory(path: string, recursive = false): void {
   if (!lstatSync(path).isDirectory()) throw new Error("Tenant storage directory must be a real directory");
 }
 
+function configStamp(filename: string) {
+  const info = lstatSync(filename, { bigint: true });
+  if (!info.isFile()) throw new Error("Tenancy configuration requires a regular file");
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+}
+
+export function tenancyText(filename: string) {
+  return readBoundedFile(filename, 4 * 1024 * 1024, "Tenancy file exceeds 4 MiB").toString("utf8");
+}
+
+export function parseTenancy(filename: string, text: string) {
+  const config = object(JSON.parse(text));
+  const credentials = new Map<string, ProjectGrant>();
+  let auditPath: string | undefined;
+  if (typeof config.root !== "string" || !config.root.trim() || !Array.isArray(config.projects) || !config.projects.length) {
+    throw new Error("Tenancy configuration requires a storage root and at least one project");
+  }
+  const root = resolve(dirname(filename), config.root);
+  if (config.auditLog !== undefined) {
+    if (typeof config.auditLog !== "string" || !config.auditLog.toLowerCase().endsWith(".jsonl")) {
+      throw new Error("Tenancy auditLog must name a JSON Lines file");
+    }
+    const auditFile = resolve(dirname(filename), config.auditLog);
+    if (auditFile.toLowerCase() === filename.toLowerCase()) throw new Error("The audit log must be separate from the tenancy file");
+    auditPath = auditFile;
+  }
+  const projects = new Set<string>();
+  for (const rawProject of config.projects) {
+    const { tenant, project, tokens, requireReview } = object(rawProject);
+    if (requireReview !== undefined && typeof requireReview !== "boolean") throw new Error("requireReview must be a boolean");
+    if (typeof tenant !== "string" || typeof project !== "string" ||
+        !projectIdentifier.test(tenant) || !projectIdentifier.test(project) || !Array.isArray(tokens) || !tokens.length) {
+      throw new Error("Each tenancy project requires valid tenant and project identifiers and at least one token");
+    }
+    const scope = `${tenant}/${project}`;
+    if (projects.has(scope)) throw new Error("Duplicate tenancy project");
+    projects.add(scope);
+    for (const rawToken of tokens) {
+      const { sha256, role } = object(rawToken);
+      if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) || typeof role !== "string" || !roles.has(role)) {
+        throw new Error("Each tenancy token requires a lowercase SHA-256 digest and a reader, writer or admin role");
+      }
+      if (credentials.has(sha256)) throw new Error("Duplicate tenancy token digest");
+      credentials.set(sha256, Object.freeze({ tenant, project, role: role as ProjectRole, credential: sha256, ...(requireReview === true ? { requireReview: true as const } : {}) }));
+    }
+  }
+  return { root, auditPath, credentials };
+}
+
 export class TenantAccess {
-  private readonly credentials = new Map<string, ProjectGrant>();
+  private readonly filename: string;
+  private readonly auditPath: string | undefined;
+  private stamp: string | undefined;
+  private credentials: Map<string, ProjectGrant>;
   private readonly stores = new Map<string, Promise<MemoryService>>();
   private readonly model;
   private readonly root: string;
   private readonly audit: ProjectAudit | undefined;
   private closing = false;
+  private readonly changes = new Set<(active: ReadonlyMap<string, ProjectGrant>) => void>();
+
+  onGrantChange(listener: (active: ReadonlyMap<string, ProjectGrant>) => void) {
+    this.changes.add(listener);
+    return () => this.changes.delete(listener);
+  }
 
   constructor(file: string, private readonly env: Record<string, string | undefined> = process.env) {
     const filename = resolve(file);
-    const config = object(JSON.parse(readFileSync(filename, "utf8")));
-    if (typeof config.root !== "string" || !config.root.trim() || !Array.isArray(config.projects) || !config.projects.length) {
-      throw new Error("Tenancy configuration requires a storage root and at least one project");
-    }
-    this.root = resolve(dirname(filename), config.root);
-    if (config.auditLog !== undefined) {
-      if (typeof config.auditLog !== "string" || !config.auditLog.toLowerCase().endsWith(".jsonl")) {
-        throw new Error("Tenancy auditLog must name a JSON Lines file");
-      }
-      const auditFile = resolve(dirname(filename), config.auditLog);
-      if (auditFile.toLowerCase() === filename.toLowerCase()) throw new Error("The audit log must be separate from the tenancy file");
-      this.audit = new ProjectAudit(auditFile);
-    }
-    const projects = new Set<string>();
-    for (const rawProject of config.projects) {
-      const { tenant, project, tokens, requireReview } = object(rawProject);
-      if (requireReview !== undefined && typeof requireReview !== "boolean") throw new Error("requireReview must be a boolean");
-      if (typeof tenant !== "string" || typeof project !== "string" ||
-          !projectIdentifier.test(tenant) || !projectIdentifier.test(project) || !Array.isArray(tokens) || !tokens.length) {
-        throw new Error("Each tenancy project requires valid tenant and project identifiers and at least one token");
-      }
-      const scope = `${tenant}/${project}`;
-      if (projects.has(scope)) throw new Error("Duplicate tenancy project");
-      projects.add(scope);
-      for (const rawToken of tokens) {
-        const { sha256, role } = object(rawToken);
-        if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) || typeof role !== "string" || !roles.has(role)) {
-          throw new Error("Each tenancy token requires a lowercase SHA-256 digest and a reader, writer or admin role");
-        }
-        if (this.credentials.has(sha256)) throw new Error("Duplicate tenancy token digest");
-        this.credentials.set(sha256, Object.freeze({ tenant, project, role: role as ProjectRole, credential: sha256, ...(requireReview === true ? { requireReview: true as const } : {}) }));
-      }
-    }
+    this.filename = filename;
+    this.stamp = configStamp(filename);
+    const config = parseTenancy(filename, tenancyText(filename));
+    this.credentials = config.credentials;
+    this.root = config.root;
+    this.auditPath = config.auditPath;
+    if (config.auditPath) this.audit = new ProjectAudit(config.auditPath);
     this.model = shouldPrepareModel(env, false) ? memoiseWithReset(() => loadLocalModel(env)) : undefined;
+  }
+
+  // A request queued before a rotation must not keep the old privilege at dispatch.
+  private refreshGrants(): boolean {
+    if (this.closing) return false;
+    try {
+      const stamp = configStamp(this.filename);
+      if (stamp === this.stamp) return true;
+      const next = parseTenancy(this.filename, tenancyText(this.filename));
+      if (stamp !== configStamp(this.filename) || next.root !== this.root || next.auditPath !== this.auditPath) {
+        throw new Error("Storage or audit changes require a service restart");
+      }
+      for (const [digest, grant] of next.credentials) {
+        const old = this.credentials.get(digest);
+        if (old && old.tenant === grant.tenant && old.project === grant.project &&
+            old.role === grant.role && old.requireReview === grant.requireReview) {
+          next.credentials.set(digest, old);
+        }
+      }
+      this.credentials = next.credentials;
+      this.stamp = stamp;
+      for (const notify of this.changes) notify(this.credentials);
+      return true;
+    } catch {
+      if (this.stamp !== undefined) process.stderr.write("cortexdb: tenancy reload failed, access suspended until configuration is restored or service restarted\n");
+      this.credentials.clear();
+      if (this.stamp !== undefined) for (const notify of this.changes) notify(this.credentials);
+      this.stamp = undefined;
+      return false;
+    }
+  }
+
+  private current(grant: ProjectGrant) {
+    return this.refreshGrants() && this.credentials.get(grant.credential) === grant;
   }
 
   authenticate(headers: IncomingHttpHeaders): ProjectGrant | undefined {
     const header = headers.authorization;
-    if (!header?.startsWith("Bearer ") || header.length === 7) return undefined;
+    if (!header?.startsWith("Bearer ") || header.length === 7 || !this.refreshGrants()) return undefined;
     return this.credentials.get(createHash("sha256").update(header.slice(7)).digest("hex"));
   }
 
@@ -121,7 +188,7 @@ export class TenantAccess {
     input: Record<string, unknown>,
     invoke: () => Promise<T>,
   ): Promise<{ allowed: boolean; result?: T }> {
-    const allowed = permitsProjectTool(grant.role, tool, input, grant.requireReview);
+    const allowed = this.current(grant) && permitsProjectTool(grant.role, tool, input, grant.requireReview);
     const result = this.audit
       ? await this.audit.run(grant, transport, projectMutation(tool, input), allowed, invoke)
       : allowed ? await invoke() : undefined;
@@ -129,7 +196,7 @@ export class TenantAccess {
   }
 
   service(grant: ProjectGrant): Promise<MemoryService> {
-    if (this.closing || this.credentials.get(grant.credential) !== grant) throw new Error("Project service unavailable");
+    if (!this.current(grant)) throw new Error("Project service unavailable");
     const scope = `${grant.tenant}/${grant.project}`;
     let pending = this.stores.get(scope);
     if (!pending) {

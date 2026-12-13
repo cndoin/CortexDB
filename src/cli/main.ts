@@ -1510,6 +1510,7 @@ function helpCommand(): void {
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);
   line(`  hook-guard        Check project rules before supported Agent shell actions`);
   line(`  mcp-config        Print an OpenClaw, Hermes, Continue or LangChain MCP configuration`);
+  line(`  project-token     List, issue, rotate or revoke credentials (--dir, --tenant, --project, --role or --actor)`);
   line(`  project-init      Create private project credentials (--dir, --tenant, --project, --require-review, --systemd)`);
   line(`  mcp-proxy         Use a shared CortexDB from a stdio client without opening SQLite`);
   line(`  capture-local-model  Select candidate lines with an installed local language model`);
@@ -1587,6 +1588,11 @@ export async function run(argv: string[]): Promise<void> {
     case "serve":
       await serveCommand(args);
       return;
+    case "project-token": {
+      const { manageProjectToken } = await import("./project-init.js");
+      line(JSON.stringify(manageProjectToken(args.positionals, args.flags)));
+      return;
+    }
     case "project-init": {
       const directory = flagString(args.flags, "dir");
       const tenant = flagString(args.flags, "tenant");
