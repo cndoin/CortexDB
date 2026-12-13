@@ -240,6 +240,7 @@ interface EmbeddedSnapshot {
 }
 
 interface RouteExecutionOptions {
+  hanBM25?: boolean;
   topK?: number;
   now?: number;
   asOf?: number;
@@ -1225,6 +1226,7 @@ export class MemoryService {
 
     options.signal?.throwIfAborted();
     const result = executeRetrievalPlan(corpus, text, plan, config, {
+      hanBM25: effectiveTime === undefined && (options.hanBM25 ?? process.env.CORTEXDB_HAN_BM25 === "1"),
       historical: effectiveTime !== undefined && effectiveTime < now,
       adaptive,
       queryEmbedding,

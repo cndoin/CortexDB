@@ -395,7 +395,7 @@ Run `node --import tsx scripts/evaluate-learning.ts` from the checkout. The scri
 
 ## Evaluate pooled Chinese retrieval
 
-After preparing the T2 sample above, run `node --import tsx scripts/evaluate-t2-retrieval.ts t2-256.json /path/to/models dml results.json`. Use `cpu` for a separate CPU run. The service indexes the union of candidate texts once and alternates Blended and Routed for each query. The output includes the input hash, ranked document IDs, known positives, path execution and online latency. Only the original per-query candidates have judgments. Report this as known-positive recall on a pooled sample.
+After preparing the T2 sample above, run `node --import tsx scripts/evaluate-t2-retrieval.ts t2-256.json /path/to/models dml results.json`. Use `cpu` for a separate CPU run. The service indexes the union of candidate texts once and alternates the order of Blended, Routed and experimental Chinese retrieval. The output includes the input hash, ranked document IDs, known positives, path execution and online latency. Only the original per-query candidates have judgments. Report this as known-positive recall on a pooled sample.
 
 ### Compare with local Qdrant
 
@@ -410,6 +410,30 @@ python scripts/compare-qdrant.py cortex.json /private/t2-vectors.json t2-256.jso
 Qdrant runs in memory via its Python local implementation with cosine distance. It receives the same document vectors and final query embedding for each query. The comparator checks dataset identity, question order, judgments and reported recall. It pairs queries for 10,000 bootstrap resamples with seed 42. The interval describes variation within this sample. The Qdrant timer excludes encoding, while CortexDB includes online query encoding. This comparison measures retrieval quality only. It does not benchmark the Qdrant server or a complete agent memory system.
 
 On the first 256 questions, [CortexDB](benchmarks/results/2026-12-14/t2-paired.json.gz) achieved 38.78% (Blended) and 61.11% (Routed) known-positive Recall@10. [External baselines](benchmarks/results/2026-12-14/t2-fused.json.gz) reached 30.51% for dense cosine, 68.51% for BM25 and 49.45% for equal-weight reciprocal rank fusion. BM25 uses individual Chinese characters and adjacent pairs plus ASCII words, k1 1.2 and b 0.75. The comparator fuses the top 100 from each path with rank constant 60. Routed trails BM25 by 7.40 percentage points (paired 95% interval for Routed minus BM25, −10.92 to −3.98). No raw vectors are included.
+
+### Experimental Chinese entity retrieval
+
+Set `CORTEXDB_HAN_BM25=1` on the server and select Routed to try this path. Unset the variable to restore the previous route. The service option `hanBM25` overrides the environment. Current adaptive entity queries with adjacent Han characters can rank live scoped candidates by BM25 using individual characters and character pairs. The first floor(0.8 × topK) lexical positions are preserved, with remaining slots decided by fusion. The original path handles historical, explicit and low-memory requests, redirects, queries without matches and snapshots outside the index limits (20,000 nodes, 4 million UTF-16 units total, 262,144 per document, fewer than 500,000 unique terms). The first eligible request builds a snapshot index. Its memory and build cost are additional.
+
+```sh
+python scripts/prepare-t2.py ./T2Reranking holdout.json --holdout
+node --import tsx scripts/evaluate-t2-retrieval.ts holdout.json /path/to/models dml live.json /private/held-vectors.json
+node --import tsx scripts/evaluate-t2-retrieval.ts holdout.json /path/to/models dml replay.json --replay /private/held-vectors.json
+python scripts/compare-qdrant.py replay.json /private/held-vectors.json holdout.json external.json
+```
+
+The next 256 query IDs in hash order are disjoint from the development sample. The [first live run](benchmarks/results/2026-12-14/held-paired.json.gz) hit the original one-million-character ceiling and used fallback. The revised index packs term counts and document ordinals. The [vector replay](benchmarks/results/2026-12-14/held-replay.json.gz) used the revised index for 254 queries. All 512 control rankings matched the live run. Replay latency excludes model inference. [Paired baselines](benchmarks/results/2026-12-14/held-fused.json.gz) use the same 4,251 documents.
+
+| Method | Known-positive Recall@10 |
+| --- | ---: |
+| Dense cosine | 26.91% |
+| BM25 | 67.87% |
+| Dense plus BM25 RRF | 47.02% |
+| Blended | 35.56% |
+| Routed | 60.61% |
+| Routed with Chinese BM25 | 68.11% |
+
+The change from Routed was +7.50 percentage points (paired 95% interval +4.37 to +10.74). Against standalone BM25 the difference was +0.24 points (−0.90 to +1.36). These results do not establish superiority over BM25.
 
 ## Complete test assertions with local source retrieval
 

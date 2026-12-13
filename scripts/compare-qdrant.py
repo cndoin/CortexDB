@@ -69,7 +69,10 @@ def compare(report, vectors, data):
         raise ValueError("Invalid query vectors")
     universe = {f"doc-{i}" for i in range(len(docs))}
     paired = {}
-    for mode in ("blended", "routed"):
+    modes = ["blended", "routed"]
+    if any(t["mode"] == "han" for t in report["trials"]):
+        modes.append("han")
+    for mode in modes:
         rows = [t for t in report["trials"] if t["mode"] == mode]
         if [t["id"] for t in rows] != ids:
             raise ValueError("Query order mismatch")
@@ -97,7 +100,7 @@ def compare(report, vectors, data):
         index_ms = (perf_counter() - start) * 1000
         for i, query in enumerate(queries):
             positives = set(paired["blended"][i]["positives"])
-            if not positives or set(paired["routed"][i]["positives"]) != positives:
+            if not positives or any(set(rows[i]["positives"]) != positives for rows in paired.values()):
                 raise ValueError("Inconsistent judgments")
             start = perf_counter()
             points = client.query_points("t2", query=query["vector"], limit=100,
@@ -120,6 +123,8 @@ def compare(report, vectors, data):
         for baseline in ("dense", "bm25", "rrf"):
             ref = trials if baseline == "dense" else [t[baseline] for t in trials]
             deltas[mode + "_minus_" + baseline] = interval(rows, ref)
+    if "han" in paired:
+        deltas["han_minus_routed"] = interval(paired["han"], paired["routed"])
     lexical = {name: fmean(t[name]["recall"] for t in trials) for name in ("bm25", "rrf")}
     summary = dict(queries=len(ids), known_recall_at_10=fmean(t["recall"] for t in trials),
                    lexical_and_fused_recall_at_10=lexical,

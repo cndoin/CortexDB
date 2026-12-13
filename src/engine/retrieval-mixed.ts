@@ -37,6 +37,7 @@
  * agrees, and `signals` reports each one so a caller can see which fired.
  */
 
+import { hanBM25 } from "./han-bm25.js";
 import { buildTermCounts, cosine, lexicalTokens, porterStem, tokenize, weigh } from "./text.js";
 import type { MemoryNode, ScoredNode, SynPPRConfig } from "./types.js";
 import { configForPlan, nestedRelation, type RoutePlan, type RoutePath } from "./router.js";
@@ -500,6 +501,7 @@ export function executeRetrievalPlan(
   config: SynPPRConfig,
   options: {
     historical: boolean;
+    hanBM25?: boolean;
     adaptive?: boolean;
     queryEmbedding?: Float32Array;
     embeddingFailed?: boolean;
@@ -594,6 +596,7 @@ export function executeRetrievalPlan(
     (plan.intent === "causal" || plan.intent === "relational" || plan.intent === "procedural" || plan.intent === "composite");
   let expandedOrder: string[] | undefined;
   let protectGraph = false;
+  let hanOrder: string[] | undefined;
 
   return runPlan(query, (_text, limit, path) => {
     const started = performance.now();
@@ -601,6 +604,16 @@ export function executeRetrievalPlan(
     let status: PathResult["status"];
     switch (path) {
       case "lexical":
+        if (options.hanBM25 && options.adaptive && !options.historical && !corpus.lowMemory &&
+            plan.intent === "entity" && !redirected) {
+          const ranked = hanBM25(corpus.nodes, query, isCandidate);
+          if (ranked?.length) {
+            hits = ranked.slice(0, limit);
+            hanOrder = hits.slice(0, Math.floor(config.topK * 0.8)).map(hit => hit.id);
+            plan.reasons.push("Han BM25 uses characters and adjacent pairs, leaving the final slots to fusion");
+            break;
+          }
+        }
         hits = getLexical().filter(({ id }) => isCandidate(id)).slice(0, limit);
         break;
       case "entity": {
@@ -735,6 +748,7 @@ export function executeRetrievalPlan(
     protect(paths) {
       if (redirected) return [redirected.id];
       if (expandedOrder) return expandedOrder;
+      if (hanOrder) return hanOrder;
       if (!protectGraph) return [];
       plan.reasons.push("graph-supported candidates retain the graph order within the result cutoff");
       return paths.find(({ path }) => path === "graph")!.candidates
