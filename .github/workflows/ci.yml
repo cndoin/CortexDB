@@ -100,6 +100,13 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: python3 -B -m unittest discover -s sdk/python -p 'test_*.py'
 
+      - name: Verify systemd project units and configuration
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: |
+          systemd-analyze verify deploy/systemd/*.service
+          node dist/cli.js project-init --dir "$RUNNER_TEMP/cortex-config" --tenant demo --project notes --systemd
+          node -e 'const c = require(process.argv[1]); require("node:assert/strict").equal(c.root, "/var/lib/cortexdb/projects")' "$RUNNER_TEMP/cortex-config/tenancy.json"
+
       - name: Exercise the REST stability probe
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: node scripts/soak-rest.mjs --duration-seconds 3 --interval-ms 500

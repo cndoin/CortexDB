@@ -2,6 +2,26 @@
 
 Set `CORTEXDB_TENANCY_FILE` to serve multiple tenants and projects. Each credential grants access to one project and one role. REST and MCP Streamable HTTP can use the same configuration and storage root.
 
+## Initialize one private project
+
+From a trusted parent directory, choose a new directory that does not exist. Run under the account that will serve the project.
+
+```sh
+cortexdb project-init --dir ./private --tenant acme --project search --require-review
+```
+
+The command creates three separate token files, a digest-only tenancy configuration and a Git ignore file. It prints no secrets. The directory is owner-only on Windows and mode 0700 on POSIX, with token files mode 0600. Existing directories are never reused. Keep the parent private. A failed initialization may leave an incomplete directory. Use a fresh name for a retry.
+
+Set `CORTEXDB_TENANCY_FILE` to the absolute path of `private/tenancy.json` for REST and MCP. Give each client only its own token through a protected channel. Use the manual steps below for additional credentials. Keep admin credentials separate from normal agents. Omit `--require-review` to permit direct writer submissions.
+
+## Linux system services
+
+The packaged units in `deploy/systemd` target a fresh systemd host with DynamicUser and LoadCredential support. Reserve the name `cortexdb` and ensure there is no existing account, group or state directory by that name. Both units share a service identity. The state directory is private to that identity. Project grants still control access within the shared service.
+
+Install a trusted build including dist, package.json and production dependencies in /opt/cortexdb, readable but not writable by the service. Make the supported Node executable available in the system service PATH. As an operator, run `cortexdb project-init --systemd --dir ./private --tenant acme --project search --require-review` in a private directory. Install only tenancy.json at /etc/cortexdb/tenancy.json with root ownership and mode 0600. Keep the raw tokens outside the service. Install both unit files into /etc/systemd/system and reload the service manager. Start cortexdb-rest.service and cortexdb-mcp.service. Both listen on loopback, on ports 7333 and 7777 respectively. Restart both after credential changes.
+
+Before serving clients, verify both service processes run under the same non-root UID, /var/lib/cortexdb is mode 0700, a separate unprivileged user cannot read the database, and an authorized REST write is searchable over MCP. The units isolate the storage account. They do not encrypt the database or attribute client operations to OS users.
+
 ## Configure projects
 
 Generate an independent credential for every agent or integration. The first line is the bearer token to give the client. The second is its SHA-256 digest for the configuration file.

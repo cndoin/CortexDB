@@ -1,0 +1,29 @@
+[Unit]
+Description=CortexDB REST project service
+After=network.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=cortexdb
+StateDirectory=cortexdb
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/cortexdb
+LoadCredential=tenancy.json:/etc/cortexdb/tenancy.json
+Environment=CORTEXDB_TENANCY_FILE=%d/tenancy.json
+ExecStart=/usr/bin/env node /opt/cortexdb/dist/cli.js serve --host 127.0.0.1 --port 7333
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

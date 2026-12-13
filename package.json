@@ -84,6 +84,7 @@
     "next.config.mjs",
     "postcss.config.mjs",
     "scripts/postbuild-cli.mjs",
+    "deploy/systemd",
     "tsconfig.json",
     "tsconfig.cli.json",
     "models",

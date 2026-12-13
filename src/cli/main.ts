@@ -1510,6 +1510,7 @@ function helpCommand(): void {
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);
   line(`  hook-guard        Check project rules before supported Agent shell actions`);
   line(`  mcp-config        Print an OpenClaw, Hermes, Continue or LangChain MCP configuration`);
+  line(`  project-init      Create private project credentials (--dir, --tenant, --project, --require-review, --systemd)`);
   line(`  mcp-proxy         Use a shared CortexDB from a stdio client without opening SQLite`);
   line(`  capture-local-model  Select candidate lines with an installed local language model`);
   line(`  capture-ocr    Extract candidates from local scans or images (<path...>, --lang)`);
@@ -1586,6 +1587,20 @@ export async function run(argv: string[]): Promise<void> {
     case "serve":
       await serveCommand(args);
       return;
+    case "project-init": {
+      const directory = flagString(args.flags, "dir");
+      const tenant = flagString(args.flags, "tenant");
+      const project = flagString(args.flags, "project");
+      const valid = [...args.flags].every(([key, value]) =>
+        ["dir", "tenant", "project"].includes(key) || (["require-review", "systemd"].includes(key) && value === true));
+      if (!directory || !tenant || !project || !valid || args.positionals.length) {
+        fail("usage: cortexdb project-init --dir <new-directory> --tenant <tenant> --project <project> [--require-review] [--systemd]");
+      }
+      const { initializeProject } = await import("./project-init.js");
+      const file = initializeProject(directory, tenant, project, args.flags.has("require-review"), args.flags.has("systemd"));
+      line(`Created ${file}. Keep *.token private and distribute only the required role.`);
+      return;
+    }
     case "mcp-proxy": {
       const upstream = flagString(args.flags, "upstream");
       const tokenFile = flagString(args.flags, "token-file");

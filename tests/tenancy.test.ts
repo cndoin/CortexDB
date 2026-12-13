@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -339,4 +339,39 @@ test("project storage refuses files hard-linked to another project", async (t) =
   linkSync(join(f.root, "tenant-north", "project-search", "memory.db"), join(otherDir, "memory.db"));
   const other = tenancy.authenticate({ authorization: `Bearer ${f.otherProject.token}` })!;
   await assert.rejects(tenancy.service(other), /Invalid project database file/);
+});
+
+test("project-init provisions shared REST and MCP services with review enforced", { timeout: 35000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "cortex-project-init-"));
+  const root = join(dir, "private");
+  const file = join(root, "tenancy.json");
+  execFileSync(process.execPath, ["dist/cli.js", "project-init", "--dir", root,
+    "--tenant", "demo", "--project", "notes", "--require-review"]);
+  const rest = await launch(t, ["serve", "--port", "0"], file, /(http:\/\/127\.0\.0\.1:\d+)/);
+  const mcp = await launch(t, ["mcp"], file, /(http:\/\/127\.0\.0\.1:\d+\/mcp)/);
+  const auth = (role: string) => ({
+    authorization: "Bearer " + readFileSync(join(root, role + ".token"), "utf8").trim(),
+  });
+  const content = "Quartz observatory uses a sapphire lens";
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [role, status] of [["reader", 403], ["writer", 403], ["admin", 200]] as const) {
+    const response = await fetch(rest + "/v1/write", {
+      method: "POST", headers: { ...auth(role), "content-type": "application/json" },
+      body: JSON.stringify({ content }),
+    });
+    assert.equal(response.status, status);
+    await response.text();
+  }
+  const client = new Client({ name: "service-test", version: "1" });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp), {
+      requestInit: { headers: auth("reader") },
+    }));
+    const result = await client.callTool({ name: "memory_search", arguments: { query: "Quartz observatory" } });
+    assert.ok(!result.isError && JSON.stringify(result.content).includes(content));
+    assert.ok(existsSync(join(root, "projects", "tenant-demo", "project-notes", "memory.db")));
+    assert.match(readFileSync(join(root, "audit.jsonl"), "utf8"), /"stage":"returned"/);
+  } finally {
+    await client.close();
+  }
 });

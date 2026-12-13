@@ -1,0 +1,30 @@
+[Unit]
+Description=CortexDB MCP project service
+After=network.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=cortexdb
+StateDirectory=cortexdb
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/cortexdb
+LoadCredential=tenancy.json:/etc/cortexdb/tenancy.json
+Environment=CORTEXDB_TENANCY_FILE=%d/tenancy.json
+Environment=CORTEXDB_HTTP_HOST=127.0.0.1 CORTEXDB_HTTP_PORT=7777
+ExecStart=/usr/bin/env node /opt/cortexdb/dist/cli.js mcp
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -19,7 +19,7 @@ export interface ProjectGrant {
   readonly requireReview?: true;
 }
 
-const identifier = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+export const projectIdentifier = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const roles = new Set(["reader", "writer", "admin"]);
 const readerTools = new Set(["memory_search", "memory_context", "memory_history", "memory_verify"]);
 const writerTools = new Set(["memory_write", "memory_link", "memory_feedback"]);
@@ -84,7 +84,7 @@ export class TenantAccess {
       const { tenant, project, tokens, requireReview } = object(rawProject);
       if (requireReview !== undefined && typeof requireReview !== "boolean") throw new Error("requireReview must be a boolean");
       if (typeof tenant !== "string" || typeof project !== "string" ||
-          !identifier.test(tenant) || !identifier.test(project) || !Array.isArray(tokens) || !tokens.length) {
+          !projectIdentifier.test(tenant) || !projectIdentifier.test(project) || !Array.isArray(tokens) || !tokens.length) {
         throw new Error("Each tenancy project requires valid tenant and project identifiers and at least one token");
       }
       const scope = `${tenant}/${project}`;
