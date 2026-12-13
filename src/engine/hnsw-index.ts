@@ -7,7 +7,8 @@ interface NativeIndex {
 }
 
 type Native = { Index: new (options: {
-  dimensions: number; metric: "cos"; quantization: "f32"; connectivity: number;
+  dimensions: number; metric: "cos"; quantization: "f32";
+  connectivity: number; expansion_add?: number; expansion_search?: number;
 }) => NativeIndex };
 
 type Embeddings = ReadonlyMap<string, Float32Array>;
@@ -28,14 +29,21 @@ export function searchHnsw(
   if (!addon || limit > 512) return;
   let snapshot = indexes.get(vectors);
   if (!snapshot) {
-    const index = new addon.Index({ dimensions: query.length, metric: "cos", quantization: "f32", connectivity: 16 });
+    const index = new addon.Index({
+      dimensions: query.length,
+      metric: "cos",
+      quantization: "f32",
+      connectivity: 24,
+      expansion_add: 128,
+      expansion_search: 128,
+    });
     const ids: string[] = [];
-    const batch = 256;
+    const batch = 1024;
     const buffer = new Float32Array(query.length * batch);
     const keys = new BigUint64Array(batch);
     let used = 0;
     const flush = () => {
-      index.add(keys.subarray(0, used), buffer.subarray(0, used * query.length), 1);
+      index.add(keys.subarray(0, used), buffer.subarray(0, used * query.length), 0);
       used = 0;
     };
     for (const [id, vector] of vectors) {

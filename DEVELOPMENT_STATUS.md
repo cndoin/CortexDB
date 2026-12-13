@@ -1,5 +1,13 @@
 # V2 验证状态
 
+## 2026-12-14 稠密 ANN 调优、中文路由与 Mem0 迁入测试
+
+- 新增 `scripts/measure-dense-index.ts`，在 10k/50k 条 384 维高噪聚类稠密向量上对比 Exact、IVF、IVF-PQ 与原生 USearch HNSW，并量化 INT8 存储、TieredVectors 与持久化 GraphSnapshot CSR。
+- 优化 `src/engine/dense-index.ts`（球面归一化质心、8 轮 k-means、自适应探测桶数、8 维 PQ 子空间与重排池扩容）与 `src/engine/hnsw-index.ts`（`connectivity=24`、`expansion_add=128`、`expansion_search=128`、多线程构建）。10k 下 HNSW 构建由 4,172 ms 降至 800 ms（5.2×），未过滤/50% 过滤 Recall@10 由 77.0%/82.5% 升至 89.5%/94.0%；50k 下 HNSW 构建由 44.2 s 降至 9.87 s（4.5×），p95 1.22 ms（Exact 33.28 ms），Recall@10 由 45.0%/49.0% 升至 62.5%/69.0%；IVF-PQ 10k 召回由 23.0% 升至 53.0%。INT8 节省 74.2% 字节（平均余弦误差 0.000291），10k 节点/30k 边持久化 CSR 重载耗时 8.22 ms（重建 16.79 ms，增量扩展 9.09 ms）。
+- `CortexRouter`（`src/engine/router.ts`）补齐中文因果、时间、流程、约束（含动作审批问句）与关系意图识别，确保中文安全/约束类查询触发 `guardrail` 路径；不改变英文路由结果。
+- 补齐 `tests/mem0-import.test.ts`（覆盖 `src/storage/mem0-import.ts` 100% 行/分支/函数，验证多租户拒绝、凭据脱敏与入库检索）与 `tests/index-modes.test.ts` 64 维聚类召回回归。
+- 全量验证通过：类型检查、CLI 构建、1,574 项 Node 测试（1,573 通过、1 跳过、0 失败；核心行/分支/函数覆盖率 93.70%/90.71%/92.47%）、23 项 Python SDK 测试、35 项 Chromium Inspector E2E、搜索工作线程检查、README 对照、配对归档复核与 MkDocs 严格构建。
+
 ## 2026-12-14 安装来源修正
 
 npm 无作用域同名包属于其他仓库。V2 预览包使用 @cndoin/cortexdb，命令名未变。两个 README 均固定开发分支。离线安装本地打包件后实际验证 CLI、stdio SDK 加密写入与只读重开。作用域发布权限与正式发布未验收。

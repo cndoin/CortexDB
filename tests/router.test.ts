@@ -104,6 +104,19 @@ describe("intent classification", () => {
     const second = classify("why did the timeout change last week", NOW);
     assert.deepEqual(first, second);
   });
+
+  it("classifies Chinese causal, temporal, procedural, constraint, and relational queries", () => {
+    assert.equal(classify("为什么生产发布失败了？", NOW).intent, "causal");
+    assert.equal(classify("之前历史版本使用的数据库是什么？", NOW).intent, "temporal");
+    assert.equal(classify("如何回滚数据库迁移步骤？", NOW).intent, "procedural");
+    assert.equal(classify("生产环境有哪些禁止操作的规则？", NOW).intent, "constraint");
+    assert.equal(classify("可以直接删除生产日志吗？", NOW).intent, "constraint");
+    assert.equal(classify("可以查一下发布时间吗？", NOW).intent, "entity");
+    assert.equal(classify("计费服务依赖哪些模块关系？", NOW).intent, "relational");
+    const constraintPlan = route("可以直接删除生产日志吗？", context);
+    assert.equal(constraintPlan.intent, "constraint");
+    assert.ok(constraintPlan.paths.some(({ path, weight }) => path === "guardrail" && weight === 1));
+  });
 });
 
 describe("route plans", () => {

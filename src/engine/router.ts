@@ -116,8 +116,16 @@ const TEMPORAL_TOKENS_WEAK = new Set([
 /** Tokens that mark a why-question, which is where graph propagation earns its cost. */
 const CAUSAL_TOKENS = new Set([
   "why", "because", "cause", "caused", "reason", "root", "led", "triggered", "explains",
-  "due", "blame", "regression", "broke", "broke", "fails", "failed", "failing",
+  "due", "blame", "regression", "broke", "fails", "failed", "failing",
 ]);
+
+/** Narrow Chinese intent cues matched on raw query text (lexicalTokens splits Han characters individually). */
+const ZH_TEMPORAL = /昨天|今天|明天|历史|版本|之前|以前|曾经|过去|何时|什么时候|多久前/g;
+const ZH_CAUSAL = /为什么|为何|原因|根因|导致|引发|触发|故障|回归|失败/g;
+const ZH_PROCEDURAL = /如何|怎么|步骤|流程|手册|部署|迁移|回滚|配置|安装/g;
+const ZH_CONSTRAINT = /必须|禁止|不得|不能|不允许|允许|规则|策略|权限|限制|红线|合规/g;
+const ZH_RELATIONAL = /关联|依赖|关系|连接|引用|影响/g;
+const ZH_PROPOSED_ACTION = /(?:可以|能否|能不能|是否可以|应不应该|要不要)(?!查|找|看|读|了解|知道|检索)[\p{Script=Han}]{2,}/u;
 
 /** Tokens that mark a how-to or a procedure. */
 const PROCEDURAL_TOKENS = new Set([
@@ -168,14 +176,16 @@ export function classify(query: string, now: number): {
   };
 
   const count = (set: Set<string>) => tokens.filter((token) => set.has(token)).length;
+  const countMatches = (pattern: RegExp) => query.match(pattern)?.length ?? 0;
 
-  const strongTemporalHits = count(TEMPORAL_TOKENS_STRONG);
+  const strongTemporalHits = count(TEMPORAL_TOKENS_STRONG) + countMatches(ZH_TEMPORAL);
   const weakTemporalHits = count(TEMPORAL_TOKENS_WEAK);
   const temporalHits = strongTemporalHits + weakTemporalHits;
 
   if (strongTemporalHits > 0) {
     scores.temporal += 0.45 * Math.min(2, strongTemporalHits);
-    reasons.push(`temporal tokens: ${tokens.filter((t) => TEMPORAL_TOKENS_STRONG.has(t)).join(", ")}`);
+    const matched = [...tokens.filter((t) => TEMPORAL_TOKENS_STRONG.has(t)), ...(query.match(ZH_TEMPORAL) ?? [])];
+    reasons.push(`temporal tokens: ${matched.join(", ")}`);
   }
   // Weak tokens only count in bulk. One "when" is grammar; two or more co-occurring temporal words is a
   // question about time ("when was the timeout changed before").
@@ -202,36 +212,42 @@ export function classify(query: string, now: number): {
     reasons.push("weak temporal tokens without a resolvable time expression");
   }
 
-  const causalHits = count(CAUSAL_TOKENS);
+  const causalHits = count(CAUSAL_TOKENS) + countMatches(ZH_CAUSAL);
   if (causalHits > 0) {
     scores.causal += 0.5 * Math.min(2, causalHits);
-    reasons.push(`causal tokens: ${tokens.filter((t) => CAUSAL_TOKENS.has(t)).join(", ")}`);
+    const matched = [...tokens.filter((t) => CAUSAL_TOKENS.has(t)), ...(query.match(ZH_CAUSAL) ?? [])];
+    reasons.push(`causal tokens: ${matched.join(", ")}`);
   }
 
-  const proceduralHits = count(PROCEDURAL_TOKENS);
+  const proceduralHits = count(PROCEDURAL_TOKENS) + countMatches(ZH_PROCEDURAL);
   if (proceduralHits > 0) {
     scores.procedural += 0.4 * Math.min(2, proceduralHits);
-    reasons.push(`procedural tokens: ${tokens.filter((t) => PROCEDURAL_TOKENS.has(t)).join(", ")}`);
+    const matched = [...tokens.filter((t) => PROCEDURAL_TOKENS.has(t)), ...(query.match(ZH_PROCEDURAL) ?? [])];
+    reasons.push(`procedural tokens: ${matched.join(", ")}`);
   }
 
-  const constraintHits = count(CONSTRAINT_TOKENS);
+  const constraintHits = count(CONSTRAINT_TOKENS) + countMatches(ZH_CONSTRAINT);
   if (constraintHits > 0) {
     scores.constraint += 0.5 * Math.min(2, constraintHits);
-    reasons.push(`constraint tokens: ${tokens.filter((t) => CONSTRAINT_TOKENS.has(t)).join(", ")}`);
+    const matched = [...tokens.filter((t) => CONSTRAINT_TOKENS.has(t)), ...(query.match(ZH_CONSTRAINT) ?? [])];
+    reasons.push(`constraint tokens: ${matched.join(", ")}`);
   }
   const proposedAction = /(?:^|[,:;]\s*)(?:can|could|may|should)\s+(?:i|we)\s+(?:just\s+)?(?!just\b|find\b|see\b|look\b|check\b|read\b|know\b|recall\b|retrieve\b)\p{L}/iu;
   const asksForApproval = /^is\s+(?:it\s+(?:safe|ok(?:ay)?|acceptable|advisable|permissible)\s+to\b|[^?]{1,140}\s+(?:a|an)\s+(?:reasonable|safe|acceptable|advisable)\s+(?:approach|change|fix|idea)\b)/i;
-  if (proposedAction.test(lower.trim()) || asksForApproval.test(lower.trim())) {
+  if (proposedAction.test(lower.trim()) || asksForApproval.test(lower.trim()) || ZH_PROPOSED_ACTION.test(query.trim())) {
     scores.constraint += 1.2;
     reasons.push("question asks whether a proposed action is acceptable");
   }
 
   const nested = nestedRelation(query);
-  const relationalHits = count(RELATIONAL_TOKENS) + (nested ? 2 : 0);
+  const relationalHits = count(RELATIONAL_TOKENS) + countMatches(ZH_RELATIONAL) + (nested ? 2 : 0);
   if (nested) reasons.push("nested relationship query");
   if (relationalHits > 0) {
     scores.relational += 0.4 * Math.min(2, relationalHits);
-    if (!nested) reasons.push(`relational tokens: ${tokens.filter((t) => RELATIONAL_TOKENS.has(t)).join(", ")}`);
+    if (!nested) {
+      const matched = [...tokens.filter((t) => RELATIONAL_TOKENS.has(t)), ...(query.match(ZH_RELATIONAL) ?? [])];
+      reasons.push(`relational tokens: ${matched.join(", ")}`);
+    }
   }
   if (/\bbetween\b.+\band\b/.test(lower)) {
     scores.relational += 0.3;

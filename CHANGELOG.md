@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- Improved IVF/IVF-PQ clustering, subspace granularity, and USearch HNSW build/search parameters (`connectivity=24`, `expansion_add/search=128`, multi-threaded build), cutting 50k HNSW build time by 4.5x and lifting dense ANN recall across all approximate modes.
+- Added Chinese intent classification cues (temporal, causal, procedural, constraint, relational) to `CortexRouter` so Chinese policy queries activate the guardrail path deterministically.
 - Retention previews now distinguish reversible archive actions from permanent removal. Empty durations and malformed topic scopes return validation errors.
 
 ### Added

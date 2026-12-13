@@ -30,11 +30,12 @@ function nearest(vector: Vector, centers: Vector[], offset = 0): number {
   return best;
 }
 
-function train(sample: Vector[], count: number, offset: number, width: number): Vector[] {
-  let centers = Array.from({ length: count }, (_, i) =>
-    sample[Math.floor((i + 0.5) * sample.length / count)].slice(offset, offset + width),
-  );
-  for (let step = 0; step < 3; step++) {
+function train(sample: Vector[], count: number, offset: number, width: number, normalize = false): Vector[] {
+  let centers = Array.from({ length: count }, (_, i) => {
+    const c = sample[Math.floor((i + 0.5) * sample.length / count)].slice(offset, offset + width);
+    return normalize ? normalizeVector(c) : c;
+  });
+  for (let step = 0; step < 8; step++) {
     const sums = centers.map(() => new Float32Array(width));
     const sizes = new Uint32Array(count);
     for (const vector of sample) {
@@ -47,7 +48,7 @@ function train(sample: Vector[], count: number, offset: number, width: number): 
       const size = sizes[index];
       if (!size) return centers[index];
       for (let i = 0; i < width; i++) sum[i] /= size;
-      return sum;
+      return normalize ? normalizeVector(sum) : sum;
     });
   }
   return centers;
@@ -65,19 +66,23 @@ class DenseIndex {
     for (const [id, vector] of vectors) {
       if (vector.length === dimensions) this.ids.push(id);
     }
-    const size = Math.min(this.ids.length, 384);
+    const size = Math.min(this.ids.length, 1024);
     const sample = Array.from({ length: size }, (_, i) =>
       normalizeVector(vectors.get(this.ids[Math.floor((i + 0.5) * this.ids.length / size)])!.slice()),
     );
-    this.centers = train(sample, Math.min(32, Math.ceil(Math.sqrt(size))), 0, dimensions);
+    const numCenters = Math.min(48, Math.max(1, Math.ceil(Math.sqrt(size))));
+    this.centers = size ? train(sample, numCenters, 0, dimensions, true) : [];
     this.buckets = this.centers.map(() => []);
     for (let i = 0; i < this.ids.length; i++) {
       this.buckets[nearest(normalizeVector(vectors.get(this.ids[i])!.slice()), this.centers)].push(i);
     }
 
     if (mode !== "ivf-pq" || !size) return;
-    for (let offset = 0; offset < dimensions; offset += 16) {
-      this.parts.push({ offset, centers: train(sample, 16, offset, Math.min(16, dimensions - offset)) });
+    const subDim = Math.min(8, dimensions);
+    const pqSample = sample.slice(0, Math.min(sample.length, 512));
+    for (let offset = 0; offset < dimensions; offset += subDim) {
+      const width = Math.min(subDim, dimensions - offset);
+      this.parts.push({ offset, centers: train(pqSample, Math.min(16, pqSample.length), offset, width) });
     }
     const codes = this.codes = new Uint8Array(this.ids.length * this.parts.length);
     for (let row = 0; row < this.ids.length; row++) {
@@ -90,6 +95,7 @@ class DenseIndex {
 
   search(query: Vector, eligible: (id: string) => boolean, limit: number): Hit[] {
     const target = Math.max(limit * 8, 128);
+    const minProbes = Math.min(this.centers.length, Math.max(8, Math.ceil(this.centers.length * 0.35)));
     const unit = normalizeVector(query.slice());
     const probes = this.centers.map((center, index) => ({ index, score: distance(unit, center) }))
       .sort((a, b) => a.score - b.score || a.index - b.index);
@@ -100,11 +106,12 @@ class DenseIndex {
         if (eligible(this.ids[row])) rows.push(row);
       }
       scanned++;
-      if (rows.length >= target && scanned >= Math.min(4, probes.length)) break;
+      if (rows.length >= target && scanned >= minProbes) break;
     }
 
     let candidates = rows;
-    if (this.codes && rows.length > target) {
+    const pqPool = Math.max(target * 4, 512);
+    if (this.codes && rows.length > pqPool) {
       const codes = this.codes;
       const tables = this.parts.map(({ offset, centers }) =>
         centers.map((center) => distance(unit, center, offset)),
@@ -112,7 +119,7 @@ class DenseIndex {
       candidates = rows.map((row) => ({
         row,
         score: tables.reduce((sum, table, part) => sum + table[codes[row * tables.length + part]], 0),
-      })).sort((a, b) => a.score - b.score || a.row - b.row).slice(0, target).map(({ row }) => row);
+      })).sort((a, b) => a.score - b.score || a.row - b.row).slice(0, pqPool).map(({ row }) => row);
     }
     return candidates.map((row) => {
       const id = this.ids[row];

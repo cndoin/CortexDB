@@ -26,6 +26,47 @@ test("IVF, PQ and installed HNSW preserve eligible candidates and rescore exactl
   assert.deepEqual(searchApproximate("ivf-pq", new Map(), query, eligible, 5), []);
 });
 
+test("IVF and IVF-PQ achieve high top-10 recall on clustered 64-d dense embeddings", () => {
+  const dims = 64;
+  const clusters = 8;
+  let state = 0x12345678;
+  const rand = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const centroids = Array.from({ length: clusters }, () => {
+    const v = Float32Array.from({ length: dims }, () => rand() * 2 - 1);
+    const norm = Math.hypot(...v);
+    return v.map((x) => x / norm);
+  });
+  const vectors = new Map<string, Float32Array>();
+  for (let i = 0; i < 600; i++) {
+    const c = centroids[i % clusters];
+    const v = Float32Array.from({ length: dims }, (_, d) => c[d] + 0.08 * (rand() * 2 - 1));
+    const norm = Math.hypot(...v);
+    vectors.set(`c-${i}`, v.map((x) => x / norm));
+  }
+  const query = vectors.get("c-0")!;
+  const eligible = (id: string) => Number(id.slice(2)) % 2 === 0;
+  const exact = [...vectors.entries()]
+    .filter(([id]) => eligible(id))
+    .map(([id, vec]) => ({ id, score: vec.reduce((s, v, i) => s + v * query[i], 0) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 10)
+    .map((x) => x.id);
+  const truth = new Set(exact);
+  for (const mode of ["ivf", "ivf-pq", "hnsw"] as const) {
+    const hits = searchApproximate(mode, vectors, query, eligible, 10);
+    if (mode === "hnsw" && hits === undefined) continue;
+    assert.ok(hits);
+    const top10 = hits.sort((a, b) => b.score - a.score).slice(0, 10).map((x) => x.id);
+    const recall = top10.filter((id) => truth.has(id)).length / exact.length;
+    assert.ok(recall >= 0.8, `${mode} recall@10 dropped to ${recall}`);
+  }
+});
+
 test("INT8 storage reduces vector bytes and validates the encoding scale", () => {
   assert.equal(embeddingStorage({}), "float32");
   assert.equal(embeddingStorage({ CORTEXDB_VECTOR_STORAGE: "int8" }), "int8");
