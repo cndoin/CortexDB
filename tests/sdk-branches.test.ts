@@ -57,6 +57,17 @@ function toolResult(payload: unknown) {
 }
 
 describe("an injected transport", () => {
+  it("shares one handshake across simultaneous calls and renegotiates after close", async () => {
+    const sent: Sent[] = [];
+    const client = new CortexClient({ transport: stubTransport({}, sent) });
+    await Promise.all(Array.from({ length: 12 }, () => client.initialize()));
+    assert.deepEqual(sent.map(entry => entry.method), ["initialize", "notifications/initialized"]);
+    await client.close();
+    assert.equal(client.info, null);
+    await client.initialize();
+    assert.equal(sent.length, 4);
+  });
+
   it("is used without a url, so the client works with no HTTP at all", async () => {
     // The reason the option exists: an embedder, a CLI, or a test drives the tools directly.
     const sent: Sent[] = [];

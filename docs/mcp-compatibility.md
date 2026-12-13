@@ -67,6 +67,11 @@ python -m pip install 'hermes-agent[mcp]==0.19.0'
 python -B scripts/check-hermes.py
 ```
 
+The compiled CLI records the absolute path of the Node interpreter used to generate
+the configuration. Regenerate it if Node moves. This avoids a managed Node download
+when Hermes starts the server. Windows checks passed on Hermes 0.19.0 with MCP 1.26.0
+and Hermes source revision `05862f9e` with MCP 2.3.0.
+
 The test writes the exact output of `mcp-config --target hermes` to a temporary profile's
 `config.yaml`. Hermes reads the profile, starts CortexDB over stdio and dispatches nine
 calls through its registry. The test checks the requested database file and reuses the

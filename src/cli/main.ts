@@ -257,7 +257,12 @@ function mcpConfigCommand(args: ParsedArgs): void {
   const servers = { [SERVER_NAME]: entry };
   const configs = {
     openclaw: { mcp: { servers } },
-    hermes: { mcp_servers: servers },
+    // Bare node can trigger a managed runtime download in Hermes. Use the
+    // local interpreter that successfully launched this compiled CLI.
+    hermes: { mcp_servers: server.runner === "node"
+      ? { [SERVER_NAME]: { ...entry, command: process.execPath } }
+      : servers },
+
     langchain: { [SERVER_NAME]: { transport: "stdio", ...entry } },
     continue: { mcpServers: servers },
     "continue-cli": { mcpServers: [{ name: SERVER_NAME, type: "stdio", ...entry }] },

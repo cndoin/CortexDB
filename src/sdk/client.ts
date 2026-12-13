@@ -217,9 +217,8 @@ interface JsonRpcResponse {
 /**
  * HTTP transport.
  *
- * Sends one POST per request and does not hold a session. That is the simplest correct thing
- * against a server that generates a session per POST, and it means a dropped connection cannot
- * leave the client believing it holds a session it does not.
+ * Retains the optional server-issued session ID until close sends DELETE.
+ * Closing uses a separate deadline so cancellation can still release server state.
  */
 export class HttpTransport implements Transport {
   private nextId = 1;
@@ -239,6 +238,7 @@ export class HttpTransport implements Transport {
     private readonly token?: string,
     private readonly timeoutMs = 30_000,
     private readonly scopeHeaders: Readonly<Record<string, string>> = {},
+    private readonly signal?: AbortSignal,
   ) {}
 
   async request(method: string, params: unknown): Promise<unknown> {
@@ -261,7 +261,7 @@ export class HttpTransport implements Transport {
           ...(this.sessionId === undefined ? {} : { "mcp-session-id": this.sessionId }),
         },
         body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-        signal: controller.signal,
+        signal: this.signal ? AbortSignal.any([controller.signal, this.signal]) : controller.signal,
       });
 
       const assigned = response.headers.get("mcp-session-id");
@@ -279,6 +279,7 @@ export class HttpTransport implements Transport {
       return this.unwrap((await response.json()) as JsonRpcResponse, id);
     } catch (error) {
       if (error instanceof CortexError) throw error;
+      if (this.signal?.aborted) throw new TransportError("request cancelled", error);
       if (error instanceof Error && error.name === "AbortError") {
         throw new TransportError(`request timed out after ${this.timeoutMs} ms`);
       }
@@ -328,8 +329,12 @@ export class HttpTransport implements Transport {
         ...(this.token === undefined ? {} : { authorization: `Bearer ${this.token}` }),
         ...(this.sessionId === undefined ? {} : { "mcp-session-id": this.sessionId }),
       },
+      signal: this.signal
+        ? AbortSignal.any([this.signal, AbortSignal.timeout(this.timeoutMs)])
+        : AbortSignal.timeout(this.timeoutMs),
       body: JSON.stringify({ jsonrpc: "2.0", method, params }),
     }).catch(() => null);
+    if (this.signal?.aborted) throw new TransportError("request cancelled");
 
     // A rejected notification is not fatal: the session is already established, and the spec makes this
     // notification optional in practice. Swallowing it here is honest -- the alternative is failing a
@@ -341,7 +346,29 @@ export class HttpTransport implements Transport {
   }
 
   async close(): Promise<void> {
-    // No persistent connection to release. Present so the transport interface is uniform.
+    const sessionId = this.sessionId;
+    if (!sessionId) return;
+    this.sessionId = undefined;
+    try {
+      const response = await fetch(this.endpoint, {
+        method: "DELETE",
+        redirect: "error",
+        signal: AbortSignal.timeout(this.timeoutMs),
+        headers: {
+          ...this.scopeHeaders,
+          ...(this.token === undefined ? {} : { authorization: `Bearer ${this.token}` }),
+          "mcp-session-id": sessionId,
+        },
+      });
+      await response.body?.cancel();
+      // An expired session is already gone. Some servers disable explicit termination.
+      if (!response.ok && response.status !== 404 && response.status !== 405) {
+        throw new TransportError(`HTTP ${response.status} closing MCP session`);
+      }
+    } catch (error) {
+      if (error instanceof CortexError) throw error;
+      throw new TransportError("Failed to close MCP session", error);
+    }
   }
 }
 
@@ -357,12 +384,15 @@ export interface ClientOptions {
   /** A custom transport. Takes precedence over `url`. */
   transport?: Transport;
   timeoutMs?: number;
+  /** Cancels HTTP requests for this client. Call close() to release the session. */
+  signal?: AbortSignal;
 }
 
 /** The eight capabilities, as methods. */
 export class CortexClient {
   private readonly transport: Transport;
-  private initialized = false;
+  private handshake?: Promise<{ name: string; version: string }>;
+  private closing?: Promise<void>;
   private serverInfo: { name: string; version: string } | null = null;
 
   constructor(options: ClientOptions) {
@@ -377,9 +407,10 @@ export class CortexClient {
       headers["x-cortexdb-require-scope"] = "1";
     }
     if (options.transport) {
+      if (options.signal) throw new CortexError("Configure cancellation on the custom transport", "protocol");
       this.transport = options.transport;
     } else if (options.url) {
-      this.transport = new HttpTransport(options.url, options.token, options.timeoutMs, headers);
+      this.transport = new HttpTransport(options.url, options.token, options.timeoutMs, headers, options.signal);
     } else {
       throw new CortexError(
         "a transport or a url is required. For a local store, start the server with CORTEXDB_HTTP_PORT=7777 and pass url.",
@@ -400,23 +431,28 @@ export class CortexClient {
    * exposed because a caller may want to fail fast at startup rather than on the first write.
    */
   async initialize(): Promise<{ name: string; version: string }> {
-    if (this.initialized && this.serverInfo) return this.serverInfo;
+    if (this.closing) await this.closing;
+    if (this.serverInfo) return this.serverInfo;
+    this.handshake ??= this.negotiate().finally(() => { this.handshake = undefined; });
+    return this.handshake;
+  }
 
+  private async negotiate(): Promise<{ name: string; version: string }> {
     const result = (await this.transport.request("initialize", {
       protocolVersion: "2025-06-18",
       capabilities: {},
       clientInfo: { name: "cortexdb-sdk", version: "0.1.0" },
     })) as { serverInfo?: { name?: string; version?: string } };
 
-    this.serverInfo = {
+    const info = {
       name: result?.serverInfo?.name ?? "cortexdb",
       version: result?.serverInfo?.version ?? "unknown",
     };
-    this.initialized = true;
 
     // Through `notify`, not `request`: a notification has no response, and awaiting one stalls for the full
     // timeout before the first real call.
     await this.transport.notify("notifications/initialized", {});
+    this.serverInfo = info;
     return this.serverInfo;
   }
 
@@ -644,6 +680,13 @@ export class CortexClient {
   }
 
   async close(): Promise<void> {
+    this.closing ??= this.release().finally(() => { this.closing = undefined; });
+    return this.closing;
+  }
+
+  private async release(): Promise<void> {
+    await this.handshake?.catch(() => undefined);
+    this.serverInfo = null;
     await this.transport.close();
   }
 }

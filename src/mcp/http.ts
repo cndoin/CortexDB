@@ -51,6 +51,8 @@ export interface HttpTransportOptions {
 }
 
 export interface RunningHttpTransport {
+  /** Live stateful MCP sessions held by this listener. */
+  readonly sessionCount: number;
   port: number;
   host: string;
   path: string;
@@ -264,6 +266,7 @@ export async function startHttpTransport(
   });
 
   return {
+    get sessionCount() { return sessions.size; },
     port: actualPort,
     host,
     path,

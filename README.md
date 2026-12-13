@@ -667,9 +667,13 @@ try {
 }
 ```
 
-`ToolError` means the server refused and retrying is pointless. `TransportError` means the
-request never arrived. `ProtocolError` means the response was not a valid JSON-RPC answer — a
-version mismatch, not a transient failure.
+Call `await cortex.close()` in a `finally` block to release the HTTP session. Concurrent
+first calls share one handshake. Pass an `AbortController`'s `signal` to the client to
+cancel outstanding HTTP requests. Closing still works after cancellation.
+
+`ToolError` reports a tool failure. `TransportError` can indicate cancellation, a timeout
+or a network failure. A write may already have committed when the response was lost.
+Check the result before retrying. `ProtocolError` indicates an invalid protocol response.
 
 **The HTTP transport** is opt-in and stdio remains the default, because a desktop agent spawns
 its server. HTTP lets agents share a project across processes and caps request bodies. Non-loopback

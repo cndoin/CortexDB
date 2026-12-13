@@ -23,6 +23,9 @@ def probe(tmp):
         "node", str(ROOT / "dist/cli.js"), "mcp-config", "--target", "hermes",
         "--db", str(database),
     ])
+    command = json.loads(config)["mcp_servers"]["cortexdb"]["command"]
+    if not Path(command).is_absolute() or not Path(command).is_file():
+        raise RuntimeError("Hermes requires a local Node executable for offline startup")
     with (home / "config.yaml").open("xb") as stream:
         stream.write(config)
 

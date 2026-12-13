@@ -357,6 +357,39 @@ describe("session termination by DELETE", () => {
     return startHttpTransport(() => server, { port: 0, token: "t" });
   }
 
+  it("releases the SDK session even when first calls and closes overlap", async () => {
+    const { CortexClient } = await import("../src/sdk/client.js");
+    const running = await liveServer();
+    const client = new CortexClient({ url: `http://127.0.0.1:${running.port}${running.path}`, token: "t" });
+    try {
+      await Promise.all([client.initialize(), client.initialize()]);
+      assert.equal(running.sessionCount, 1);
+      await Promise.all([client.close(), client.close()]);
+      assert.equal(running.sessionCount, 0);
+      await client.close();
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("cancels SDK calls while preserving the ability to terminate the session", async () => {
+    const { CortexClient } = await import("../src/sdk/client.js");
+    const running = await liveServer();
+    const controller = new AbortController();
+    const client = new CortexClient({
+      url: `http://127.0.0.1:${running.port}${running.path}`, token: "t", signal: controller.signal,
+    });
+    try {
+      await client.initialize();
+      controller.abort();
+      await assert.rejects(client.search("cancel me"), /cancelled/);
+      await client.close();
+      assert.equal(running.sessionCount, 0);
+    } finally {
+      await running.close();
+    }
+  });
+
   async function handshake(port: number, path: string): Promise<string | null> {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       method: "POST",

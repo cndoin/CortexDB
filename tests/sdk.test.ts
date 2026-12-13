@@ -19,6 +19,26 @@ import { tmpdir } from "node:os";
 import { CortexClient, CortexError, ProtocolError, ToolError, TransportError } from "../src/sdk/client.js";
 import { startHttpTransport, type RunningHttpTransport } from "../src/mcp/http.js";
 
+it("interrupts an in-flight handshake on caller cancellation", { timeout: 5000 }, async () => {
+  const { createServer } = await import("node:http");
+  const { once } = await import("node:events");
+  const controller = new AbortController();
+  const server = createServer(() => controller.abort());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const client = new CortexClient({ url: `http://127.0.0.1:${address.port}/mcp`, signal: controller.signal });
+    await assert.rejects(client.initialize(), /cancelled/);
+    assert.equal(client.info, null);
+    await client.close();
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
 describe("the SDK against a real server", () => {
   let dir: string;
   let running: RunningHttpTransport;
