@@ -72,3 +72,18 @@ test("search verdict and ranking share the same snapshot across an intervening w
     service.close();
   }
 });
+
+test("specific detail requests require evidence alongside the topic", async () => {
+  const service = new MemoryService({ dbPath: ":memory:" });
+  const query = "What specific feedback did we receive after the atlas migration?";
+  try {
+    service.bulkLoad([{ id: "topic", content: "The Atlas migration started yesterday." },
+      { id: "other", content: "Feedback about the payroll interface was positive." }]);
+    const ask = () => search({ query, mode: "routed" }, { service, now: Date.now() });
+    assert.equal((await ask()).answerability.verdict, "WEAK");
+    service.bulkLoad([{ id: "both", content: "Feedback on the Atlas migration mentioned high latency." }]);
+    assert.doesNotMatch((await ask()).answerability.summary, /requested detail/);
+  } finally {
+    service.close();
+  }
+});

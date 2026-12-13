@@ -231,6 +231,27 @@ function requestedAttribute(query: string): { subject: string; terms: string[] }
   };
 }
 
+// For a request for a particular detail, distinguish the detail from the
+// surrounding topic. Require both in one returned passage. A generic question
+// or a disjunction may have many valid paraphrases, so leave it alone.
+function unsupportedDetail(query: string, ranked: FusedCandidate[], nodes: Map<string, MemoryNode>) {
+  if (query.length > 500) return;
+  const match = /^(?:what|which|(?:can|could|would) you (?:provide|share|describe|explain|give me))\s+(?:(?:is|are|were|was|the|a|my|your)\s+){0,3}(specific|exact|detailed|precise)\s+(.+)$/iu.exec(query.trim());
+  if (!match) return;
+  const parts = match[2].split(/\s+(?:did|does|do|used|were|was|are|is|for|of|from|in|on|with|to|about|regarding|during|before|after|that|when|which|by|I|we|you)\s+/i);
+  if (parts.length < 2 || /\b(?:or|and)\b/i.test(parts[0])) return;
+  const focus = tokenize(parts[0]);
+  const topic = tokenize(parts.slice(1).join(" ")).filter(t => t.length >= 4 && !GENERIC.has(t));
+  if (!focus.length || focus.length > 3 || topic.length < 2) return;
+  const supported = ranked.some(({ id }) => {
+    const node = nodes.get(id);
+    if (!node) return false;
+    const words = new Set(tokenize(node.content).map(porterStem));
+    return focus.some(t => words.has(porterStem(t))) && topic.some(t => words.has(porterStem(t)));
+  });
+  return supported ? undefined : focus;
+}
+
 /**
  * Decide whether the corpus can answer the question at all.
  *
@@ -300,7 +321,7 @@ export function assessAnswerability(
   // Coverage of zero is not a weak signal; it is proof that the question cannot be answered from this store.
   const zeroCoverage = tokens.length > 0 && coverage === 0;
   const attribute = requestedAttribute(query);
-  const unsupported = attribute && !ranked.some(({ id }) => {
+  const unsupportedAttribute = attribute && !ranked.some(({ id }) => {
     const node = corpus.nodes.get(id);
     if (!node) return false;
     const terms = new Set(lexicalTokens(node.content).map(porterStem));
@@ -310,20 +331,23 @@ export function assessAnswerability(
       : subject.every(term => terms.has(porterStem(term))));
     return sameSubject && attribute.terms.every(term => terms.has(porterStem(term)));
   });
+  const unsupported = unsupportedAttribute ? attribute.terms : unsupportedDetail(query, ranked, corpus.nodes);
   if (unsupported) {
     signals.coverage.fired = true;
-    signals.coverage.note += "; no returned item supports the requested subject and attribute: " + attribute.terms.join(" ");
+    signals.coverage.note += "; no returned item supports the requested subject and attribute: " + unsupported.join(" ");
   }
 
   const verdict: Answerability =
-    ranked.length === 0 || zeroCoverage || unsupported || fired >= 2 ? "INSUFFICIENT" : fired === 1 ? "WEAK" : "ANSWERABLE";
+    ranked.length === 0 || zeroCoverage || unsupportedAttribute || fired >= 2 ? "INSUFFICIENT"
+      : fired === 1 || unsupported ? "WEAK" : "ANSWERABLE";
 
   return {
     verdict,
     signals,
     missing_terms: missing,
     summary:
-      unsupported ? "The retrieved evidence does not establish the requested attribute: " + attribute.terms.join(" ") :
+      unsupported && verdict === "WEAK" ? "Check the requested detail against the sources: " + unsupported.join(" ") :
+      unsupported ? "The retrieved evidence does not establish the requested attribute: " + unsupported.join(" ") :
       verdict === "ANSWERABLE"
         ? "the corpus contains the query's distinctive terms and the ranking separates a top candidate"
         : verdict === "WEAK"

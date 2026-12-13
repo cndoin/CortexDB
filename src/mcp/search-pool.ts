@@ -21,29 +21,35 @@ export interface SearchJob {
   now: number;
 }
 type SearchReply = { result: SearchPayload } | { error: string };
-type Slot = { worker: Worker; busy: boolean };
+type Slot = { worker: Worker; busy: boolean; detach?: () => void };
 const workerPath = join(dirname(fileURLToPath(import.meta.url)), "search-worker.js");
 
-class SearchPool {
+export class SearchPool {
   private readonly queue: WorkQueue;
   private readonly slots = new Set<Slot>();
 
-  constructor(concurrent: number) {
+  constructor(concurrent: number, private readonly create = () => new Worker(workerPath)) {
     this.queue = new WorkQueue({ concurrent, pending: 32 });
   }
 
-  run(job: SearchJob, signal: AbortSignal): Promise<SearchPayload> {
+  run(job: SearchJob, request: AbortSignal, lifetime?: AbortSignal): Promise<SearchPayload> {
+    const signal = lifetime ? AbortSignal.any([request, lifetime]) : request;
     return this.queue.run(signal, () => {
       let selected = [...this.slots].find(({ busy }) => !busy);
       if (!selected) {
-        const worker = new Worker(workerPath);
-        const slot = { worker, busy: false };
+        const worker = this.create();
+        const slot: Slot = { worker, busy: false };
         worker.on("error", () => this.slots.delete(slot));
-        worker.once("exit", () => this.slots.delete(slot));
+        worker.once("exit", () => {
+          slot.detach?.();
+          this.slots.delete(slot);
+        });
         this.slots.add(slot);
         selected = slot;
       }
       const slot = selected;
+      slot.detach?.();
+      slot.detach = undefined;
       const worker = slot.worker;
       slot.busy = true;
       worker.ref();
@@ -71,6 +77,16 @@ class SearchPool {
         const onResult = (message: SearchReply) => {
           cleanup();
           slot.busy = false;
+          // Idle workers retain the last read-only connection. Retire them
+          // with that service, unless another request has already taken over.
+          if (lifetime) {
+            const retire = () => {
+              this.slots.delete(slot);
+              void worker.terminate();
+            };
+            lifetime.addEventListener("abort", retire, { once: true });
+            slot.detach = () => lifetime.removeEventListener("abort", retire);
+          }
           worker.unref();
           if ("error" in message) reject(new Error(message.error));
           else resolve(message.result);
@@ -92,11 +108,11 @@ class SearchPool {
 }
 
 let pool: SearchPool | undefined;
-export function workerSearch(job: SearchJob, signal?: AbortSignal): Promise<SearchPayload> | undefined {
+export function workerSearch(job: SearchJob, signal?: AbortSignal, lifetime?: AbortSignal): Promise<SearchPayload> | undefined {
   const value = process.env.CORTEXDB_SEARCH_WORKERS;
   if (!isMainThread || value === undefined || value === "0") return;
   if (!/^[1-8]$/.test(value)) throw new Error("CORTEXDB_SEARCH_WORKERS must be between 0 and 8");
   if (!existsSync(workerPath)) throw new Error("Search workers require the compiled CLI. Run npm run build:cli.");
   pool ??= new SearchPool(Number(value));
-  return pool.run(job, signal ?? AbortSignal.timeout(30_000));
+  return pool.run(job, signal ?? AbortSignal.timeout(30_000), lifetime);
 }

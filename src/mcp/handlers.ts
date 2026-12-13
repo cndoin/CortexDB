@@ -140,7 +140,7 @@ export type SearchPayload = Awaited<ReturnType<typeof searchInProcess>>;
 export const search = async (input: Record<string, unknown>, context: HandlerContext): Promise<SearchPayload> => {
   if (context.allowSearchWorker && process.env.CORTEXDB_SEARCH_WORKERS !== undefined && process.env.CORTEXDB_SEARCH_WORKERS !== "0") {
     const profile = context.service.searchWorkerProfile(input.mode);
-    const job = profile && workerSearch({ profile, input, now: context.now }, context.signal);
+    const job = profile && workerSearch({ profile, input, now: context.now }, context.signal, context.service.searchWorkerLifetime);
     if (job) return { ...await job, count_mode: context.countTokens ? "tokenizer" : "estimated" };
   }
   return searchInProcess(input, context);
@@ -562,11 +562,11 @@ export const manage: ToolHandler = async (input, { service, now }) => {
     case "stats": {
       const stats = service.stats() as Record<string, unknown>;
       if (!input.topics) return stats;
-      const byTopic: Record<string, number> = {};
+      const byTopic: Record<string, number> = Object.create(null);
       for (const node of service.indexed.nodes.values()) {
         byTopic[node.topic || "(none)"] = (byTopic[node.topic || "(none)"] ?? 0) + 1;
       }
-      return { ...stats, by_topic: byTopic };
+      return { ...stats, by_topic: { ...byTopic } };
     }
 
       case "import-docs": {

@@ -271,6 +271,8 @@ export class MemoryService {
   private corpus: IndexedCorpus | undefined;
   private corpusDirty = false;
   private workerProfileId?: string;
+  private readonly workerLifetime = new AbortController();
+  get searchWorkerLifetime(): AbortSignal { return this.workerLifetime.signal; }
   private readonly graphSnapshot?: GraphSnapshot;
   private readonly hotVectors: number | undefined;
   private readonly lowMemory: boolean;
@@ -316,6 +318,7 @@ export class MemoryService {
   }
 
   close(): void {
+    this.workerLifetime.abort(new Error("Search service closed"));
     this.store.close();
   }
 
