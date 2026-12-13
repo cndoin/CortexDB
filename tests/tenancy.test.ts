@@ -1,3 +1,4 @@
+import { CortexClient } from "../src/sdk/client.js";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -75,6 +76,14 @@ test("CLI REST and MCP share a project and enforce tenant, project, role and ses
   const f = fixture(t);
   const rest = await launch(t, ["serve", "--port", "0"], f.file, /(http:\/\/127\.0\.0\.1:\d+)/);
   const mcp = await launch(t, ["mcp"], f.file, /(http:\/\/127\.0\.0\.1:\d+\/mcp)/);
+  const scope = { tenant: "north", project: "search" };
+  const pinned = new CortexClient({ url: mcp, scope, token: f.writer.token });
+  await pinned.initialize();
+  await pinned.close();
+  for (const token of [f.otherProject.token, f.otherTenant.token]) {
+    await assert.rejects(new CortexClient({ url: mcp, scope, token }).initialize(), /403/);
+  }
+  assert.throws(() => new CortexClient({ url: mcp, scope }), /Project scope/);
   const clients: Client[] = [];
   t.after(async () => {
     await Promise.all(clients.map((client) => client.close()));

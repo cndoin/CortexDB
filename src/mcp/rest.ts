@@ -430,7 +430,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="cortexdb"' }).end();
       return;
     }
-    if (grant && !options.tenancy!.matchesScope(grant, req.headers)) {
+    if (grant ? !options.tenancy!.matchesScope(grant, req.headers) : req.headers["x-cortexdb-require-scope"] !== undefined) {
       send(res, 403, { error: "Project access denied" });
       return;
     }

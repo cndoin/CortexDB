@@ -1,5 +1,10 @@
 # V2 验证状态
 
+## 2026-12-14 SDK 项目绑定
+
+- TypeScript MCP 和 Python REST 支持显式绑定租户和项目。真实 CLI 测试覆盖匹配、跨项目与跨租户令牌，单库 REST 拦截绑定请求。Node 1556 项通过，Python 23 项通过。
+- cee7c46 远端 CI、发布预演及文档工作流通过。
+
 ## 2026-12-14 项目自动发现与 Python 框架适配
 
 - Codex CLI 0.177.4 与 Claude Code 2.1.341 从临时项目目录发现生成的钩子配置，两者均通过 UserPromptSubmit 和 PreToolUse。Codex 在独立配置中仅信任此次生成的项目及钩子哈希。未测试交互式信任界面。

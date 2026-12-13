@@ -238,6 +238,7 @@ export class HttpTransport implements Transport {
     private readonly endpoint: string,
     private readonly token?: string,
     private readonly timeoutMs = 30_000,
+    private readonly scopeHeaders: Readonly<Record<string, string>> = {},
   ) {}
 
   async request(method: string, params: unknown): Promise<unknown> {
@@ -251,7 +252,9 @@ export class HttpTransport implements Transport {
     try {
       const response = await fetch(this.endpoint, {
         method: "POST",
+        redirect: "error",
         headers: {
+          ...this.scopeHeaders,
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
           ...(this.token === undefined ? {} : { authorization: `Bearer ${this.token}` }),
@@ -317,7 +320,9 @@ export class HttpTransport implements Transport {
   async notify(method: string, params: unknown): Promise<void> {
     const response = await fetch(this.endpoint, {
       method: "POST",
+      redirect: "error",
       headers: {
+        ...this.scopeHeaders,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         ...(this.token === undefined ? {} : { authorization: `Bearer ${this.token}` }),
@@ -345,6 +350,8 @@ export class HttpTransport implements Transport {
 export interface ClientOptions {
   /** HTTP endpoint, e.g. `http://127.0.0.1:7777/mcp`. Mutually exclusive with `transport`. */
   url?: string;
+  /** Require the HTTP server to match this token to the expected project. */
+  scope?: { tenant: string; project: string };
   /** Bearer token for `url`. */
   token?: string;
   /** A custom transport. Takes precedence over `url`. */
@@ -359,10 +366,20 @@ export class CortexClient {
   private serverInfo: { name: string; version: string } | null = null;
 
   constructor(options: ClientOptions) {
+    const headers: Record<string, string> = {};
+    if (options.scope !== undefined) {
+      const valid = (id: string) => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,62}$/.test(id);
+      if (options.transport || !options.token?.trim() || !valid(options.scope?.tenant) || !valid(options.scope?.project)) {
+        throw new CortexError("Project scope requires HTTP, a bearer token and valid tenant and project IDs", "protocol");
+      }
+      headers["x-cortexdb-tenant"] = options.scope.tenant;
+      headers["x-cortexdb-project"] = options.scope.project;
+      headers["x-cortexdb-require-scope"] = "1";
+    }
     if (options.transport) {
       this.transport = options.transport;
     } else if (options.url) {
-      this.transport = new HttpTransport(options.url, options.token, options.timeoutMs);
+      this.transport = new HttpTransport(options.url, options.token, options.timeoutMs, headers);
     } else {
       throw new CortexError(
         "a transport or a url is required. For a local store, start the server with CORTEXDB_HTTP_PORT=7777 and pass url.",

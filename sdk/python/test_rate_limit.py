@@ -60,7 +60,7 @@ class TestRateLimited(unittest.TestCase):
             "retry_after_ms": 1500,
         }).encode("utf-8")
 
-        with mock.patch("urllib.request.urlopen", side_effect=error):
+        with mock.patch("urllib.request.OpenerDirector.open", side_effect=error):
             with self.assertRaises(RateLimited) as caught:
                 self.client.search("anything")
 
@@ -76,7 +76,7 @@ class TestRateLimited(unittest.TestCase):
         error = _http_error(429, {"error": "rate limited", "retry_after_ms": 500, "limit": 1})
         error.read = lambda: json.dumps({"error": "rate limited", "retry_after_ms": 500, "limit": 1}).encode()  # type: ignore[method-assign]
 
-        with mock.patch("urllib.request.urlopen", side_effect=error):
+        with mock.patch("urllib.request.OpenerDirector.open", side_effect=error):
             with self.assertRaises(RateLimited) as caught:
                 self.client.write("a fact", topic="test")
 
@@ -87,7 +87,7 @@ class TestRateLimited(unittest.TestCase):
         error = _http_error(429, {"error": "rate limited"}, {"retry-after": "3"})
         error.read = lambda: json.dumps({"error": "rate limited"}).encode()  # type: ignore[method-assign]
 
-        with mock.patch("urllib.request.urlopen", side_effect=error):
+        with mock.patch("urllib.request.OpenerDirector.open", side_effect=error):
             with self.assertRaises(RateLimited) as caught:
                 self.client.search("anything")
 
@@ -98,7 +98,7 @@ class TestRateLimited(unittest.TestCase):
         error = _http_error(400, {"error": "query is required"})
         error.read = lambda: json.dumps({"error": "query is required"}).encode()  # type: ignore[method-assign]
 
-        with mock.patch("urllib.request.urlopen", side_effect=error):
+        with mock.patch("urllib.request.OpenerDirector.open", side_effect=error):
             with self.assertRaises(CortexDBError) as caught:
                 self.client.search("")
 
@@ -110,7 +110,7 @@ class TestRateLimited(unittest.TestCase):
         error = _http_error(503, {"error": "request timed out", "timeout_ms": 60})
         error.read = lambda: json.dumps({"error": "request timed out", "timeout_ms": 60}).encode()  # type: ignore[method-assign]
 
-        with mock.patch("urllib.request.urlopen", side_effect=error):
+        with mock.patch("urllib.request.OpenerDirector.open", side_effect=error):
             with self.assertRaises(CortexDBError) as caught:
                 self.client.search("anything")
 

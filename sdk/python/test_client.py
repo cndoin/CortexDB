@@ -48,7 +48,7 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-class ServerCase(unittest.TestCase):
+class ServiceFixture(unittest.TestCase):
     """Starts one server for the class; each test writes its own facts."""
 
     proc: subprocess.Popen  # type: ignore[type-arg]
@@ -60,12 +60,26 @@ class ServerCase(unittest.TestCase):
         cls.workdir = tempfile.mkdtemp(prefix="cortexdb-sdk-")
         port = free_port()
         cls.base_url = f"http://127.0.0.1:{port}"
+        command = _serve_command(port, os.path.join(cls.workdir, "sdk.db"))
+        env = {**os.environ, "NO_COLOR": "1"}
+        if cls is ProjectCase:
+            import hashlib
+            import secrets
+            cls.token = secrets.token_urlsafe(32)
+            config = Path(cls.workdir) / "tenancy.json"
+            config.write_text(json.dumps({"root": "./stores", "auditLog": "./audit.jsonl", "projects": [
+                {"tenant": "north", "project": "search", "tokens": [
+                    {"role": "writer", "sha256": hashlib.sha256(cls.token.encode()).hexdigest()}
+                ]}
+            ]}), encoding="utf-8")
+            env["CORTEXDB_TENANCY_FILE"] = str(config)
+            command = command[:-2]
         cls.proc = subprocess.Popen(
-            _serve_command(port, os.path.join(cls.workdir, "sdk.db")),
+            command,
             cwd=str(REPO_ROOT),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env={**os.environ, "NO_COLOR": "1"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
             shell=False,
         )
         # Poll /health rather than sleeping a fixed time: a fixed sleep is either too short and flaky or too long and
@@ -90,11 +104,33 @@ class ServerCase(unittest.TestCase):
             cls.proc.kill()
         shutil.rmtree(cls.workdir, ignore_errors=True)
 
+class ProjectCase(ServiceFixture):
+    def test_project_access(self) -> None:
+        def scoped(tenant, project):
+            return Client(self.base_url, token=self.token, tenant=tenant, project=project)
+        expected = scoped("north", "search")
+        expected.write("The lighthouse uses quartz.", topic="quartz")
+        for tenant, project in [("south", "search"), ("north", "web")]:
+            with self.assertRaises(CortexDBError) as failure:
+                scoped(tenant, project).write("Denied project write.", topic="quartz")
+            self.assertEqual(failure.exception.status, 403)
+        self.assertIn("lighthouse", json.dumps(expected.search("quartz")))
+
+
+class ServerCase(ServiceFixture):
+
     def client(self) -> Client:
         return Client(self.base_url, timeout=20)
 
 
 class TestHealth(ServerCase):
+    def test_scope_requires_tenancy(self) -> None:
+        with self.assertRaises(ValueError):
+            Client(self.base_url, token="example", tenant="north")
+        with self.assertRaises(CortexDBError) as failure:
+            Client(self.base_url, token="example", tenant="north", project="search").stats()
+        self.assertEqual(failure.exception.status, 403)
+
     def test_health_reports_routes(self) -> None:
         health = self.client().health()
         self.assertTrue(health["ok"])
@@ -257,8 +293,8 @@ class TestAuth(ServerCase):
         proc = subprocess.Popen(
             _serve_command(port, os.path.join(workdir, "auth.db"), token="sdk-test-token"),
             cwd=str(REPO_ROOT),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             env={**os.environ, "NO_COLOR": "1"},
             shell=False,
         )

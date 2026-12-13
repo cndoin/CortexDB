@@ -161,3 +161,17 @@ Use `await retriever.ainvoke(query)` for asynchronous retrieval. Each document c
 For reviewed submissions add a node from `review_node(client, topic="release")` and declare `candidate: dict` and `review: dict` in the graph state. Generate a UUID once before submission and persist it in `candidate["request_id"]` alongside `candidate["content"]`. Retries with the same UUID and content reuse the receipt. The node queues a proposal for review. It never approves it. Optional fields include `task_id`, `task_stage`, `runtime` and `evidence`. Checkpoints can contain the original documents and candidate text, so configure their storage accordingly.
 
 From the repository root, run `npm run build:cli` and `python -B sdk/python/check_langchain.py` to exercise REST and the generated stdio MCP configuration against temporary databases.
+
+## Pin a project
+
+Use a project token and supply both IDs to guard against selecting the wrong token.
+
+```python
+client = Client(base_url, token=token, tenant="north", project="search")
+```
+
+The TypeScript MCP equivalent is `new CortexClient({ url, token, scope: { tenant: "north", project: "search" } })`.
+The token determines access. The IDs only assert which grant you expect.
+Upgrade the server first. Older single-store servers may ignore the scope headers.
+Current servers reject pinned data requests in single-store mode and reject mismatches with HTTP 403.
+Use the final endpoint directly as both SDKs disable redirects.

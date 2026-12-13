@@ -17,6 +17,7 @@ typo that the server interprets as something else.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
@@ -55,6 +56,11 @@ class RateLimited(CortexDBError):
         self.limit = limit
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class Client:
     """A client bound to one running `cortexdb serve` process.
 
@@ -71,27 +77,43 @@ class Client:
         base_url: str = "http://127.0.0.1:7399",
         token: Optional[str] = None,
         timeout: float = 30.0,
+        *,
+        tenant: Optional[str] = None,
+        project: Optional[str] = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self._scope = {}
+        if tenant is not None or project is not None:
+            if not (token and token.strip() and all(
+                isinstance(value, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", value)
+                for value in (tenant, project)
+            )):
+                raise ValueError("Project scope requires a bearer token and valid tenant and project IDs")
+            self._scope = {"x-cortexdb-tenant": tenant, "x-cortexdb-project": project,
+                           "x-cortexdb-require-scope": "1"}
+        self._opener = urllib.request.build_opener(_NoRedirect)
 
     # ------------------------------------------------------------------ transport
 
     def _call(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
         body = None if payload is None else json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(f"{self.base_url}{path}", data=body, method=method)
+        for key, value in self._scope.items():
+            request.add_header(key, value)
         if body is not None:
             request.add_header("content-type", "application/json")
         if self.token is not None:
             request.add_header("authorization", f"Bearer {self.token}")
 
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
             # The server's own message is the useful part; it names the field that was wrong.
-            raw = error.read().decode("utf-8", errors="replace")
+            with error:
+                raw = error.read().decode("utf-8", errors="replace")
             try:
                 parsed = json.loads(raw)
             except json.JSONDecodeError:

@@ -138,6 +138,9 @@ export async function startHttpTransport(
         res.writeHead(403).end();
         return;
       }
+    } else if (req.headers["x-cortexdb-require-scope"] !== undefined) {
+      res.writeHead(403).end();
+      return;
     } else if (expected !== undefined) {
       const header = req.headers.authorization ?? "";
       const presented = header.startsWith("Bearer ") ? Buffer.from(header.slice(7)) : Buffer.alloc(0);
