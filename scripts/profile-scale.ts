@@ -10,9 +10,10 @@
  * alternative -- optimising the thing that looks expensive -- is how a project ends up with a handwritten
  * parser for a problem it did not have. The measured conclusion is at the bottom of the output.
  *
- * Usage: npx tsx scripts/profile-scale.ts [--sizes 1000,10000,100000]
+ * Usage: npx tsx scripts/profile-scale.ts [--sizes 1000,10000,100000] [--digest]
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -104,12 +105,19 @@ function measure(facts: number, fixture?: string): Row {
     for (let i = 0; i < 5; i++) service.query(`billing timeout service ${i}`, { topK: 10, now: NOW });
     const warmMs = (performance.now() - buildStart) / 5;
 
+    // Hash outside the timed region so a faster implementation can be checked
+    // against the original seed order, scores and ranked result IDs.
+    const digest = process.argv.includes("--digest") ? createHash("sha256") : undefined;
     const timings: number[] = [];
     const queries = Math.min(200, Math.max(20, Math.floor(facts / 50)));
     for (let i = 0; i < queries; i++) {
       const started = performance.now();
-      service.query(`the billing timeout for service ${(i * 37) % facts}`, { topK: 10, now: NOW });
+      const row = service.query(`the billing timeout for service ${(i * 37) % facts}`, { topK: 10, now: NOW });
       timings.push(performance.now() - started);
+      digest?.update(JSON.stringify([row.seeds, row.ranked.map(r => [r.node.id, r.score])]));
+    }
+    if (digest) {
+      console.log(`  SHA-256 over ${queries} queries: ${digest.digest("hex")}`);
     }
 
     const mean = timings.reduce((sum, value) => sum + value, 0) / timings.length;

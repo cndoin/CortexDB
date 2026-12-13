@@ -2,6 +2,10 @@
 
 CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长期记忆。开发基线为 [`d061c9e`](https://github.com/cndoin/CortexDB/commit/d061c9e3dddd6d77af0ff8f2e5fa1fcfc3f92f1d)。现有 TypeScript、SQLite、TC-SynPPR、MCP 和 Inspector 继续作为演进基础。
 
+## 2026-12-13 低内存检索复测
+
+低内存模式下，固定时钟、预热后的合成稀疏检索在 1 万、10 万、100 万条数据的 P95 分别为 0.45、5.04、52.82 ms，百万条另一次独立复测为 60.12 ms。详见 [测试方法与适用范围](DEVELOPMENT_STATUS.md)。下文早期性能数字保留作历史对照。神经模型、客户端端到端检索和长期运行需独立验收。
+
 ## 阶段准入
 
 | 阶段 | 工作 | 准入条件 |

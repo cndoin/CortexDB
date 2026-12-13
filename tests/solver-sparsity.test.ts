@@ -198,3 +198,64 @@ describe("sparse ranks", () => {
     }
   });
 });
+
+it("keeps independent packed scorers correct across interleaved queries", async () => {
+  const { LexicalIndex } = await import("../src/engine/lexical-index.js");
+  const { weigh, buildTermCounts, cosine } = await import("../src/engine/text.js");
+  const docs = [node("a", "alpine quartz"), node("b", "basalt quartz"), node("c", "alpine crystal")];
+  const index = LexicalIndex.build(docs, undefined, 1, true);
+  const queries = ["alpine quartz", "basalt", "quartz unavailable", "", "crystal"].map(text => {
+    const vector = weigh(buildTermCounts(text), index.idf);
+    return { vector, score: index.scorer(vector) };
+  });
+  for (const doc of docs) {
+    for (const { score, vector } of queries) {
+      assert.ok(Math.abs(score(doc.id) - cosine(vector, index.get(doc.id)!)) < 1e-14);
+      assert.equal(score("absent"), 0);
+    }
+  }
+});
+
+it("clears every touched rank between uniform, sparse and early terminated solves", () => {
+  const ids = ["a", "b", "c", "d"];
+  const corpus = indexCorpus(ids.map(id => node(id, "term " + id)), []);
+  const config = { ...DEFAULT_CONFIG, trace: true, now: NOW };
+  const plan = buildTransitions(corpus, config, new Map());
+  plan.transitions.set("a", [["d", 1]]);
+  plan.transitions.set("d", [["c", 1]]);
+  plan.dangling.delete("a");
+  plan.dangling.delete("d");
+  for (const source of ["a", "", "b", "d", "a", "c"]) {
+    const seed = source ? new Map([[source, 1]]) : new Map<string, number>();
+    for (const maxIterations of [1, 2, 0, 12]) {
+      const options = { ...config, maxIterations };
+      const actual = solve(plan, seed, ids, options);
+      const expected = solve(plan, seed, [...ids], options);
+      assert.deepEqual(actual, expected);
+      assert.deepEqual([...actual.ranks.keys()], ids.filter(id => actual.ranks.has(id)));
+    }
+  }
+});
+
+it("compact seed selection matches the complete sort across ties, decay profiles and IDF revisions", () => {
+  const docs = Array.from({ length: 240 }, (_, i) => ({
+    ...node("id-" + (240 - i), "Quartz service module " + (i % 8) + " has a basalt processor"),
+    alpha: i % 11 === 0 ? 0 : i % 5 === 0 ? 0.4 : 1,
+    last_activated_at: i % 3 === 0 ? "2025-02-01T00:00:00Z" : "2025-01-01T00:00:00Z",
+    validation_count: i % 4,
+    is_guardrail: i % 17 === 0,
+    memory_type: i % 7 ? "SEMANTIC" as const : "WORKING" as const,
+  }));
+  const compact = indexCorpus(docs, [], undefined, undefined, undefined, undefined, true);
+  const baseline = indexCorpus(docs, []);
+  const config = { ...DEFAULT_CONFIG, now: NOW };
+  const compare = (left: typeof compact, right: typeof compact) => {
+    for (const query of ["quartz", "basalt service", "service module 3", "nonmatching", "processor"]) {
+      assert.deepEqual([...buildSeedVector(left, query, config)], [...buildSeedVector(right, query, config)]);
+    }
+  };
+  compare(compact, baseline);
+  const revised = [...docs.slice(12), node("extra", "quartz")];
+  compare(indexCorpus(revised, [], undefined, undefined, compact, undefined, true), indexCorpus(revised, []));
+  compare(compact, baseline);
+});

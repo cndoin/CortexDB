@@ -449,6 +449,56 @@ export function buildSeedVector(
     candidateIds = touched.size > 0 ? [...touched] : [...corpus.nodes.keys()];
   }
 
+  // Sparse similarities do not require neural centering. Apply the same floor
+  // before materializing candidate objects, retaining the best 24 by score and ID.
+  if (!useNeural && scoreCompact) {
+    const values = new Float64Array(candidateIds.length * 2);
+    let best = 0;
+    let previous: MemoryNode | undefined;
+    let weight = 0;
+    for (let i = 0; i < candidateIds.length; i++) {
+      const id = candidateIds[i];
+      const node = corpus.nodes.get(id);
+      if (!node) continue;
+      if (!previous || node.alpha !== previous.alpha || node.memory_type !== previous.memory_type ||
+          node.validation_count !== previous.validation_count || node.last_activated_at !== previous.last_activated_at ||
+          node.is_guardrail !== previous.is_guardrail) {
+        weight = seedWeight(node, config);
+        previous = node;
+      }
+      if (!weight) continue;
+      const similarity = scoreCompact(id);
+      values[i * 2] = similarity;
+      values[i * 2 + 1] = similarity * weight;
+      if (similarity > best) best = similarity;
+    }
+    const floor = Math.max(SEED_ABSOLUTE_FLOOR, best * SEED_RELATIVE_FLOOR);
+    const kept: number[] = [];
+    for (let i = 0; i < candidateIds.length; i++) {
+      if (values[i * 2] < floor) continue;
+      const score = values[i * 2 + 1];
+      let pos = kept.length;
+      while (pos > 0) {
+        const j = kept[pos - 1];
+        const other = values[j * 2 + 1];
+        if (score < other || (score === other && candidateIds[i].localeCompare(candidateIds[j]) >= 0)) break;
+        pos--;
+      }
+      if (pos >= SEED_CANDIDATE_LIMIT) continue;
+      kept.splice(pos, 0, i);
+      if (kept.length > SEED_CANDIDATE_LIMIT) kept.pop();
+    }
+    const result = new Map<string, number>();
+    let total = 0;
+    for (const i of kept) {
+      const score = values[i * 2 + 1];
+      total += score;
+      result.set(candidateIds[i], score);
+    }
+    if (total > 0) for (const [id, score] of result) result.set(id, score / total);
+    return result;
+  }
+
   for (const id of candidateIds) {
     const node = corpus.nodes.get(id);
     if (!node) continue;
@@ -471,8 +521,6 @@ export function buildSeedVector(
       // right neighbourhood and the graph walk has somewhere to start.
       const embedding = corpus.embeddings!.get(id);
       similarity = embedding ? cosineOfUnit(embedding, queryEmbedding) : 0;
-    } else if (scoreCompact) {
-      similarity = scoreCompact(id);
     } else {
       // Same arithmetic as `cosine(queryVector, vector)`, with the query's map iterator hoisted. Bit-identical (measured, see
       // the note where `queryTerms` is built), and 19-30% cheaper on the candidates that carry the cost.
@@ -987,6 +1035,10 @@ function csrFor(plan: TransitionPlan, nodeIds: readonly string[], index: Map<str
   return built;
 }
 
+// A synchronous solve borrows clean scratch space. Remove it while in use so
+// nested calls and exceptions can never expose a partially populated vector.
+const scratchByIds = new WeakMap<readonly string[], [Float64Array, Float64Array, Float64Array]>();
+
 export function solve(
   plan: TransitionPlan,
   seed: Map<string, number>,
@@ -1027,7 +1079,9 @@ export function solve(
   // final digits. That is exactly the kind of difference this project has already had to retract a conclusion over, so the
   // ascending accumulation is restored deliberately rather than dismissed as noise.
   const seedIndices: number[] = [];
-  const teleport = new Float64Array(n);
+  const scratch = scratchByIds.get(nodeIds);
+  if (scratch) scratchByIds.delete(nodeIds);
+  const teleport = scratch?.[0] ?? new Float64Array(n);
   for (const [id, value] of seed) {
     const i = index.get(id);
     if (i === undefined) continue;
@@ -1064,9 +1118,9 @@ export function solve(
 
   // Two preallocated work vectors, swapped by reference. Nothing is allocated in the loop
   // except the trace frame, and the trace is opt-in.
-  let current = new Float64Array(n);
-  let next = new Float64Array(n);
-  current.set(teleport);
+  let current = scratch?.[1] ?? new Float64Array(n);
+  let next = scratch?.[2] ?? new Float64Array(n);
+  for (const i of seedIndices) current[i] = teleport[i];
 
   let iterations = 0;
   let residual = Number.POSITIVE_INFINITY;
@@ -1151,7 +1205,7 @@ export function solve(
     if (danglingMass > 0) {
       const scale = d * danglingMass;
       // Teleport support only: every other slot is zero, so adding `scale * 0` would be a no-op over the whole corpus.
-      for (let i = 0; i < n; i++) {
+      for (const i of seedIndices) {
         const t = teleport[i]!;
         if (t !== 0) next[i] += scale * t;
       }
@@ -1236,10 +1290,15 @@ export function solve(
   // That second point is why the test builds a corpus where the walk genuinely spreads mass: on a concentrated query the
   // distinction is invisible, which is exactly the shape a bad optimisation would hide in.
   const ranks = new Map<string, number>();
-  for (let i = 0; i < nodeIds.length; i++) {
+  // The frontier was added before the convergence check. Preserve corpus
+  // iteration order for callers that enumerate the sparse rank map.
+  activeList.sort();
+  for (const i of activeList) {
     const mass = current[i]!;
     if (mass !== 0) ranks.set(nodeIds[i]!, mass);
+    current[i] = next[i] = teleport[i] = 0;
   }
+  scratchByIds.set(nodeIds, [teleport, current, next]);
 
   return { ranks, iterations, converged, residual, frames };
 }

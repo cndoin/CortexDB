@@ -1,7 +1,7 @@
 import { buildTermCounts, IdfTable, weigh, type WeightedVector } from "./text.js";
 
 type Document = { id: string; content: string };
-type Entry = { content: string; counts: Map<string, number> | PackedCounts };
+type Entry = { norm: number; content: string; counts: Map<string, number> | PackedCounts };
 type Vocabulary = { ids: Map<string, number>; terms: (string | undefined)[]; vacant: number[] };
 
 function copyVocabulary(source: Vocabulary): Vocabulary {
@@ -47,7 +47,7 @@ export class LexicalIndex {
   private postings: Map<string, string[]> | undefined;
   private seedOnly: { maxFrequency: number; postings: Map<string, string[]> } | undefined;
   private readonly weighted = new Map<string, WeightedVector>();
-  private readonly norms = new Map<string, number>();
+  private queryRanks?: { slots: Int32Array; active: number[] };
   private packedIdf: Float64Array | undefined;
 
   private constructor(
@@ -71,7 +71,8 @@ export class LexicalIndex {
       const old = before?.documents.get(id);
       if (old?.content === content) {
         removed.delete(id);
-        documents.set(id, old);
+        // Counts are immutable across revisions. Norms depend on this snapshot's IDF.
+        documents.set(id, { content, counts: old.counts, norm: NaN });
       } else {
         const { counts } = buildTermCounts(content);
         if (packed) {
@@ -81,7 +82,7 @@ export class LexicalIndex {
             vocabulary = copyVocabulary(vocabulary);
           }
         }
-        const entry = { content, counts: vocabulary ? new PackedCounts(counts, vocabulary) : counts };
+        const entry = { content, norm: NaN, counts: vocabulary ? new PackedCounts(counts, vocabulary) : counts };
         documents.set(id, entry);
         replacements.set(id, entry);
       }
@@ -168,26 +169,32 @@ export class LexicalIndex {
   /** Score candidates without allocating weighted term maps. */
   scorer(query: WeightedVector): (id: string) => number {
     const terms = [...query.terms].map(([term, weight]) => ({ term, weight, idf: this.idf.idf(term) }));
-    const ranks = this.vocabulary ? new Int32Array(this.vocabulary.terms.length) : undefined;
+    const ranks = this.vocabulary ? this.queryRanks ??= {
+      slots: new Int32Array(this.vocabulary.terms.length), active: [],
+    } : undefined;
     const packedIdf = this.vocabulary
       ? this.packedIdf ??= Float64Array.from(this.vocabulary.terms, (term) => term === undefined ? 0 : this.idf.idf(term))
       : undefined;
     const products = new Float64Array(terms.length);
-    if (ranks) {
-      for (const [index, { term }] of terms.entries()) {
-        const id = this.vocabulary!.ids.get(term);
-        if (id !== undefined) ranks[id] = index + 1;
-      }
-    }
+    const ids = ranks ? terms.map(({ term }) => this.vocabulary!.ids.get(term) ?? -1) : [];
+    // A scorer may outlive another query on the same snapshot. Reinstall only
+    // the query-sized set of slots when callers alternate between scorers.
+    const activate = () => {
+      for (const id of ranks!.active) if (id >= 0) ranks!.slots[id] = 0;
+      for (let i = 0; i < ids.length; i++) if (ids[i] >= 0) ranks!.slots[ids[i]] = i + 1;
+      ranks!.active = ids;
+    };
     return (id) => {
       const entry = this.documents.get(id);
       if (!entry || !query.norm) return 0;
       let dot = 0;
       const { counts } = entry;
       if (counts instanceof PackedCounts) {
+        if (ranks!.active !== ids) activate();
+        const slots = ranks!.slots;
         products.fill(0);
         for (let i = 0; i < counts.ids.length; i++) {
-          const index = ranks![counts.ids[i]] - 1;
+          const index = slots[counts.ids[i]] - 1;
           if (index < 0) continue;
           const { weight, idf } = terms[index];
           products[index] = weight * (counts.values[i] * idf);
@@ -201,8 +208,8 @@ export class LexicalIndex {
         }
       }
       if (dot <= 0) return 0;
-      let norm = this.norms.get(id);
-      if (norm === undefined) {
+      let norm = entry.norm;
+      if (Number.isNaN(norm)) {
         let squared = 0;
         if (counts instanceof PackedCounts) {
           for (let i = 0; i < counts.ids.length; i++) {
@@ -216,7 +223,7 @@ export class LexicalIndex {
           }
         }
         norm = Math.sqrt(squared);
-        this.norms.set(id, norm);
+        entry.norm = norm;
       }
       return norm ? Math.max(0, Math.min(1, dot / (query.norm * norm))) : 0;
     };
