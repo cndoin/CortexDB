@@ -116,7 +116,7 @@ describe("the SDK against a real server", () => {
 
   it("submits, pages and reviews observations with typed evidence", async () => {
     const { randomUUID } = await import("node:crypto");
-    const options = { requestId: randomUUID(), provenance: "architecture.md", topic: "storage" };
+    const options = { requestId: randomUUID(), provenance: "architecture.md", topic: "storage", task: { id: randomUUID(), stage: "plan" as const } };
     const first = await client.submitCandidate("Lazurite records use SQLite.", options);
     assert.ok(first.created);
     assert.equal((await client.submitCandidate("Lazurite records use SQLite.", options)).created, false);
@@ -131,6 +131,9 @@ describe("the SDK against a real server", () => {
     assert.ok(approved.commit?.id);
     assert.ok((await client.search("Lazurite records")).ranked.some(hit => hit.id === approved.node_id));
     assert.equal((await client.reviewCandidate(second.id, "reject")).state, "rejected");
+    const task = await client.taskHistory(options.task.id);
+    assert.equal(task.entries[0].node_id, approved.node_id);
+    assert.equal(task.entries[0].stage, "plan");
     const history = await client.listCandidates({ state: "approved" });
     assert.equal(history.entries.find(item => item.id === first.id)?.evidence?.[0].ref, "design review");
   });

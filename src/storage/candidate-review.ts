@@ -44,14 +44,15 @@ export function submitCandidate(service: MemoryService, input: Record<string, un
   const provenance = input.provenance === undefined ? "agent" : text(input.provenance, "provenance", 1024);
   const topic = input.topic === undefined ? "" : text(input.topic, "topic", 256);
   const evidence = evidenceFor(input.evidence ?? [], now);
+  const task = taskReference(input.task_id, input.task_stage);
   // Omitted timestamps are normalized for retry comparison without losing the
   // original timestamp used by the reviewer on an actual submission.
   const original = input.evidence as Partial<Evidence>[] | undefined;
   const stableEvidence = evidence.map(({ kind, ref, at }, index) => ({ kind, ref, at: original?.[index]?.at === undefined ? null : at }));
   const key = service.store.encryptionKeyForLedger;
-  const material = JSON.stringify({ content, provenance, topic, evidence: stableEvidence });
+  const material = JSON.stringify({ content, provenance, topic, evidence: stableEvidence, task });
   const fingerprint = createHash("sha256").update(material).digest("hex");
-  const payload = JSON.stringify({ content, provenance, topic, evidence });
+  const payload = JSON.stringify({ content, provenance, topic, evidence, task });
   const db = service.store.db;
 
   return db.transaction(() => {
@@ -79,7 +80,7 @@ export function submitCandidate(service: MemoryService, input: Record<string, un
   }).immediate();
 }
 
-function decode(service: MemoryService, row: Entry): { content?: string; provenance?: string; topic?: string; evidence: Evidence[] } {
+function decode(service: MemoryService, row: Entry): { content?: string; provenance?: string; topic?: string; task?: TaskReference; approved_digest?: string; evidence: Evidence[] } {
   const key = service.store.encryptionKeyForLedger;
   return JSON.parse(key ? decryptText(row.payload!, key) : row.payload!);
 }
@@ -88,11 +89,14 @@ export function listCandidates(service: MemoryService, state: State, after: stri
   if (!tableExists(service)) return { entries: [], next: null };
   const rows = service.store.db.prepare("SELECT * FROM candidate_review WHERE state = ? AND id > ? ORDER BY id LIMIT ?")
     .all(state, after, limit + 1) as Entry[];
-  const entries = rows.slice(0, limit).map((row) => ({
-    ...summary(row), ...(row.payload === null ? {} : row.state === "approved"
-      ? { evidence: decode(service, row).evidence }
-      : decode(service, row)),
-  }));
+  const entries = rows.slice(0, limit).map(row => {
+    if (!row.payload) return summary(row);
+    const payload = decode(service, row);
+    if (row.state === "approved") {
+      return { ...summary(row), evidence: payload.evidence, ...(payload.task && { task: payload.task }) };
+    }
+    return { ...summary(row), ...payload };
+  });
   return { entries, next: rows.length > limit ? entries.at(-1)!.id : null };
 }
 
@@ -111,7 +115,7 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
     let commit: { id: number; hash: string } | undefined;
     let receipt: string | null = null;
     if (decision === "approve") {
-      const { content, provenance, topic, evidence } = decode(service, entry);
+      const { content, provenance, topic, evidence, task } = decode(service, entry);
       if (!content || !provenance || topic === undefined) throw new Error("Incomplete pending candidate");
       const candidate: CapturedCandidate = {
         id, content, provenance, captured_at: entry.created_at,
@@ -122,9 +126,10 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
       if (!verdict.promote) return { ...summary(entry), reason: verdict.reason };
       // Retain only the evidence actually used by the reviewer, never the draft text.
       const key = service.store.encryptionKeyForLedger;
-      const payload = JSON.stringify({ evidence: candidate.established_by });
+      const written = service.upsert({ content, topic, session_id: task && "task:" + task.id, inferredAlpha: promotedAlpha(candidate) });
+      const approved_digest = task && createHash("sha256").update(written.node.content).digest("hex");
+      const payload = JSON.stringify({ evidence: candidate.established_by, task, approved_digest });
       receipt = key ? encryptText(payload, key) : payload;
-      const written = service.upsert({ content, topic, inferredAlpha: promotedAlpha(candidate) });
       node_id = written.node.id;
       commit = written.commit;
     }
@@ -134,4 +139,56 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
       .run(state, reviewed_at, node_id, receipt, receipt ? entry.fingerprint : null, id);
     return { ...summary(entry), state, reviewed_at, node_id, ...(commit && { commit }) };
   }).immediate();
+}
+
+export const TASK_STAGES = ["plan", "outcome", "failure", "cause", "fix", "verification"] as const;
+export type TaskReference = { id: string; stage: typeof TASK_STAGES[number] };
+
+function taskId(value: unknown) {
+  if (typeof value !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)) {
+    throw new Error("task_id must be a UUID");
+  }
+  return value.toLowerCase();
+}
+
+export function taskReference(id: unknown, stage: unknown): TaskReference | undefined {
+  if (id === undefined && stage === undefined) return undefined;
+  if (!TASK_STAGES.includes(stage as TaskReference["stage"])) {
+    throw new Error("task_stage must be one of " + TASK_STAGES.join(", "));
+  }
+  return { id: taskId(id), stage: stage as TaskReference["stage"] };
+}
+
+/** Session names alone never establish approval. Only return current facts with matching receipts. */
+export function taskHistory(service: MemoryService, input: Record<string, unknown>, now: number) {
+  const id = taskId(input.task_id);
+  const after = input.after_commit ?? 0;
+  const limit = input.limit ?? 25;
+  if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0 ||
+      typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error("Task history requires a nonnegative after_commit and a limit from 1 to 100");
+  }
+  const entries: { node_id: string; stage: TaskReference["stage"]; content: string; commit_id: number; reviewed_at: string }[] = [];
+  if (!tableExists(service)) return { task_id: id, entries, next: null };
+  const db = service.store.db;
+  return db.transaction(() => {
+    const instant = new Date(now).toISOString();
+    const rows = db.prepare(`SELECT c.*, n.created_commit FROM memory_nodes n
+      JOIN candidate_review c ON c.node_id = n.id
+      WHERE n.session_id = ? AND n.created_commit > ? AND n.archived_at IS NULL AND n.invalidated_at IS NULL
+        AND n.valid_from <= ? AND (n.valid_to IS NULL OR n.valid_to > ?) AND n.recorded_at <= ?
+        AND c.state = 'approved' AND c.payload IS NOT NULL
+      ORDER BY n.created_commit, n.id`).iterate("task:" + id, after, instant, instant, instant) as Iterable<Entry & { created_commit: number }>;
+    for (const row of rows) {
+      const { task, approved_digest } = decode(service, row);
+      if (task?.id !== id) continue;
+      const node = service.store.getNode(row.node_id!)!;
+      // A correction may retain the same ID and session. Approval covers the reviewed text only.
+      if (approved_digest !== createHash("sha256").update(String(node.content)).digest("hex")) continue;
+      if (entries.length === limit) return { task_id: id, entries, next: entries.at(-1)!.commit_id };
+      entries.push({ node_id: row.node_id!, stage: task.stage, content: String(node.content),
+        commit_id: row.created_commit, reviewed_at: row.reviewed_at! });
+    }
+    return { task_id: id, entries, next: null };
+  })();
 }

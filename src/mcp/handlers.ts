@@ -24,7 +24,7 @@ import { RETRIEVAL_MODES, type RetrievalMode } from "../engine/router.js";
 import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
 import { eraseFacts } from "../storage/erase.js";
 import { canPromote, extractCandidates, promotedAlpha } from "../engine/learning.js";
-import { listCandidates, reviewCandidate, submitCandidate } from "../storage/candidate-review.js";
+import { listCandidates, reviewCandidate, submitCandidate, taskHistory } from "../storage/candidate-review.js";
 import { importGitHistory } from "../ingest/git.js";
 import { importDocuments, listDocuments } from "../ingest/documents.js";
 import { parseRetentionPolicy } from "../storage/retention.js";
@@ -708,6 +708,8 @@ export const manage: ToolHandler = async (input, { service, now }) => {
       };
     }
 
+    case "task_history":
+      return taskHistory(service, input, now);
     case "candidate_submit":
       return submitCandidate(service, input, now);
     case "candidate_list": {

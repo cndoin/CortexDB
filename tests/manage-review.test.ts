@@ -61,3 +61,44 @@ test("review pagination, evidence validation and decision replay through the act
     evidence: [{ kind: "user", ref: "confirmation" }] })).state, "approved");
   assert.equal((await call("candidate_list", { state: "approved" })).next, null);
 });
+
+test("task history requires matching approval receipts and current facts, in commit order", async t => {
+  const { service, call } = setup(t);
+  const task_id = randomUUID();
+  const read = (options = {}) => call("task_history", { task_id, ...options }) as Promise<{
+    entries: { node_id: string; stage: string; content: string }[]; next: number | null;
+  }>;
+  assert.deepEqual((await read()).entries, []);
+  for (const invalid of [{ task_id: "bad" }, { limit: 0 }, { limit: 101 }, { after_commit: -1 }, { after_commit: "1" }]) {
+    await assert.rejects(read(invalid), /requires|must/);
+  }
+  const base = { task_id, request_id: randomUUID(), content: "Plan database upgrade" };
+  await assert.rejects(call("candidate_submit", base), /task_stage/);
+  await assert.rejects(call("candidate_submit", { ...base, task_stage: "other" }), /task_stage/);
+  const plan = await call("candidate_submit", { ...base, task_stage: "plan" });
+  await assert.rejects(call("candidate_submit", { ...base, task_stage: "fix" }), /different/);
+  service.upsert({ content: "Unreviewed session entry", session_id: "task:" + task_id });
+  assert.deepEqual((await read()).entries, []);
+  const approve = (id: unknown) => call("candidate_review", {
+    id, decision: "approve", evidence: [{ kind: "user", ref: "reviewer-only citation" }],
+  });
+  await approve(plan.id);
+  for (const stage of ["failure", "cause", "fix", "verification", "outcome"]) {
+    const row = await call("candidate_submit", { task_id, task_stage: stage, request_id: randomUUID(), content: "Record " + stage });
+    await approve(row.id);
+  }
+  assert.deepEqual((await read({ task_id: randomUUID() })).entries, []);
+  const first = await read({ limit: 3 });
+  assert.deepEqual(first.entries.map(item => item.stage), ["plan", "failure", "cause"]);
+  assert.ok(first.next);
+  const second = await read({ limit: 3, after_commit: first.next });
+  assert.deepEqual(second.entries.map(item => item.stage), ["fix", "verification", "outcome"]);
+  assert.equal(second.next, null);
+  assert.doesNotMatch(JSON.stringify(await read()), /reviewer-only|Unreviewed/);
+  service.upsert({ content: "New plan", replaces: [first.entries[0].node_id] });
+  service.store.db.prepare("UPDATE memory_nodes SET archived_at=? WHERE id=?")
+    .run(new Date().toISOString(), first.entries[1].node_id);
+  assert.deepEqual((await read()).entries.map(item => item.stage), ["cause", "fix", "verification", "outcome"]);
+  service.upsert({ id: second.entries[0].node_id, session_id: "task:" + task_id, content: "Replacement text not reviewed" });
+  assert.deepEqual((await read()).entries.map(item => item.stage), ["cause", "verification", "outcome"]);
+});

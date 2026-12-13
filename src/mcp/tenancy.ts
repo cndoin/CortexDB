@@ -24,7 +24,7 @@ export const projectIdentifier = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const roles = new Set(["reader", "writer", "admin"]);
 const readerTools = new Set(["memory_search", "memory_context", "memory_history", "memory_verify"]);
 const writerTools = new Set(["memory_write", "memory_link", "memory_feedback"]);
-const readerOps = new Set(["stats", "capture", "retention", "conflicts", "related", "rollback_preview"]);
+const readerOps = new Set(["task_history", "stats", "capture", "retention", "conflicts", "related", "rollback_preview"]);
 const adminOps = new Set(["archive", "rollback", "erase", "route_feedback", "candidate_list", "candidate_review"]);
 
 /** Explicit allowlist. Host-file ingestion is reserved for the local operator. */

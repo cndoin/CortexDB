@@ -354,12 +354,15 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote", "import-git", "import-docs", "route_feedback", "candidate_submit", "candidate_list", "candidate_review"],
+          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote", "import-git", "import-docs", "route_feedback", "candidate_submit", "candidate_list", "candidate_review", "task_history"],
           description: "Which maintenance operation.",
         },
         id: { type: "string", description: "op=related selects a fact, op=candidate_review selects a submitted candidate." },
         content: { type: "string", description: "Candidate text for candidate_submit or the existing promote operation." },
         provenance: { type: "string", description: "Source label for a candidate." },
+        task_id: { type: "string", description: "Shared UUID for candidate_submit and task_history. Use an opaque task ID." },
+        task_stage: { type: "string", enum: ["plan", "outcome", "failure", "cause", "fix", "verification"] },
+        after_commit: { type: "integer", minimum: 0, description: "Cursor returned by task_history." },
         evidence: { type: "array", maxItems: 8, items: { type: "object", properties: {
           kind: { type: "string", enum: ["test", "commit", "user", "runtime"] },
           ref: { type: "string" }, at: { type: "string" },

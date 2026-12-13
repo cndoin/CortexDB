@@ -109,14 +109,15 @@ class TestWriteAndSearch(ServerCase):
         client = self.client()
         request = str(uuid4())
         text = "Lapislazuli uses SQLite."
-        first = client.submit_candidate(text, request, topic="store")
+        first = client.submit_candidate(text, request, topic="store", task_id=request, task_stage="fix")
         self.assertTrue(first["created"])
-        self.assertFalse(client.submit_candidate(text, request, topic="store")["created"])
+        self.assertFalse(client.submit_candidate(text, request, topic="store", task_id=request, task_stage="fix")["created"])
         self.assertIn(first["id"], [row["id"] for row in client.list_candidates()["entries"]])
         self.assertEqual(client.review_candidate(first["id"], "approve")["state"], "pending")
         result = client.review_candidate(first["id"], "approve", [{"kind": "user", "ref": "manual review"}])
         self.assertEqual(result["state"], "approved")
         self.assertIn(result["node_id"], [row["id"] for row in client.search("Lapislazuli")["ranked"]])
+        self.assertEqual(client.task_history(request)["entries"][0]["stage"], "fix")
 
     def test_context_session_and_feedback(self) -> None:
         client = self.client()

@@ -36,6 +36,25 @@ TypeScript clients expose `submitCandidate(content, { requestId, topic, provenan
 
 A project writer may submit. Use a separate admin credential for review. Verify the source first. For example, a reviewer may supply `[{"kind":"test","ref":"build 481 / storage integration"}]` after confirming the referenced test. Check the returned state after `approve`. Insufficient evidence leaves the candidate pending. Use `reject` to discard a draft.
 
+### Connect a plan to results, failures and fixes
+
+Generate a random task UUID once and reuse it across submissions. Use a separate request UUID for each candidate. The task ID appears in indexed session metadata as `task:<uuid>`, so keep confidential names out of it.
+
+```sh
+cortexdb capture-file plan.md --queue --db notes.db --task-id 5c41af19-2134-41e1-9188-cbf30127c620 --task-stage plan
+cortexdb capture-tests results.xml --queue --db notes.db --task-id 5c41af19-2134-41e1-9188-cbf30127c620 --task-stage verification
+```
+
+Supported stages are `plan`, `outcome`, `failure`, `cause`, `fix` and `verification`. Assign one stage per batch. When using `memory_manage` or `POST /v1/manage` with `op=candidate_submit`, provide `task_id` and `task_stage` together. TypeScript accepts `task: { id, stage }` and Python accepts `task_id` and `task_stage`. Inspect the labels in the review panel before approving each observation.
+
+To read accepted observations in commit order, send the following body to the same management endpoint.
+
+```json
+{"op":"task_history","task_id":"5c41af19-2134-41e1-9188-cbf30127c620","limit":25}
+```
+
+Pass a non-null `next` as `after_commit`. SDK methods are `taskHistory` and `task_history`. Project readers see current approved text and stage, without the evidence references reserved for administrators. The result omits archived, invalidated, superseded and edited text. It is a current view of reviewed observations. Use the commit ledger for historical changes. A common task identifier groups observations without asserting causation.
+
 ### Watcher behavior
 
 The first scan emits a JSON Lines record with source paths, skipped paths and extracted candidates. Later records reflect changed files or confirmed removals. The command uses filesystem notifications and rescans every 30 seconds to catch missed events. Adjust the interval with `--interval-ms` and the per-scan file limit with `--max-files`. Use `--state <file>` to resume across restarts, including with `--once`. Reuse the same input roots and state file to report files added, edited, or deleted while the watcher was stopped. Without `--state`, each run begins with a fresh scan.

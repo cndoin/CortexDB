@@ -675,8 +675,11 @@ async function captureDestination(args: ParsedArgs, paths: string[], stateFile?:
     review.outsideCapture(paths, output);
     if (stateFile && resolveCapturePath(stateFile) === output) fail("Use a separate --state file");
   }
-  const destination = review && JSON.stringify([local, remote?.endpoint, remote?.tenant, remote?.project, topic]);
-  return { review, remote, local, topic, destination };
+  if (!review && (args.flags.has("task-id") || args.flags.has("task-stage"))) fail("Task association requires --queue");
+  const task = review && (await import("../storage/candidate-review.js")).taskReference(
+    args.flags.get("task-id"), args.flags.get("task-stage"));
+  const destination = review && JSON.stringify([local, remote?.endpoint, remote?.tenant, remote?.project, topic, ...(task ? [task] : [])]);
+  return { review, remote, local, task, topic, destination };
 }
 
 async function emitCapture(args: ParsedArgs, extract: () => Promise<{
@@ -685,7 +688,7 @@ async function emitCapture(args: ParsedArgs, extract: () => Promise<{
 }>) {
   const { resolveCapturePath } = await import("../ingest/documents.js");
   const paths = args.command === "capture-git-diff" ? [] : args.positionals.map(resolveCapturePath);
-  const { review, remote, local, topic } = await captureDestination(args, paths);
+  const { review, remote, local, task, topic } = await captureDestination(args, paths);
   const result = await extract();
   if (!review) {
     line(JSON.stringify(result));
@@ -693,7 +696,7 @@ async function emitCapture(args: ParsedArgs, extract: () => Promise<{
   }
   const service = local ? await openService(local, args.flags) : undefined;
   try {
-    const receipt = await review.queueCapture(remote ?? { service: service! }, result.candidates, topic, new AbortController().signal);
+    const receipt = await review.queueCapture(remote ?? { service: service! }, result.candidates, topic, new AbortController().signal, task);
     line(JSON.stringify({ review: receipt, skipped: result.skipped }));
   } finally {
     service?.close();
@@ -777,7 +780,7 @@ async function captureWatchCommand(args: ParsedArgs): Promise<void> {
   const paths = args.positionals.map(resolveCapturePath);
   const stateFile = flagString(args.flags, "state");
   if (args.flags.has("state") && !stateFile?.trim()) fail("--state requires a checkpoint file path");
-  const { review, remote, local, topic, destination } = await captureDestination(args, paths, stateFile);
+  const { review, remote, local, task, topic, destination } = await captureDestination(args, paths, stateFile);
   const { createCaptureScanner, watchCapture } = await import("../ingest/watch.js");
   const checkpoint = stateFile ? (await import("../ingest/checkpoint.js")).openCaptureCheckpoint(resolveCapturePath(stateFile), paths, destination) : undefined;
   const scan = createCaptureScanner(paths, maxFiles, checkpoint);
@@ -796,7 +799,7 @@ async function captureWatchCommand(args: ParsedArgs): Promise<void> {
       const result = scan();
       const report = review ? {
         read: result.read, skipped: result.skipped, removed: result.removed,
-        review: await review.queueCapture(remote ?? { service: service! }, result.candidates, topic, shutdown.signal),
+        review: await review.queueCapture(remote ?? { service: service! }, result.candidates, topic, shutdown.signal, task),
       } : result;
       const skipped = JSON.stringify(result.skipped);
       if (initial || result.read.length || result.removed.length || skipped !== previousSkipped) {
@@ -1576,6 +1579,7 @@ function helpCommand(): void {
   line(`  doctor       Check that the server, database and agent configs are in place`);
   line(`  capture-watch  Watch documents, emit JSON Lines or submit for review (--queue with --db or --rest, --once, --state)`);
   line(`                 All capture commands support --queue --db <file> or --queue --rest <origin> --tenant <id> --project <id> --token-file <path>`);
+  line(`                 Group submissions with --task-id <uuid> --task-stage plan|outcome|failure|cause|fix|verification`);
   line(`  capture-file   Extract candidates from local text, HTML, PDF and DOCX files (<path...>)`);
   line(`  capture-tests  Extract test outcomes and candidates from local JUnit XML reports (<path...>)`);
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);

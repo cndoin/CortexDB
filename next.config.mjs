@@ -21,7 +21,10 @@ const nextConfig = {
   //   - adding `.ts` to the imports breaks the emitted JavaScript.
   //
   // Rewriting the extension in the bundler keeps ONE source of truth for the engine.
-  webpack: (config) => {
+  webpack: (config, { isServer }) => {
+    // NODE_PATH can resolve a driver outside the app tree, where Next's automatic
+    // externalization does not apply. Keep the native binding a Node runtime import.
+    if (isServer) config.externals.unshift({ usearch: "commonjs usearch" });
     // Next's tsconfig alias resolver skips requests originating in node_modules.
     config.resolve.alias = { ...config.resolve.alias, "@": packageRoot };
     config.resolve.extensionAlias = {

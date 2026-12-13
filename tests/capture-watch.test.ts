@@ -152,7 +152,8 @@ test("capture-watch queues only pending records, deduplicates retries and isolat
   const cli = (...args: string[]) => spawnSync(process.execPath,
     ["dist/cli.js", "capture-watch", docs, "--once", ...args], { encoding: "utf8" });
   writeFileSync(file, "The index uses SQLite.");
-  const queue = ["--queue", "--db", dbPath, "--topic", "architecture"];
+  const taskId = "fd97d57f-c3a4-4f74-8abe-1a58b513cd40";
+  const queue = ["--queue", "--db", dbPath, "--topic", "architecture", "--task-id", taskId, "--task-stage", "plan"];
   const first = cli(...queue, "--state", state);
   assert.equal(first.status, 0, first.stderr);
   assert.doesNotMatch(first.stdout, /SQLite/);
@@ -166,6 +167,7 @@ test("capture-watch queues only pending records, deduplicates retries and isolat
     const { entries } = listCandidates(service, "pending", "", 10);
     assert.equal(entries.length, 1);
     assert.match(JSON.stringify(entries), /SQLite/);
+    assert.deepEqual(JSON.parse(JSON.stringify(entries[0])).task, { id: taskId, stage: "plan" });
     assert.equal(service.allNodesAsNodes().length, 0);
     reviewCandidate(service, entries[0].id, "reject", {}, Date.now());
     assert.equal(JSON.parse(cli(...queue).stdout).review.existing, 1);

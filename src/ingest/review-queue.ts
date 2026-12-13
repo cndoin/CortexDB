@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { projectIdentifier } from "../mcp/tenancy.js";
 import type { CapturedCandidate } from "../engine/learning.js";
 import type { MemoryService } from "../storage/service.js";
-import { submitCandidate } from "../storage/candidate-review.js";
+import { submitCandidate, type TaskReference } from "../storage/candidate-review.js";
 import { readBoundedFile } from "./bounded-file.js";
 
 export function outsideCapture(paths: string[], file: string) {
@@ -33,16 +33,16 @@ export function projectQueue(endpoint: string, tokenFile: string, tenant: string
 type Destination = { service: MemoryService } | ReturnType<typeof projectQueue>;
 
 export async function queueCapture(
-  destination: Destination, candidates: CapturedCandidate[], topic: string | undefined, signal: AbortSignal,
+  destination: Destination, candidates: CapturedCandidate[], topic: string | undefined, signal: AbortSignal, task?: TaskReference,
 ) {
   let created = 0;
   for (const { content, provenance } of candidates) {
     signal.throwIfAborted();
     const key = "service" in destination ? destination.service.store.encryptionKeyForLedger : destination.token;
     const digest = key ? createHmac("sha256", key) : createHash("sha256");
-    const hex = digest.update(JSON.stringify(["capture-review/v1", topic, provenance, content])).digest("hex");
+    const hex = digest.update(JSON.stringify(["capture-review/v1", topic, provenance, content, ...(task ? [task] : [])])).digest("hex");
     const request_id = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-");
-    const item = { request_id, content, provenance, topic };
+    const item = { request_id, content, provenance, topic, task_id: task?.id, task_stage: task?.stage };
     if ("service" in destination) {
       if (submitCandidate(destination.service, item, Date.now()).created) created++;
       continue;
