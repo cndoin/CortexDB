@@ -397,6 +397,37 @@ Run `node --import tsx scripts/evaluate-learning.ts` from the checkout. The scri
 
 After preparing the T2 sample above, run `node --import tsx scripts/evaluate-t2-retrieval.ts t2-256.json /path/to/models dml results.json`. Use `cpu` for a separate CPU run. The service indexes the union of candidate texts once and alternates Blended and Routed for each query. The output includes the input hash, ranked document IDs, known positives, path execution and online latency. Only the original per-query candidates have judgments. Report this as known-positive recall on a pooled sample.
 
+## Complete test assertions with local source retrieval
+
+Use a checkout containing commit `386c0e16cc1648239e22cc5b53c1bab77c900728`. The following replay checks the fixed inputs, the top three source snippets in order, and each score against [recorded mask outputs](benchmarks/results/2026-12-14/mask.json.gz) and [recorded prefix outputs](benchmarks/results/2026-12-14/prefix.json.gz). Replay uses recorded model text, prompt counts and generation times. It measures retrieval again.
+
+```sh
+node --import tsx scripts/evaluate-code-completion.ts check-mask.json --replay docs/benchmarks/results/2026-12-14/mask.json.gz mask
+node --import tsx scripts/evaluate-code-completion.ts check-prefix.json --replay docs/benchmarks/results/2026-12-14/prefix.json.gz prefix
+```
+
+For fresh inference, replace `--replay <archive>` with the paths to llama-completion and a Qwen2.5 Instruct GGUF. The reference run used llama.cpp b13171, Qwen2.5 0.5B Instruct Q4_K_M (SHA-256 `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db`), temperature zero, seed 42, six threads and up to 32 output tokens. Every call starts a new process. Timing includes model loading.
+
+Only TypeScript under src is indexed, in ten-line chunks capped at 700 characters plus the path. Each test file contributes its first eligible single-line assert.equal string value of five or more letters, underscores or hyphens. The prompt includes the test path and up to four preceding lines. Cases with a visible answer or an input longer than 900 characters are excluded. The query is identical across prompt formats. The mask prompt requires the exact bare value. Prefix completion scores the text up to the first closing quote and requires that quote. Generated code is never executed.
+
+The prefix experiment followed a failed mask run where the model often echoed the placeholder. Both formats use the same 46 tasks. This measures literal completion on one repository. It does not measure autonomous bug fixing. The presence of a double-quoted answer in retrieved text alone does not establish relevance.
+
+| Context | Mask correct | Prefix correct | Prefix prompt tokens, total | Quoted value present |
+| --- | ---: | ---: | ---: | ---: |
+| None | 0 | 1 | 5,400 | 0 |
+| BM25 | 0 | 11 | 21,656 | 12 |
+| Blended | 0 | 11 | 20,721 | 9 |
+| Routed | 0 | 11 | 19,295 | 9 |
+
+For the separate 510-query synthetic regression, [run one](benchmarks/results/2026-12-14/a60766c.json.gz) and [run two](benchmarks/results/2026-12-14/a60766c-direct.json.gz) used local MiniLM q8 on Windows with Node 26.13.1. Both recorded HEAD a60766c with a dirty working tree (benchmark script, documentation and Python bytecode outside retrieval code). Run `npm run benchmark -- --local-neural --compare-routed --output-dir data/benchmarks` after preparing the local model.
+
+| Mode | Recall@10 | Guardrail Recall@10 | Stale leak | P95 ms, both runs |
+| --- | ---: | ---: | ---: | ---: |
+| Blended | 96.67% | 75.00% | 0% | 8.75 / 7.57 |
+| Routed | 99.22% | 96.67% | 0% | 9.69 / 8.37 |
+
+The synthetic queries informed development. Keep Blended as the compatibility default until independent workloads show consistent gains.
+
 ## Replay code history and MemoryAgentBench
 
 Run `node --import tsx scripts/evaluate-code-history.ts coding.json` in a full checkout. The default snapshot is `cc9c51e`. It walks non-merge commits in first-parent order, keeping changes to 1–10 TypeScript or Python files under src, app and sdk. Once ten paths have been seen, each new subject is queried against earlier subjects only. The last earlier change per touched path supplies a proxy relevance set. File overlap does not establish task success.

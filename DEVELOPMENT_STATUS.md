@@ -1,5 +1,10 @@
 # V2 验证状态
 
+## 2026-12-14 编码评测与 510 条查询复测
+
+- a60766c 远端 CI、发布预演和文档均通过。两次 MiniLM q8 复测中 Routed 总召回 99.22%、规则召回 96.67%、过期泄漏 0%。默认 Blended 总召回 96.67%、规则召回 75%，低于路线图目标。
+- 锁定 46 个测试断言，四种上下文、两种提示共 368 次本地生成。遮盖填空全部失败。代码续写无检索正确 1 题，BM25、Blended、Routed 各 11 题。已核对两组记录的逐题输入、检索排序及判分。尚未证明自动修复能力或相对 BM25 的正确率优势。见[方法和原始数据](docs/local-operations.md#complete-test-assertions-with-local-source-retrieval)。
+
 ## 2026-12-14 MCP 工具发现与安装
 
 - install 和 mcp-config 支持 --core-tools。stdio、HTTP 和项目代理可按权限缩减核心工具列表，默认兼容旧名称。真实 stdio 列表仅返回 8 个核心工具，随后调用旧名称 memory_verify_action 成功。
