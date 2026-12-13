@@ -291,7 +291,7 @@ function clientErrorStatus(error: Error): number | undefined {
     // MEASURED, second defect: `op=erase requires confirm: true` was also a 500. My pattern was `is required`, but the
     // handler writes `requires`. A refusal that names the missing field is a bad request whether it says "requires" or
     // "is required", and matching only one form made half the refusals look like server faults.
-    /\brequires\b/i.test(message) ||
+    /\brequires?\b/i.test(message) ||
     /\bis required\b/i.test(message) ||
     /\bmust be\b/i.test(message) ||
     /\bis not one of\b/i.test(message) ||

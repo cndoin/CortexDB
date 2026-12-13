@@ -146,10 +146,7 @@ export const search = async (input: Record<string, unknown>, context: HandlerCon
   return searchInProcess(input, context);
 };
 
-async function searchInProcess(input: Record<string, unknown>, { service, now, countTokens, signal }: HandlerContext) {
-  const query = requires(input, "query");
-  const topK = Math.max(1, Math.trunc(Number(input.top_k ?? 20)) || 20);
-  const asOf = optionalInstant(input, "as_of") ?? optionalInstant(input, "at");
+function retrievalOptions(input: Record<string, unknown>) {
   const topic = input.topic;
   const sessionId = input.session_id;
   const vectorIndex = input.vector_index as DenseIndexMode | undefined;
@@ -164,16 +161,24 @@ async function searchInProcess(input: Record<string, unknown>, { service, now, c
   const mode = input.mode === undefined && (scoped || vectorIndex || useFeedback)
     ? (vectorIndex && !useFeedback ? "semantic" : "routed")
     : retrievalMode(input);
-  const latencyBudgetMs =
-    input.latency_budget_ms === undefined ? undefined : Number(input.latency_budget_ms);
-
-  const started = performance.now();
   const usePaths = mode !== "auto" && mode !== "blended";
   if ((scoped || vectorIndex) && !usePaths) throw new Error("scope and vector_index require a routed retrieval mode");
   if (vectorIndex && (mode === "graph" || mode === "lexical")) {
     throw new Error("vector_index requires a retrieval mode that can run the vector path");
   }
   if (useFeedback && mode !== "routed") throw new Error("use_feedback requires mode=routed");
+  return { mode, usePaths, topic, sessionId, vectorIndex, useFeedback };
+}
+
+async function searchInProcess(input: Record<string, unknown>, { service, now, countTokens, signal }: HandlerContext) {
+  const query = requires(input, "query");
+  const topK = Math.max(1, Math.trunc(Number(input.top_k ?? 20)) || 20);
+  const asOf = optionalInstant(input, "as_of") ?? optionalInstant(input, "at");
+  const { mode, usePaths, topic, sessionId, vectorIndex, useFeedback } = retrievalOptions(input);
+  const latencyBudgetMs =
+    input.latency_budget_ms === undefined ? undefined : Number(input.latency_budget_ms);
+
+  const started = performance.now();
   const routed = usePaths
     ? await service.executeRoute(query, {
         topK, now, asOf, latencyBudgetMs, router: routeForce(mode), topic, sessionId, vectorIndex, useFeedback, signal,
@@ -270,6 +275,7 @@ export const write: ToolHandler = async (input, { service }) => {
     topic: String(input.topic ?? ""),
     session_id: String(input.session_id ?? ""),
     valid_from: input.valid_from === undefined ? undefined : String(input.valid_from),
+    valid_to: input.valid_to == null ? input.valid_to : String(input.valid_to),
     ...(input.memory_type === undefined ? {} : { memory_type: String(input.memory_type) }),
   } as Parameters<MemoryService["upsert"]>[0]);
 
@@ -407,9 +413,9 @@ export const context: ToolHandler = async (input, { service, now, countTokens, s
   const query = requires(input, "query");
   const maxTokens = Number(input.max_tokens ?? 800);
   const topK = Number(input.top_k ?? 20);
-  const asOf = optionalInstant(input, "as_of");
+  const asOf = optionalInstant(input, "as_of") ?? optionalInstant(input, "at");
   const useRouter = input.route === undefined ? true : Boolean(input.route);
-  const mode = retrievalMode(input);
+  const { mode, usePaths, topic, sessionId, vectorIndex, useFeedback } = retrievalOptions(input);
   if (!useRouter && mode !== "auto") throw new Error("mode must be auto when route is false");
 
   const budget = {
@@ -441,8 +447,8 @@ export const context: ToolHandler = async (input, { service, now, countTokens, s
   const omittedOffset = Math.max(0, Number(input.omitted_offset ?? 0) || 0);
   const omittedLimit = Math.max(1, Number(input.omitted_limit ?? 10) || 10);
 
-  const resolved = useRouter && mode !== "auto" && mode !== "blended"
-    ? await service.compilePlanForResponse(query, { ...options, now, asOf, router: routeForce(mode) })
+  const resolved = useRouter && usePaths
+    ? await service.compilePlanForResponse(query, { ...options, now, asOf, router: routeForce(mode), topic, sessionId, vectorIndex, useFeedback })
     : undefined;
   const routed = useRouter && mode === "auto" ? service.compileRouteForResponse(query, options) : undefined;
   const compiled = resolved ?? routed ?? (mode === "blended"
@@ -510,7 +516,10 @@ export const history: ToolHandler = async (input, { service, now }) => {
     // `service.history` already returns `{ versions, replacements, conflicts }`, so spreading it under a
     // `versions` key produced `versions: { versions: [...] }`. A caller reading `versions[0]` would get the
     // outer object's first element -- undefined -- and conclude the fact had no history.
-    const chain = service.history(id, { now, followReplacements: false });
+    if (input.follow_replacements !== undefined && typeof input.follow_replacements !== "boolean") {
+      throw new Error("follow_replacements must be a boolean");
+    }
+    const chain = service.history(id, { now, followReplacements: input.follow_replacements === true });
     return { id, ...chain };
   }
 
@@ -518,7 +527,7 @@ export const history: ToolHandler = async (input, { service, now }) => {
   const from = optionalInstant(input, "from");
   const to = optionalInstant(input, "to");
 
-  const chains = service.topicTimelines({ now, ...(topic ? { topic } : {}) });
+  const chains = service.topicTimelines({ now, topic });
 
   // Filtering on VALID time, not recorded time: "what was true between these instants" is about the world.
   const filtered =

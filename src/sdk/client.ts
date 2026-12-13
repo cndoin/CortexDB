@@ -23,6 +23,11 @@
 
 // ---------------------------------------------------------------------------- result types
 
+import type { PolicyDecision } from "../engine/policy.js";
+import type { TimelineEntry, ConflictPair } from "../engine/temporal.js";
+import type { BudgetBlock, CompressionVerdict } from "../engine/compiler-v2.js";
+import type { AnswerabilityReport } from "../engine/retrieval-mixed.js";
+
 export type EdgeKind = "CAUSED_BY" | "SUPPORTS" | "CONSTRAINED_BY" | "REPLACED_BY";
 export type SourceAuthority = "USER_STATED" | "AI_INFERRED";
 export type Verdict = "PASS" | "WARN" | "BLOCKED";
@@ -32,15 +37,9 @@ export interface MemoryHit {
   id: string;
   content: string;
   score: number;
-  topic: string;
-  /** When the fact became true, ISO-8601. */
   valid_from: string;
-  /** Whether it is a constraint rather than a fact. */
-  guardrail: boolean;
-  /** How retrieval reached it: the seed, a redirect, or a graph hop. */
-  via: string;
-  edge_kind: EdgeKind | null;
-  from: string | null;
+  via: string | null;
+  memory_type: string;
 }
 
 export interface SearchResult {
@@ -57,18 +56,11 @@ export interface SearchResult {
       path: string; weight: number; status: "executed" | "skipped" | "failed"; candidates: number; tookMs: number;
     }[];
   };
-  /** Which paths ran, in order, and why. Present so a surprising ranking can be explained. */
-  trace: {
-    intent: string;
-    paths: string[];
-    reasons: string[];
-    iterations: number;
-    converged: boolean;
-    /** The residual actually reached, so `converged: false` carries the real number. */
-    residual: number;
-  };
-  /** True when the engine decided it had no basis to answer rather than returning a weak hit. */
-  abstained: boolean;
+  as_of: string;
+  answerability: AnswerabilityReport;
+  took_ms: number;
+  error_bound: number | null;
+  count_mode: "estimated" | "tokenizer";
 }
 
 export interface WriteResult {
@@ -86,56 +78,39 @@ export interface WriteResult {
 export interface ContextResult {
   /** The compiled context, already inside the token budget. */
   context: string;
-  blocks: { kind: string; items: { id: string; content: string }[]; tokens: number }[];
-  /** Tokens the whole RESPONSE costs, including the envelope -- not just the memory block. */
-  response_tokens: number;
+  blocks: BudgetBlock[];
   max_tokens: number;
-  /** `FITS`, `COMPRESSED`, or `INFEASIBLE` -- the last meaning a guardrail did not fit. */
-  verdict: string;
-  /** What the compiler had to sacrifice, in order, so an excerpt can be traced to a decision. */
-  adjustments: string[];
-  omitted_count: number;
-  deduplicated_count: number;
-  /** Present only when the verdict is INFEASIBLE: how many more tokens the constraints need. */
+  response_tokens: number;
+  tokenizer: string;
+  verdict: CompressionVerdict;
   deficit?: number;
+  omitted_count: number;
+  omitted: { id: string; reason: string }[];
+  omitted_page: {
+    offset: number; limit: number; total: number; returned: number;
+    items: { id: string; content: string; score: number; reason: string }[];
+    page_tokens: number; next_offset: number | null;
+  };
+  deduplicated_count: number;
+  adjustments: string[];
+  route?: SearchResult["route"];
+  now?: string;
 }
 
 export interface HistoryResult {
   id: string;
-  versions: {
-    id: string;
-    content: string;
-    valid_from: string;
-    valid_to: string | null;
-    current: boolean;
-  }[];
-  replacements: { from: string; to: string; at: string }[];
-  conflicts: { left: string; right: string; overlap_start: string }[];
+  versions: TimelineEntry[];
+  replacements: string[];
+  conflicts: ConflictPair[];
 }
 
-export interface VerifyResult {
-  /**
-   * `ALLOW`, `WARN`, `DENY`, `REQUIRE_CONFIRMATION` or `UNDECIDED`.
-   *
-   * `UNDECIDED` is not a soft allow: it means a stored rule is prose that could not be checked, so the
-   * action was neither permitted nor blocked by it.
-   */
-  verdict: "ALLOW" | "WARN" | "DENY" | "REQUIRE_CONFIRMATION" | "UNDECIDED";
-  confirmation?: { token: string; actionDigest: string; expiresAt: string };
+export interface VerifyResult extends Pick<PolicyDecision,
+  "verdict" | "summary" | "confirmation" | "fired" | "applicable" | "skipped" | "evaluated"> {
   interpretation: string;
-  summary: string;
   action: string;
-  /** Rules that fired, with the text that matched. */
-  fired: { ruleId: string; ruleText: string; severity: string; matched: string }[];
-  /** Rules that applied but did not fire. */
-  applicable: string[];
-  /** Rules that could not be evaluated, and why. */
-  skipped: string[];
-  /** True when the verifier actually ran, false when it had nothing applicable. */
-  evaluated: boolean;
-  principal: string;
-  project: string;
-  environment: string;
+  principal: string | null;
+  project: string | null;
+  environment: string | null;
 }
 
 // ---------------------------------------------------------------------------- errors
@@ -437,6 +412,7 @@ export class CortexClient {
     query: string,
     options: {
       topK?: number; topic?: string; sessionId?: string; at?: string; mode?: RetrievalMode;
+      latencyBudgetMs?: number;
       vectorIndex?: "exact" | "ivf" | "ivf-pq" | "hnsw"; useFeedback?: boolean;
     } = {},
   ): Promise<SearchResult> {
@@ -446,9 +422,10 @@ export class CortexClient {
       ...(options.mode === undefined ? {} : { mode: options.mode }),
       ...(options.topic === undefined ? {} : { topic: options.topic }),
       ...(options.sessionId === undefined ? {} : { session_id: options.sessionId }),
+      ...(options.latencyBudgetMs === undefined ? {} : { latency_budget_ms: options.latencyBudgetMs }),
       ...(options.vectorIndex === undefined ? {} : { vector_index: options.vectorIndex }),
       ...(options.useFeedback === undefined ? {} : { use_feedback: options.useFeedback }),
-      ...(options.at === undefined ? {} : { at: options.at }),
+      ...(options.at === undefined ? {} : { as_of: options.at }),
     })) as SearchResult;
   }
 
@@ -460,13 +437,26 @@ export class CortexClient {
    */
   async context(
     query: string,
-    options: { maxTokens?: number; topic?: string; at?: string } = {},
+    options: {
+      omittedOffset?: number; omittedLimit?: number;
+      maxTokens?: number; topic?: string; sessionId?: string; at?: string; topK?: number; mode?: RetrievalMode;
+      latencyBudgetMs?: number;
+      vectorIndex?: "exact" | "ivf" | "ivf-pq" | "hnsw"; useFeedback?: boolean;
+    } = {},
   ): Promise<ContextResult> {
     return (await this.call("memory_context", {
       query,
+      ...(options.omittedOffset === undefined ? {} : { omitted_offset: options.omittedOffset }),
+      ...(options.omittedLimit === undefined ? {} : { omitted_limit: options.omittedLimit }),
       ...(options.maxTokens === undefined ? {} : { max_tokens: options.maxTokens }),
+      ...(options.topK === undefined ? {} : { top_k: options.topK }),
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
       ...(options.topic === undefined ? {} : { topic: options.topic }),
-      ...(options.at === undefined ? {} : { at: options.at }),
+      ...(options.sessionId === undefined ? {} : { session_id: options.sessionId }),
+      ...(options.latencyBudgetMs === undefined ? {} : { latency_budget_ms: options.latencyBudgetMs }),
+      ...(options.vectorIndex === undefined ? {} : { vector_index: options.vectorIndex }),
+      ...(options.useFeedback === undefined ? {} : { use_feedback: options.useFeedback }),
+      ...(options.at === undefined ? {} : { as_of: options.at }),
     })) as ContextResult;
   }
 
@@ -476,6 +466,7 @@ export class CortexClient {
       content: string;
       id?: string;
       topic?: string;
+      session_id?: string;
       source?: SourceAuthority;
       guardrail?: boolean;
       valid_from?: string;
@@ -515,12 +506,12 @@ export class CortexClient {
   async feedback(
     ids: string[],
     options: { outcome?: "success" | "failure"; note?: string } = {},
-  ): Promise<{ reinforced: string[]; outcome: string }> {
+  ): Promise<{ reinforced: string[]; nodes: number; edges: number; commit: { id: number; hash: string }; outcome: "success" | "failure" }> {
     return (await this.call("memory_feedback", {
-      ids,
+      node_ids: ids,
       ...(options.outcome === undefined ? {} : { outcome: options.outcome }),
       ...(options.note === undefined ? {} : { note: options.note }),
-    })) as { reinforced: string[]; outcome: string };
+    })) as { reinforced: string[]; nodes: number; edges: number; commit: { id: number; hash: string }; outcome: "success" | "failure" };
   }
 
   /** Check a proposed action against stored rules, before running it. */
@@ -541,7 +532,7 @@ export class CortexClient {
     op: "stats" | "conflicts" | "related" | "rollback" | "rollback_preview" | "route_feedback",
     args: Record<string, unknown> = {},
   ): Promise<unknown> {
-    return this.call("memory_manage", { op, ...args });
+    return this.call("memory_manage", { ...args, op });
   }
 
   /**

@@ -30,17 +30,12 @@ from cortexdb import Client, CortexDBError  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-IS_WINDOWS = os.name == "nt"
+
 
 
 def _serve_command(port: int, database: str, token: str | None = None) -> list[str]:
-    """The argv that starts a server, adapted for the platform.
-
-    MEASURED: `subprocess.Popen(["npx", ...])` raises FileNotFoundError on Windows, because `npx` there is
-    `npx.cmd` -- a shell script, not an executable image. Running through the shell when on Windows is the usual fix,
-    and it has to be paired with an argv that the shell will not re-split.
-    """
-    parts = ["npx", "tsx", "src/cli/main.ts", "serve", "--port", str(port), "--db", database]
+    """Launch Node directly so teardown owns the actual REST process."""
+    parts = ["node", "--import", "tsx", "src/cli-entry.ts", "serve", "--port", str(port), "--db", database]
     if token is not None:
         parts.extend(["--token", token])
     return parts
@@ -71,7 +66,7 @@ class ServerCase(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env={**os.environ, "NO_COLOR": "1"},
-            shell=IS_WINDOWS,
+            shell=False,
         )
         # Poll /health rather than sleeping a fixed time: a fixed sleep is either too short and flaky or too long and
         # slow, and the health route exists precisely so a client can wait for readiness.
@@ -109,6 +104,20 @@ class TestHealth(ServerCase):
 
 
 class TestWriteAndSearch(ServerCase):
+    def test_context_session_and_feedback(self) -> None:
+        client = self.client()
+        first = client.write("Quartz routing uses Osaka.", topic="routing", session_id="one")
+        client.write("Quartz routing uses Kyoto.", topic="routing", session_id="two")
+        ctx = client.context("Quartz routing", budget=1250, topic="routing", session_id="one")
+        self.assertEqual(ctx["max_tokens"], 1250)
+        self.assertIn("Osaka", ctx["context"])
+        self.assertNotIn("Kyoto", ctx["context"])
+        for helpful, expected in [(True, "success"), (False, "failure")]:
+            vote = client.feedback(first["id"], helpful)
+            self.assertEqual(vote["outcome"], expected)
+            self.assertEqual(vote["reinforced"], [first["id"]])
+
+
     def test_erases_an_explicitly_selected_memory(self) -> None:
         client = Client(self.base_url)
         written = client.write("The fictional observatory has a silver door.", topic="erasure-fixture")
@@ -215,7 +224,7 @@ class TestAuth(ServerCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env={**os.environ, "NO_COLOR": "1"},
-            shell=IS_WINDOWS,
+            shell=False,
         )
         try:
             base = f"http://127.0.0.1:{port}"

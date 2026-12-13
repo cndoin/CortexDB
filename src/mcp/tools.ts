@@ -116,6 +116,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
       type: "object",
       properties: {
         content: { type: "string", description: "The fact, as one clear sentence." },
+        valid_to: { type: "string", description: "Exclusive upper bound for fact validity, as an ISO instant." },
         valid_from: {
           type: "string",
           description:
@@ -176,6 +177,14 @@ export const CORE_TOOLS: ToolDefinition[] = [
       type: "object",
       properties: {
         query: { type: "string", description: "What you are trying to answer or do." },
+        topic: { type: "string", description: "Keep project guardrails and restrict ordinary facts to this exact topic in the active project." },
+        session_id: { type: "string", description: "Keep project guardrails and restrict ordinary facts to this exact session in the active project." },
+        use_feedback: { type: "boolean", description: "Apply the current project’s routing feedback in routed mode." },
+        vector_index: {
+          type: "string",
+          enum: [...DENSE_INDEX_MODES],
+          description: "Choose exact vector search or try an experimental approximate index. Requires a loaded encoder.",
+        },
         max_tokens: {
           type: "number",
           description: "Ceiling for the entire response. Defaults to 800.",
@@ -225,6 +234,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
       type: "object",
       properties: {
         id: { type: "string", description: "Fact id, to return its whole chain." },
+        follow_replacements: { type: "boolean", description: "Follow successors of the selected memory ID." },
         topic: { type: "string", description: "Return every chain in this topic instead." },
         from: { type: "string", description: "ISO-8601 lower bound on valid time." },
         to: { type: "string", description: "ISO-8601 upper bound on valid time." },

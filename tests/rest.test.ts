@@ -395,3 +395,35 @@ describe("the surface does not invent behaviour", () => {
     await assert.rejects(() => fetch(base + "/health"), /fetch failed|ECONNREFUSED/i);
   });
 });
+
+it("keeps project rules while scoping facts and omitted items to a session and date", async () => {
+  service.upsert({ id: "one", content: "Quartz region Osaka", topic: "routing", session_id: "one", valid_from: "2026-01-01" });
+  service.upsert({ id: "two", content: "Quartz region Kyoto", topic: "routing", session_id: "two", valid_from: "2026-01-01" });
+  service.upsert({ id: "new", content: "Quartz region Kobe", topic: "routing", session_id: "one", valid_from: "2026-05-01" });
+  service.upsert({ id: "rule", content: "Never drop an audit table", topic: "rules", is_guardrail: true, source: "USER_STATED", valid_from: "2026-01-01" });
+  const base = await start();
+  const query = "Quartz region";
+  const reply = await call(base, "POST", "/v1/context", {
+    query, topic: "routing", session_id: "one", as_of: "2026-04-01", max_tokens: 1800,
+  });
+  assert.equal(reply.status, 200);
+  const { context } = reply.body.result as { context: string };
+  assert.match(context, /Osaka/);
+  assert.match(context, /audit table/);
+  assert.doesNotMatch(JSON.stringify(reply.body), /Kyoto|Kobe/);
+  for (const invalid of [{ mode: "blended", topic: "routing" }, { mode: "graph", use_feedback: true },
+    { vector_index: "ivf", mode: "lexical" }, { session_id: 7 }, { topic: false }, { use_feedback: 1 }]) {
+    assert.equal((await call(base, "POST", "/v1/context", { query, ...invalid })).status, 400);
+  }
+});
+
+it("preserves empty and special topic keys in history", async () => {
+  const base = await start();
+  for (const topic of ["", "__proto__", "other"]) {
+    service.upsert({ content: "Quartz location " + topic, topic });
+  }
+  for (const topic of ["", "__proto__"]) {
+    const reply = await call(base, "POST", "/v1/history", { topic });
+    assert.deepEqual(Object.keys((reply.body.result as { chains: object }).chains), [topic]);
+  }
+});

@@ -114,6 +114,18 @@ describe("the SDK against a real server", () => {
     );
   });
 
+  it("scopes context by topic and session and submits actual negative feedback", async () => {
+    const first = await client.write({ content: "Quartz region Osaka", topic: "quartz", session_id: "one" });
+    await client.write({ content: "Quartz region Kyoto", topic: "quartz", session_id: "two" });
+    const answer = await client.context("Quartz region", { topic: "quartz", sessionId: "one", maxTokens: 1200 });
+    assert.match(answer.context, /Osaka/);
+    assert.doesNotMatch(answer.context, /Kyoto/);
+    const vote = await client.feedback([first.id], { outcome: "failure" });
+    assert.deepEqual(vote.reinforced, [first.id]);
+    assert.equal(vote.outcome, "failure");
+    assert.equal(vote.nodes, 1);
+  });
+
   it("links with a weight that reaches the edge", async () => {
     const a = await client.write({ content: "the deploy script runs the migration" });
     const b = await client.write({ content: "the migration requires a backup" });

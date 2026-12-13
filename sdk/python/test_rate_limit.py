@@ -145,12 +145,12 @@ class TestRetryingAgainstARealServer(unittest.TestCase):
         env["NO_COLOR"] = "1"
 
         cls.proc = subprocess.Popen(
-            ["npx", "tsx", "src/cli/main.ts", "serve", "--port", str(cls.port), "--db", cls.db, "--token", "sdk429"],
+            ["node", "--import", "tsx", "src/cli-entry.ts", "serve", "--port", str(cls.port), "--db", cls.db, "--token", "sdk429"],
             cwd=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=env,
-            shell=os.name == "nt",
+            shell=False,
         )
         cls.base = f"http://127.0.0.1:{cls.port}"
         deadline = time.time() + 60

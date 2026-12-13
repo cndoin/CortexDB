@@ -172,6 +172,7 @@ class Client:
         source: str = "AI_INFERRED",
         replaces: Optional[List[str]] = None,
         is_guardrail: bool = False,
+        session_id: str = "",
     ) -> Dict[str, Any]:
         """Store a fact, optionally superseding others.
 
@@ -184,6 +185,7 @@ class Client:
             "topic": topic,
             "source": source,
             "is_guardrail": is_guardrail,
+            "session_id": session_id,
         }
         if replaces:
             payload["replaces"] = list(replaces)
@@ -191,7 +193,7 @@ class Client:
 
     def context(self, task: str, budget: int = 2000, **options: Any) -> Dict[str, Any]:
         """Compile a task context under a token budget."""
-        payload: Dict[str, Any] = {"task": task, "budget": budget}
+        payload: Dict[str, Any] = {"query": task, "max_tokens": budget}
         payload.update(options)
         return self._post("/v1/context", payload)
 
@@ -209,7 +211,7 @@ class Client:
         Negative feedback lowers activity; it never invalidates. A fact that did not help once may be exactly right
         next time, and a single thumbs-down that retired a fact would make the store fragile.
         """
-        return self._post("/v1/feedback", {"id": memory_id, "helpful": helpful, "note": note})
+        return self._post("/v1/feedback", {"node_ids": [memory_id], "outcome": "success" if helpful else "failure", "note": note})
 
     def verify(self, action: str, **scope: Any) -> Dict[str, Any]:
         """Check a proposed action against every applicable guardrail.

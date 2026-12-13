@@ -116,7 +116,7 @@ describe("feedback argument shaping", () => {
     await client.feedback(["a"]);
     const call = sent.find((entry) => entry.method === "tools/call");
     const args = (call?.params as { arguments?: Record<string, unknown> } | undefined)?.arguments ?? {};
-    assert.deepEqual(Object.keys(args).sort(), ["ids"], `the payload was ${JSON.stringify(args)}`);
+    assert.deepEqual(Object.keys(args).sort(), ["node_ids"], `the payload was ${JSON.stringify(args)}`);
   });
 
   it("forwards an explicit failure outcome, because a failure is a real signal", async () => {
@@ -157,7 +157,7 @@ it("forwards retrieval routing and the scope of a policy check", async () => {
   await client.write({ content: "Backups need review.", guardrail: true });
   assert.deepEqual(sent.filter(({ method }) => method === "tools/call").map(({ params }) => params), [
     { name: "memory_search", arguments: {
-      query: "backup schedule", mode: "routed", top_k: 5, topic: "infra", session_id: "backup", at,
+      query: "backup schedule", mode: "routed", top_k: 5, topic: "infra", session_id: "backup", as_of: at,
       vector_index: "ivf-pq", use_feedback: false,
     } },
     { name: "memory_verify", arguments: {

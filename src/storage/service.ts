@@ -836,7 +836,7 @@ export class MemoryService {
   reinforceNodes(
     ids: string[],
     options: { outcome?: "success" | "failure"; note?: string } = {},
-  ): { nodes: number; edges: number; commit: { id: number; hash: string }; outcome: "success" | "failure" } {
+  ): { reinforced: string[]; nodes: number; edges: number; commit: { id: number; hash: string }; outcome: "success" | "failure" } {
     const outcome = options.outcome ?? "success";
     const note = options.note?.trim();
     const result = this.store.db.transaction(() => {
@@ -905,6 +905,7 @@ export class MemoryService {
       }
 
       return {
+        reinforced: result.nodes.map(node => node.id),
         nodes: result.nodes.length,
         edges: result.edges.length,
         commit: { id: commit.commitId, hash: commit.hash },
@@ -1156,8 +1157,11 @@ export class MemoryService {
     options: RouteExecutionOptions = {},
   ) {
     options.signal?.throwIfAborted();
+    return this.executeOnSnapshot(text, options, this.indexed);
+  }
+
+  private async executeOnSnapshot(text: string, options: RouteExecutionOptions, base: IndexedCorpus) {
     const now = this.clock(options.now);
-    const base = this.indexed;
     const scoped = options.topic !== undefined || options.sessionId !== undefined;
     let original = base;
     if (scoped) {
@@ -1432,12 +1436,15 @@ export class MemoryService {
     text: string,
     options: CompilerV2Options & RouteExecutionOptions,
   ) {
-    const routed = await this.executeRoute(text, options);
+    options.signal?.throwIfAborted();
+    // Topic/session narrow facts. Active project rules remain mandatory.
+    const snapshot = this.indexed;
+    const routed = await this.executeOnSnapshot(text, options, snapshot);
     const policyNow = this.clock(options.now);
-    const live = new Set(liveGuardrails(routed.nodes.values(), policyNow).map(({ id }) => id));
+    const live = new Set(liveGuardrails(snapshot.nodes.values(), policyNow).map(({ id }) => id));
     const ranked = routed.ranked.filter(({ node }) => !node.is_guardrail || live.has(node.id));
     return {
-      ...compileResponseBudget(this.withGuardrails(ranked, policyNow, routed.nodes), options),
+      ...compileResponseBudget(this.withGuardrails(ranked, policyNow, snapshot.nodes), options),
       plan: routed.plan,
       execution: routed.execution,
     };
@@ -1657,7 +1664,7 @@ export class MemoryService {
       list.push(node);
       byTopic.set(node.topic, list);
     }
-    const result: Record<string, TimelineEntry[]> = {};
+    const result: Record<string, TimelineEntry[]> = Object.create(null);
     for (const [topic, list] of [...byTopic.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
       result[topic] = buildTimeline(list, reference);
     }

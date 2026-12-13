@@ -96,6 +96,10 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Python SDK against a live server
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: python3 -B -m unittest discover -s sdk/python -p 'test_*.py'
+
       - name: Exercise the REST stability probe
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: node scripts/soak-rest.mjs --duration-seconds 3 --interval-ms 500
