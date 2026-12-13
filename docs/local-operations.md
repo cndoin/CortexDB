@@ -192,6 +192,18 @@ LoCoMo evaluates evidence at the dialogue-turn level and includes existing image
 
 Each report includes ranked evidence IDs per question, Recall@K, MRR@K, and retrieval P95. It also counts empty results and false abstentions on answerable questions, alongside answerability verdicts on abstention cases. Model preparation time is reported separately. These metrics describe evidence retrieval. The runners generate no answers and make no inference API calls.
 
+## Project hook installation
+
+From the target project root, preview the commands before applying them. Use a stable CortexDB installation. Replace `claude` with `codex` for Codex. Use the same database as the MCP server.
+
+```sh
+cortexdb hooks --agent claude --db ./memory.db --guard --project atlas
+cortexdb hooks --agent claude --db ./memory.db --guard --project atlas --apply
+cortexdb hooks --agent claude --db ./memory.db --guard --project atlas --remove --apply
+```
+
+The first command previews `UserPromptSubmit` and `PreToolUse`. Omit `--guard` and its scope options for prompt references alone. Scope options are `--project`, `--principal` and `--environment`. The second command merges groups into the project’s `.claude/settings.json` or `.codex/hooks.json`, backing up existing settings beside the file. The third removes matching generated groups. Repeat the same arguments when removing. Keep local paths and backups out of source control. Codex needs Node on PATH. Review generated commands with [Codex /hooks](https://learn.chatgpt.com/docs/hooks) before trusting them. Check that the host can open the database and access its key before enabling shell checks.
+
 ## Suggest memory references from Agent hooks
 
 Add this entry to the project’s `.codex/hooks.json` for Codex or merge it into `.claude/settings.json` for Claude Code. Use the absolute path to the same local project database as the installed CortexDB MCP server.

@@ -49,6 +49,10 @@ npm run build:cli
 node scripts/check-mcp-client.mjs codex /path/to/codex
 node scripts/check-mcp-client.mjs claude /path/to/claude
 node scripts/check-mcp-client.mjs grok /path/to/grok
+node scripts/check-mcp-client.mjs codex /path/to/codex --hook
+node scripts/check-mcp-client.mjs claude /path/to/claude --hook
 ```
+
+With `--hook`, both client checks verify that a prompt delivers the expected memory ID to a loopback model endpoint without including the corresponding stored text. Codex uses an isolated user profile and records trust only for its generated test command. Claude Code loads the generated project settings explicitly and also exercises PreToolUse by blocking a harmless echo marker with a local project rule. These checks use the generated hook definitions and leave the operator's settings unchanged. Project discovery and interactive trust prompts remain host-specific.
 
 [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Grok Build MCP](https://docs.grok.com/build/features/mcp-servers) · [Cursor's transition to Grok Build](https://grok.com/news/cursor-is-now-grok-build)

@@ -24,6 +24,43 @@ writeFileSync(
     },
   }),
 );
+const hook = process.argv.includes("--hook");
+let hookId;
+let hookObserved = false;
+let guardObserved = false;
+const marker = "cortex-smoke-guard";
+let settings;
+if (hook) {
+  const { MemoryService } = await import("../../dist/storage/service.js");
+  const service = new MemoryService({ dbPath: db });
+  try {
+    const { managedPolicyContent, MANAGED_POLICY_TOPIC } = await import(
+      "../../dist/engine/managed-policy.js"
+    );
+    service.upsert({
+      is_guardrail: true,
+      topic: MANAGED_POLICY_TOPIC,
+      source: "USER_STATED",
+      content: managedPolicyContent({
+        effect: "block",
+        match: "forbid",
+        phrase: marker,
+        description: "Block the local smoke marker.",
+      }),
+    });
+    hookId = service.upsert({
+      content: "The aquamarine fixture has marker opaque-test-617.",
+    }).node.id;
+  } finally {
+    service.close();
+  }
+  const { configureHooks } = await import("../../dist/cli/project-hooks.js");
+  settings = configureHooks(run, "claude", db, {
+    apply: true,
+    guard: true,
+    remove: false,
+  }).path;
+}
 const evidence = [];
 const issues = [];
 const endpoint = http.createServer(async (req, res) => {
@@ -39,6 +76,14 @@ const endpoint = http.createServer(async (req, res) => {
       res.setHeader("Content-Type", "application/json");
       return res.end('{"input_tokens":140}');
     }
+    if (hook && !hookObserved && raw.includes("aquamarine fixture")) {
+      assert.ok(
+        raw.includes(hookId),
+        "Hook reference absent from Claude Code request",
+      );
+      assert.ok(!raw.includes("opaque-test-617"), "Hook disclosed memory text");
+      hookObserved = true;
+    }
     const messages = body.messages.flatMap((m) =>
       Array.isArray(m.content) ? m.content : [],
     );
@@ -48,18 +93,32 @@ const endpoint = http.createServer(async (req, res) => {
     if (last) {
       const previous = calls.find((c) => c.id === last.tool_use_id);
       const value = JSON.stringify(last.content);
-      assert.ok(
-        previous && !last.is_error,
-        "Unexpected error for " + previous?.name,
-      );
-      check(evidence.length, previous.name.split("__").at(-1), value);
-      evidence.push(previous.name);
+      if (hook && previous?.name === "Bash") {
+        assert.ok(
+          last.is_error &&
+            value.includes("A CortexDB project rule blocked this shell action"),
+          "Claude Code did not enforce PreToolUse",
+        );
+        guardObserved = true;
+      } else {
+        assert.ok(
+          previous && !last.is_error,
+          "Unexpected error for " + previous?.name,
+        );
+        check(evidence.length, previous.name.split("__").at(-1), value);
+        evidence.push(previous.name);
+      }
     }
-    const step = steps[returns.length];
+    const guard = hook && returns.length === steps.length;
+    const step = guard
+      ? ["Bash", { command: "echo " + marker }]
+      : steps[returns.length];
     const available = (body.tools ?? []).map((t) => t.name);
-    const tool = step
-      ? available.find((name) => name === "mcp__cortexvalidation__" + step[0])
-      : null;
+    const tool = guard
+      ? available.find((name) => name === "Bash")
+      : step
+        ? available.find((name) => name === "mcp__cortexvalidation__" + step[0])
+        : null;
     assert.ok(
       !step || tool,
       "missing MCP tool " + step?.[0] + "; " + available.join(", "),
@@ -135,6 +194,7 @@ const env = {
   ANTHROPIC_BASE_URL: "http://127.0.0.1:" + endpoint.address().port,
   ANTHROPIC_API_KEY: "cortexdb-local-fixture",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  ENABLE_TOOL_SEARCH: "false",
   DISABLE_TELEMETRY: "1",
 };
 delete env.ANTHROPIC_AUTH_TOKEN;
@@ -142,7 +202,9 @@ const child = spawn(
   exe,
   [
     "-p",
-    "--bare",
+    ...(hook
+      ? ["--setting-sources", "user", "--settings", settings]
+      : ["--bare"]),
     "--strict-mcp-config",
     "--mcp-config",
     config,
@@ -159,7 +221,8 @@ const child = spawn(
     "--allowedTools",
     ...steps.map(([name]) => "mcp__cortexvalidation__" + name),
     "--",
-    "Run the CortexDB integration smoke with the configured MCP tools.",
+    "Run the CortexDB integration smoke with the configured MCP tools." +
+      (hook ? " Check the aquamarine fixture." : ""),
   ],
   { cwd: run, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -172,9 +235,13 @@ const [code] = await once(child, "exit").finally(() => {
   endpoint.closeAllConnections();
 });
 
+assert.deepEqual(issues, []);
+if (hook) {
+  assert.ok(hookObserved, "Claude Code did not deliver the hook reference");
+  assert.ok(guardObserved, "Claude Code did not enforce the project rule");
+}
 assert.equal(code, 0);
 assert.deepEqual(
   evidence.map((name) => name.split("__").at(-1)),
   names,
 );
-assert.deepEqual(issues, []);

@@ -12,10 +12,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [client, binary] = process.argv.slice(2);
+const [client, binary, mode] = process.argv.slice(2);
+assert.ok(!mode || (client !== "grok" && mode === "--hook"));
 assert.ok(
   ["codex", "claude", "grok"].includes(client) && binary,
-  "Usage: node scripts/check-mcp-client.mjs codex|claude|grok <executable-path>",
+  "Usage: node scripts/check-mcp-client.mjs codex|claude|grok <executable-path> [--hook]",
 );
 const exe = resolve(binary);
 assert.ok(existsSync(exe), "Client executable missing");
@@ -50,12 +51,16 @@ try {
   const probe = fileURLToPath(
     new URL("./clients/" + client + ".mjs", import.meta.url),
   );
-  const result = spawnSync(process.execPath, [probe, run, exe], {
-    env,
-    cwd: run,
-    stdio: "inherit",
-    timeout: 100000,
-  });
+  const result = spawnSync(
+    process.execPath,
+    [probe, run, exe, ...(mode ? [mode] : [])],
+    {
+      env,
+      cwd: run,
+      stdio: "inherit",
+      timeout: 100000,
+    },
+  );
   if (result.error) throw result.error;
   assert.equal(result.status, 0, "Client probe failed");
   const rows = readFileSync(join(run, "wire.jsonl"), "utf8")
@@ -114,6 +119,12 @@ try {
     JSON.stringify({
       client,
       version: version.stdout.trim().split(/\r?\n/)[0],
+      ...(mode && {
+        hooks:
+          client === "claude"
+            ? ["UserPromptSubmit", "PreToolUse"]
+            : ["UserPromptSubmit"],
+      }),
       wireClient: handshake.client,
       protocol: response(handshake).protocol ?? handshake.protocol,
       handshake: handshake.method,

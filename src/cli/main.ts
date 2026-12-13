@@ -1589,6 +1589,7 @@ function helpCommand(): void {
   line(`                 Group submissions with --task-id <uuid> --task-stage plan|outcome|failure|cause|fix|verification`);
   line(`  capture-file   Extract candidates from local text, HTML, PDF and DOCX files (<path...>)`);
   line(`  capture-tests  Extract test outcomes and candidates from local JUnit XML reports (<path...>)`);
+  line(`  hooks             Preview project hooks --agent codex|claude --db <file> [--guard] [--remove] [--apply]`);
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);
   line(`  hook-guard        Check project rules before supported Agent shell actions`);
   line(`  mcp-config        Print an OpenClaw, Hermes, Continue or LangChain MCP configuration`);
@@ -1702,6 +1703,26 @@ export async function run(argv: string[]): Promise<void> {
     case "mcp-config":
       mcpConfigCommand(args);
       return;
+    case "hooks": {
+      const { configureHooks } = await import("./project-hooks.js");
+      for (const [key, value] of args.flags) {
+        if (["db", "agent", "project", "environment", "principal"].includes(key)) {
+          if (typeof value !== "string" || !value.trim()) fail("Missing value for --" + key);
+        } else if (!["apply", "remove", "guard"].includes(key) || value !== true) {
+          fail("Unexpected hooks option: --" + key);
+        }
+      }
+      if (args.positionals.length) fail("Use hooks --agent codex|claude --db <file> [--guard] [--remove] [--apply]");
+      if (isRunningFromNpxCache() && args.flags.has("apply")) fail("Install CortexDB at a stable path before registering hooks");
+      line(JSON.stringify(configureHooks(process.cwd(), flagString(args.flags, "agent") ?? "", flagString(args.flags, "db") ?? "", {
+        guard: args.flags.has("guard"), remove: args.flags.has("remove"), apply: args.flags.has("apply"),
+        scope: {
+          project: flagString(args.flags, "project"), environment: flagString(args.flags, "environment"),
+          principal: flagString(args.flags, "principal"),
+        },
+      })));
+      return;
+    }
     case "hook-guard": {
       const { hookGuard } = await import("./hook-context.js");
       line(JSON.stringify(await hookGuard(flagString(args.flags, "db") ?? "", process.stdin, {

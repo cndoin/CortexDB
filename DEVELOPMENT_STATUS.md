@@ -1,5 +1,11 @@
 # V2 验证状态
 
+## 2026-12-14 项目钩子安装与客户端实测
+
+- 增加 hooks 命令，支持 Codex 和 Claude Code 的项目配置预览、合并、备份和按原参数移除。默认仅提示引用，--guard 额外启用命令检查，可指定项目、环境和执行身份。
+- Windows 上 Codex CLI 0.177.4 和 Claude Code 2.1.341 均将正确记忆 ID 传给本地模型端点，提示钩子未传递正文。Claude Code 还执行了 PreToolUse，对测试用 echo 命令按项目规则拦截。Codex 通过隔离的用户配置加载生成的命令，Claude Code 显式加载生成的设置。项目自动发现、Codex 命令拦截与 Cursor 桌面仍需验证。
+- 1,556 项 Node 测试通过。核心行、分支、函数覆盖分别为 93.93%、90.50%、92.92%。8be2950 的远端 CI、发布预演与文档工作流通过。
+
 ## 2026-12-13 客户端全套工具调用与 Inspector 初次加载
 
 - 基于 d218246 的编译版，Codex CLI 0.177.4、Claude Code 2.1.341、Grok Build 2.0.15 在独立临时库分别发现 23 个工具，9 次调用覆盖全部 8 个核心工具。后两者使用本机模拟模型响应，实际 MCP 协商与调用由客户端完成。Grok Build 读取 .cursor/mcp.json，尚未验证 Cursor 桌面界面。详见 [复测方式](docs/mcp-compatibility.md)。
