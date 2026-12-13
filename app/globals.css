@@ -7,11 +7,20 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --ink: #0a0c11; --panel: #12161f; --line: #57667f; --text: #d7e0ee; --muted: #94a3b8; --faint: #7c8ba1; --accent: #3b82f6; --thumb: #232c3b;
+  --surface-glow: radial-gradient(ellipse 75% 42% at 50% -12%, rgba(59, 130, 246, 0.16), transparent 68%),
+    radial-gradient(ellipse 40% 30% at 88% 8%, rgba(16, 185, 129, 0.07), transparent 60%);
+  --card-shadow: 0 10px 30px -16px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --card-border: color-mix(in srgb, var(--line) 38%, transparent);
+  --header-bg: color-mix(in srgb, var(--panel) 84%, transparent);
 }
 
 [data-theme="light"] {
   color-scheme: light;
   --ink: #f8fafc; --panel: #ffffff; --line: #7c8ba1; --text: #1e293b; --muted: #475569; --faint: #475569; --accent: #2563eb; --thumb: #94a3b8;
+  --surface-glow: radial-gradient(ellipse 75% 40% at 50% -14%, rgba(37, 99, 235, 0.08), transparent 68%);
+  --card-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.05);
+  --card-border: color-mix(in srgb, var(--line) 32%, transparent);
+  --header-bg: color-mix(in srgb, var(--panel) 90%, transparent);
 }
 
 html,
@@ -19,14 +28,16 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
-  /* `background-color` rather than the `background` shorthand: the shorthand resets background-image, which a caller
-     embedding this may have set, and it is not this stylesheet's business to clear it. */
+  /* Keep background-color separate from background-image so theme contrast checks read the exact palette token. */
   background-color: var(--ink);
+  background-image: var(--surface-glow);
+  background-attachment: fixed;
   color: var(--text);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 13px;
+  line-height: 1.5;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
-  /* A theme change is a large-area colour change; without this it reads as a flicker. */
   transition: background-color 120ms ease, color 120ms ease;
 }
 
@@ -34,18 +45,75 @@ body {
   box-sizing: border-box;
 }
 
+/* Elevated chrome and cards */
+header {
+  background: var(--header-bg);
+  backdrop-filter: blur(12px);
+  border-bottom-color: var(--card-border) !important;
+}
+
+nav {
+  background: var(--header-bg) !important;
+  backdrop-filter: blur(12px);
+  border-bottom-color: var(--card-border) !important;
+}
+
+main section,
+main .rounded.border.border-line,
+main .rounded-lg.border.border-line {
+  border-color: var(--card-border);
+  border-radius: 10px;
+  box-shadow: var(--card-shadow);
+}
+
+main .bg-panel {
+  background-color: color-mix(in srgb, var(--panel) 92%, transparent);
+}
+
+/* Crisp tabular numbers for metrics, latencies, and scores */
+code,
+pre,
+table,
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle interactive polish */
+button,
+input,
+select,
+textarea {
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 100ms ease;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+table tbody tr {
+  transition: background-color 120ms ease;
+}
+
+table tbody tr:hover {
+  background-color: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
 ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--ink);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background: var(--thumb);
-  border-radius: 5px;
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {

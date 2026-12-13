@@ -565,13 +565,15 @@ export default function Inspector() {
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden">
-      <header className="flex shrink-0 items-center gap-3 border-b border-line px-3 py-2">
-        <Network size={14} className="text-blue-400" />
-        <span className="text-xs font-semibold uppercase tracking-wider text-muted" title={t.appSubtitle}>
+      <header className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-2.5">
+        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-blue-500/30 bg-blue-500/15 text-blue-400 shadow-sm">
+          <Network size={13} />
+        </span>
+        <span className="text-xs font-bold uppercase tracking-[0.12em] text-text" title={t.appSubtitle}>
           CortexDB
         </span>
-        <span className="rounded bg-panel px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-blue-400">
-          TC-SynPPR
+        <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium tracking-wide text-blue-400">
+          TC-SynPPR · 2.0 Beta
         </span>
         {/*
           The toggle shows the language it switches TO, not the current one -- a button labelled with what it already is
@@ -583,7 +585,7 @@ export default function Inspector() {
           lang={otherLocale(locale)}
           onClick={() => setLocale(otherLocale(locale))}
           title={t.localeLabel}
-          className="rounded border border-line px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-muted hover:border-blue-700 hover:text-text"
+          className="rounded-md border border-line/60 bg-panel/60 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted hover:border-accent hover:text-text"
         >
           {otherLocale(locale) === "zh" ? "中文" : "EN"}
         </button>
@@ -593,30 +595,30 @@ export default function Inspector() {
           onClick={() => setMode(otherMode(mode))}
           title={mode === "dark" ? t.themeLight : t.themeDark}
           aria-label={mode === "dark" ? t.themeLight : t.themeDark}
-          className="rounded border border-line px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-muted hover:border-accent hover:text-text"
+          className="rounded-md border border-line/60 bg-panel/60 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted hover:border-accent hover:text-text"
         >
           {mode === "dark" ? t.themeLight : t.themeDark}
         </button>
 
-        <span data-testid="stats" className="ml-auto flex items-center gap-3 text-[10px] text-muted">
-          <span className="flex items-center gap-1">
-            <CircleDot size={8} className="text-emerald-600" />
+        <span data-testid="stats" className="ml-auto flex items-center gap-2 text-[11px] font-mono text-muted">
+          <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-emerald-400">
+            <CircleDot size={9} />
             {stats.live} {t.statLive.toLowerCase()}
           </span>
-          <span className="flex items-center gap-1">
-            <CircleSlash size={8} className="text-rose-600" />
+          <span className="flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/10 px-2.5 py-0.5 text-rose-400">
+            <CircleSlash size={9} />
             {stats.invalidated} {t.statInvalidated.toLowerCase()}
           </span>
-          <span>
+          <span className="rounded-full border border-line/40 bg-panel/70 px-2.5 py-0.5">
             {stats.edges} {t.statEdges.toLowerCase()}
           </span>
-          <span>
+          <span className="rounded-full border border-line/40 bg-panel/70 px-2.5 py-0.5">
             {stats.commits} {t.statCommits.toLowerCase()}
           </span>
         </span>
       </header>
 
-      <nav className="flex shrink-0 gap-0.5 overflow-x-auto whitespace-nowrap border-b border-line bg-panel px-2">
+      <nav className="flex shrink-0 gap-1 overflow-x-auto whitespace-nowrap border-b border-line bg-panel px-4 py-1.5">
         {(
           [
             ["graph", t.tabGraph, Network],
@@ -635,13 +637,13 @@ export default function Inspector() {
             key={key}
             data-testid={`tab-${key}`}
             onClick={() => setTab(key)}
-            className={`flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-[11px] ${
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium ${
               tab === key
-                ? "border-blue-500 text-white"
-                : "border-transparent text-muted hover:text-text"
+                ? "bg-accent/15 text-accent shadow-xs ring-1 ring-accent/35"
+                : "text-muted hover:bg-panel hover:text-text"
             }`}
           >
-            <Icon size={10} />
+            <Icon size={11} />
             {label}
           </button>
         ))}

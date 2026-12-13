@@ -13,7 +13,12 @@ async function main() {
   mkdirSync("screenshots", { recursive: true });
 
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+  const context = await browser.newContext({
+    viewport: { width: 1360, height: 780 },
+    deviceScaleFactor: 2,
+    colorScheme: "dark",
+  });
+  const page = await context.newPage();
 
   // ---------------------------------------------------------------- graph walk
   await page.goto(BASE);

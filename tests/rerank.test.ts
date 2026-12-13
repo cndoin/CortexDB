@@ -74,5 +74,37 @@ describe("optional reranker", () => {
     assert.deepEqual(fallback.items.map((x) => x.id), ["d0", "d1"]);
 
     assert.throws(() => createHttpReranker({ endpoint: "ftp://bad", model: "m" }), /http:/);
+    assert.throws(() => createHttpReranker({ endpoint: "not-a-url", model: "m" }), /Invalid/);
+    assert.throws(() => createHttpReranker({ endpoint: "http://127.0.0.1:8080/rerank", model: "" }), /non-empty/);
+
+    const single = await rerankCandidates("q", [{ id: "only", score: 1, content: "x" }], reranker);
+    assert.equal(single.applied, false);
+
+    const emptyResp = createHttpReranker({
+      endpoint: "http://127.0.0.1:8080/rerank",
+      model: "m",
+      apiKey: "k",
+      fetchImpl: async () => new Response(JSON.stringify([]), { status: 200 }),
+    });
+    const noScores = await rerankCandidates(
+      "q",
+      [{ id: "a", score: 1, content: "x" }, { id: "b", score: 0.5, content: "y" }],
+      emptyResp,
+      { topK: 2 },
+    );
+    assert.equal(noScores.applied, false);
+    assert.match(noScores.fallbackReason ?? "", /no valid scores/);
+
+    const badShape = createHttpReranker({
+      endpoint: "http://127.0.0.1:8080/rerank",
+      model: "m",
+      fetchImpl: async () => new Response(JSON.stringify({}), { status: 200 }),
+    });
+    const badRes = await rerankCandidates(
+      "q",
+      [{ id: "a", score: 1, content: "x" }, { id: "b", score: 0.5, content: "y" }],
+      badShape,
+    );
+    assert.equal(badRes.applied, false);
   });
 });

@@ -59,6 +59,14 @@ describe("Graphiti / Zep migration converter", () => {
         ),
       /earlier than valid_at/,
     );
+    assert.throws(() => convertGraphiti([], { source: "BAD!", observedAt: OBSERVED }), /--source/);
+    assert.throws(() => convertGraphiti("bad", { source: "s", observedAt: OBSERVED }), /Expected a Graphiti/);
+    assert.throws(() => convertGraphiti([null], { source: "s", observedAt: OBSERVED }), /Invalid Graphiti record/);
+    assert.throws(() => convertGraphiti([{ uuid: "1", fact: "a", group_id: 1 }], { source: "s", observedAt: OBSERVED }), /Invalid Graphiti group_id/);
+    assert.throws(() => convertGraphiti([{ uuid: "", fact: "a" }], { source: "s", observedAt: OBSERVED }), /uuid\/id/);
+    assert.throws(() => convertGraphiti([{ uuid: "1", fact: "a" }, { uuid: "1", fact: "b" }], { source: "s", observedAt: OBSERVED }), /Duplicate Graphiti/);
+    assert.throws(() => convertGraphiti([{ uuid: "1", fact: "a", created_at: "bad" }], { source: "s", observedAt: OBSERVED }), /Invalid Graphiti/);
+    assert.throws(() => convertGraphiti([{ uuid: "1", fact: "a", group_id: "g1" }], { source: "s", group: "missing", observedAt: OBSERVED }), /No exported Graphiti/);
   });
 });
 
@@ -86,5 +94,13 @@ describe("Claude-Mem migration converter", () => {
     const scoped = convertClaudeMem(mixed, { source: "cm", project: "p2", observedAt: OBSERVED });
     assert.equal(scoped.document.nodes.length, 1);
     assert.equal(scoped.excluded, 1);
+
+    assert.throws(() => convertClaudeMem([], { source: "BAD!", observedAt: OBSERVED }), /--source/);
+    assert.throws(() => convertClaudeMem("bad", { source: "cm", observedAt: OBSERVED }), /Expected a Claude-Mem/);
+    assert.throws(() => convertClaudeMem([null], { source: "cm", observedAt: OBSERVED }), /Invalid Claude-Mem record/);
+    assert.throws(() => convertClaudeMem([{ id: "1", text: "a", project: 1 }], { source: "cm", observedAt: OBSERVED }), /Invalid Claude-Mem project/);
+    assert.throws(() => convertClaudeMem([{ id: "", text: "a" }], { source: "cm", observedAt: OBSERVED }), /id and observation/);
+    assert.throws(() => convertClaudeMem([{ id: "1", text: "a" }, { id: "1", text: "b" }], { source: "cm", observedAt: OBSERVED }), /Duplicate Claude-Mem/);
+    assert.throws(() => convertClaudeMem([{ id: "1", text: "a", project: "p1" }], { source: "cm", project: "missing", observedAt: OBSERVED }), /No exported Claude-Mem/);
   });
 });
