@@ -214,7 +214,7 @@ function entityKey(name: string) {
 export class EntityDirectoryError extends Error {}
 
 /** Request-local, explicit identities. No fuzzy alias inference or persistent edits. */
-function entityDirectory(input: unknown) {
+export function entityDirectory(input: unknown) {
   if (input === undefined) return undefined;
   if (!Array.isArray(input) || !input.length || input.length > 100) throw new EntityDirectoryError("entities requires 1 to 100 records");
   const directory = new Map<string, string>();

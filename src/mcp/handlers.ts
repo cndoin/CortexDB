@@ -18,6 +18,7 @@
 import { DENSE_INDEX_MODES, type DenseIndexMode } from "../engine/dense-index.js";
 import { workerSearch } from "./search-pool.js";
 import { RATED_ROUTE_PATHS, recordRouteFeedback, type RatedRoutePath } from "../storage/route-feedback.js";
+import { readEntities, saveEntities } from "../storage/entity-directory.js";
 import { detectFactConflicts } from "../engine/conflict.js";
 import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
 import { RETRIEVAL_MODES, type RetrievalMode } from "../engine/router.js";
@@ -708,6 +709,10 @@ export const manage: ToolHandler = async (input, { service, now }) => {
       };
     }
 
+    case "entity_list":
+      return readEntities(service);
+    case "entity_save":
+      return saveEntities(service, input);
     case "task_history":
       return taskHistory(service, input, now);
     case "candidate_submit":
@@ -849,10 +854,11 @@ export const manage: ToolHandler = async (input, { service, now }) => {
     case "conflicts": {
       const asOf = optionalInstant(input, "as_of") ?? now;
       const topic = input.topic === undefined ? undefined : String(input.topic);
+      const entities = input.entities === undefined ? readEntities(service).entities : input.entities;
       const report = detectFactConflicts(
         service.allNodesAsNodes().filter((node) => topic === undefined || node.topic === topic),
         asOf,
-        { entities: input.entities },
+        { entities: Array.isArray(entities) && !entities.length ? undefined : entities },
       );
 
       const minimum = String(input.severity ?? "all");

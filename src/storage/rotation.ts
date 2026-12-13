@@ -8,6 +8,7 @@ export interface RotationReport {
   embeddings: number;
   history: number;
   candidates?: number;
+  entityDirectory?: boolean;
   from: string;
   to: string;
 }
@@ -91,12 +92,19 @@ export function rotateKey(db: Database, oldKey: Buffer, newKey: Buffer, { dryRun
       if (isEncrypted(row.fingerprint)) validate(`candidate receipt ${row.id}`, () => decryptText(row.fingerprint, oldKey));
     }
     if (candidates.length) report.candidates = candidates.length;
+    const directory = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='entity_directory' AND type='table'").get()
+      ? db.prepare("SELECT payload FROM entity_directory WHERE id=1").pluck().get() as string : undefined;
+    if (directory) {
+      report.entityDirectory = true;
+      if (isEncrypted(directory)) validate("entity directory", () => decryptText(directory, oldKey));
+    }
     if (failed) {
       throw new RotationFailure(failed === checked ? "wrong-old-key" : "mixed-keys",
         `${failed} value(s) cannot be decrypted with the supplied old key: ${unreadable.join(", ")}. Nothing was written.`);
     }
     if (dryRun) return report;
 
+    if (directory) db.prepare("UPDATE entity_directory SET payload=? WHERE id=1").run(encryptText(decryptText(directory, oldKey), newKey));
     const updateNode = db.prepare("UPDATE memory_nodes SET content = ? WHERE id = ?");
     for (const row of nodes) updateNode.run(encryptText(decryptText(row.content, oldKey), newKey), row.id);
     const updateImage = db.prepare("UPDATE commit_ops SET before_json = ?, after_json = ? WHERE id = ?");

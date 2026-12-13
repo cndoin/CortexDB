@@ -312,7 +312,8 @@ export default function Inspector() {
 
   const [aliasRows, setAliasRows] = useState("");
   const [scanError, setScanError] = useState("");
-  const loadConflicts = useCallback(async () => {
+  const [directoryRevision, setDirectoryRevision] = useState<number | null>(null);
+  const loadConflicts = useCallback(async (mode: "reload" | "preview" | "save" = "reload") => {
     setConflictsBusy(true);
     try {
       setScanError("");
@@ -320,11 +321,17 @@ export default function Inspector() {
         const [id, ...aliases] = row.split(/[,，]/).map(name => name.trim());
         return { id, aliases };
       });
-      const response = await fetch("/api/conflicts", entities.length ? {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(entities),
+      const response = await fetch("/api/conflicts", mode !== "reload" ? {
+        method: mode === "save" ? "PUT" : "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(mode === "save" ? { entities, revision: directoryRevision } : entities),
       } : undefined);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Scan failed");
+      if (data.directory) {
+        setDirectoryRevision(data.directory.revision);
+        setAliasRows(data.directory.entities.map((item: { id: string; aliases: string[] }) =>
+          [item.id, ...item.aliases].join(", ")).join("\n"));
+      }
       setConflicts(data);
     } catch (error) {
       setScanError(error instanceof Error ? error.message : "Scan failed");
@@ -332,7 +339,7 @@ export default function Inspector() {
     } finally {
       setConflictsBusy(false);
     }
-  }, [aliasRows]);
+  }, [aliasRows, directoryRevision]);
   const [tab, setTab] = useState<Tab>("graph");
   // The locale starts from the browser's own value rather than defaulting to English: a Chinese user opening this page
   // should not have to find a toggle first. It is read once on mount because a client component cannot read
@@ -1383,7 +1390,7 @@ export default function Inspector() {
                 </h2>
                 <button
                   data-testid="conflicts-refresh"
-                  onClick={loadConflicts}
+                  onClick={() => loadConflicts("preview")}
                   disabled={conflictsBusy}
                   className="ml-auto rounded border border-line px-2 py-0.5 text-[10px] text-text hover:bg-line/40 disabled:opacity-50"
                 >
@@ -1397,6 +1404,15 @@ export default function Inspector() {
                   onChange={event => setAliasRows(event.target.value)} placeholder="edge-1, gateway, 网关"
                   className="my-2 block w-full rounded border border-line bg-transparent p-2 text-text" />
               </label>
+              <div className="mb-2 flex items-center gap-3 text-xs">
+                <button disabled={conflictsBusy || directoryRevision === null} data-testid="aliases-save"
+                  onClick={() => {
+                    if (window.confirm(isChinese ? "替换此项目的别名表？留空将清空。" : "Replace this project's aliases? Empty input clears the directory.")) void loadConflicts("save");
+                  }}>{isChinese ? "保存到项目" : "Save to project"}</button>
+                <button disabled={conflictsBusy} onClick={() => loadConflicts("reload")}>
+                  {isChinese ? "重新加载" : "Reload saved"} · v{directoryRevision ?? "–"}
+                </button>
+              </div>
               {scanError && <p role="alert" className="text-xs text-red-400">{scanError}</p>}
               <p className="text-[11px] leading-relaxed text-muted">
                 Two facts conflict when they assert <em>incompatible values</em> for the same

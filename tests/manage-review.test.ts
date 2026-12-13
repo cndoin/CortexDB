@@ -153,8 +153,40 @@ test("explicit entity IDs group aliases only for the requested conflict report",
   assert.equal((await report()).length, 0);
   service.upsert({ content: "Gateways timeout is 20 seconds." });
   assert.equal((await report({ entities })).length, 1);
-  for (const invalid of [null, [], [null], [...entities, ...entities], [{ id: "x" }],
+  assert.equal((await report({ entities: [] })).length, (await report()).length);
+  for (const invalid of [null, [null], [...entities, ...entities], [{ id: "x" }],
     [{ id: "x", aliases: [" "] }], [...entities, { id: "ingress", aliases: [] }]]) {
     await assert.rejects(report({ entities: invalid }), /entit|alias/);
   }
+});
+
+test("project entity directories reject stale writes, stay isolated and rotate with encrypted data", async t => {
+  const { readEntities, saveEntities } = await import("../src/storage/entity-directory.js");
+  const { rotateKey } = await import("../src/storage/rotation.js");
+  const { permitsProjectTool } = await import("../src/mcp/tenancy.js");
+  const { decryptText } = await import("../src/storage/encryption.js");
+  const key = Buffer.alloc(32, 11);
+  const next = Buffer.alloc(32, 12);
+  const service = new MemoryService({ dbPath: ":memory:", encryptionKey: key });
+  t.after(() => service.close());
+  const other = setup(t);
+  for (const role of ["reader", "writer", "admin"] as const) {
+    assert.equal(permitsProjectTool(role, "memory_manage", { op: "entity_save" }), role === "admin");
+    assert.ok(permitsProjectTool(role, "memory_manage", { op: "entity_list" }));
+  }
+  const entities = [{ id: "gateway", aliases: ["ingress"] }];
+  assert.throws(() => saveEntities(service, { revision: 0 }), /required/);
+  assert.throws(() => saveEntities(service, { revision: 0, entities: [{ id: "x", aliases: ["a,b"] }] }), /separator/);
+  assert.deepEqual(saveEntities(service, { entities, revision: 0 }), { entities, revision: 1 });
+  assert.deepEqual(saveEntities(service, { entities, revision: 1 }), readEntities(service));
+  assert.throws(() => saveEntities(service, { entities: [], revision: 0 }), /changed/);
+  assert.deepEqual(await other.call("entity_list"), { revision: 0, entities: [] });
+  assert.deepEqual(await other.call("entity_save", { revision: 0, entities }), { revision: 1, entities });
+  assert.deepEqual(await other.call("entity_save", { revision: 1, entities: [] }), { revision: 2, entities: [] });
+  const db = service.store.db;
+  const payload = () => db.prepare("SELECT payload FROM entity_directory").pluck().get() as string;
+  assert.doesNotMatch(payload(), /ingress/);
+  assert.throws(() => rotateKey(db, next, key));
+  assert.equal(rotateKey(db, key, next).entityDirectory, true);
+  assert.deepEqual(JSON.parse(decryptText(payload(), next)), entities);
 });

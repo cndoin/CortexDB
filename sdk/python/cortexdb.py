@@ -257,6 +257,12 @@ class Client:
         """Store statistics."""
         return self._post("/v1/manage", {"op": "stats"})
 
+    def entity_list(self) -> Dict[str, Any]:
+        return self._post("/v1/manage", {"op": "entity_list"})
+
+    def entity_save(self, entities: List[Dict[str, Any]], revision: int) -> Dict[str, Any]:
+        return self._post("/v1/manage", {"op": "entity_save", "revision": revision, "entities": entities})
+
     def conflicts(self, *, entities: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """Facts whose values are incompatible with each other."""
         return self._post("/v1/manage", {"op": "conflicts", **({"entities": entities} if entities is not None else {})})

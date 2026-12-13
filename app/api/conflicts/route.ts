@@ -1,4 +1,6 @@
-﻿import { NextResponse } from "next/server";
+﻿import { isLocalWrite } from "@/app/lib/local-write";
+import { readEntities, saveEntities } from "@/src/storage/entity-directory";
+import { NextResponse } from "next/server";
 import { getService } from "@/app/lib/service";
 import { detectFactConflicts, EntityDirectoryError } from "../../../src/engine/conflict.js";
 
@@ -18,6 +20,21 @@ export const dynamic = "force-dynamic";
  * and `suggestResolution` reports its own confidence so an operator can triage instead of trust.
  */
 export async function GET(req: Request) {
+  return reportFor(req);
+}
+
+export async function PUT(req: Request) {
+  if (!isLocalWrite(req, "application/json")) return NextResponse.json({ error: "Expected same-origin JSON" }, { status: 415 });
+  const input = await req.json().catch(() => null);
+  if (!input || !Array.isArray(input.entities)) return NextResponse.json({ error: "Expected an entity list" }, { status: 400 });
+  try {
+    saveEntities(getService(), input);
+  } catch (error) {
+    if (error instanceof Error && /entity|entities|aliases/i.test(error.message)) {
+      return NextResponse.json({ error: error.message }, { status: error.message.includes("changed") ? 409 : 400 });
+    }
+    throw error;
+  }
   return reportFor(req);
 }
 
@@ -42,9 +59,11 @@ function reportFor(req: Request, entities?: unknown[]) {
     .allNodesAsNodes()
     .filter((node) => topic === null || topic.trim() === "" || node.topic === topic);
 
+  const directory = entities === undefined ? readEntities(service) : undefined;
+  const effective = entities ?? directory?.entities;
   let report;
   try {
-    report = detectFactConflicts(nodes, now, { entities });
+    report = detectFactConflicts(nodes, now, { entities: effective?.length ? effective : undefined });
   } catch (error) {
     if (error instanceof EntityDirectoryError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
@@ -53,7 +72,7 @@ function reportFor(req: Request, entities?: unknown[]) {
   }
 
   return NextResponse.json({
-    ...report,
+    ...report, directory,
     note:
       report.conflicts.length === 0
         ? "no conflicts: no two live facts assert incompatible values for the same subject"

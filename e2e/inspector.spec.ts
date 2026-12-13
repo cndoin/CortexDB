@@ -433,6 +433,20 @@ test.describe("conflicts panel", () => {
     await refresh.click();
     await expect(page.getByTestId("conflicts-empty").or(page.getByTestId("conflicts-list"))).toBeVisible();
     await expect(page.getByText("Ambiguous entity alias")).toHaveCount(0);
+    const save = page.getByTestId("aliases-save");
+    const persist = async () => {
+      page.once("dialog", dialog => dialog.accept());
+      const response = page.waitForResponse(r => r.url().endsWith("/api/conflicts") && r.request().method() === "PUT");
+      await save.click();
+      expect((await response).status()).toBe(200);
+      await expect(save).toBeEnabled();
+    };
+    await persist();
+    await page.reload();
+    await page.getByTestId("tab-conflicts").click();
+    await expect(names).toHaveValue("edge-1, gateway, 网关");
+    await names.fill("");
+    await persist();
   });
   test("opens from the tab bar and reports what it examined", async ({ page }) => {
     await page.goto("/");

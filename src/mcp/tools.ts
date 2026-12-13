@@ -354,7 +354,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote", "import-git", "import-docs", "route_feedback", "candidate_submit", "candidate_list", "candidate_review", "task_history"],
+          enum: ["stats", "conflicts", "related", "rollback", "rollback_preview", "erase", "retention", "archive", "capture", "promote", "import-git", "import-docs", "route_feedback", "candidate_submit", "candidate_list", "candidate_review", "task_history", "entity_list", "entity_save"],
           description: "Which maintenance operation.",
         },
         id: { type: "string", description: "op=related selects a fact, op=candidate_review selects a submitted candidate." },
@@ -389,9 +389,10 @@ export const CORE_TOOLS: ToolDefinition[] = [
           description: "op=related: restrict to these edge kinds. Omit for all.",
         },
         topic: { type: "string", description: "op=conflicts: restrict to one topic." },
+        revision: { type: "integer", minimum: 0, description: "Current entity_list revision required by entity_save." },
         entities: {
-          type: "array", minItems: 1, maxItems: 100,
-          description: "Explicit identities for this conflicts report only. Each name must belong to one ID.",
+          type: "array", minItems: 0, maxItems: 100,
+          description: "For conflicts, override the saved directory for one report. For entity_save, replace it. An empty array clears it. Each name must belong to one ID.",
           items: { type: "object", required: ["id", "aliases"], properties: {
             id: { type: "string", maxLength: 80 },
             aliases: { type: "array", maxItems: 32, items: { type: "string", maxLength: 128 } },

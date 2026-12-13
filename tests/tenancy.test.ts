@@ -136,6 +136,13 @@ test("CLI REST and MCP share a project and enforce tenant, project, role and ses
     assert.equal(denied.isError, true);
     assert.match(JSON.stringify(denied.content), /Project role does not permit/);
   }
+  const directory = { op: "entity_save", revision: 0, entities: [{ id: "north", aliases: ["privateZirconAlias"] }] };
+  await post("manage", directory, f.writer.token, {}, 403);
+  assert.equal((await post("manage", directory, f.admin.token)).revision, 1);
+  const list = { name: "memory_manage", arguments: { op: "entity_list" } };
+  assert.match(JSON.stringify((await reader.client.callTool(list)).content), /privateZirconAlias/);
+  assert.doesNotMatch(JSON.stringify((await other.client.callTool(list)).content), /privateZirconAlias/);
+  assert.deepEqual((await post("manage", list.arguments, f.otherProject.token)).entities, []);
   const sessionId = writer.transport.sessionId;
   assert.ok(sessionId);
   for (const token of [f.reader.token, f.otherTenant.token]) {
@@ -172,6 +179,8 @@ test("CLI REST and MCP share a project and enforce tenant, project, role and ses
   assert.ok(!auditText.includes(content) && !auditText.includes(otherContent));
   assert.ok(!auditText.includes(f.writer.token) && !auditText.includes(f.writer.config.sha256));
   const events = auditText.trim().split("\n").map((line) => JSON.parse(line));
+  assert.ok(events.some(event => event.operation === "entity_save" && event.stage === "returned"));
+  assert.doesNotMatch(auditText, /privateZirconAlias/);
   const restWrite = events.find((event) =>
     event.transport === "rest" && event.operation === "memory_write" && event.stage === "started");
   assert.ok(restWrite);

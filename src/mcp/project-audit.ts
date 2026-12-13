@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import type { ProjectGrant } from "./tenancy.js";
 
 const changes = new Set(["memory_write", "memory_link", "memory_feedback"]);
-const maintenance = new Set(["archive", "rollback", "erase", "promote", "route_feedback", "candidate_submit", "candidate_review"]);
+const maintenance = new Set(["entity_save", "archive", "rollback", "erase", "promote", "route_feedback", "candidate_submit", "candidate_review"]);
 
 export function isProjectMutation(value: unknown): value is string {
   return typeof value === "string" && (changes.has(value) || maintenance.has(value) || value === "write_constraint");

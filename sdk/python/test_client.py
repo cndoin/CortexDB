@@ -132,6 +132,13 @@ class TestWriteAndSearch(ServerCase):
         report = client.conflicts(entities=[{"id": "edge-1", "aliases": ["网关", "ingress"]}])
         self.assertEqual(len(report["conflicts"]), before + 1)
         self.assertEqual(len(client.conflicts()["conflicts"]), before)
+        initial = client.entity_list()
+        saved = client.entity_save([{"id": "edge-1", "aliases": ["网关", "ingress"]}], initial["revision"])
+        try:
+            self.assertEqual(len(client.conflicts()["conflicts"]), before + 1)
+            self.assertEqual(len(client.conflicts(entities=[])["conflicts"]), before)
+        finally:
+            client.entity_save(initial["entities"], saved["revision"])
 
     def test_context_session_and_feedback(self) -> None:
         client = self.client()

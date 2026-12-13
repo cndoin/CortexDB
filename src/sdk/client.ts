@@ -590,7 +590,7 @@ export class CortexClient {
 
   /** Maintenance: stats, conflicts, related, rollback, and erasure. */
   async manage(
-    op: "stats" | "conflicts" | "related" | "rollback" | "rollback_preview" | "route_feedback",
+    op: "entity_list" | "entity_save" | "stats" | "conflicts" | "related" | "rollback" | "rollback_preview" | "route_feedback",
     args: Record<string, unknown> = {},
   ): Promise<unknown> {
     return this.call("memory_manage", { ...args, op });
