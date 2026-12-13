@@ -1,0 +1,530 @@
+{
+  "revision": "738bdb3367a0ff54963012301b2067cc4ee60f88",
+  "modelHash": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "checks": [
+    {
+      "path": "src/sdk/client.ts",
+      "before": "cdf380f64102c90b9f3cc41fe12ee1ad94f89e95",
+      "pattern": "shares one handshake",
+      "success": false,
+      "sourceHash": "95f3912faf8bae873b80cd2a69c2528e871ecb0fe0e07bde866376cc2da93873"
+    },
+    {
+      "path": "src/sdk/client.ts",
+      "before": "cdf380f64102c90b9f3cc41fe12ee1ad94f89e95",
+      "pattern": "shares one handshake",
+      "success": true,
+      "sourceHash": "470d8657d1786a4c8d65f2fd8243e5300440f6ff0c4a803403b8d32dc0129822"
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "before": "7799177921c1c9c37aaa8945359ae9b39864e9df",
+      "pattern": "does not forward an opted-in body",
+      "success": false,
+      "sourceHash": "576f77a07b43a65e09d25ca7ba321a33976777ca122f4bd00fabe0af71a8a2c0"
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "before": "7799177921c1c9c37aaa8945359ae9b39864e9df",
+      "pattern": "does not forward an opted-in body",
+      "success": true,
+      "sourceHash": "4bbefaea3be1165f09ac3986854a4839f08c82e54c02cbb32544023b1785ca49"
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "before": "bb0d692a0818333217846ae8acbb2200537d3e40",
+      "pattern": "refuses a non-numeric",
+      "success": false,
+      "sourceHash": "94a75a13f80ea80922456a98c08e300fa4c37fee1eb1f54ea82f974de8e5393d"
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "before": "bb0d692a0818333217846ae8acbb2200537d3e40",
+      "pattern": "refuses a non-numeric",
+      "success": true,
+      "sourceHash": "15c8cad52fa24df2217c7c239933560c5fa79b75c26c71c48b3011a57f11e039"
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "before": "bb0d692a0818333217846ae8acbb2200537d3e40",
+      "pattern": "reports a retention plan",
+      "success": false,
+      "sourceHash": "7bf0d4c22dfeff78b57592ce3f9875f1d98c2972db2fdf1260acaac4fc231be8"
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "before": "bb0d692a0818333217846ae8acbb2200537d3e40",
+      "pattern": "reports a retention plan",
+      "success": true,
+      "sourceHash": "8e41bf71e120cdebbd6d61bc606a90d9b2b96108a2b4fd7e4bfdd17636d74ac2"
+    }
+  ],
+  "trials": [
+    {
+      "path": "src/sdk/client.ts",
+      "mode": "none",
+      "ranked_ids": [],
+      "reverse": false,
+      "text": "A",
+      "ms": 1212.139,
+      "tokens": 433,
+      "passed": false
+    },
+    {
+      "path": "src/sdk/client.ts",
+      "mode": "none",
+      "ranked_ids": [],
+      "reverse": true,
+      "text": "A",
+      "ms": 1118.6227,
+      "tokens": 433,
+      "passed": true
+    },
+    {
+      "path": "src/sdk/client.ts",
+      "mode": "bm25",
+      "ranked_ids": [
+        "f53df1a4c108b2968dcda4c3cda6bb7124080275",
+        "73d5026161a558e0af76d4b7a6aa53e8d7c4aced",
+        "6269b258f6ad5f7eb9c023dad2eb666293e53acb",
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1298.9399999999996,
+      "tokens": 511,
+      "passed": false
+    },
+    {
+      "path": "src/sdk/client.ts",
+      "mode": "bm25",
+      "ranked_ids": [
+        "f53df1a4c108b2968dcda4c3cda6bb7124080275",
+        "73d5026161a558e0af76d4b7a6aa53e8d7c4aced",
+        "6269b258f6ad5f7eb9c023dad2eb666293e53acb",
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1267.3098,
+      "tokens": 511,
+      "passed": true
+    },
+    {
+      "path": "src/sdk/client.ts",
+      "mode": "blended",
+      "ranked_ids": [
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243",
+        "2014bc739fca1cc2569798f00778b18257612ebc",
+        "2108f6be138afb75de7fed31bf2fdd441f6cfcf2",
+        "b8075dbe04073ebb65b16802eecc83336d607cd8"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1278.5487999999996,
+      "tokens": 499,
+      "passed": false
+    },
+    {
+      "path": "src/sdk/client.ts",
+      "mode": "blended",
+      "ranked_ids": [
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243",
+        "2014bc739fca1cc2569798f00778b18257612ebc",
+        "2108f6be138afb75de7fed31bf2fdd441f6cfcf2",
+        "b8075dbe04073ebb65b16802eecc83336d607cd8"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1382.5439000000006,
+      "tokens": 499,
+      "passed": true
+    },
+    {
+      "path": "src/sdk/client.ts",
+      "mode": "routed",
+      "ranked_ids": [
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243",
+        "2014bc739fca1cc2569798f00778b18257612ebc",
+        "2108f6be138afb75de7fed31bf2fdd441f6cfcf2",
+        "b8075dbe04073ebb65b16802eecc83336d607cd8"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1275.3887000000013,
+      "tokens": 499,
+      "passed": false
+    },
+    {
+      "path": "src/sdk/client.ts",
+      "mode": "routed",
+      "ranked_ids": [
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243",
+        "2014bc739fca1cc2569798f00778b18257612ebc",
+        "2108f6be138afb75de7fed31bf2fdd441f6cfcf2",
+        "b8075dbe04073ebb65b16802eecc83336d607cd8"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1310.5661,
+      "tokens": 499,
+      "passed": true
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "mode": "none",
+      "ranked_ids": [],
+      "reverse": false,
+      "text": "A",
+      "ms": 1018.1589999999997,
+      "tokens": 337,
+      "passed": false
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "mode": "none",
+      "ranked_ids": [],
+      "reverse": true,
+      "text": "A",
+      "ms": 976.4789999999994,
+      "tokens": 337,
+      "passed": true
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "mode": "bm25",
+      "ranked_ids": [
+        "df9ad614609c89d12d601b79994c15928d6557fc",
+        "4b93a6584f134b32da049c427a16d509b16fcb7a",
+        "7ff5ccd7011cb52ed995305fca2888feb5732b7e",
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1060.2261999999992,
+      "tokens": 401,
+      "passed": false
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "mode": "bm25",
+      "ranked_ids": [
+        "df9ad614609c89d12d601b79994c15928d6557fc",
+        "4b93a6584f134b32da049c427a16d509b16fcb7a",
+        "7ff5ccd7011cb52ed995305fca2888feb5732b7e",
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1125.1034999999993,
+      "tokens": 401,
+      "passed": true
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "mode": "blended",
+      "ranked_ids": [
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243",
+        "df9ad614609c89d12d601b79994c15928d6557fc",
+        "4b93a6584f134b32da049c427a16d509b16fcb7a",
+        "cbe309cd73ef2b0b2c7ad36f85ca1820cbb633e2"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1065.8371000000006,
+      "tokens": 411,
+      "passed": false
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "mode": "blended",
+      "ranked_ids": [
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243",
+        "df9ad614609c89d12d601b79994c15928d6557fc",
+        "4b93a6584f134b32da049c427a16d509b16fcb7a",
+        "cbe309cd73ef2b0b2c7ad36f85ca1820cbb633e2"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1008.6847999999991,
+      "tokens": 411,
+      "passed": true
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "mode": "routed",
+      "ranked_ids": [
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243",
+        "df9ad614609c89d12d601b79994c15928d6557fc",
+        "4b93a6584f134b32da049c427a16d509b16fcb7a",
+        "cbe309cd73ef2b0b2c7ad36f85ca1820cbb633e2"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1049.469799999999,
+      "tokens": 411,
+      "passed": false
+    },
+    {
+      "path": "src/mcp/webhooks.ts",
+      "mode": "routed",
+      "ranked_ids": [
+        "cc9c51edec9b65fe33aa5861ccb3856e94f7a243",
+        "df9ad614609c89d12d601b79994c15928d6557fc",
+        "4b93a6584f134b32da049c427a16d509b16fcb7a",
+        "cbe309cd73ef2b0b2c7ad36f85ca1820cbb633e2"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1142.948199999999,
+      "tokens": 411,
+      "passed": true
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "mode": "none",
+      "ranked_ids": [],
+      "reverse": false,
+      "text": "A",
+      "ms": 1073.9924000000028,
+      "tokens": 433,
+      "passed": false
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "mode": "none",
+      "ranked_ids": [],
+      "reverse": true,
+      "text": "A",
+      "ms": 1058.8460000000014,
+      "tokens": 433,
+      "passed": true
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "mode": "bm25",
+      "ranked_ids": [
+        "6098a032899cb37702ee0144e4331b0f5ca817c6",
+        "a60766c54c592b304354e784959b350b5b25e55c",
+        "4db062fcd821541a7260fb83fd2a2ee20c6d64d3",
+        "5a19248a715eaf0a5ed9508c6c93ef44d22386cc"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1143.0485999999983,
+      "tokens": 500,
+      "passed": false
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "mode": "bm25",
+      "ranked_ids": [
+        "6098a032899cb37702ee0144e4331b0f5ca817c6",
+        "a60766c54c592b304354e784959b350b5b25e55c",
+        "4db062fcd821541a7260fb83fd2a2ee20c6d64d3",
+        "5a19248a715eaf0a5ed9508c6c93ef44d22386cc"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1187.2505999999994,
+      "tokens": 500,
+      "passed": true
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "mode": "blended",
+      "ranked_ids": [
+        "6098a032899cb37702ee0144e4331b0f5ca817c6",
+        "a60766c54c592b304354e784959b350b5b25e55c",
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "61b6b545b68bfc2d7dd979fcf922642d4285e949"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1223.7279999999992,
+      "tokens": 498,
+      "passed": false
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "mode": "blended",
+      "ranked_ids": [
+        "6098a032899cb37702ee0144e4331b0f5ca817c6",
+        "a60766c54c592b304354e784959b350b5b25e55c",
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "61b6b545b68bfc2d7dd979fcf922642d4285e949"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1214.8090999999986,
+      "tokens": 498,
+      "passed": true
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "mode": "routed",
+      "ranked_ids": [
+        "6098a032899cb37702ee0144e4331b0f5ca817c6",
+        "a60766c54c592b304354e784959b350b5b25e55c",
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "61b6b545b68bfc2d7dd979fcf922642d4285e949"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1360.1356000000014,
+      "tokens": 498,
+      "passed": false
+    },
+    {
+      "path": "src/storage/retention.ts",
+      "mode": "routed",
+      "ranked_ids": [
+        "6098a032899cb37702ee0144e4331b0f5ca817c6",
+        "a60766c54c592b304354e784959b350b5b25e55c",
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "61b6b545b68bfc2d7dd979fcf922642d4285e949"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1301.3265999999967,
+      "tokens": 498,
+      "passed": true
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "mode": "none",
+      "ranked_ids": [],
+      "reverse": false,
+      "text": "A",
+      "ms": 1306.5103999999992,
+      "tokens": 527,
+      "passed": false
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "mode": "none",
+      "ranked_ids": [],
+      "reverse": true,
+      "text": "A",
+      "ms": 1651.9256999999998,
+      "tokens": 527,
+      "passed": true
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "mode": "bm25",
+      "ranked_ids": [
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "6098a032899cb37702ee0144e4331b0f5ca817c6",
+        "d6d5d99d698da7630d9713df762beec71ae12142",
+        "a061b95b25bbdb71b917fb1056c4754c04614a58"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1583.1486000000004,
+      "tokens": 596,
+      "passed": false
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "mode": "bm25",
+      "ranked_ids": [
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "6098a032899cb37702ee0144e4331b0f5ca817c6",
+        "d6d5d99d698da7630d9713df762beec71ae12142",
+        "a061b95b25bbdb71b917fb1056c4754c04614a58"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1579.243300000002,
+      "tokens": 596,
+      "passed": true
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "mode": "blended",
+      "ranked_ids": [
+        "4b45fd4d9e14f7b222828542f3f9b3351259f655",
+        "d6d5d99d698da7630d9713df762beec71ae12142",
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "6098a032899cb37702ee0144e4331b0f5ca817c6"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1521.1120999999985,
+      "tokens": 596,
+      "passed": false
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "mode": "blended",
+      "ranked_ids": [
+        "4b45fd4d9e14f7b222828542f3f9b3351259f655",
+        "d6d5d99d698da7630d9713df762beec71ae12142",
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "6098a032899cb37702ee0144e4331b0f5ca817c6"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1455.4932000000044,
+      "tokens": 596,
+      "passed": true
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "mode": "routed",
+      "ranked_ids": [
+        "4b45fd4d9e14f7b222828542f3f9b3351259f655",
+        "d6d5d99d698da7630d9713df762beec71ae12142",
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "6098a032899cb37702ee0144e4331b0f5ca817c6"
+      ],
+      "reverse": false,
+      "text": "A",
+      "ms": 1722.5014999999985,
+      "tokens": 596,
+      "passed": false
+    },
+    {
+      "path": "src/mcp/handlers.ts",
+      "mode": "routed",
+      "ranked_ids": [
+        "4b45fd4d9e14f7b222828542f3f9b3351259f655",
+        "d6d5d99d698da7630d9713df762beec71ae12142",
+        "f365fb217bddba0e3051eed988adde5801074c64",
+        "6098a032899cb37702ee0144e4331b0f5ca817c6"
+      ],
+      "reverse": true,
+      "text": "A",
+      "ms": 1509.2186999999976,
+      "tokens": 596,
+      "passed": true
+    }
+  ],
+  "summary": [
+    {
+      "mode": "none",
+      "passed": 4,
+      "both_orders": 0,
+      "tokens": 3460
+    },
+    {
+      "mode": "bm25",
+      "passed": 4,
+      "both_orders": 0,
+      "tokens": 4016
+    },
+    {
+      "mode": "blended",
+      "passed": 4,
+      "both_orders": 0,
+      "tokens": 4008
+    },
+    {
+      "mode": "routed",
+      "passed": 4,
+      "both_orders": 0,
+      "tokens": 4008
+    }
+  ]
+}

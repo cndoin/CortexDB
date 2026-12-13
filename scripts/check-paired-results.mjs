@@ -66,6 +66,19 @@ for (const report of [mask, load("prefix")]) {
     );
   }
 }
+const fixes = JSON.parse(read("fixes.json"));
+assert.equal(hash(read("fixes.json")), manifest.files["fixes.json"].sha256);
+assert.equal(fixes.modelHash, mask.modelHash);
+assert.equal(fixes.checks.length, 8);
+assert.equal(fixes.trials.length, 32);
+for (const t of fixes.trials) {
+  const pair = fixes.checks.filter((c) => c.path === t.path);
+  assert.deepEqual(
+    pair.map((c) => c.success),
+    [false, true],
+  );
+  assert.equal(t.passed, t.text === (t.reverse ? "A" : "B"));
+}
 const seen = new Set();
 const live = load("held-paired");
 for (const [file, reference] of [

@@ -71,6 +71,15 @@
       "sha256": "3d3452da7c462fb0f28a449f98029404a173505835e79278e0e41c553a980358",
       "base": "de09ed2ac116c49decd88a12fb62cb677c6eb320",
       "published": "4fcf03442a4f32de991f90be7a46d101406c310d"
+    },
+    "fixes.json": {
+      "sha256": "955e9f57b8a6f5bc91ce58543abf4e73517de18b38cf4b2fba78c4696afa8b96",
+      "base": "738bdb3367a0ff54963012301b2067cc4ee60f88",
+      "runner": "llama.cpp b13171",
+      "seed": 42,
+      "temperature": 0,
+      "threads": 6,
+      "max_tokens": 4
     }
   }
 }

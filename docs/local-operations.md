@@ -466,6 +466,19 @@ For the separate 510-query synthetic regression, [run one](benchmarks/results/20
 
 The synthetic queries informed development. Keep Blended as the compatibility default until independent workloads show consistent gains.
 
+### Select fixes against real regression tests
+
+Run from a complete checkout with dependencies installed, Git and tar. The replay uses [recorded selections](benchmarks/results/2026-12-14/fixes.json) and executes the eight before/after tests again.
+
+```sh
+node --import tsx scripts/evaluate-fix-selection.ts checks.json --replay docs/benchmarks/results/2026-12-14/fixes.json
+node --import tsx scripts/evaluate-fix-selection.ts fresh.json /path/to/llama-completion /path/to/qwen.gguf
+```
+
+A temporary copy of revision `738bdb3` receives one earlier source file per case. A valid pair requires a failing assertion on the old version and a passing test on the repaired version. Cases cover concurrent SDK initialization, webhook redirects, retention policy parsing and archive guidance. The surrounding dependencies and tests stay fixed. This isolates individual file changes, not entire historical builds.
+
+The local Qwen model sees two 19-line excerpts in both orders. Each condition supplies zero or up to four retrieved commit subjects from history up to the older version. Model output selects between the two measured versions and is never executed. With the same Q4_K_M model as above and a four-token output limit, every response was A. Each condition scored 4/8 and solved 0/4 across both orders. No reliable repair selection gain was observed.
+
 ## Replay code history and MemoryAgentBench
 
 Run `node --import tsx scripts/evaluate-code-history.ts coding.json` in a full checkout. The default snapshot is `cc9c51e`. It walks non-merge commits in first-parent order, keeping changes to 1–10 TypeScript or Python files under src, app and sdk. Once ten paths have been seen, each new subject is queried against earlier subjects only. The last earlier change per touched path supplies a proxy relevance set. File overlap does not establish task success.

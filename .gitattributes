@@ -1,0 +1,2 @@
+docs/benchmarks/results/**/*.json text eol=lf
+docs/benchmarks/results/**/*.gz binary
