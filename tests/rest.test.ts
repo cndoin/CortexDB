@@ -427,3 +427,21 @@ it("preserves empty and special topic keys in history", async () => {
     assert.deepEqual(Object.keys((reply.body.result as { chains: object }).chains), [topic]);
   }
 });
+
+it("enforces the exact serialized REST body ceiling including omitted text", async () => {
+  service.upsert({ content: "Quartz route Osaka " + "large ".repeat(200) });
+  rest = await startRestServer({
+    port: 0, version: "test-build", context: { service, now: NOW, countTokens: text => text.length },
+  });
+  const base = "http://127.0.0.1:" + rest.port;
+  const request = (limit: number) => call(base, "POST", "/v1/context", {
+    query: "Quartz route", route: false, max_tokens: 100, max_result_tokens: limit,
+  });
+  const reply = await request(100000);
+  assert.equal(reply.status, 200);
+  const bytes = JSON.stringify(reply.body);
+  assert.match(bytes, /large large/);
+  assert.equal((await request(bytes.length)).status, 200);
+  assert.equal((await request(bytes.length - 1)).status, 400);
+  for (const invalid of [0, -1, 2.5]) assert.equal((await request(invalid)).status, 400);
+});

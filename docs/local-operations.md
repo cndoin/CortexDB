@@ -330,3 +330,7 @@ node --import tsx scripts/evaluate-halumem.ts /data/HaluMem-Medium.jsonl /data/h
 python scripts/prepare-beam.py /data/1M-00000-of-00001.parquet /data/beam.jsonl
 node --max-old-space-size=8192 --import tsx scripts/evaluate-beam.ts /data/beam.jsonl /data/beam-results.json
 ```
+
+### Context result limits
+
+`max_tokens` budgets the compiled context. Routing, omission pages and transport formatting can increase the delivered size. Set `CORTEXDB_TOKENIZER_PATH` to the local tokenizer matching your model and pass `max_result_tokens` (TypeScript `maxResultTokens`) to cap successful responses. The server measures the serialized REST body or MCP tool result including escaped text. HTTP headers, JSON-RPC framing, client prompts and errors are outside this limit. Without a tokenizer the strict request fails. If the result exceeds the limit, reduce `omitted_limit` or `max_tokens` and retry. Mandatory rules are never removed to meet this limit.

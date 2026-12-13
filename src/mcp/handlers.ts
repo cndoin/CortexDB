@@ -31,6 +31,8 @@ import { parseRetentionPolicy } from "../storage/retention.js";
 import type { MemoryService } from "../storage/service.js";
 
 export interface HandlerContext {
+  /** Exact application result, excluding HTTP headers and the client-supplied JSON-RPC id. */
+  serializeResult?: (result: unknown) => string;
   service: MemoryService;
   now: number;
   /** Whether a real tokenizer is available; recorded in the response so a caller knows what counted. */
@@ -409,8 +411,15 @@ function pageOmitted(
     next_offset: next < omitted.length ? next : null,
   };
 }
-export const context: ToolHandler = async (input, { service, now, countTokens, signal }) => {
+export const context: ToolHandler = async (input, { service, now, countTokens, signal, serializeResult }) => {
   const query = requires(input, "query");
+  const resultLimit = input.max_result_tokens;
+  if (resultLimit !== undefined) {
+    if (typeof resultLimit !== "number" || !Number.isSafeInteger(resultLimit) || resultLimit < 1) {
+      throw new Error("max_result_tokens must be a positive integer");
+    }
+    if (!countTokens) throw new Error("max_result_tokens requires a configured tokenizer");
+  }
   const maxTokens = Number(input.max_tokens ?? 800);
   const topK = Number(input.top_k ?? 20);
   const asOf = optionalInstant(input, "as_of") ?? optionalInstant(input, "at");
@@ -456,7 +465,7 @@ export const context: ToolHandler = async (input, { service, now, countTokens, s
     : service.compileForResponse(query, options));
   const plan = resolved?.plan ?? routed?.plan;
 
-  return {
+  const result = {
     context: compiled.text,
     max_tokens: compiled.maxTokens,
     response_tokens: compiled.responseTokens,
@@ -484,6 +493,14 @@ export const context: ToolHandler = async (input, { service, now, countTokens, s
       : undefined,
     now: asOf === undefined ? undefined : new Date(asOf).toISOString(),
   };
+  if (typeof resultLimit === "number" && countTokens) {
+    const tokens = countTokens(serializeResult ? serializeResult(result) : JSON.stringify(result));
+    if (!Number.isSafeInteger(tokens) || tokens < 0) throw new Error("Invalid tokenizer result");
+    if (tokens > resultLimit) {
+      throw new Error(`Complete result requires ${tokens} tokens, exceeding max_result_tokens=${resultLimit}. Reduce max_tokens or omitted_limit.`);
+    }
+  }
+  return result;
 };
 
 // ---------------------------------------------------------------------------- memory_history

@@ -168,8 +168,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
     name: "memory_context",
     description:
       "Compile a context that fits a token budget, with the evidence for every memory in it. " +
-      "The budget applies to the WHOLE response, not just the memory text, so what you receive really " +
-      "does fit. " +
+      "Use max_result_tokens to cap the complete tool result including metadata and pagination. " +
       "LIMITS: facts that did not fit are reported in `omitted` with a count; a memory whose content was " +
       "shortened is marked `excerpt: true`; a response reporting verdict INFEASIBLE could not fit the " +
       "rules that apply to your request, which is a budget problem rather than an answer.",
@@ -185,9 +184,13 @@ export const CORE_TOOLS: ToolDefinition[] = [
           enum: [...DENSE_INDEX_MODES],
           description: "Choose exact vector search or try an experimental approximate index. Requires a loaded encoder.",
         },
+        max_result_tokens: {
+          type: "integer", minimum: 1,
+          description: "Hard limit for a successful REST body or MCP tool result. Requires a tokenizer. Errors instead of dropping evidence.",
+        },
         max_tokens: {
           type: "number",
-          description: "Ceiling for the entire response. Defaults to 800.",
+          description: "Compiled context budget before route and paging metadata. Defaults to 800.",
         },
         top_k: { type: "number", description: "Candidate pool size before packing. Defaults to 20." },
         omitted_offset: {
@@ -476,9 +479,7 @@ export const LEGACY_TOOLS: (ToolDefinition & { forwardsTo: string })[] = [
   {
     name: "memory_compile_context",
     description:
-      "[deprecated: use memory_context] The token ceiling applies to the whole response rather than to the " +
-      "memory text alone, so a call that previously received slightly more than max_tokens now receives at " +
-      "most that. Kept so existing clients keep working.",
+      "[deprecated: use memory_context] Use max_result_tokens for a whole response limit including pagination.",
     inputSchema: CORE_TOOLS[2].inputSchema,
     writes: false,
     forwardsTo: "memory_context",

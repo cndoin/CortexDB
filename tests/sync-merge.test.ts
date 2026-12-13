@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -143,4 +143,48 @@ test("backup migration plans, creates, and authenticates a reusable encrypted sn
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("invalid keys and unauthenticated snapshots leave no restored database or staging files", async t => {
+  const root = await mkdtemp(join(tmpdir(), "cortex-sync-errors-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = join(root, "sync");
+  await mkdir(directory);
+  const keyPath = join(root, "key");
+  await assert.rejects(syncKey(directory), /regular file/);
+  for (const size of [0, 31, 33]) {
+    await writeFile(keyPath, randomBytes(size));
+    await assert.rejects(syncKey(keyPath), /32 raw/);
+  }
+  await rm(keyPath);
+  await initializeSyncKey(keyPath);
+  const key = await syncKey(keyPath);
+  await assert.rejects(initializeSyncKey(keyPath), { code: "EEXIST" });
+  assert.deepEqual(await syncKey(keyPath), key);
+
+  const dbPath = join(root, "data.db");
+  const service = new MemoryService({ dbPath });
+  try { service.upsert({ content: "Quartz archive" }); } finally { service.close(); }
+  await assert.rejects(exportSyncSnapshot(dbPath, directory, key, {
+    filename: "../invalid", verifySource: async () => {},
+  }), /historical snapshot filename/);
+  const source = await exportSyncSnapshot(dbPath, directory, key);
+  const name = basename(source);
+  const destination = join(root, "restored.db");
+  await assert.rejects(restoreSyncSnapshot("../" + name, directory, destination, key), /filename/);
+  await assert.rejects(restoreSyncSnapshot(name, directory, join(directory, "data.db"), key), /outside/);
+  await assert.rejects(restoreSyncSnapshot(name, directory, destination, randomBytes(32)));
+  const original = await readFile(source);
+  const badTag = Buffer.from(original);
+  badTag[badTag.length - 1] ^= 1;
+  for (const damaged of [Buffer.alloc(8), Buffer.alloc(60), badTag]) {
+    await writeFile(source, damaged);
+    await assert.rejects(restoreSyncSnapshot(name, directory, destination, key));
+    assert.deepEqual((await readdir(root)).filter(f => f.startsWith(".cortexdb-") || f.startsWith("restored")), []);
+  }
+  await writeFile(source, original);
+  await restoreSyncSnapshot(name, directory, destination, key);
+  const before = await readFile(destination);
+  await assert.rejects(restoreSyncSnapshot(name, directory, destination, key));
+  assert.deepEqual(await readFile(destination), before);
 });

@@ -301,3 +301,33 @@ it("keeps unverified writes inferred and hides writes on a read-only MCP connect
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("checks the full MCP tool result with an independent local tokenizer", async () => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const { AutoTokenizer } = await import("@huggingface/transformers");
+  const { fileURLToPath } = await import("node:url");
+  const model = fileURLToPath(new URL("../models/Xenova/all-MiniLM-L6-v2/", import.meta.url));
+  const tokenizer = await AutoTokenizer.from_pretrained(model, { local_files_only: true });
+  const dir = mkdtempSync(join(tmpdir(), "cortexdb-budget-"));
+  const client = new Client({ name: "budget", version: "1" });
+  try {
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: ["--import", "tsx", fileURLToPath(new URL("../src/mcp/server.ts", import.meta.url))],
+      env: { CORTEXDB_PATH: join(dir, "budget.db"), CORTEXDB_TOKENIZER_PATH: model },
+      stderr: "ignore",
+    }));
+    const request = (limit: number) => client.callTool({
+      name: "memory_context", arguments: { query: "Quartz", route: false, max_result_tokens: limit },
+    });
+    const result = await request(5000);
+    assert.ok(!result.isError);
+    const tokens = tokenizer.encode(JSON.stringify(result), { add_special_tokens: false }).length;
+    assert.ok(!(await request(tokens)).isError);
+    assert.equal((await request(tokens - 1)).isError, true);
+  } finally {
+    await client.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

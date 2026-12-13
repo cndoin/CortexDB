@@ -526,7 +526,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       }
       signal.throwIfAborted();
       if (grant || options.clock !== undefined) context.service.pinClock(context.now);
-      return handler(input, { ...context, signal, allowSearchWorker: true });
+      return handler(input, { ...context, signal, serializeResult: (result) => JSON.stringify({ result }), allowSearchWorker: true });
     };
     const outcome = await queue.run(signal, async () => grant
       ? await options.tenancy!.runTool(grant, "rest", match.tool!, input, invoke)

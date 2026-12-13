@@ -438,6 +438,7 @@ export class CortexClient {
   async context(
     query: string,
     options: {
+      maxResultTokens?: number;
       omittedOffset?: number; omittedLimit?: number;
       maxTokens?: number; topic?: string; sessionId?: string; at?: string; topK?: number; mode?: RetrievalMode;
       latencyBudgetMs?: number;
@@ -446,6 +447,7 @@ export class CortexClient {
   ): Promise<ContextResult> {
     return (await this.call("memory_context", {
       query,
+      ...(options.maxResultTokens === undefined ? {} : { max_result_tokens: options.maxResultTokens }),
       ...(options.omittedOffset === undefined ? {} : { omitted_offset: options.omittedOffset }),
       ...(options.omittedLimit === undefined ? {} : { omitted_limit: options.omittedLimit }),
       ...(options.maxTokens === undefined ? {} : { max_tokens: options.maxTokens }),

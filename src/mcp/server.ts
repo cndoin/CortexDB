@@ -374,7 +374,7 @@ async function handleTool(
       signal.throwIfAborted();
       const now = Date.now();
       service.pinClock(now);
-      return handler(input, { service, now, countTokens: countTokens ?? undefined, signal, allowSearchWorker: true });
+      return handler(input, { service, now, countTokens: countTokens ?? undefined, signal, serializeResult: (result) => JSON.stringify(ok(result)), allowSearchWorker: true });
     };
     return await toolQueue.run(signal, async () => {
       if (!project) return ok(await invoke());
