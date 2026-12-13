@@ -41,13 +41,23 @@ import {
   normaliseAgentId,
   resolveAgent,
 } from "../src/cli/agents.js";
-import { resolveUiOptions } from "../src/cli/main.js";
+import { buildServerEntry, resolveUiOptions } from "../src/cli/main.js";
 
 const ENTRY: ServerEntry = {
   command: "node",
   args: ["/abs/path/dist/mcp/server.js"],
   env: { CORTEXDB_PATH: "/abs/path/memory.db" },
 };
+
+it("keeps the default discovery surface and opts into core tools for JSON and TOML", () => {
+  const args = [ENTRY.args[0], "node", ENTRY.env!.CORTEXDB_PATH] as const;
+  assert.deepEqual(buildServerEntry(...args), ENTRY);
+  const compact = buildServerEntry(...args, true);
+  const json = injectJsonServer("{}", "cortexdb", compact);
+  assert.equal(JSON.parse(json.content).mcpServers.cortexdb.env.CORTEXDB_TOOL_PROFILE, "core");
+  const toml = injectTomlServer("", "cortexdb", compact);
+  assert.match(toml.content, /CORTEXDB_TOOL_PROFILE = "core"/);
+});
 
 let dir: string;
 

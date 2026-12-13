@@ -604,6 +604,12 @@ export const LEGACY_TOOLS: (ToolDefinition & { forwardsTo: string })[] = [
   },
 ];
 
+/** Discovery only. Calls still use resolveTool and the normal permission checks. */
+export function advertisedTools<T extends { name: string }>(tools: T[]): T[] {
+  if (process.env.CORTEXDB_TOOL_PROFILE !== "core") return tools;
+  return tools.filter(({ name }) => CORE_TOOLS.some((core) => core.name === name));
+}
+
 /** The full list a client sees: core first, then the deprecated names. */
 export const ALL_TOOLS: ToolDefinition[] = [...CORE_TOOLS, ...LEGACY_TOOLS];
 

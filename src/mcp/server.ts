@@ -29,7 +29,7 @@ import { WorkQueue, workQueueFromEnv } from "./work-queue.js";
 import { MemoryService } from "../storage/service.js";
 import { EDGE_KINDS } from "../engine/types.js";
 import { prepareTokenizer } from "../engine/local-tokenizer.js";
-import { ALL_TOOLS, LEGACY_OP, resolveTool } from "./tools.js";
+import { advertisedTools, ALL_TOOLS, LEGACY_OP, resolveTool } from "./tools.js";
 import { HANDLERS, normaliseInput } from "./handlers.js";
 import {
   memoiseWithReset,
@@ -300,7 +300,7 @@ const serverInfo = { name: "cortexdb", version: "0.1.0" };
 const toolQueue = new WorkQueue(workQueueFromEnv());
 
 function listTools(project?: ProjectConnection) {
-  return { tools: ALL_TOOLS.filter((tool) => {
+  return { tools: advertisedTools(ALL_TOOLS).filter((tool) => {
     if (!project) return !readOnly || !tool.writes;
     return tool.name === "memory_manage" ||
       permitsProjectTool(project.grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] }, project.grant.requireReview);

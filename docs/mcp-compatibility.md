@@ -130,3 +130,11 @@ Roo Code exposes its MCP hub through its sidebar provider. Cline 4.1.28 exports 
 commands only, so the harness adds a reference to its MCP hub in a temporary copy.
 Both checks use the extension's own discovery and dispatch code. They cover nine calls
 across the eight core tools. They do not exercise model selection or interactive approvals.
+
+## Compact discovery
+
+Set `CORTEXDB_TOOL_PROFILE=core` in the MCP server environment or the project stdio proxy environment to advertise only the eight canonical tools. Read-only and project permissions can reduce the list further. Restart the server and refresh the client's tool list. The default includes legacy aliases for existing integrations.
+
+This setting reduces the schemas sent to the model. It does not grant or revoke access. Cached legacy calls still pass through the same permission checks. In proxy mode the local filter can only narrow the upstream list.
+
+Use `cortexdb mcp-config --target hermes --core-tools` to print a compact configuration or `cortexdb install --target cursor --core-tools --dry-run` to preview installation.

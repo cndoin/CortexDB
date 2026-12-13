@@ -3,6 +3,7 @@ import { Server } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { readBoundedFile } from "../ingest/bounded-file.js";
 import { memoiseWithReset } from "./bootstrap.js";
+import { advertisedTools } from "./tools.js";
 
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -44,7 +45,8 @@ export function startProjectProxy(upstream: string, tokenFile: string): void {
     });
     server.setRequestHandler("tools/list", async ({ params }, { mcpReq }) => {
       const client = await getClient();
-      return client.listTools(params, { timeout: 30_000, signal: mcpReq.signal });
+      const result = await client.listTools(params, { timeout: 30_000, signal: mcpReq.signal });
+      return { ...result, tools: advertisedTools(result.tools) };
     });
     server.setRequestHandler("tools/call", async ({ params }, { mcpReq }) => {
       const client = await getClient();

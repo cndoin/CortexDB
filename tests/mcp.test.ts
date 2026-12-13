@@ -218,7 +218,7 @@ it("loads advisory rules without a context query over the MCP stdio transport", 
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: ["--import", "tsx", fileURLToPath(new URL("../src/cli-entry.ts", import.meta.url)), "mcp", "--db", dbPath],
-    env: { CORTEXDB_PATH: dbPath },
+    env: { CORTEXDB_PATH: dbPath, CORTEXDB_TOOL_PROFILE: "core" },
     stderr: "ignore",
   });
 
@@ -235,6 +235,12 @@ it("loads advisory rules without a context query over the MCP stdio transport", 
     });
     writer.bulkInvalidate([{ id: "old-rule", at: new Date().toISOString(), invalidate: true }]);
     await client.connect(transport);
+    const listed = await client.listTools();
+    assert.deepEqual(listed.tools.map(({ name }) => name).sort(), [
+      "memory_context", "memory_feedback", "memory_history", "memory_link",
+      "memory_manage", "memory_search", "memory_verify", "memory_write",
+    ]);
+    // A client with a cached legacy name can still call it.
     const response = await client.callTool({
       name: "memory_verify_action",
       arguments: { proposed_code_or_command: "npm run build" },

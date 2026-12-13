@@ -234,14 +234,15 @@ async function openService(
 export function buildServerEntry(
   mcpPath: string,
   runner: "node" | "tsx",
-  dbPath: string
+  dbPath: string,
+  coreTools = false
 ): ServerEntry {
   const args = runner === "node" ? [mcpPath] : [mcpPath];
 
   return {
     command: runner === "node" ? "node" : "npx",
     args: runner === "node" ? args : ["tsx", ...args],
-    env: { CORTEXDB_PATH: dbPath },
+    env: { CORTEXDB_PATH: dbPath, ...(coreTools ? { CORTEXDB_TOOL_PROFILE: "core" } : {}) },
   };
 }
 
@@ -249,11 +250,11 @@ function mcpConfigCommand(args: ParsedArgs): void {
   const target = flagString(args.flags, "target");
   if (args.positionals.length || (target !== "openclaw" && target !== "hermes" &&
       target !== "langchain" && target !== "continue" && target !== "continue-cli")) {
-    fail("usage: cortexdb mcp-config --target <openclaw|hermes|langchain|continue|continue-cli> [--db <file>]");
+    fail("usage: cortexdb mcp-config --target <openclaw|hermes|langchain|continue|continue-cli> [--db <file>] [--core-tools]");
   }
   if (args.flags.has("db") && !flagString(args.flags, "db")?.trim()) fail("--db requires a path");
   const server = resolveMcpServerPath();
-  const entry = buildServerEntry(server.path, server.runner, resolvedDbPath(args.flags));
+  const entry = buildServerEntry(server.path, server.runner, resolvedDbPath(args.flags), args.flags.get("core-tools") === true);
   const servers = { [SERVER_NAME]: entry };
   const configs = {
     openclaw: { mcp: { servers } },
@@ -301,7 +302,7 @@ function installCommand(args: ParsedArgs): void {
 
   const server = resolveMcpServerPath();
   const dbPath = resolvedDbPath(args.flags);
-  const entry = buildServerEntry(server.path, server.runner, dbPath);
+  const entry = buildServerEntry(server.path, server.runner, dbPath, args.flags.get("core-tools") === true);
 
   const all = resolveAllAgents();
   const selected = normalised === "all"
@@ -351,8 +352,8 @@ function installCommand(args: ParsedArgs): void {
               backup: null,
               action: "skipped",
               notes: [
-                `${agentRoot} does not exist, so ${agent.definition.label} is probably not installed; ` +
-                  `pass --force to write it anyway`,
+                `${agentRoot} does not exist, so ${agent.definition.label} is probably not installed. ` +
+                  `Use --target ${agent.definition.id} --create --force to create this directory`,
               ],
             },
           });
@@ -427,8 +428,8 @@ function installCommand(args: ParsedArgs): void {
 
   if (configured === 0 && unchanged === 0 && skipped > 0) {
     line(yellow("No agent was configured."));
-    line(dim("  Re-run with --create to write config files for agents that are not installed yet,"));
-    line(dim("  or pass --target <agent> to choose one explicitly."));
+    if (!create) line(dim("  Use --target <agent> --create to add a missing config in an existing directory."));
+    else line(dim("  Open the selected agent once to initialise its settings directory, then retry."));
     line();
   }
 
@@ -496,7 +497,7 @@ function printInstallTable(
           agent: label,
           status: yellow("skipped"),
           path: result.path,
-          note: agent.definition.hint ?? "file not found",
+          note: result.notes[0] ?? agent.definition.hint ?? "file not found",
         });
         break;
     }
@@ -1635,6 +1636,7 @@ function helpCommand(): void {
   line(`  --encrypt    Encrypt new fact text and upgrade the vector cache when opening a writable database`);
   line();
   line(bold("INSTALL OPTIONS"));
+  line(`  --core-tools      advertise canonical MCP tools only (install and mcp-config)`);
   line(`  --target <name>   all (default), ${agentDefinitions().map((a) => a.id).join(", ")}`);
   line(`  --create          Write config files for agents that are not installed yet`);
   line(`  --project         Also write ./.mcp.json`);
