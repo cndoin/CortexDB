@@ -141,6 +141,7 @@ const SIGNALS: { pattern: RegExp; confidence: number; because: string }[] = [
 
 /** Sentences that look like content but are not worth storing. */
 const NOISE: RegExp[] = [
+  /^(?:good (?:morning|afternoon|evening)|thanks(?: a lot)?|thank you|ok(?:ay)?|你好|大家好|早上好|晚上好|谢谢(?:大家)?|感谢|再见|回头见|稍后再聊|好的|收到)[\s.!。！]*$/iu,
   /^\s*(?:thanks?|please|ok|okay|sure|got it|sounds good)\b/i,
   /^\s*(?:can you|could you|would you|let's|let me)\b/i,
   /[?？][”’"'）】]*\s*$/u,
@@ -148,6 +149,10 @@ const NOISE: RegExp[] = [
   /^#{1,6}(?:\s|$)/u,
   /^(?:请问|请帮|请检查|请说明|能否|可否|是否|如何|为什么|怎么|待确认|待定|示例|假设|例如)[\s：:，,]*(?=.)/u,
 ];
+
+export function isCaptureNoise(sentence: string): boolean {
+  return NOISE.some(pattern => pattern.test(sentence));
+}
 
 /**
  * Extract candidate memories from text.
@@ -176,7 +181,7 @@ export function extractCandidates(
       (sentence.length >= 12 || /(?:\p{Script=Han}.*){4}/u.test(sentence)));
 
   for (const sentence of sentences) {
-    if (NOISE.some((pattern) => pattern.test(sentence))) continue;
+    if (isCaptureNoise(sentence)) continue;
 
     const hits = SIGNALS.filter((signal) => signal.pattern.test(sentence));
     if (hits.length === 0) continue;

@@ -22,11 +22,11 @@ test("local line selection queues only screened source lines and rejects invente
   const dbPath = join(dir, "queue.db");
   const line = "项目决定使用 SQLite 保存审核队列。";
   const sensitive = "sk-" + "abcdef1234567890".repeat(3);
-  writeFileSync(file, [line, sensitive, "", line].join("\n"));
+  writeFileSync(file, [line, sensitive, "", line, "Thanks!", "是否改用其他存储？", "How are you?"].join("\n"));
   const bodies: string[] = [];
   const message = (content: string) => JSON.stringify({ choices: [{ message: { content } }] });
   const select = (lines: unknown[]) => message(JSON.stringify({ lines, fact: "invented text" }));
-  const replies = [select([1, 4, 1]), select([2]), select([99]), select([1.5]), message("invalid"), "{}", "{", "x".repeat(66000)];
+  const replies = [select([1, 4, 1, 5, 6, 7]), select([2]), select([99]), select([1.5]), message("invalid"), "{}", "{", "x".repeat(66000)];
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;

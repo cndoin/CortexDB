@@ -56,6 +56,21 @@ cortexdb capture-local-model ./decisions.md --model qwen3:8b
 
 Start a local OpenAI-compatible server with the requested model installed. The command sends credential-screened text to `127.0.0.1:11434/v1/chat/completions` by default. Set `--port` to select a different local instance. The model returns source line numbers, and CortexDB builds candidates from the corresponding lines. It keeps the source path and line number locally and never promotes candidates automatically. A run reads up to 10 text files, each up to 12 KiB. [Ollama local API](https://docs.ollama.com/api/openai-compatibility#local-server-usage)
 
+### Reproduce the local selection check
+
+With a running loopback model endpoint, use `node scripts/check-local-extraction.mjs <model> <port>` from the built checkout. For a CPU-only GGUF check without a persistent daemon, install the optional runner in a separate directory and use a trusted local model file.
+
+```sh
+npm install --prefix ./model-tools --ignore-scripts node-llama-cpp@3.22.4
+node scripts/check-gguf-extraction.mjs ./model-tools /path/to/model.gguf
+node scripts/check-gguf-extraction.mjs ./model-tools /path/to/model.gguf --additional
+```
+
+The runner uses a prebuilt CPU binding, four threads, a 2,048-token context and a JSON schema for line numbers. It passes only fixed synthetic examples to a temporary loopback endpoint, then checks the selected text and source line against the pending queue. It also checks that no submitted facts are searchable. Scores measure the complete selection pipeline, including rule-based filtering, not the raw model alone.
+
+With Qwen2.5-0.5B-Instruct Q4_K_M (SHA-256 `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db`), the initial five fixtures produced seven correct selections and ten extras. After adding an example and filtering questions and greetings, the same cases produced nine correct selections and no extras. The missed sentence attributed a failed deployment to a migration timeout. Five additional fixtures produced eight correct selections with no extras. These small engineering fixtures do not establish general extraction quality. Review the underlying sources before approving any observation.
+
+
 ## Capture text from scans
 
 ```sh
