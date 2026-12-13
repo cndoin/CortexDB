@@ -107,6 +107,13 @@ jobs:
           "$RUNNER_TEMP/cortex-frameworks/bin/python" -m pip install -r sdk/python/requirements-langchain.txt
           "$RUNNER_TEMP/cortex-frameworks/bin/python" -B sdk/python/check_langchain.py
 
+      - name: Verify Hermes MCP discovery and core tools
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cortex-hermes"
+          "$RUNNER_TEMP/cortex-hermes/bin/python" -m pip install 'hermes-agent[mcp]==0.19.0'
+          "$RUNNER_TEMP/cortex-hermes/bin/python" -B scripts/check-hermes.py
+
       - name: Verify offline bilingual OCR and candidate review
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: |

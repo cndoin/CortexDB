@@ -56,3 +56,18 @@ node scripts/check-mcp-client.mjs claude /path/to/claude --hook
 With `--hook`, both client checks verify that a prompt delivers the expected memory ID to a loopback model endpoint without including the corresponding stored text. Both hosts discover the generated project files under a temporary working directory. Codex uses a private CODEX_HOME, checks both generated commands and their source paths, then records their exact hashes in that disposable profile. Claude Code loads only the project settings source. Both clients must return the local PreToolUse rule's denial of a harmless echo marker. The checks leave the operator's settings unchanged and do not exercise interactive trust dialogs.
 
 [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Grok Build MCP](https://docs.grok.com/build/features/mcp-servers) · [Cursor's transition to Grok Build](https://grok.com/news/cursor-is-now-grok-build)
+
+## Hermes Agent
+
+With Python 3.13 in a separate virtual environment, run the following from the repository root.
+
+```sh
+npm run build:cli
+python -m pip install 'hermes-agent[mcp]==0.19.0'
+python -B scripts/check-hermes.py
+```
+
+The test writes the exact output of `mcp-config --target hermes` to a temporary profile's
+`config.yaml`. Hermes reads the profile, starts CortexDB over stdio and dispatches nine
+calls through its registry. The test checks the requested database file and reuses the
+generated memory IDs for linking, history and feedback. Tool selection is scripted.
