@@ -38,6 +38,8 @@ if (process.platform !== "win32") {
 }
 
 const required = [
+  join(dist, "sdk", "stdio.js"),
+  join(dist, "sdk", "stdio.d.ts"),
   target,
   join(dist, "cli", "main.js"),
   join(dist, "cli", "agents.js"),

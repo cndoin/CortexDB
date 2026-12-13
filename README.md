@@ -676,6 +676,8 @@ cancel outstanding HTTP requests. Closing still works after cancellation.
 or a network failure. A write may already have committed when the response was lost.
 Check the result before retrying. `ProtocolError` indicates an invalid protocol response.
 
+For a local child process, see [the Node stdio client and plugin guide](docs/plugins.md).
+
 **The HTTP transport** is opt-in and stdio remains the default, because a desktop agent spawns
 its server. HTTP lets agents share a project across processes and caps request bodies. Non-loopback
 bindings require authentication. Set `CORTEXDB_TENANCY_FILE` to grant each client a project-scoped

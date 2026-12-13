@@ -72,6 +72,10 @@
       "types": "./dist/sdk/client.d.ts",
       "default": "./dist/sdk/client.js"
     },
+    "./stdio": {
+      "types": "./dist/sdk/stdio.d.ts",
+      "default": "./dist/sdk/stdio.js"
+    },
     "./sdk": {
       "types": "./dist/sdk/client.d.ts",
       "default": "./dist/sdk/client.js"

@@ -104,6 +104,12 @@ Security issues go to the address in [SECURITY.md](SECURITY.md), not to a public
 Contributions are MIT, matching the project. By opening a pull request you confirm you have the right to
 submit the code under that licence.
 
+## Third-party plugins
+
+Follow the [plugin development guide](docs/plugins.md). Include the client version,
+configuration location, minimum permissions and a runnable compatibility check.
+Use generated fixtures and keep personal databases and credentials out of test logs.
+
 ## Documentation preview
 
 Install the pinned documentation builder and generate the static site from the repository root.

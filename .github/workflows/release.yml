@@ -87,6 +87,8 @@ jobs:
             if (!names.includes('CortexClient')) { console.error('CortexClient missing:', names); process.exit(1); }
             console.log('importable, exports:', names.length);
           })"
+          cp "$GITHUB_WORKSPACE/scripts/check-stdio-sdk.mjs" .
+          node check-stdio-sdk.mjs
           # And the CLI the package advertises must exist and answer.
           npx cortexdb --version
       - uses: actions/upload-artifact@v4

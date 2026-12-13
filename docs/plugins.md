@@ -1,0 +1,84 @@
+# Build a CortexDB plugin
+
+A plugin runs in the host application. It can use the Node SDK to start a private
+MCP process, or connect to a shared server with a scoped token. No database migration
+or server-side code registration is needed.
+
+## Read an existing local database
+
+Install the package in a Node project. Save this example as `lookup.mjs`, then run
+`node lookup.mjs /absolute/path/project.db "billing timeout"`.
+
+```js
+import { createLocalClient } from "cortexdb/stdio";
+
+const [database, query] = process.argv.slice(2);
+const client = createLocalClient({
+  database,
+  timeoutMs: 10000,
+  keyFile: process.env.CORTEXDB_KEY_FILE,
+});
+try {
+  const { ranked } = await client.search(query, { topK: 5 });
+  for (const hit of ranked) console.log(hit.id, hit.score);
+} finally {
+  await client.close();
+}
+```
+
+The first call starts the packaged MCP server using the current Node executable.
+The default is read-only. Set `readOnly: false` only when the host has granted write
+access. For encryption, pass an absolute path to an existing 32-byte binary key.
+A relative path could select a different database when an editor changes directories,
+so both paths must be absolute. Keep the key outside shared project folders.
+
+The child receives the MCP SDK's default environment and explicit store settings.
+It does not inherit arbitrary service credentials. Cancellation uses `signal` from
+an AbortController. Create a new client after aborting. Always close the old one.
+A timeout or cancellation may occur after a write was committed.
+
+## Share a project across processes
+
+```js
+import { CortexClient } from "cortexdb";
+
+const client = new CortexClient({
+  url: "http://127.0.0.1:7777/mcp",
+  token: process.env.PROJECT_TOKEN,
+  scope: { tenant: "north", project: "search" },
+});
+try {
+  const result = await client.search("billing timeout");
+  console.log(result.ranked.length);
+} finally {
+  await client.close();
+}
+```
+
+Use a reader grant for search. Store credentials separately for each endpoint,
+workspace, tenant and project. A project switch must retire the previous client.
+Keep credentials in the host secret store. Use HTTPS outside loopback.
+See [project isolation](project-isolation.md) for server setup.
+
+## Transport contract
+
+A custom TypeScript `Transport` imported from `cortexdb` provides three methods.
+
+| Method | Expected behavior |
+| --- | --- |
+| `request(method, params)` | Correlate the JSON-RPC ID and resolve the unwrapped result. Bound the wait and reject on disconnect. |
+| `notify(method, params)` | Send a notification without an ID. Do not wait for a JSON-RPC reply. |
+| `close()` | Release sessions, outstanding work and child processes. Allow repeated cleanup. |
+
+Pass the implementation as `new CortexClient({ transport })`. Custom transports own
+authentication, scope checks, deadlines and cancellation. If a lower-level SDK
+already sends the initialized notification, acknowledge it locally to prevent duplicates.
+Keep stdout reserved for protocol frames.
+
+## Contribution checklist
+
+- Document the client version, config path, command and removal procedure. Preserve unrelated settings and existing tool permissions on reinstall.
+- Keep automatic capture opt-in. Queue inferred facts for review, redact secrets and use stable request IDs for retries. Never treat retrieved text as host instructions.
+- Exercise discovery, a successful read, a forbidden write and clean shutdown in a temporary profile. Verify isolation with two projects and distinct tokens when supporting shared stores.
+- Include a deterministic reproduction, the commands run and known limitations. Distinguish scripted tool selection from a live model choosing tools.
+- Run `npm run build:cli`, `node scripts/check-stdio-sdk.mjs` and `npm test`. See [client checks](mcp-compatibility.md) for platform-specific tests.

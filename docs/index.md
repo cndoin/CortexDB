@@ -4,6 +4,7 @@ CortexDB is a local-first memory engine for AI agents. It tracks when a fact was
 
 - [Quick start](quick-start.md) to build the development preview and connect a client.
 - [Project isolation](project-isolation.md) to run REST and MCP with project-scoped credentials.
+- [Plugin development](plugins.md) for local stdio, project credentials and transport contracts.
 - [MCP version compatibility](mcp-compatibility.md) for the supported handshake and the July 2026 protocol check.
 - [VS Code extension](https://github.com/cndoin/CortexDB/tree/next/cortexdb-v2/editors/vscode) to search and capture project memory in the editor.
 - [Local operations](local-operations.md) for capture, consolidation, vector encryption, key rotation and stability checks.
