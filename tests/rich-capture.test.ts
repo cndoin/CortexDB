@@ -50,4 +50,9 @@ test("compiled CLI extracts PDF and DOCX facts locally and reports malformed fil
   assert.ok(report.candidates.some(({ content }: { content: string }) => content.includes("ivory queue")));
   assert.deepEqual(report.skipped.map(({ path }: { path: string }) => path), ["broken.pdf"]);
   assert.equal(existsSync(join(dir, "data")), false);
+  const queued = spawnSync(process.execPath, [resolve("dist/cli.js"), "capture-file", "report.pdf", "system.docx",
+    "--queue", "--db", "review.db"], { cwd: dir, encoding: "utf8", timeout: 25000 });
+  assert.equal(queued.status, 0, queued.stderr);
+  assert.doesNotMatch(queued.stdout, /silver index|ivory queue/);
+  assert.equal(JSON.parse(queued.stdout).review.created, report.candidates.length);
 });

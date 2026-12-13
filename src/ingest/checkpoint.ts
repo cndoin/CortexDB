@@ -7,7 +7,7 @@ const applicationId = 0x43445731;
 interface CheckpointRow { roots: string; files: string; revision: number }
 
 /** Store file fingerprints separately from the memory database and the emitted candidate text. */
-export function openCaptureCheckpoint(filename: string, paths: string[]) {
+export function openCaptureCheckpoint(filename: string, paths: string[], destination?: string) {
   const path = resolve(filename);
   const excludedPaths = [path, path + "-journal", path + "-wal", path + "-shm"];
   if (paths.some((root) => excludedPaths.includes(root))) {
@@ -16,7 +16,8 @@ export function openCaptureCheckpoint(filename: string, paths: string[]) {
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (entry && !entry.isFile()) throw new Error("The capture checkpoint must be a regular file.");
   const db = new Database(path, { timeout: 5000 });
-  const roots = JSON.stringify([...new Set(paths)].sort());
+  const inputs = [...new Set(paths)].sort();
+  const roots = JSON.stringify(destination ? { inputs, destination } : inputs);
 
   try {
     const row = db.transaction(() => {
@@ -34,7 +35,7 @@ export function openCaptureCheckpoint(filename: string, paths: string[]) {
         throw new Error("The selected file is not a CortexDB capture checkpoint.");
       }
       const saved = db.prepare("SELECT roots, files, revision FROM capture_checkpoint WHERE id = 1").get() as CheckpointRow;
-      if (saved.roots !== roots) throw new Error("The capture checkpoint belongs to different input paths. Choose a separate --state file.");
+      if (saved.roots !== roots) throw new Error("The capture checkpoint belongs to different input paths or a different review destination. Choose a separate --state file.");
       return saved;
     }).immediate();
 

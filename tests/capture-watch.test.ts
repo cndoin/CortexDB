@@ -138,3 +138,88 @@ test("compiled capture-watch recovers an initially missing directory and reports
   assert.deepEqual(candidates[0].established_by, []);
   assert.equal(existsSync(join(dir, "data")), false);
 });
+
+test("capture-watch queues only pending records, deduplicates retries and isolates checkpoints", async t => {
+  const { MemoryService } = await import("../src/storage/service.js");
+  const { listCandidates, reviewCandidate } = await import("../src/storage/candidate-review.js");
+  const dir = mkdtempSync(join(tmpdir(), "cortex-watch-review-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const docs = join(dir, "docs");
+  mkdirSync(docs);
+  const file = join(docs, "architecture.md");
+  const dbPath = join(dir, "data.db");
+  const state = join(dir, "checkpoint.db");
+  const cli = (...args: string[]) => spawnSync(process.execPath,
+    ["dist/cli.js", "capture-watch", docs, "--once", ...args], { encoding: "utf8" });
+  writeFileSync(file, "The index uses SQLite.");
+  const queue = ["--queue", "--db", dbPath, "--topic", "architecture"];
+  const first = cli(...queue, "--state", state);
+  assert.equal(first.status, 0, first.stderr);
+  assert.doesNotMatch(first.stdout, /SQLite/);
+  assert.deepEqual(JSON.parse(first.stdout).review, { submitted: 1, created: 1, existing: 0 });
+  assert.equal(JSON.parse(cli(...queue, "--state", state).stdout).review.submitted, 0);
+  assert.match(cli("--state", state).stderr, /different review destination/);
+  assert.match(cli("--queue", "--db", join(docs, "db")).stderr, /outside watched/);
+  assert.equal(JSON.parse(cli(...queue).stdout).review.existing, 1);
+  const service = new MemoryService({ dbPath });
+  try {
+    const { entries } = listCandidates(service, "pending", "", 10);
+    assert.equal(entries.length, 1);
+    assert.match(JSON.stringify(entries), /SQLite/);
+    assert.equal(service.allNodesAsNodes().length, 0);
+    reviewCandidate(service, entries[0].id, "reject", {}, Date.now());
+    assert.equal(JSON.parse(cli(...queue).stdout).review.existing, 1);
+    assert.equal(listCandidates(service, "pending", "", 10).entries.length, 0);
+    writeFileSync(file, "The index uses PostgreSQL.");
+    assert.equal(JSON.parse(cli(...queue, "--state", state).stdout).review.created, 1);
+    assert.match(JSON.stringify(listCandidates(service, "pending", "", 10)), /PostgreSQL/);
+    assert.equal(service.allNodesAsNodes().length, 0);
+  } finally {
+    service.close();
+  }
+});
+
+test("remote review honors rate limits, preserves retry IDs and rejects invalid receipts", async t => {
+  const { projectQueue, queueCapture } = await import("../src/ingest/review-queue.js");
+  const { createServer } = await import("node:http");
+  const { randomUUID } = await import("node:crypto");
+  const dir = mkdtempSync(join(tmpdir(), "cortex-retry-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = join(dir, "notes.md");
+  writeFileSync(input, "The index uses SQLite.");
+  const candidates = createCaptureScanner([input], 1)().candidates;
+  assert.equal(candidates.length, 1);
+  const token = join(dir, "token");
+  writeFileSync(token, randomUUID());
+  for (const origin of ["http://example.org", "https://example.org/path", "http://user@localhost"]) {
+    assert.throws(() => projectQueue(origin, token, "team", "app"), /REST origin/);
+  }
+  assert.throws(() => projectQueue("http://localhost", token, "TEAM", "app"), /identifiers/);
+  const replies = [
+    JSON.stringify({ result: { created: true, state: "pending", id: randomUUID() } }),
+    "{}", "corrupt", "x".repeat(20000),
+  ];
+  const ids: string[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    ids.push(JSON.parse(body).request_id);
+    if (ids.length === 1) res.writeHead(429, { "retry-after": "1" }).end();
+    else res.end(replies.shift());
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const destination = projectQueue("http://127.0.0.1:" + address.port, token, "team", "app");
+  const controller = new AbortController();
+  const submit = () => queueCapture(destination, candidates, "scope", controller.signal);
+  assert.equal((await submit()).created, 1);
+  assert.equal(ids.length, 2);
+  for (const error of [/Missing/, /Invalid/, /Oversized/]) await assert.rejects(submit(), error);
+  assert.equal(new Set(ids).size, 1);
+  controller.abort();
+  await assert.rejects(submit(), /abort/i);
+  assert.equal(ids.length, 5);
+});

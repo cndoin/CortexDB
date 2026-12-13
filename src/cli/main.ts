@@ -649,10 +649,61 @@ function doctorCommand(args: ParsedArgs): void {
 
 // ---------------------------------------------------------------------------- local capture
 
+async function captureDestination(args: ParsedArgs, paths: string[], stateFile?: string) {
+  const { resolveCapturePath } = await import("../ingest/documents.js");
+  const queue = args.flags.has("queue");
+  const topic = flagString(args.flags, "topic");
+  const db = flagString(args.flags, "db");
+  const endpoint = flagString(args.flags, "rest");
+  const tokenFile = flagString(args.flags, "token-file");
+  const remoteFlags = ["rest", "token-file", "tenant", "project"];
+  if (queue && (args.flags.get("queue") !== true || Boolean(db?.trim()) === Boolean(endpoint) ||
+      (db && remoteFlags.some(name => args.flags.has(name))) ||
+      (endpoint && (!tokenFile || args.flags.has("db") || args.flags.has("encrypt"))) ||
+      (args.flags.has("topic") && (!topic?.trim() || topic.length > 256)))) {
+    fail("Use --queue with either --db <path> or --rest <origin> --token-file <path> --tenant <tenant> --project <project>");
+  }
+  if (!queue && remoteFlags.some(name => args.flags.has(name))) fail("Project submission requires --queue");
+  const review = queue ? await import("../ingest/review-queue.js") : undefined;
+  const remote = review && endpoint ? review.projectQueue(endpoint, tokenFile!, flagString(args.flags, "tenant") ?? "", flagString(args.flags, "project") ?? "") : undefined;
+  const local = review && db ? resolveCapturePath(db) : undefined;
+  if (local && (process.env.CORTEXDB_TENANCY_FILE !== undefined || process.env.CORTEXDB_READ_ONLY === "1")) {
+    fail("Local queue writes require a writable standalone database");
+  }
+  if (review) {
+    const output = local ?? resolveCapturePath(tokenFile!);
+    review.outsideCapture(paths, output);
+    if (stateFile && resolveCapturePath(stateFile) === output) fail("Use a separate --state file");
+  }
+  const destination = review && JSON.stringify([local, remote?.endpoint, remote?.tenant, remote?.project, topic]);
+  return { review, remote, local, topic, destination };
+}
+
+async function emitCapture(args: ParsedArgs, extract: () => Promise<{
+  candidates: import("../engine/learning.js").CapturedCandidate[];
+  skipped: unknown[];
+}>) {
+  const { resolveCapturePath } = await import("../ingest/documents.js");
+  const paths = args.command === "capture-git-diff" ? [] : args.positionals.map(resolveCapturePath);
+  const { review, remote, local, topic } = await captureDestination(args, paths);
+  const result = await extract();
+  if (!review) {
+    line(JSON.stringify(result));
+    return;
+  }
+  const service = local ? await openService(local, args.flags) : undefined;
+  try {
+    const receipt = await review.queueCapture(remote ?? { service: service! }, result.candidates, topic, new AbortController().signal);
+    line(JSON.stringify({ review: receipt, skipped: result.skipped }));
+  } finally {
+    service?.close();
+  }
+}
+
 async function captureFileCommand(args: ParsedArgs): Promise<void> {
   if (!args.positionals.length) fail("usage: cortexdb capture-file <path...>");
   const { captureFiles } = await import("../ingest/rich.js");
-  line(JSON.stringify(await captureFiles(args.positionals)));
+  await emitCapture(args, () => captureFiles(args.positionals));
 }
 
 async function captureLocalCandidatesCommand(args: ParsedArgs): Promise<void> {
@@ -663,9 +714,11 @@ async function captureLocalCandidatesCommand(args: ParsedArgs): Promise<void> {
     fail("usage: cortexdb capture-local-model <text-path...> --model <installed-model> [--port 11434]");
   }
   const { captureLocalCandidates } = await import("../ingest/local-candidates.js");
-  const report = await captureLocalCandidates(args.positionals, { model, port });
-  line(JSON.stringify(report));
-  if (!report.read.length) process.exitCode = 1;
+  await emitCapture(args, async () => {
+    const result = await captureLocalCandidates(args.positionals, { model, port });
+    if (!result.read.length) process.exitCode = 1;
+    return result;
+  });
 }
 
 async function captureOcrCommand(args: ParsedArgs): Promise<void> {
@@ -674,9 +727,11 @@ async function captureOcrCommand(args: ParsedArgs): Promise<void> {
   if (!args.positionals.length || args.positionals.length > 20 || !OCR_LANGUAGE.test(language)) {
     fail("usage: cortexdb capture-ocr <image-or-pdf...> [--lang eng+chi_sim] (1–20 files)");
   }
-  const report = captureOcr(args.positionals, language);
-  line(JSON.stringify(report));
-  if (!report.read.length) process.exitCode = 1;
+  await emitCapture(args, async () => {
+    const result = captureOcr(args.positionals, language);
+    if (!result.read.length) process.exitCode = 1;
+    return result;
+  });
 }
 
 async function captureGitDiffCommand(args: ParsedArgs): Promise<void> {
@@ -685,9 +740,11 @@ async function captureGitDiffCommand(args: ParsedArgs): Promise<void> {
     fail("usage: cortexdb capture-git-diff [HEAD|commit ...] [--repo <path>]");
   }
   const { captureGitDiffs } = await import("../ingest/git-diff.js");
-  const result = captureGitDiffs(repo ? resolve(repo) : process.cwd(), args.positionals.length ? args.positionals : ["HEAD"]);
-  line(JSON.stringify(result));
-  if (!result.reports.length) process.exitCode = 1;
+  await emitCapture(args, async () => {
+    const result = captureGitDiffs(repo ? resolve(repo) : process.cwd(), args.positionals.length ? args.positionals : ["HEAD"]);
+    if (!result.reports.length) process.exitCode = 1;
+    return result;
+  });
 }
 
 async function captureTestCommand(args: ParsedArgs): Promise<void> {
@@ -695,9 +752,11 @@ async function captureTestCommand(args: ParsedArgs): Promise<void> {
     fail("usage: cortexdb capture-tests <junit.xml...> (1–50 reports)");
   }
   const { captureTestReports } = await import("../ingest/test-reports.js");
-  const result = captureTestReports(args.positionals);
-  line(JSON.stringify(result));
-  if (!result.reports.length) process.exitCode = 1;
+  await emitCapture(args, async () => {
+    const result = captureTestReports(args.positionals);
+    if (!result.reports.length) process.exitCode = 1;
+    return result;
+  });
 }
 
 async function captureWatchCommand(args: ParsedArgs): Promise<void> {
@@ -716,8 +775,9 @@ async function captureWatchCommand(args: ParsedArgs): Promise<void> {
   const paths = args.positionals.map(resolveCapturePath);
   const stateFile = flagString(args.flags, "state");
   if (args.flags.has("state") && !stateFile?.trim()) fail("--state requires a checkpoint file path");
+  const { review, remote, local, topic, destination } = await captureDestination(args, paths, stateFile);
   const { createCaptureScanner, watchCapture } = await import("../ingest/watch.js");
-  const checkpoint = stateFile ? (await import("../ingest/checkpoint.js")).openCaptureCheckpoint(resolveCapturePath(stateFile), paths) : undefined;
+  const checkpoint = stateFile ? (await import("../ingest/checkpoint.js")).openCaptureCheckpoint(resolveCapturePath(stateFile), paths, destination) : undefined;
   const scan = createCaptureScanner(paths, maxFiles, checkpoint);
   const shutdown = new AbortController();
   const stop = () => shutdown.abort();
@@ -727,13 +787,19 @@ async function captureWatchCommand(args: ParsedArgs): Promise<void> {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   let previousSkipped = "";
+  let service: Awaited<ReturnType<typeof openService>> | undefined;
   try {
+    if (local) service = await openService(local, args.flags);
     const cycle = async (initial: boolean) => {
       const result = scan();
+      const report = review ? {
+        read: result.read, skipped: result.skipped, removed: result.removed,
+        review: await review.queueCapture(remote ?? { service: service! }, result.candidates, topic, shutdown.signal),
+      } : result;
       const skipped = JSON.stringify(result.skipped);
       if (initial || result.read.length || result.removed.length || skipped !== previousSkipped) {
         await new Promise<void>((resolve, reject) => {
-          process.stdout.write(JSON.stringify(result) + "\n", (error) => error ? reject(error) : resolve());
+          process.stdout.write(JSON.stringify(report) + "\n", (error) => error ? reject(error) : resolve());
         });
       }
       checkpoint?.save(scan.snapshot());
@@ -744,6 +810,8 @@ async function captureWatchCommand(args: ParsedArgs): Promise<void> {
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
+    process.stdout.removeListener("error", ignoreOutputError);
+    service?.close();
     checkpoint?.close();
   }
 }
@@ -1504,7 +1572,8 @@ function helpCommand(): void {
   line(`  serve        Run the REST API (--port, --host, --token, --openapi)`);
   line(`               rate limiting: CORTEXDB_HTTP_RATE_LIMIT and CORTEXDB_HTTP_RATE_WINDOW_MS`);
   line(`  doctor       Check that the server, database and agent configs are in place`);
-  line(`  capture-watch  Emit document candidates as JSON Lines (<path...>, --once, --state, --interval-ms, --max-files)`);
+  line(`  capture-watch  Watch documents, emit JSON Lines or submit for review (--queue with --db or --rest, --once, --state)`);
+  line(`                 All capture commands support --queue --db <file> or --queue --rest <origin> --tenant <id> --project <id> --token-file <path>`);
   line(`  capture-file   Extract candidates from local text, HTML, PDF and DOCX files (<path...>)`);
   line(`  capture-tests  Extract test outcomes and candidates from local JUnit XML reports (<path...>)`);
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);

@@ -42,4 +42,8 @@ test("capture-tests reads a real Node JUnit report as reviewable observations", 
   }
   assert.equal(capture("bad.xml").status, 1);
   assert.equal(existsSync(join(dir, "data")), false);
+  const queued = capture("node.xml", "report.xml", "--queue", "--db", "review.db");
+  assert.equal(queued.status, 0, queued.stderr);
+  assert.deepEqual(JSON.parse(queued.stdout).review, { submitted: 4, created: 4, existing: 0 });
+  assert.doesNotMatch(queued.stdout, /SampleCredent|private runtime output/);
 });

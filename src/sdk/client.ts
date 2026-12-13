@@ -97,6 +97,27 @@ export interface ContextResult {
   now?: string;
 }
 
+export interface ReviewEvidence {
+  kind: "test" | "commit" | "user" | "runtime";
+  ref: string;
+  at?: string;
+}
+
+export interface CandidateStatus {
+  id: string;
+  state: "pending" | "approved" | "rejected";
+  created_at: string;
+  reviewed_at: string | null;
+  node_id: string | null;
+}
+
+export interface CandidateEntry extends CandidateStatus {
+  content?: string;
+  topic?: string;
+  provenance?: string;
+  evidence?: Required<ReviewEvidence>[];
+}
+
 export interface HistoryResult {
   id: string;
   versions: TimelineEntry[];
@@ -527,6 +548,28 @@ export class CortexClient {
       id,
       ...(options.follow === undefined ? {} : { follow_replacements: options.follow }),
     })) as HistoryResult;
+  }
+
+  /** Reuse requestId on retry. Pending submissions are invisible to search. */
+  async submitCandidate(content: string, options: {
+    requestId: string; topic?: string; provenance?: string; evidence?: ReviewEvidence[];
+  }): Promise<CandidateStatus & { created: boolean }> {
+    return await this.call("memory_manage", {
+      op: "candidate_submit", request_id: options.requestId, content,
+      topic: options.topic, provenance: options.provenance, evidence: options.evidence,
+    }) as CandidateStatus & { created: boolean };
+  }
+
+  async listCandidates(options: { state?: CandidateStatus["state"]; after?: string; limit?: number } = {}) {
+    return await this.call("memory_manage", { ...options, op: "candidate_list" }) as {
+      entries: CandidateEntry[]; next: string | null;
+    };
+  }
+
+  /** An approval attempt can remain pending when evidence is insufficient. */
+  async reviewCandidate(id: string, decision: "approve" | "reject", evidence?: ReviewEvidence[]) {
+    return await this.call("memory_manage", { op: "candidate_review", id, decision, evidence }) as
+      CandidateStatus & { reason?: string; commit?: WriteResult["commit"] };
   }
 
   /** Maintenance: stats, conflicts, related, rollback, and erasure. */

@@ -10,6 +10,34 @@ cortexdb capture-tests ./results/junit.xml
 cortexdb capture-git-diff HEAD --repo ./project
 ```
 
+### Send extracted candidates to review
+
+All six capture commands support `--queue`. Without it they retain preview output. Use a standalone database or a project REST endpoint. The examples submit to different destinations and use separate checkpoints.
+
+```sh
+cortexdb capture-watch ./docs --once --queue --db ./notes.db --state ./local.state --topic architecture
+cortexdb capture-watch ./docs --queue --rest http://127.0.0.1:7333 --tenant acme --project search --token-file ./private/writer.token --state ./project.state
+cortexdb capture-file ./guide.pdf ./design.docx --queue --db ./notes.db
+cortexdb capture-tests ./results/junit.xml --queue --db ./notes.db
+cortexdb capture-git-diff HEAD --queue --db ./notes.db
+cortexdb capture-local-model ./notes.md --model qwen3:8b --queue --db ./notes.db
+cortexdb capture-ocr ./scan.png --queue --db ./notes.db
+```
+
+Keep tokens, databases and their sidecars outside the watched tree. Use a trusted server, HTTPS outside loopback, and a project writer token. Project requests include both tenant and project headers. No redirects are followed. The watcher reads the token at startup. Restart after rotation.
+
+Queue mode emits counts and skipped inputs without printing candidate bodies. Each successful submission creates or reuses a review entry. Open the Inspector review panel or use `memory_manage` with `op=candidate_list`. A reviewer must supply evidence and approve before a new fact becomes searchable. A removed source file does not retract approved facts.
+
+Each item commits independently. If the queue fills, the connection fails or a receipt is invalid, the command exits without advancing the checkpoint. Resolve the issue and repeat with the same arguments. The watcher retries HTTP 429 up to three times for Retry-After values of 1–60 seconds. Retry IDs depend on the screened content, provenance and topic, and use the current project token or local encryption key when present. Replaying after key or token rotation, changing the working directory or changing source labels can create new candidates. Use separate checkpoints for each destination, topic and preview.
+
+### Review in an SDK
+
+TypeScript clients expose `submitCandidate(content, { requestId, topic, provenance })`, `listCandidates({ state, after, limit })` and `reviewCandidate(id, decision, evidence)`. Python clients use `submit_candidate(content, request_id)`, `list_candidates(state, after=cursor)` and `review_candidate(candidate_id, decision, evidence)`. Generate a UUID once per submission and reuse it on retries. Pass the previous page's non-null `next` value as `after`. The default page lists pending candidates.
+
+A project writer may submit. Use a separate admin credential for review. Verify the source first. For example, a reviewer may supply `[{"kind":"test","ref":"build 481 / storage integration"}]` after confirming the referenced test. Check the returned state after `approve`. Insufficient evidence leaves the candidate pending. Use `reject` to discard a draft.
+
+### Watcher behavior
+
 The first scan emits a JSON Lines record with source paths, skipped paths and extracted candidates. Later records reflect changed files or confirmed removals. The command uses filesystem notifications and rescans every 30 seconds to catch missed events. Adjust the interval with `--interval-ms` and the per-scan file limit with `--max-files`. Use `--state <file>` to resume across restarts, including with `--once`. Reuse the same input roots and state file to report files added, edited, or deleted while the watcher was stopped. Without `--state`, each run begins with a fresh scan.
 
 Text documents use the existing candidate extractor and redaction. For `.log` files, capture groups repeated `ERROR`, `FATAL` and `CRITICAL` lines, records the first line and reports the count in that file snapshot. The result describes an observation. Review candidates and supply supporting evidence before promoting them through `memory_manage`. The optional SQLite checkpoint stores file paths and fingerprints. It advances after each JSONL record is written to stdout, so a crash before the checkpoint commits can replay the last record. Deduplicate downstream if needed. Use a separate state file for each watcher. Keep redirected JSONL output outside the watched directories to avoid feeding its own output back into capture.

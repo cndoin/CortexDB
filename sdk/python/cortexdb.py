@@ -197,6 +197,28 @@ class Client:
         payload.update(options)
         return self._post("/v1/context", payload)
 
+    def submit_candidate(self, content: str, request_id: str, *, topic: Optional[str] = None,
+                         provenance: Optional[str] = None,
+                         evidence: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+        """Reuse the same request UUID for retries of this submission."""
+        fields = {"topic": topic, "provenance": provenance, "evidence": evidence}
+        return self._post("/v1/manage", {
+            "op": "candidate_submit", "content": content, "request_id": request_id,
+            **{key: value for key, value in fields.items() if value is not None},
+        })
+
+    def list_candidates(self, state: str = "pending", *, after: str = "", limit: int = 25) -> Dict[str, Any]:
+        """Read one page. Pass a non-null next value as after for the following page."""
+        return self._post("/v1/manage", {"op": "candidate_list", "state": state, "after": after, "limit": limit})
+
+    def review_candidate(self, candidate_id: str, decision: str,
+                         evidence: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+        """Check the returned state. An approval without sufficient evidence remains pending."""
+        payload: Dict[str, Any] = {"op": "candidate_review", "id": candidate_id, "decision": decision}
+        if evidence is not None:
+            payload["evidence"] = evidence
+        return self._post("/v1/manage", payload)
+
     def history(self, memory_id: str) -> Dict[str, Any]:
         """The versions and evidence for one fact."""
         return self._post("/v1/history", {"id": memory_id})

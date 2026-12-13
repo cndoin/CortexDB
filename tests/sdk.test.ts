@@ -114,6 +114,27 @@ describe("the SDK against a real server", () => {
     );
   });
 
+  it("submits, pages and reviews observations with typed evidence", async () => {
+    const { randomUUID } = await import("node:crypto");
+    const options = { requestId: randomUUID(), provenance: "architecture.md", topic: "storage" };
+    const first = await client.submitCandidate("Lazurite records use SQLite.", options);
+    assert.ok(first.created);
+    assert.equal((await client.submitCandidate("Lazurite records use SQLite.", options)).created, false);
+    const second = await client.submitCandidate("Lazurite records use RocksDB.", { requestId: randomUUID() });
+    const page = await client.listCandidates({ limit: 1 });
+    assert.ok(page.next);
+    const rest = await client.listCandidates({ after: page.next });
+    assert.ok(rest.entries.every(entry => entry.id !== page.entries[0].id));
+    assert.equal((await client.reviewCandidate(first.id, "approve")).state, "pending");
+    const approved = await client.reviewCandidate(first.id, "approve", [{ kind: "user", ref: "design review" }]);
+    assert.equal(approved.state, "approved");
+    assert.ok(approved.commit?.id);
+    assert.ok((await client.search("Lazurite records")).ranked.some(hit => hit.id === approved.node_id));
+    assert.equal((await client.reviewCandidate(second.id, "reject")).state, "rejected");
+    const history = await client.listCandidates({ state: "approved" });
+    assert.equal(history.entries.find(item => item.id === first.id)?.evidence?.[0].ref, "design review");
+  });
+
   it("scopes context by topic and session and submits actual negative feedback", async () => {
     const first = await client.write({ content: "Quartz region Osaka", topic: "quartz", session_id: "one" });
     await client.write({ content: "Quartz region Kyoto", topic: "quartz", session_id: "two" });

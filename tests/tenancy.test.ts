@@ -402,3 +402,29 @@ test("project-init provisions shared REST and MCP services with review enforced"
     await client.close();
   }
 });
+
+test("a failed capture submission can resume with the right project writer and same checkpoint", { timeout: 35000 }, async t => {
+  const f = fixture(t);
+  const rest = await launch(t, ["serve", "--port", "0"], f.file, /(http:\/\/127\.0\.0\.1:\d+)/);
+  t.after(f.remove);
+  const token = join(f.dir, "client.token");
+  const state = join(f.dir, "watch.db");
+  const source = join(f.dir, "architecture.md");
+  writeFileSync(source, "The index uses SQLite.");
+  const submit = () => execFileSync(process.execPath, ["dist/cli.js", "capture-watch", source, "--once",
+    "--state", state, "--queue", "--rest", rest, "--tenant", "north", "--project", "search",
+    "--token-file", token], { encoding: "utf8", stdio: "pipe" });
+  for (const credential of [f.otherTenant, f.reader]) {
+    writeFileSync(token, credential.token);
+    assert.throws(submit, /HTTP 403/);
+  }
+  writeFileSync(token, f.writer.token);
+  assert.equal(JSON.parse(submit()).review.created, 1);
+  assert.equal(JSON.parse(submit()).review.submitted, 0);
+  const response = await fetch(rest + "/v1/manage", {
+    method: "POST", headers: { authorization: "Bearer " + f.admin.token, "content-type": "application/json" },
+    body: JSON.stringify({ op: "candidate_list" }),
+  });
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /SQLite/);
+});
