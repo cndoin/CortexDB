@@ -14,6 +14,10 @@
 
 ### Added
 
+- Pluggable embedding backend registry, extended multilingual model catalog (Granite R2, Qwen3-Embedding-0.6B, BGE-M3), and opt-in OpenAI-compatible `/v1/embeddings` adapter (`src/engine/embedder-registry.ts`).
+- Deterministic MMR diversity deduplication and opt-in HTTP `/rerank` cross-encoder interface (`src/engine/rerank.ts`).
+- Migration converters for Graphiti/Zep bi-temporal exports and Claude-Mem observation exports (`src/storage/importers.ts`).
+- Unified competitive benchmark harness (`scripts/compare-systems.ts`) with Long-Context token baseline and JSONL `--adapter` hook for external memory systems.
 - Optional Han character and bigram BM25 in adaptive entity retrieval. Set `CORTEXDB_HAN_BM25=1` to enable it in normal memory mode.
 - Compact MCP discovery with `--core-tools`, including configuration output and project proxy filtering. Legacy calls retain their permission checks.
 - Read-only by default local Node client via `cortexdb/stdio`.

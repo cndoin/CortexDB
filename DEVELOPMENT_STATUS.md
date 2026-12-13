@@ -1,5 +1,13 @@
 # V2 验证状态
 
+## 2026-12-14 可插拔 Embedding 注册表、MMR/重排、迁移器与横评框架
+
+- 模块 07：新增 `src/engine/embedder-registry.ts`，提供多语言候选模型目录（MiniLM、Granite Multilingual R2 107M/278M、Qwen3-Embedding-0.6B、BGE-M3）、自定义后端插件注册表、预热校验与可选 OpenAI-compatible `/v1/embeddings` 适配器（支持 Ollama/vLLM/云端，默认仍本地优先）。
+- 模块 05：新增 `src/engine/rerank.ts`，实现确定性 MMR 多样性去冗余（支持稠密向量或词法回退，保留 guardrail 不受惩罚）与可选 Cross-Encoder / HTTP `/rerank` 接口（兼容 Cohere/Jina/vLLM/TEI，异常自动回退原排序）。
+- 模块 18：新增 `src/storage/importers.ts`，支持 Graphiti/Zep 双时间导出与 Claude-Mem 观察记录导出迁入，沿用确定性 SHA-256 ID、凭据脱敏与作用域隔离。
+- Phase 8 / 模块 20：新增 `scripts/compare-systems.ts`，统一对比 BM25、TF-IDF、Static-PPR、TC-SynPPR、CortexDB-Routed、Long-Context 全量基线，并支持 `--adapter name=cmd` JSONL 协议接入 Mem0/Graphiti/HippoRAG/Cognee 等外部系统。
+- 快速验证通过：`tsc --noEmit`、CLI 构建、新增 9 项单测（200 ms）及 10 题横评冒烟；全量长时评测与 168h 压测待统一执行。
+
 ## 2026-12-14 稠密 ANN 调优、中文路由与 Mem0 迁入测试
 
 - 新增 `scripts/measure-dense-index.ts`，在 10k/50k 条 384 维高噪聚类稠密向量上对比 Exact、IVF、IVF-PQ 与原生 USearch HNSW，并量化 INT8 存储、TieredVectors 与持久化 GraphSnapshot CSR。
