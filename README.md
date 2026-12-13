@@ -1,9 +1,12 @@
 # CortexDB
 
 [![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v2.0.0--beta.1%20(Beta)-orange)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0-beta.1)
 [![Node 22+](https://img.shields.io/badge/node-22%2B-3c873a)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-8%20tools-6e56cf)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+> **Beta Pre-release (`v2.0.0-beta.1` / `next/cortexdb-v2`)**: This is a public **beta / test release** of CortexDB 2.0. Core features across all 20 roadmap modules are implemented; unified end-to-end benchmarks, multi-model comparisons, long-duration stability soak testing, and final GA release gates are still in progress. The default `main` branch remains unchanged until final acceptance.
 
 **A deterministic AI memory engine, powered by TC-SynPPR (Temporal-Causal Synaptic Personalized PageRank).**
 
