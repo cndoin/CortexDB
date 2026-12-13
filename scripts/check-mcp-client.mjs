@@ -120,10 +120,7 @@ try {
       client,
       version: version.stdout.trim().split(/\r?\n/)[0],
       ...(mode && {
-        hooks:
-          client === "claude"
-            ? ["UserPromptSubmit", "PreToolUse"]
-            : ["UserPromptSubmit"],
+        hooks: ["UserPromptSubmit", "PreToolUse"],
       }),
       wireClient: handshake.client,
       protocol: response(handshake).protocol ?? handshake.protocol,

@@ -29,7 +29,7 @@ let hookId;
 let hookObserved = false;
 let guardObserved = false;
 const marker = "cortex-smoke-guard";
-let settings;
+const project = hook ? run + "/project" : run;
 if (hook) {
   const { MemoryService } = await import("../../dist/storage/service.js");
   const service = new MemoryService({ dbPath: db });
@@ -55,11 +55,11 @@ if (hook) {
     service.close();
   }
   const { configureHooks } = await import("../../dist/cli/project-hooks.js");
-  settings = configureHooks(run, "claude", db, {
+  configureHooks(project, "claude", db, {
     apply: true,
     guard: true,
     remove: false,
-  }).path;
+  });
 }
 const evidence = [];
 const issues = [];
@@ -202,9 +202,7 @@ const child = spawn(
   exe,
   [
     "-p",
-    ...(hook
-      ? ["--setting-sources", "user", "--settings", settings]
-      : ["--bare"]),
+    ...(hook ? ["--setting-sources", "project"] : ["--bare"]),
     "--strict-mcp-config",
     "--mcp-config",
     config,
@@ -224,7 +222,7 @@ const child = spawn(
     "Run the CortexDB integration smoke with the configured MCP tools." +
       (hook ? " Check the aquamarine fixture." : ""),
   ],
-  { cwd: run, env, stdio: ["ignore", "pipe", "pipe"] },
+  { cwd: project, env, stdio: ["ignore", "pipe", "pipe"] },
 );
 child.stdout.resume();
 child.stderr.resume();

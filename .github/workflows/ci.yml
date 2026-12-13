@@ -100,6 +100,13 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: python3 -B -m unittest discover -s sdk/python -p 'test_*.py'
 
+      - name: Exercise LangChain, LangGraph and MCP adapter
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cortex-frameworks"
+          "$RUNNER_TEMP/cortex-frameworks/bin/python" -m pip install -r sdk/python/requirements-langchain.txt
+          "$RUNNER_TEMP/cortex-frameworks/bin/python" -B sdk/python/check_langchain.py
+
       - name: Verify offline bilingual OCR and candidate review
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: |

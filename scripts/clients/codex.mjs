@@ -26,21 +26,54 @@ import { resolve } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
 const hook = process.argv.includes("--hook");
-let command;
+const project = hook ? resolve(run, "project") : run;
+let command, guardCommand;
+let issued = false,
+  blocked = false;
 let endpoint;
 let observed = false;
 let hookCompleted = false;
 let expectedId;
 const trusted = process.argv.includes("--reviewed-fixture");
 if (hook) {
-  const { projectHooks } = await import("../../dist/cli/project-hooks.js");
-  const hooks = projectHooks("codex", db);
+  const { configureHooks, projectHooks } = await import(
+    "../../dist/cli/project-hooks.js"
+  );
+  const hooks = projectHooks("codex", db, true);
+  guardCommand = hooks.PreToolUse[0].hooks[0].command;
   command = hooks.UserPromptSubmit[0].hooks[0].command;
   if (!trusted) {
+    const { MemoryService } = await import("../../dist/storage/service.js");
+    const { managedPolicyContent, MANAGED_POLICY_TOPIC } = await import(
+      "../../dist/engine/managed-policy.js"
+    );
+    const service = new MemoryService({ dbPath: db });
+    try {
+      service.upsert({
+        is_guardrail: true,
+        topic: MANAGED_POLICY_TOPIC,
+        source: "USER_STATED",
+        content: managedPolicyContent({
+          effect: "block",
+          match: "forbid",
+          phrase: "cortex-smoke-guard",
+          description: "Block the local smoke marker.",
+        }),
+      });
+    } finally {
+      service.close();
+    }
     config.mcp_servers = {};
-    writeFileSync(run + "/profile/hooks.json", JSON.stringify({ hooks }), {
-      flag: "wx",
+    configureHooks(project, "codex", db, {
+      apply: true,
+      remove: false,
+      guard: true,
     });
+    writeFileSync(
+      run + "/profile/config.toml",
+      "[projects." + JSON.stringify(project) + ']\ntrust_level="trusted"\n',
+      { flag: "wx" },
+    );
   }
 }
 if (trusted) {
@@ -54,7 +87,36 @@ if (trusted) {
       !raw.includes("zinc clasp")
     )
       observed = true;
+    if (issued && !blocked) {
+      const output = JSON.parse(raw).input?.find(
+        (item) =>
+          item.type === "function_call_output" && item.call_id === "call_guard",
+      );
+
+      blocked = JSON.stringify(output ?? {}).includes(
+        "A CortexDB project rule blocked this shell action",
+      );
+    }
     res.writeHead(200, { "content-type": "text/event-stream" });
+    if (!issued && observed) {
+      issued = true;
+      const item = {
+        type: "function_call",
+        name: "exec_command",
+        call_id: "call_guard",
+        id: "fc_guard",
+        arguments: JSON.stringify({ cmd: "echo cortex-smoke-guard" }),
+      };
+      res.write(
+        "event: response.output_item.done\ndata: " +
+          JSON.stringify({
+            type: "response.output_item.done",
+            output_index: 0,
+            item,
+          }) +
+          "\n\n",
+      );
+    }
     const event = {
       type: "response.completed",
       response: { id: "resp_fixture", status: "completed", output: [] },
@@ -76,7 +138,7 @@ if (trusted) {
   };
 }
 const child = spawn(exe, ["app-server", "--listen", "stdio://"], {
-  cwd: run,
+  cwd: project,
   env: { ...process.env, CODEX_HOME: run + "/profile" },
   stdio: ["pipe", "pipe", "pipe"],
 });
@@ -119,7 +181,7 @@ try {
   });
   child.stdin.write(JSON.stringify({ method: "initialized" }) + "\n");
   const start = await rpc("thread/start", {
-    cwd: run,
+    cwd: project,
     ephemeral: true,
     ...(trusted && { modelProvider: "fixture", model: "gpt-5.4" }),
     sandbox: "read-only",
@@ -129,28 +191,34 @@ try {
   const threadId = start.thread.id;
   if (hook) {
     const listed = await rpc("hooks/list", { threadId });
-    const definition = listed.data
-      .flatMap((row) => row.hooks)
-      .find((row) => row.command === command);
-    assert.equal(definition?.eventName, "userPromptSubmit");
-    assert.equal(
-      resolve(definition.sourcePath),
-      resolve(run, "profile/hooks.json"),
-    );
-    assert.ok(definition.enabled);
-    // Review only the exact command generated in this disposable CODEX_HOME.
-    // Reload the same profile so Codex verifies the hash before the prompt turn.
-    if (!trusted) {
-      assert.match(definition.currentHash, /^sha256:[a-f0-9]{64}$/);
-      writeFileSync(
-        run + "/profile/config.toml",
-        "[hooks.state." +
-          JSON.stringify(definition.key) +
-          "]\ntrusted_hash=" +
-          JSON.stringify(definition.currentHash) +
-          "\n",
-        { flag: "wx" },
+    const fixture = listed.data.flatMap((row) => row.hooks);
+    for (const [name, cmd] of [
+      ["userPromptSubmit", command],
+      ["preToolUse", guardCommand],
+    ]) {
+      const definition = fixture.find((item) => item.command === cmd);
+      assert.equal(definition?.eventName, name);
+      assert.equal(
+        resolve(definition.sourcePath),
+        resolve(project, ".codex/hooks.json"),
       );
+      assert.ok(definition.enabled);
+      if (trusted) assert.equal(definition.trustStatus, "trusted");
+      else {
+        // Bind trust only to the two exact generated commands in this disposable profile.
+        assert.match(definition.currentHash, /^sha256:[a-f0-9]{64}$/);
+        writeFileSync(
+          run + "/profile/config.toml",
+          "[hooks.state." +
+            JSON.stringify(definition.key) +
+            "]\ntrusted_hash=" +
+            JSON.stringify(definition.currentHash) +
+            "\n",
+          { flag: "a" },
+        );
+      }
+    }
+    if (!trusted) {
       child.stdin.end();
       child.kill();
       const again = spawn(
@@ -162,7 +230,6 @@ try {
       assert.equal(code, 0);
       process.exit(0);
     }
-    assert.equal(definition.trustStatus, "trusted");
   }
   const discovered = await rpc("mcpServerStatus/list", {
     threadId,
@@ -197,8 +264,9 @@ try {
       threadId,
       input: [{ type: "text", text: "Check the cobalt orchard notebook." }],
     });
-    for (let attempt = 0; attempt < 100 && !observed; attempt++)
+    for (let attempt = 0; attempt < 60 && !blocked; attempt++)
       await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(blocked, "Missing PreToolUse denial");
     assert.ok(hookCompleted, "Expected successful UserPromptSubmit completion");
     assert.ok(
       observed,

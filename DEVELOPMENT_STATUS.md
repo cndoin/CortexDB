@@ -1,5 +1,11 @@
 # V2 验证状态
 
+## 2026-12-14 项目自动发现与 Python 框架适配
+
+- Codex CLI 0.177.4 与 Claude Code 2.1.341 从临时项目目录发现生成的钩子配置，两者均通过 UserPromptSubmit 和 PreToolUse。Codex 在独立配置中仅信任此次生成的项目及钩子哈希。未测试交互式信任界面。
+- langchain-core 1.9.4、langgraph 1.3.3、langchain-mcp-adapters 0.3.2 本地 4 项测试通过，包括 REST 检索、按线程隔离、同进程检查点恢复、候选写入重试和生成的 stdio MCP 配置。基础 Python SDK 仍只依赖标准库。
+- e2bd2fa 远端 CI、发布预演和文档工作流通过。
+
 ## 2026-12-14 项目钩子安装与客户端实测
 
 - 增加 hooks 命令，支持 Codex 和 Claude Code 的项目配置预览、合并、备份和按原参数移除。默认仅提示引用，--guard 额外启用命令检查，可指定项目、环境和执行身份。

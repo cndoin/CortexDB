@@ -259,6 +259,8 @@ Use `cortexdb install --target roo-code` for the Roo Code global settings. For t
 
 From a Continue workspace, run `cortexdb install --target continue --create --db ./memory.db`. The installer writes only CortexDB’s dedicated workspace file. [Continue MCP setup](https://docs.continue.dev/customize/deep-dives/mcp)
 
+For direct Python retrieval and LangGraph review nodes see the [Python SDK](https://github.com/cndoin/CortexDB/blob/next/cortexdb-v2/sdk/python/README.md).
+
 For the other clients, run `cortexdb mcp-config --target <client> --db ./memory.db`. The output includes the absolute MCP entry point and database path for this machine. For OpenClaw, merge the generated server entry into `mcp.servers`. For Hermes, merge it into the `mcp_servers` mapping in the selected profile’s `config.yaml`. For LangChain or LangGraph, load the JSON object and pass it to the MCP client constructor. The command only prints configuration. [OpenClaw MCP](https://docs.openclaw.ai/tools/mcp) · [Hermes MCP](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/mcp.md) · [LangChain MCP adapter](https://github.com/langchain-ai/langchain-mcp-adapters)
 
 ## Audit Agent configuration installs

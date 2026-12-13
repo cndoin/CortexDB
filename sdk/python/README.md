@@ -117,3 +117,47 @@ npm run test:python       # or: python sdk/python/test_client.py
 11 tests, covering the round trip, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
 unreachable-server case, and the auth asymmetry: an unauthenticated `/health` answers `{ok: true}` and nothing else,
 so a container probe works without a secret while an anonymous caller learns nothing about the surface.
+
+## Optional LangChain and LangGraph integration
+
+Keep both Python modules on your import path. The basic REST client remains dependency-free. Install the framework dependencies in a separate virtual environment.
+
+```sh
+python -m pip install -r sdk/python/requirements-langchain.txt
+```
+
+The following example assumes a running CortexDB REST server and a working directory of `sdk/python`.
+
+```python
+from typing import TypedDict
+from langchain_core.documents import Document
+from langgraph.graph import StateGraph, START, END
+from cortexdb import Client
+from cortexdb_langchain import CortexRetriever, retrieval_node
+
+class State(TypedDict, total=False):
+    query: str
+    documents: list[Document]
+    answerability: dict
+
+client = Client("http://127.0.0.1:7399")
+retriever = CortexRetriever(client=client, topic="release", top_k=5)
+documents = retriever.invoke("Which releases need approval?")
+
+builder = StateGraph(State)
+builder.add_node("recall", retrieval_node(retriever))
+builder.add_edge(START, "recall")
+builder.add_edge("recall", END)
+graph = builder.compile()
+result = graph.invoke(
+    {"query": "Which releases need approval?"},
+    {"configurable": {"thread_id": "release-session"}},
+)
+print(result["answerability"], result["documents"])
+```
+
+Use `await retriever.ainvoke(query)` for asynchronous retrieval. Each document carries the original ID, score, path, validity start, memory type, query time and answerability verdict. An INSUFFICIENT verdict suppresses hits unless you set `include_insufficient=True`. The graph node uses the thread ID as the CortexDB session ID. Set `scope="fixed"` on `retrieval_node` to use only the retriever's configured filters. Session filtering does not replace project credentials.
+
+For reviewed submissions add a node from `review_node(client, topic="release")` and declare `candidate: dict` and `review: dict` in the graph state. Generate a UUID once before submission and persist it in `candidate["request_id"]` alongside `candidate["content"]`. Retries with the same UUID and content reuse the receipt. The node queues a proposal for review. It never approves it. Optional fields include `task_id`, `task_stage`, `runtime` and `evidence`. Checkpoints can contain the original documents and candidate text, so configure their storage accordingly.
+
+From the repository root, run `npm run build:cli` and `python -B sdk/python/check_langchain.py` to exercise REST and the generated stdio MCP configuration against temporary databases.
