@@ -1,5 +1,10 @@
 # V2 验证状态
 
+## 2026-12-14 Beta 预发布与默认分支切换
+
+- 已基于 `next/cortexdb-v2` 发布 GitHub Beta Pre-release `v2.0.0-beta.1`（附 `.tgz`、CycloneDX SBOM、`SHA256SUMS` 与基准/消融记录），并将 GitHub 默认分支切换为 `next/cortexdb-v2`（旧版 V1 完整保留在 `main` 分支，未修改 `main` 历史）。
+- README、README.zh-CN、CHANGELOG 与 Release Notes 均明确标注当前为 Beta 测试版及待统一测试项。
+
 ## 2026-12-14 可插拔 Embedding 注册表、MMR/重排、迁移器与横评框架
 
 - 模块 07：新增 `src/engine/embedder-registry.ts`，提供多语言候选模型目录（MiniLM、Granite Multilingual R2 107M/278M、Qwen3-Embedding-0.6B、BGE-M3）、自定义后端插件注册表、预热校验与可选 OpenAI-compatible `/v1/embeddings` 适配器（支持 Ollama/vLLM/云端，默认仍本地优先）。

@@ -6,7 +6,7 @@
 [![MCP](https://img.shields.io/badge/MCP-8%20tools-6e56cf)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> **Beta Pre-release (`v2.0.0-beta.1` / `next/cortexdb-v2`)**: This is a public **beta / test release** of CortexDB 2.0. Core features across all 20 roadmap modules are implemented; unified end-to-end benchmarks, multi-model comparisons, long-duration stability soak testing, and final GA release gates are still in progress. The default `main` branch remains unchanged until final acceptance.
+> **Beta Pre-release (`v2.0.0-beta.1` · default branch `next/cortexdb-v2`)**: This is a public **beta / test release** of CortexDB 2.0. GitHub's default branch is now `next/cortexdb-v2` (legacy V1 remains preserved on `main`). Core features across all 20 roadmap modules are implemented; unified end-to-end benchmarks, multi-model comparisons, long-duration stability soak testing, and GA release gates are still in progress.
 
 **A deterministic AI memory engine, powered by TC-SynPPR (Temporal-Causal Synaptic Personalized PageRank).**
 

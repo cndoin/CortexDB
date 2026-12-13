@@ -4,7 +4,7 @@
 
 ## [2.0.0-beta.1] - 2026-12-14 (Beta Pre-release / 测试版)
 
-> **Beta Notice / 测试版说明**: `v2.0.0-beta.1` is a public beta pre-release published from branch `next/cortexdb-v2`. The default `main` branch is untouched. Core engineering capabilities across all 20 modules are implemented; unified public end-to-end benchmarks, multi-model embedding comparisons, long-duration stability soak testing, and final GA release gates are pending.
+> **Beta Notice / 测试版说明**: `v2.0.0-beta.1` is a public beta pre-release published from branch `next/cortexdb-v2` (now the GitHub default branch; legacy V1 is preserved on `main`). Core engineering capabilities across all 20 modules are implemented; unified public end-to-end benchmarks, multi-model embedding comparisons, long-duration stability soak testing, and GA release gates are pending.
 
 ### Changed
 
