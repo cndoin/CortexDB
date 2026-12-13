@@ -489,13 +489,13 @@ export class CortexClient {
     to: string,
     kind: EdgeKind,
     options: { weight?: number } = {},
-  ): Promise<{ id: number; created: boolean; interpretation: string }> {
+  ): Promise<{ id: number; created: boolean; commit: WriteResult["commit"]; interpretation: string }> {
     return (await this.call("memory_link", {
       from,
       to,
       kind,
       ...(options.weight === undefined ? {} : { weight: options.weight }),
-    })) as { id: number; created: boolean; interpretation: string };
+    })) as { id: number; created: boolean; commit: WriteResult["commit"]; interpretation: string };
   }
 
   /**

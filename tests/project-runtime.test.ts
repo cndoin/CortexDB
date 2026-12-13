@@ -125,3 +125,33 @@ test("review-required projects keep candidate and mutation permissions separate"
   assert.equal(permitsProjectTool("admin", "memory_manage", { op: "import-docs" }), false);
   assert.equal(permitsProjectTool("admin", "memory_manage", { op: 42 }), false);
 });
+
+test("a failed audit completion never causes a committed operation to be retried", async t => {
+  const { ProjectAudit, auditCommit } = await import("../src/mcp/project-audit.js");
+  const root = await mkdtemp(join(tmpdir(), "cortex-audit-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "activity.jsonl");
+  const audit = new ProjectAudit(file);
+  const grant = { tenant: "local", project: "notes", credential: randomUUID(), role: "admin" as const };
+  const receipt = { commit: { id: 1000000, hash: "1000000-abcdef01" } };
+  assert.deepEqual(auditCommit(receipt.commit), receipt.commit);
+  for (const value of [null, 1, {}, { id: 0, hash: "000000-abcdef01" }, { id: 1, hash: "private" },
+    { id: 1, hash: "000002-abcdef01" }, { id: 1, hash: 42 }]) assert.equal(auditCommit(value), undefined);
+  await assert.rejects(audit.run(grant, "mcp", "candidate_review", true, async () => {
+    throw new Error("private error");
+  }), /private error/);
+  const logged = await readFile(file, "utf8");
+  assert.doesNotMatch(logged, /private error/);
+  assert.deepEqual(logged.trim().split("\n").map(line => JSON.parse(line).stage), ["started", "failed"]);
+  let calls = 0;
+  const result = await audit.run(grant, "rest", "memory_write", true, async () => {
+    calls++;
+    await rm(file);
+    await mkdir(file);
+    return receipt;
+  });
+  assert.equal(result, receipt);
+  assert.equal(calls, 1);
+  await assert.rejects(audit.run(grant, "rest", "memory_write", true, async () => calls++), /unavailable/);
+  assert.equal(calls, 1);
+});

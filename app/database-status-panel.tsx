@@ -19,7 +19,7 @@ interface DatabaseStatus {
   resourceHistory: ResourceSample[];
   projectActivity: {
     status: string;
-    events?: { at: string; actor: string; role: string; transport: string; operation: string; stage: string }[];
+    events?: { request?: string; commit?: { id: number; hash: string }; at: string; actor: string; role: string; transport: string; operation: string; stage: string }[];
   };
 }
 
@@ -106,6 +106,8 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
         <span className="font-mono">{event.transport.toUpperCase()} · {event.operation}</span>
         <span>{event.role} · {event.stage}</span>
         <span className="font-mono text-muted">{event.actor}</span>
+        {event.request && <span className="font-mono text-muted">req {event.request}</span>}
+        {event.commit && <span className="font-mono">#{event.commit.id} · {event.commit.hash}</span>}
       </li>)}</ul>
     </div>}
     {error && <p role="alert" className="text-sm text-red-500">{zh ? "无法读取数据库状态。" : "Could not read database status."}</p>}

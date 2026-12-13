@@ -41,5 +41,18 @@ test("Inspector shows only the selected database's complete project audit events
     status: "ready",
     events: [{ at: event.at, actor: "a".repeat(12), transport: "mcp", role: "writer", operation: "memory_write", stage: "returned" }],
   });
+  const request_id = "deadbeef-1234-4444-bbbb-123456789012";
+  const commit = { id: 2, hash: "000002-1234abcd" };
+  writeFileSync(join(directory, "audit.jsonl"), [
+    { ...event, operation: "candidate_submit", request_id: "invalid" },
+    { ...event, operation: "candidate_review", request_id, commit: { ...commit, payload: "private" } },
+    { ...event, operation: "route_feedback", commit: { ...commit, id: 3 } },
+    { ...event, operation: "candidate_review", stage: "denied", commit },
+    { ...event, operation: "unrecognized" },
+  ].map(value => JSON.stringify(value) + "\n").join(""));
+  const { events } = projectActivity(database);
+  assert.deepEqual(events?.map(item => item.operation), ["candidate_review", "route_feedback", "candidate_review", "candidate_submit"]);
+  assert.deepEqual(events?.map(item => item.commit), [undefined, undefined, commit, undefined]);
+  assert.deepEqual(events?.map(item => item.request), [undefined, undefined, "deadbeef", undefined]);
   assert.deepEqual(projectActivity(standalone), { status: "unconfigured" });
 });

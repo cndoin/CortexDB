@@ -1,7 +1,11 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 
+import { auditCommit, isProjectMutation } from "../../src/mcp/project-audit.js";
+
 type ProjectEvent = {
+  commit?: { id: number; hash: string };
+  request?: string;
   at: string;
   actor: string;
   role: "reader" | "writer" | "admin";
@@ -10,8 +14,6 @@ type ProjectEvent = {
   stage: "started" | "returned" | "failed" | "denied";
 };
 
-const operations = new Set(["memory_write", "memory_link", "memory_feedback", "write_constraint", "archive", "rollback", "erase", "promote"]);
-
 function eventFor(line: string, tenant: string, project: string): ProjectEvent | null {
   try {
     const event = JSON.parse(line);
@@ -19,10 +21,13 @@ function eventFor(line: string, tenant: string, project: string): ProjectEvent |
         !["reader", "writer", "admin"].includes(event.role) ||
         !["rest", "mcp"].includes(event.transport) ||
         !["started", "returned", "failed", "denied"].includes(event.stage) ||
-        !operations.has(event.operation) || typeof event.at !== "string" ||
+        !isProjectMutation(event.operation) || typeof event.at !== "string" ||
         !Number.isFinite(Date.parse(event.at)) || typeof event.actor !== "string" || !/^[a-f0-9]{64}$/.test(event.actor)) return null;
     const { at, role, transport, operation, stage } = event;
-    return { at, actor: event.actor.slice(0, 12), role, transport, operation, stage };
+    const request = typeof event.request_id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(event.request_id)
+      ? event.request_id.slice(0, 8) : undefined;
+    const commit = stage === "returned" ? auditCommit(event.commit) : undefined;
+    return { ...(request && { request }), ...(commit && { commit }), at, actor: event.actor.slice(0, 12), role, transport, operation, stage };
   } catch {
     return null;
   }

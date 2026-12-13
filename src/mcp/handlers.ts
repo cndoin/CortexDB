@@ -787,6 +787,7 @@ export const manage: ToolHandler = async (input, { service, now }) => {
         reason: verdict.reason,
         candidate_id: candidate.id,
         node_id: written.node.id,
+        commit: written.commit,
         alpha,
         evidence_supplied: candidate.established_by,
         // Stated so the caller knows the ceiling is a design decision rather than a rounding artefact.

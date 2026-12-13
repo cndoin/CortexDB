@@ -178,6 +178,10 @@ test("CLI REST and MCP share a project and enforce tenant, project, role and ses
   assert.equal(restWrite.tenant, "north");
   assert.equal(restWrite.project, "search");
   assert.equal(restWrite.role, "writer");
+  assert.equal(restWrite.commit, undefined);
+  assert.deepEqual(events.find((event) => event.request_id === restWrite.request_id && event.stage === "returned").commit, written.commit);
+  assert.ok(written.commit);
+  assert.ok(events.filter(event => event.stage !== "returned").every(event => !event.commit));
   assert.ok(events.some((event) => event.request_id === restWrite.request_id && event.stage === "returned"));
   assert.ok(events.some((event) =>
     event.tenant === "south" && event.transport === "mcp" && event.operation === "memory_write" && event.stage === "returned"));

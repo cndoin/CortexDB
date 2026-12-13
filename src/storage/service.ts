@@ -778,7 +778,7 @@ export class MemoryService {
     to: string,
     kind: EdgeKind,
     weight?: number,
-  ): { id: number; created: boolean } {
+  ): { id: number; created: boolean; commit: { id: number; hash: string } } {
     const result = this.store.db.transaction(() => {
       if (!this.store.getNode(from)) throw new Error(`no node ${from}`);
       if (!this.store.getNode(to)) throw new Error(`no node ${to}`);
@@ -809,7 +809,7 @@ export class MemoryService {
         });
       }
 
-      return inserted;
+      return { ...inserted, commit: { id: commit.commitId, hash: commit.hash } };
     }).immediate();
     this.corpusDirty = true;
     return result;

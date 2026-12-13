@@ -108,6 +108,7 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
       return summary(entry);
     }
     let node_id: string | null = null;
+    let commit: { id: number; hash: string } | undefined;
     let receipt: string | null = null;
     if (decision === "approve") {
       const { content, provenance, topic, evidence } = decode(service, entry);
@@ -123,12 +124,14 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
       const key = service.store.encryptionKeyForLedger;
       const payload = JSON.stringify({ evidence: candidate.established_by });
       receipt = key ? encryptText(payload, key) : payload;
-      node_id = service.upsert({ content, topic, inferredAlpha: promotedAlpha(candidate) }).node.id;
+      const written = service.upsert({ content, topic, inferredAlpha: promotedAlpha(candidate) });
+      node_id = written.node.id;
+      commit = written.commit;
     }
     const state = decision === "approve" ? "approved" : "rejected";
     const reviewed_at = new Date(now).toISOString();
     db.prepare("UPDATE candidate_review SET state=?, reviewed_at=?, node_id=?, payload=?, fingerprint=? WHERE id=?")
       .run(state, reviewed_at, node_id, receipt, receipt ? entry.fingerprint : null, id);
-    return { ...summary(entry), state, reviewed_at, node_id };
+    return { ...summary(entry), state, reviewed_at, node_id, ...(commit && { commit }) };
   }).immediate();
 }

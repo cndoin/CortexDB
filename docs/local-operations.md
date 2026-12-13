@@ -334,3 +334,7 @@ node --max-old-space-size=8192 --import tsx scripts/evaluate-beam.ts /data/beam.
 ### Context result limits
 
 `max_tokens` budgets the compiled context. Routing, omission pages and transport formatting can increase the delivered size. Set `CORTEXDB_TOKENIZER_PATH` to the local tokenizer matching your model and pass `max_result_tokens` (TypeScript `maxResultTokens`) to cap successful responses. The server measures the serialized REST body or MCP tool result including escaped text. HTTP headers, JSON-RPC framing, client prompts and errors are outside this limit. Without a tokenizer the strict request fails. If the result exceeds the limit, reduce `omitted_limit` or `max_tokens` and retry. Mandatory rules are never removed to meet this limit.
+
+### Project activity and commit receipts
+
+Set `auditLog` in the tenancy file to a dedicated JSONL file outside the project stores. Inspector shows a short request identifier for matching attempts to outcomes, including candidate reviews and route feedback. When a handler returns a commit receipt, the returned event includes its ledger ID and hash. An idempotent retry can refer to an earlier commit. A returned event alone does not prove a new write. A started event without an outcome requires checking the ledger before retrying. Actor labels identify credentials, not OS accounts.
