@@ -298,3 +298,13 @@ describe("transactional redirect integrity", () => {
     assert.ok(service.redirects.verify().issues.some(issue => issue.includes("disagree")));
   });
 });
+
+
+it("verifies a stable redirect snapshot inside a transaction", () => {
+  const ids = chain(4);
+  const report = service.store.db.transaction(() => service.redirects.verify())();
+  assert.equal(report.ok, true);
+  assert.equal(report.entries, 3);
+  assert.equal(report.max_chain, 4);
+  assert.equal(service.redirects.current(ids[0]), ids[3]);
+});

@@ -25,7 +25,7 @@ export function searchHnsw(
 ): { id: string; score: number }[] | undefined {
   // Iterate keys first so cold vectors are decoded only for eligible IDs. Stop
   // counting as soon as the exact-path budget is exceeded.
-  const scoped: { id: string; score: number }[] = [];
+  const scoped: { id: string; vector: Float32Array }[] = [];
   let largeScope = false;
   for (const id of vectors.keys()) {
     if (!eligible(id)) continue;
@@ -35,9 +35,10 @@ export function searchHnsw(
       largeScope = true;
       break;
     }
-    scoped.push({ id, score: cosineSimilarity(query, vector) });
+    scoped.push({ id, vector });
   }
-  if (!largeScope) return scoped;
+  // Broad scopes must not pay for 512 discarded cosine calculations.
+  if (!largeScope) return scoped.map(({ id, vector }) => ({ id, score: cosineSimilarity(query, vector) }));
 
   if (addon === undefined) {
     try {

@@ -232,6 +232,12 @@ export class TemporalRedirectIndex {
    */
   resolve(id: string, validTime: number | null = null): ResolutionPath {
     this.load();
+    return this.resolveLoaded(id, validTime);
+  }
+
+  // Call only against the already loaded snapshot, including during verification.
+  // Reloading a Map while iterating it can revisit entries indefinitely.
+  private resolveLoaded(id: string, validTime: number | null): ResolutionPath {
     const cacheKey = `${id}|${validTime ?? "latest"}`;
     const cached = this.cache.get(cacheKey);
     if (cached) return { ...cached, cached: true };
@@ -373,7 +379,7 @@ export class TemporalRedirectIndex {
         issues.push(`${from} redirects to a node that does not exist`);
       }
 
-      const path = this.resolve(from, null);
+      const path = this.resolveLoaded(from, null);
       maxChain = Math.max(maxChain, path.nodes.length);
       if (path.resolved === null) {
         const key = [...path.nodes].sort().join("->");
