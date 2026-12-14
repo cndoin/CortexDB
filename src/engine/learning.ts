@@ -309,11 +309,16 @@ export function canPromote(
  * and the difference has to survive into the ranking or the two become indistinguishable -- which is the exact
  * conflation the candidate zone exists to prevent.
  */
-export function promotedAlpha(candidate: CapturedCandidate): number {
+export function promotedAlpha(candidate: CapturedCandidate, now?: number): number {
   // 0.6 is the write default for a user-stated fact. A promoted extraction starts below it and approaches it
   // with corroboration, so two independent evidences can make an extraction as good as a statement and never
   // better.
-  const corroboration = Math.min(candidate.established_by.length, 3);
+  // Multiple copies of one artifact are not multiple confirmations. On live
+  // promotion, expired evidence cannot increase the confidence of a fresh one.
+  const references = new Set(candidate.established_by
+    .filter(item => now === undefined || freshEvidence(item, now))
+    .map(item => JSON.stringify([item.kind, item.ref.trim()])));
+  const corroboration = Math.min(references.size, 3);
   return Math.min(0.58, 0.4 + corroboration * 0.06);
 }
 

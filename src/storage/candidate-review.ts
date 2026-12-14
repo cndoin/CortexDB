@@ -129,7 +129,7 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
       if (!verdict.promote) return { ...summary(entry), reason: verdict.reason };
       // Retain only the evidence actually used by the reviewer, never the draft text.
       const key = service.store.encryptionKeyForLedger;
-      const written = service.upsert({ content, topic, session_id: task && (task.runtime ? "scoped-task:" : "task:") + task.id, inferredAlpha: promotedAlpha(candidate) });
+      const written = service.upsert({ content, topic, session_id: task && (task.runtime ? "scoped-task:" : "task:") + task.id, inferredAlpha: promotedAlpha(candidate, now) });
       const approved_digest = task && createHash("sha256").update(written.node.content).digest("hex");
       const payload = JSON.stringify({ evidence: candidate.established_by, task, approved_digest });
       receipt = key ? encryptText(payload, key) : payload;

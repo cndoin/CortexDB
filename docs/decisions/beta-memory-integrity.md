@@ -16,3 +16,6 @@ A bounded exact scope path (at most 512 dimension-compatible eligible vectors) a
 
 ## Retrieval evidence and local graph bounds
 The candidate uses one strongest RRF contribution per path/candidate, separates protected ordering from the evidence score used for answerability, treats semantic-only lexical misses as weak leads, and enforces positive local node budgets on seed and inclusion nodes. Zero retains legacy seed-only semantics. Feedback reorders paths after changing weights. These are correctness changes, not evidence of improved public benchmark scores. Added four regression tests; full evaluation remains pending.
+
+## Evidence and embedding integrity
+Live candidate promotion counts distinct, fresh evidence references rather than repeated submissions. HTTP embedding responses enforce valid batch index alignment, finite nonzero Float32 vectors, full-body request timeout and no redirects. Endpoint/model/dimension cache identities are isolated; existing HTTP embedding caches will be rebuilt. These changes do not prove factual validity of evidence references or any multilingual quality improvement. Five additional regression tests added.

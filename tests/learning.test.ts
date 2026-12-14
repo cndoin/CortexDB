@@ -268,3 +268,14 @@ describe("staleness", () => {
     assert.equal(marked[0].state, "promoted");
   });
 });
+
+
+it("counts each concrete evidence reference once and excludes stale evidence from live confidence", () => {
+  const one = evidence("test", "billing.timeout");
+  const duplicate = evidence("test", " billing.timeout ");
+  const stale = evidence("commit", "9b33f8e", "2025-01-01T00:00:00.000Z");
+  const another = evidence("user", "msg_42");
+  const baseline = promotedAlpha(candidate({ established_by: [one] }), NOW);
+  assert.equal(promotedAlpha(candidate({ established_by: [one, duplicate, stale] }), NOW), baseline);
+  assert.ok(promotedAlpha(candidate({ established_by: [one, another] }), NOW) > baseline);
+});

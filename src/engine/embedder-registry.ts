@@ -8,6 +8,7 @@
  * similarity stays a plain dot product.
  */
 
+import { createHash } from "node:crypto";
 import {
   EMBEDDING_DTYPE,
   EMBEDDING_MODEL,
@@ -176,7 +177,10 @@ function validateHttpUrl(raw: string): string {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`Embedding API baseUrl must use http: or https:, got ${parsed.protocol}`);
   }
-  return raw.replace(/\/+$/, "");
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("Embedding API baseUrl must not contain credentials, a query, or a fragment.");
+  }
+  return parsed.href.replace(/\/+$/, "");
 }
 
 /**
@@ -193,13 +197,22 @@ export function createOpenAICompatibleEmbedder(options: OpenAICompatibleEmbedder
   if (!Number.isInteger(options.dimensions) || options.dimensions <= 0) {
     throw new Error(`Embedding dimensions must be a positive integer, got ${options.dimensions}`);
   }
-  const batchSize = Math.min(256, Math.max(1, options.batchSize ?? 32));
-  const timeoutMs = Math.max(100, options.timeoutMs ?? 30_000);
+  const batchSize = options.batchSize ?? 32;
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 256) {
+    throw new Error("Embedding batchSize must be an integer from 1 to 256.");
+  }
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 2_147_483_647) {
+    throw new Error("Embedding timeoutMs must be an integer from 100 to 2147483647.");
+  }
   const fetchFn = options.fetchImpl ?? fetch;
   const endpoint = baseUrl.endsWith("/embeddings") ? baseUrl : `${baseUrl}/embeddings`;
+  // Same advertised model names on different servers need not share weights.
+  // Never include API keys or raw service addresses in persisted cache labels.
+  const namespace = createHash("sha256").update(JSON.stringify([endpoint, model, options.dimensions])).digest("hex");
 
   return {
-    model: `openai-compat:${model}`,
+    model: `openai-compat:${model}:${namespace}`,
     dimensions: options.dimensions,
     isNeural: true,
     async embed(texts: string[]): Promise<EmbeddingVector[]> {
@@ -210,35 +223,42 @@ export function createOpenAICompatibleEmbedder(options: OpenAICompatibleEmbedder
         const batch = texts.slice(start, start + batchSize);
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
-        let response: Response;
+        let payload: { data?: Array<{ index?: number; embedding?: number[] }> };
         try {
           const headers: Record<string, string> = { "content-type": "application/json" };
           if (options.apiKey) headers.authorization = `Bearer ${options.apiKey}`;
-          response = await fetchFn(endpoint, {
+          const response = await fetchFn(endpoint, {
             method: "POST",
             headers,
             body: JSON.stringify({ model, input: batch, dimensions: options.dimensions }),
             signal: controller.signal,
+            redirect: "error",
           });
+          if (!response.ok) {
+            // Error bodies can echo the private query or a credential.
+            await response.body?.cancel().catch(() => undefined);
+            throw new Error(`Embedding API returned HTTP ${response.status}`);
+          }
+          payload = await response.json() as typeof payload;
         } finally {
           clearTimeout(timer);
         }
 
-        if (!response.ok) {
-          const detail = (await response.text().catch(() => "")).slice(0, 200);
-          throw new Error(`Embedding API returned HTTP ${response.status}: ${detail}`);
-        }
-
-        const payload = (await response.json()) as {
-          data?: Array<{ index?: number; embedding?: number[] }>;
-        };
         if (!Array.isArray(payload.data) || payload.data.length !== batch.length) {
           throw new Error(
             `Embedding API returned ${Array.isArray(payload.data) ? payload.data.length : 0} vectors for batch of ${batch.length}.`,
           );
         }
 
-        const ordered = [...payload.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+        // All-omitted indices preserve response order for compatible servers.
+        // Mixed, repeated or out-of-range indices cannot be aligned safely.
+        const hasIndices = payload.data.some(item => item.index !== undefined);
+        if (hasIndices && (payload.data.some(item =>
+          !Number.isInteger(item.index) || item.index! < 0 || item.index! >= batch.length) ||
+          new Set(payload.data.map(item => item.index)).size !== batch.length)) {
+          throw new Error("Embedding API returned invalid or duplicate indices.");
+        }
+        const ordered = hasIndices ? [...payload.data].sort((a, b) => a.index! - b.index!) : payload.data;
         for (let i = 0; i < ordered.length; i++) {
           const raw = ordered[i]?.embedding;
           if (!Array.isArray(raw) || raw.length !== options.dimensions) {
@@ -253,7 +273,9 @@ export function createOpenAICompatibleEmbedder(options: OpenAICompatibleEmbedder
               throw new Error(`Embedding vector ${i} contains non-finite value at dimension ${d}.`);
             }
             vector[d] = val;
+            if (!Number.isFinite(vector[d])) throw new Error("Embedding value exceeds Float32 range.");
           }
+          if (!vector.some(value => value !== 0)) throw new Error("Embedding API returned a zero vector.");
           out.push(normalizeVector(vector));
         }
       }

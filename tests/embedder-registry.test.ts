@@ -70,3 +70,31 @@ describe("embedding model catalog & plugin registry", () => {
     await assert.rejects(() => failing.embed(["x"]), /HTTP 500/);
   });
 });
+
+
+describe("HTTP embedding integrity", () => {
+  const options = { baseUrl: "http://127.0.0.1:11434/v1", model: "m", dimensions: 2 };
+  it("rejects duplicate indices instead of assigning embeddings to the wrong texts", async () => {
+    const embedder = createOpenAICompatibleEmbedder({ ...options, fetchImpl: async () =>
+      Response.json({ data: [{ index: 0, embedding: [1, 0] }, { index: 0, embedding: [0, 1] }] }) });
+    await assert.rejects(embedder.embed(["a", "b"]), /duplicate indices/);
+  });
+  it("validates zero and Float32-overflow vectors", async () => {
+    for (const vector of [[0, 0], [1e100, 1]]) {
+      const embedder = createOpenAICompatibleEmbedder({ ...options, fetchImpl: async () =>
+        Response.json({ data: [{ index: 0, embedding: vector }] }) });
+      await assert.rejects(embedder.embed(["a"]), /zero vector|Float32 range/);
+    }
+  });
+  it("keeps cache identities distinct across servers and dimensionalities", () => {
+    const first = createOpenAICompatibleEmbedder(options);
+    assert.notEqual(first.model, createOpenAICompatibleEmbedder({ ...options, baseUrl: "http://127.0.0.1:1234/v1" }).model);
+    assert.notEqual(first.model, createOpenAICompatibleEmbedder({ ...options, dimensions: 3 }).model);
+    assert.equal(first.model, createOpenAICompatibleEmbedder({ ...options, apiKey: "changed" }).model);
+  });
+  it("rejects unsafe URL components and invalid batch or timeout settings", () => {
+    assert.throws(() => createOpenAICompatibleEmbedder({ ...options, baseUrl: "http://user:pass@localhost/v1" }), /credentials/);
+    assert.throws(() => createOpenAICompatibleEmbedder({ ...options, batchSize: NaN }), /batchSize/);
+    assert.throws(() => createOpenAICompatibleEmbedder({ ...options, timeoutMs: Infinity }), /timeoutMs/);
+  });
+});
