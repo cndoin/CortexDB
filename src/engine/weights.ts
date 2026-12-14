@@ -58,6 +58,8 @@ export interface WeightConfig {
   typeWeight: boolean;
   /** C_ij: multiply by the SOURCE node's evidence confidence. */
   confidence: boolean;
+  /** Experimental destination authority; source-only multipliers cancel in row normalization. */
+  confidenceBasis?: "source" | "target";
   /** R_ij(q): multiply by query relevance of the edge's endpoints. */
   relevance: boolean;
   /** T_ij(t): zero an edge whose target is not true at the query instant. */
@@ -244,7 +246,8 @@ export function edgeWeight(
   const phi = typeFactor(edge.kind, config);
   // A missing source is a broken graph, not a zero-weight edge: the caller already skipped it, and
   // returning 0 here would silently delete the row from the matrix instead of reporting it.
-  const confidence = config.confidence && source ? confidenceFactor(source, config) : 1;
+  const confidenceNode = config.confidenceBasis === "target" ? target : source;
+  const confidence = config.confidence && confidenceNode ? confidenceFactor(confidenceNode, config) : 1;
   const relevance = config.relevance
     ? relevanceFactor(edge.from_id, edge.to_id, context.queryMass, context.relevanceGain ?? 1)
     : 1;

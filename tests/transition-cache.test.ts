@@ -179,3 +179,25 @@ describe("the cache cannot outlive its corpus", () => {
     assert.equal(leftPlan.transitions.has("a"), true);
   });
 });
+
+
+it("separates cache plans for source and target confidence", () => {
+  const indexed = corpus();
+  const config = { ...DEFAULT_CONFIG, now: NOW,
+    weights: { ...DEFAULT_WEIGHTS, confidence: true } };
+  const source = buildTransitions(indexed, config);
+  const target = buildTransitions(indexed, {
+    ...config, weights: { ...config.weights, confidenceBasis: "target" },
+  });
+  assert.notEqual(source, target);
+  assert.notDeepEqual(source.transitions.get("a"), target.transitions.get("a"));
+});
+
+it("keys the utility cache on its numeric parameters", () => {
+  const indexed = corpus();
+  const config = { ...DEFAULT_CONFIG, now: NOW,
+    weights: { ...DEFAULT_WEIGHTS, utility: true, utilityGain: 0.5 } };
+  const first = buildTransitions(indexed, config);
+  const second = buildTransitions(indexed, { ...config, weights: { ...config.weights, utilityGain: 1 } });
+  assert.notEqual(first, second);
+});

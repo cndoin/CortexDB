@@ -19,3 +19,6 @@ The candidate uses one strongest RRF contribution per path/candidate, separates 
 
 ## Evidence and embedding integrity
 Live candidate promotion counts distinct, fresh evidence references rather than repeated submissions. HTTP embedding responses enforce valid batch index alignment, finite nonzero Float32 vectors, full-body request timeout and no redirects. Endpoint/model/dimension cache identities are isolated; existing HTTP embedding caches will be rebuilt. These changes do not prove factual validity of evidence references or any multilingual quality improvement. Five additional regression tests added.
+
+## Experimental adaptive graph profile
+Enable `CORTEXDB_ADAPTIVE_GRAPH=1` (or `ServiceOptions.config.adaptiveGraph`) to select intent-dependent graph factors in routed retrieval. Explicit weights override it; the default remains the existing baseline. The destination confidence term can actually distinguish alternative outgoing edges, unlike a source-only scalar that cancels under positive row normalization. This is a ranking prior, not proof of causal validity. Transition cache keys now include numeric utility/temporal parameters and confidence basis. Three regression cases added. This profile must be compared on held-out datasets before changing defaults.

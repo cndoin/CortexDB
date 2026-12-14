@@ -150,6 +150,8 @@ export interface SynPPRConfig {
    * control that is genuinely the old behaviour.
    */
   weights?: import("./weights.js").WeightConfig;
+  /** Opt-in query-specific graph factors; explicit weights override this profile. */
+  adaptiveGraph?: boolean;
   /**
    * Restrict propagation to the neighbourhood of the seeds.
    *

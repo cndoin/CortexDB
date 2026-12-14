@@ -30,6 +30,7 @@
 import { lexicalTokens } from "./text.js";
 import { parseTimeExpression, toMillis } from "./temporal.js";
 import type { MemoryNode, SynPPRConfig } from "./types.js";
+import { DEFAULT_WEIGHTS } from "./weights.js";
 
 export type QueryIntent =
   | "entity"      // a specific fact: "what is the billing timeout"
@@ -727,13 +728,31 @@ export function liveGuardrails(nodes: Iterable<MemoryNode>, now: number): Memory
 /** The engine configuration a plan implies, without mutating the caller's config. */
 export function configForPlan(plan: RoutePlan, base: SynPPRConfig): SynPPRConfig {
   const wantsWalk = plan.nodeBudget > 0;
+  // Keep benchmark and existing SDK defaults unchanged. Experimental graph
+  // weights are deterministic and intent-dependent, not a trained model.
+  let selected = base;
+  if (wantsWalk && base.adaptiveGraph && !base.weights) {
+    const structural = plan.intent === "causal" || plan.intent === "relational" || plan.intent === "composite";
+    const procedural = plan.intent === "procedural";
+    selected = {
+      ...base,
+      weights: {
+        ...DEFAULT_WEIGHTS,
+        confidence: true,
+        confidenceBasis: "target",
+        relevance: structural || procedural,
+        temporal: true,
+        utility: procedural,
+      },
+    };
+  }
   if (!wantsWalk) {
     // A zero budget means "do not walk", which the solver expresses as a single-node local subgraph
     // rather than as a special case it would have to know about.
-    return { ...base, local: { maxHops: 0, maxNodes: 0 } };
+    return { ...selected, local: { maxHops: 0, maxNodes: 0 } };
   }
   if (plan.local) {
-    return { ...base, local: { maxHops: plan.maxHops, maxNodes: plan.nodeBudget } };
+    return { ...selected, local: { maxHops: plan.maxHops, maxNodes: plan.nodeBudget } };
   }
-  return { ...base, local: undefined };
+  return { ...selected, local: undefined };
 }

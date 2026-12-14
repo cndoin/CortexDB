@@ -794,9 +794,9 @@ function transitionCacheKey(config: SynPPRConfig): string | null {
   const temporalKey = weights.temporal ? String(config.now) : "-";
   return [
     weights.typeWeight ? "phi" : "-",
-    weights.confidence ? `c${weights.confidenceExponent}` : "-",
-    weights.temporal ? "t" : "-",
-    weights.utility ? "u" : "-",
+    weights.confidence ? `c${weights.confidenceExponent}:${weights.confidenceBasis ?? "source"}` : "-",
+    weights.temporal ? `t${weights.temporalHalfLifeSeconds}` : "-",
+    weights.utility ? `u${weights.maxUtility}:${weights.utilityGain}:${weights.utilitySaturation}` : "-",
     temporalKey,
     // A stored edge weight reaches the matrix through `utility`; when utility is off the matrix is still
     // φ · storedWeight, so the corpus is the identity and the WeakMap holds it. No digest is needed.

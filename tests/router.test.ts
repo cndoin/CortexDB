@@ -392,3 +392,18 @@ describe("live guardrails", () => {
     assert.deepEqual(live.map((node) => node.id), ["a", "b"]);
   });
 });
+
+
+it("selects opt-in graph weights by query intent and keeps explicit overrides", () => {
+  const causal = route("why did checkout latency spike", context);
+  const procedure = route("how to deploy the service", context);
+  const baseline = configForPlan(causal, DEFAULT_CONFIG);
+  assert.equal(baseline.weights, undefined);
+  const experimental = { ...DEFAULT_CONFIG, adaptiveGraph: true };
+  const causeWeights = configForPlan(causal, experimental).weights!;
+  assert.equal(causeWeights.confidenceBasis, "target");
+  assert.equal(causeWeights.relevance, true);
+  assert.equal(causeWeights.utility, false);
+  assert.equal(configForPlan(procedure, experimental).weights?.utility, true);
+  assert.equal(configForPlan(causal, { ...experimental, weights: causeWeights }).weights, causeWeights);
+});

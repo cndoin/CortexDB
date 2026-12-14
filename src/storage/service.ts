@@ -298,7 +298,7 @@ export class MemoryService {
     if (options.persistGraph ?? process.env.CORTEXDB_GRAPH_CACHE === "1") {
       this.graphSnapshot = new GraphSnapshot(this.store.db);
     }
-    this.config = { ...DEFAULT_CONFIG, now: Date.now(), ...options.config };
+    this.config = { ...DEFAULT_CONFIG, now: Date.now(), adaptiveGraph: process.env.CORTEXDB_ADAPTIVE_GRAPH === "1", ...options.config };
     this.fixedNow = options.config?.now;
     // Whether ledger row images drop `content`. See ServiceOptions.redactLedgerContent and `ledgerImage`.
     this.redactLedgerContent = options.redactLedgerContent === true;
