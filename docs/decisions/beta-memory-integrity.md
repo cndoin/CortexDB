@@ -1,0 +1,12 @@
+# Beta memory integrity candidate
+
+Base: `65447b7a0a3779c99297ca71d13d5bd07b3f5000`. This is a development candidate, not a released version.
+
+## Scope
+- Refuse ambiguous second successors on normal writes; the caller must replace the current head instead.
+- Read cycle checks from persisted transactional state, refresh snapshots after local and external writes, and detect equal-count graph/index divergence.
+- Rebuild atomically, repair edge-only rollback, index upsert links, and reject ambiguous imports/merges.
+- Six targeted regression cases are added. The repository CI is the authoritative integration gate.
+
+## Compatibility and limits
+The single-successor schema is retained. Existing ambiguous legacy graphs need explicit reconciliation; rebuild reports skipped edges, never claims that the underlying conflicting graph is healthy. The stricter write/import contract is intentional. No benchmark improvement, formal proof, long-running stability claim, npm publication, or GitHub release is asserted here.

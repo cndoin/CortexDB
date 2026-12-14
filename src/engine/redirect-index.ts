@@ -70,9 +70,9 @@ CREATE INDEX IF NOT EXISTS idx_redirects_effective ON memory_redirects(effective
 /**
  * A successor per node, not many.
  *
- * Two REPLACED_BY edges leaving one node means the fact was replaced twice, which has no
- * well-defined current value. The index keeps the newest effective successor and reports the
- * other as a conflict rather than picking silently.
+ * Two REPLACED_BY edges leaving one node are ambiguous. Normal writes reject the second
+ * successor; the verifier still reports damaged legacy graphs. Never keep a second successor
+ * only in RAM: the on-disk schema deliberately has one row per source.
  */
 export class TemporalRedirectIndex {
   /** Successors, ordered by nothing in particular: `resolve` picks by valid time. */
@@ -81,6 +81,8 @@ export class TemporalRedirectIndex {
   private cache = new Map<string, ResolutionPath>();
   private cacheGeneration = 0;
   private loaded = false;
+  private dataVersion = -1;
+  private totalChanges = -1;
 
   constructor(private readonly store: Store) {
     store.db.exec(SCHEMA);
@@ -92,7 +94,13 @@ export class TemporalRedirectIndex {
   }
 
   private load(): void {
-    if (this.loaded) return;
+    // data_version observes other connections; total_changes observes this connection.
+    // Never cache a transaction's uncommitted view across a rollback.
+    const version = Number(this.store.db.pragma("data_version", { simple: true }));
+    const changes = Number((this.store.db.prepare("SELECT total_changes() AS n").get() as { n: number }).n);
+    if (this.loaded && !this.store.db.inTransaction && version === this.dataVersion && changes === this.totalChanges) return;
+    this.successors.clear();
+    this.invalidate();
     const rows = this.store.db
       .prepare("SELECT from_id, to_id, effective_at, recorded_at FROM memory_redirects")
       .all() as RedirectEntry[];
@@ -101,7 +109,9 @@ export class TemporalRedirectIndex {
       list.push(row);
       this.successors.set(row.from_id, list);
     }
-    this.loaded = true;
+    this.loaded = !this.store.db.inTransaction;
+    this.dataVersion = version;
+    this.totalChanges = changes;
   }
 
   /** Release every cached resolution. Called after any write that could change a chain. */
@@ -132,23 +142,24 @@ export class TemporalRedirectIndex {
    * database that cannot answer for its own contents until someone runs a repair.
    */
   findCycle(from: string, to: string): string[] | null {
-    this.load();
     if (from === to) return [from, to];
 
-    // Follow successors from `to`; if we reach `from`, the new edge closes the loop.
+    // Read the indexed persisted rows inside the caller's transaction. A previous
+    // failed batch must never influence the next cycle check through a stale cache.
+    const successor = this.store.db.prepare("SELECT to_id FROM memory_redirects WHERE from_id = ?");
     const path = [to];
     const seen = new Set([to]);
     let current = to;
-    for (let guard = 0; guard < 100_000; guard++) {
-      const next = this.pickSuccessor(current, null);
-      if (next === null) return null;
+    for (;;) {
+      const row = successor.get(current) as { to_id: string } | undefined;
+      if (!row) return null;
+      const next = row.to_id;
       path.push(next);
       if (next === from) return [from, ...path];
-      if (seen.has(next)) return null; // an existing cycle elsewhere; not this write's fault
+      if (seen.has(next)) return path; // refuse to attach to an already corrupt chain
       seen.add(next);
       current = next;
     }
-    return null;
   }
 
   /**
@@ -156,44 +167,29 @@ export class TemporalRedirectIndex {
    * duplicate it, which matters because bulk importers replay.
    */
   add(entry: RedirectEntry): { created: boolean; cycle: string[] | null } {
-    this.load();
     const cycle = this.findCycle(entry.from_id, entry.to_id);
     if (cycle) return { created: false, cycle };
-
-    const existing = this.successors.get(entry.from_id) ?? [];
-    if (existing.some((candidate) => candidate.to_id === entry.to_id)) {
-      return { created: false, cycle: null };
+    const existing = this.store.db
+      .prepare("SELECT to_id FROM memory_redirects WHERE from_id = ?")
+      .get(entry.from_id) as { to_id: string } | undefined;
+    if (existing) {
+      if (existing.to_id === entry.to_id) return { created: false, cycle: null };
+      throw new Error(`Conflicting replacement for ${entry.from_id}: existing successor ${existing.to_id}; replace the current version instead.`);
     }
 
-    this.store.db
-      .prepare(
-        `INSERT INTO memory_redirects (from_id, to_id, effective_at, recorded_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(from_id) DO UPDATE SET
-           to_id = excluded.to_id,
-           effective_at = excluded.effective_at,
-           recorded_at = excluded.recorded_at
-         WHERE excluded.effective_at >= memory_redirects.effective_at`,
-      )
-      .run(entry.from_id, entry.to_id, entry.effective_at, entry.recorded_at);
-
-    // Keep the newest successor first for the common case, but resolve always re-sorts by
-    // effective time so insertion order cannot influence an answer.
-    const list = existing.filter((candidate) => candidate.to_id !== entry.to_id);
-    list.push(entry);
-    list.sort((a, b) => (a.effective_at < b.effective_at ? 1 : a.effective_at > b.effective_at ? -1 : 0));
-    this.successors.set(entry.from_id, list);
-    this.invalidate();
+    this.store.db.prepare(
+      "INSERT INTO memory_redirects (from_id, to_id, effective_at, recorded_at) VALUES (?, ?, ?, ?)",
+    ).run(entry.from_id, entry.to_id, entry.effective_at, entry.recorded_at);
+    // Do not publish uncommitted rows into the in-memory snapshot.
+    this.reset();
     return { created: true, cycle: null };
   }
 
   remove(fromId: string): boolean {
-    this.load();
     const result = this.store.db
       .prepare("DELETE FROM memory_redirects WHERE from_id = ?")
       .run(fromId);
-    this.successors.delete(fromId);
-    this.invalidate();
+    this.reset();
     return result.changes > 0;
   }
 
@@ -289,22 +285,24 @@ export class TemporalRedirectIndex {
       .prepare(
         `SELECT e.from_id, e.to_id, t.valid_from, t.recorded_at
            FROM memory_edges e JOIN memory_nodes t ON t.id = e.to_id
-          WHERE e.kind = 'REPLACED_BY'`,
+          WHERE e.kind = 'REPLACED_BY'
+          ORDER BY e.from_id, t.valid_from DESC, t.recorded_at DESC, e.to_id`,
       )
       .all() as { from_id: string; to_id: string; valid_from: string; recorded_at: string }[];
-
-    this.store.db.transaction(() => {
-      this.store.db.exec("DELETE FROM memory_redirects");
-    }).immediate();
-
-    this.successors.clear();
-    this.invalidate();
 
     const cycles: string[][] = [];
     let entries = 0;
     let skipped = 0;
+    const sources = new Set<string>();
 
-    for (const edge of edges) {
+    try {
+      this.store.db.transaction(() => {
+        this.store.db.exec("DELETE FROM memory_redirects");
+        for (const edge of edges) {
+      if (sources.has(edge.from_id)) {
+        skipped++;
+        continue;
+      }
       if (edge.from_id === edge.to_id) {
         cycles.push([edge.from_id, edge.to_id]);
         skipped++;
@@ -324,10 +322,15 @@ export class TemporalRedirectIndex {
         effective_at: edge.valid_from,
         recorded_at: edge.recorded_at || edge.valid_from,
       });
-      if (result.created) entries++;
-      else skipped++;
+      if (result.created) {
+        entries++;
+        sources.add(edge.from_id);
+      } else skipped++;
+        }
+      }).immediate();
+    } finally {
+      this.reset();
     }
-
     return { entries, cycles, skipped };
   }
 
@@ -384,13 +387,19 @@ export class TemporalRedirectIndex {
 
     // A node reachable only as a target, whose own successor is missing from the index while the
     // edge exists, means the table and the graph disagree.
-    const edgeCount = this.store.db
-      .prepare("SELECT COUNT(*) AS n FROM memory_edges WHERE kind = 'REPLACED_BY'")
-      .get() as { n: number };
-    if (Number(edgeCount.n) !== entries) {
-      issues.push(
-        `index holds ${entries} redirect(s) but the graph has ${edgeCount.n} REPLACED_BY edge(s); run rebuild()`,
-      );
+    const mismatch = this.store.db.prepare(`
+      SELECT 1 FROM memory_edges e
+        WHERE e.kind = 'REPLACED_BY' AND NOT EXISTS (
+          SELECT 1 FROM memory_redirects r WHERE r.from_id = e.from_id AND r.to_id = e.to_id
+        )
+      UNION ALL
+      SELECT 1 FROM memory_redirects r WHERE NOT EXISTS (
+        SELECT 1 FROM memory_edges e WHERE e.kind = 'REPLACED_BY' AND e.from_id = r.from_id AND e.to_id = r.to_id
+      )
+      LIMIT 1
+    `).get();
+    if (mismatch !== undefined) {
+      issues.push("index and graph disagree on REPLACED_BY edges; run rebuild()");
     }
 
     return {

@@ -233,3 +233,68 @@ describe("change notification", () => {
     assert.ok(after > before);
   });
 });
+
+
+describe("transactional redirect integrity", () => {
+  it("rejects a second successor without changing history, before or after reopening", () => {
+    const ids = chain(2);
+    service.upsert({ id: "alternative", content: "alternative stage", valid_from: at(2) });
+    assert.throws(() => service.recordCausal(ids[0], "alternative", "REPLACED_BY"), /Conflicting replacement/);
+    assert.equal(service.redirects.current(ids[0]), ids[1]);
+    assert.equal(service.redirects.verify().ok, true);
+    service.close();
+    service = new MemoryService({ dbPath: join(dir, "r.db") });
+    assert.equal(service.redirects.current(ids[0]), ids[1]);
+    assert.equal(service.redirects.verify().ok, true);
+  });
+
+  it("does not leak a rolled-back batch into subsequent cycle checks", () => {
+    for (const id of ["a", "b", "c"]) service.upsert({ id, content: `distinct stage ${id}` });
+    assert.throws(() => service.bulkLink([
+      { from: "a", to: "b", kind: "REPLACED_BY" },
+      { from: "b", to: "a", kind: "REPLACED_BY" },
+    ]), /cycle/);
+    assert.equal(service.redirects.current("a"), "a");
+    assert.equal(service.redirects.verify().ok, true);
+    assert.equal(service.recordCausal("b", "a", "REPLACED_BY").created, true);
+    assert.equal(service.redirects.current("b"), "a");
+  });
+
+  it("removes a rolled-back edge even when both endpoints survive", () => {
+    service.upsert({ id: "a", content: "first fact" });
+    service.upsert({ id: "b", content: "second fact" });
+    const edge = service.recordCausal("a", "b", "REPLACED_BY");
+    assert.equal(service.redirects.current("a"), "b");
+    service.rollback(edge.commit.id);
+    assert.ok(service.store.getNode("a"));
+    assert.ok(service.store.getNode("b"));
+    assert.equal(service.redirects.current("a"), "a");
+    assert.equal(service.redirects.verify().ok, true);
+  });
+
+  it("indexes replacement links supplied through upsert", () => {
+    service.upsert({ id: "b", content: "new fact", valid_from: at(1) });
+    service.upsert({ id: "a", content: "old fact", valid_from: at(0), links: [{ to: "b", kind: "REPLACED_BY" }] });
+    assert.equal(service.redirects.current("a"), "b");
+    assert.equal(service.redirects.verify().ok, true);
+  });
+
+  it("refreshes a warmed reader when a separate connection commits a replacement", () => {
+    service.upsert({ id: "a", content: "first fact" });
+    assert.equal(service.redirects.current("a"), "a");
+    const writer = new MemoryService({ dbPath: join(dir, "r.db") });
+    try {
+      writer.upsert({ id: "b", content: "second fact", replaces: ["a"] });
+      assert.equal(service.redirects.current("a"), "b");
+    } finally {
+      writer.close();
+    }
+  });
+
+  it("detects same-count index and graph disagreement", () => {
+    const ids = chain(3);
+    service.store.db.prepare("UPDATE memory_redirects SET to_id = ? WHERE from_id = ?").run(ids[2], ids[0]);
+    assert.equal(service.redirects.verify().ok, false);
+    assert.ok(service.redirects.verify().issues.some(issue => issue.includes("disagree")));
+  });
+});

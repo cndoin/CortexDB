@@ -748,6 +748,15 @@ export class MemoryService {
       for (const link of input.links ?? []) {
         if (!this.store.getNode(link.to)) continue;
         this.store.recordEdgeInsert(commit, { from_id: id, to_id: link.to, kind: link.kind });
+        if (link.kind === "REPLACED_BY") {
+          const target = this.store.getNode(link.to)!;
+          const redirect = this.redirects.add({
+            from_id: id, to_id: link.to,
+            effective_at: String(target.valid_from),
+            recorded_at: String(target.recorded_at ?? target.valid_from),
+          });
+          if (redirect.cycle) throw new Error(`Refusing a replacement that would close a cycle: ${redirect.cycle.join(" -> ")}`);
+        }
         edgeCount++;
       }
 
@@ -1702,12 +1711,18 @@ export class MemoryService {
   }
 
   rollback(commitId: number) {
-    const result = this.store.rollback(commitId);
-    this.corpusDirty = true;
-    // `memory_redirects` rows cascade away with their nodes, so the table self-heals; the
-    // in-memory snapshot does not, and a stale one answers `current()` with a deleted node.
-    this.redirects.reset();
-    return result;
+    // An edge-only rollback leaves both endpoint nodes alive, so foreign-key
+    // cascades alone cannot remove its redirect. Rebuild atomically with the ledger.
+    try {
+      return this.store.db.transaction(() => {
+        const result = this.store.rollback(commitId);
+        this.redirects.rebuild();
+        return result;
+      }).immediate();
+    } finally {
+      this.corpusDirty = true;
+      this.redirects.reset();
+    }
   }
 
   /**
@@ -1946,7 +1961,7 @@ export class MemoryService {
         });
       }
       const rebuilt = this.redirects.rebuild();
-      if (rebuilt.cycles.length) throw new Error("The merged replacements form a cycle. Resolve their source memories before merging.");
+      if (rebuilt.skipped) throw new Error("The merged replacements contain a cycle or conflicting successors. Resolve their source memories before merging.");
       return { id: commit.commitId, hash: commit.hash };
     }).immediate();
     this.refresh(this.fixedNow);
@@ -2024,6 +2039,8 @@ export class MemoryService {
         edges++;
       }
 
+      const rebuilt = this.redirects.rebuild();
+      if (rebuilt.skipped) throw new Error("Imported replacements contain a cycle or conflicting successors.");
       this.refresh(now);
       return { inserted, skipped, edges };
     })();
