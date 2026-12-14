@@ -13,3 +13,6 @@ The single-successor schema is retained. Existing ambiguous legacy graphs need e
 
 ## Selective dense retrieval
 A bounded exact scope path (at most 512 dimension-compatible eligible vectors) avoids building or consulting HNSW when the filter is sufficiently selective, including installations without USearch. The scan stops early for broad filters. Native index snapshots are keyed by vector dimension. The existing benchmark gains a 1% selectivity case; this candidate reports no measured speedup or recall change until execution. This is motivated by filter-aware planning (ACORN, https://arxiv.org/abs/2403.04871), not an implementation of ACORN or PathSeer. Cache invalidation follows SQLite data_version semantics (https://sqlite.org/pragma.html#pragma_data_version). 
+
+## Retrieval evidence and local graph bounds
+The candidate uses one strongest RRF contribution per path/candidate, separates protected ordering from the evidence score used for answerability, treats semantic-only lexical misses as weak leads, and enforces positive local node budgets on seed and inclusion nodes. Zero retains legacy seed-only semantics. Feedback reorders paths after changing weights. These are correctness changes, not evidence of improved public benchmark scores. Added four regression tests; full evaluation remains pending.

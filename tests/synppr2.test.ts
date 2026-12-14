@@ -436,3 +436,12 @@ describe("full matrix does not regress the frozen ranking", () => {
     assert.ok(entry.phi > 0 && entry.confidence > 0 && entry.relevance > 0 && entry.temporal > 0 && entry.utility > 0);
   });
 });
+
+
+it("includes seed and explicit inclusion nodes within a positive local node cap", () => {
+  const nodes = ["a", "b", "c", "d"].map(id => makeNode({ id, content: `fact ${id}` }));
+  const corpus = indexCorpus(nodes, []);
+  const local = localSubgraph(corpus, ["c", "b", "a"], { maxHops: 3, maxNodes: 2, include: ["d"] });
+  assert.deepEqual(local.ids, ["a", "b"]);
+  assert.deepEqual(local.byHop, [0, 0]);
+});

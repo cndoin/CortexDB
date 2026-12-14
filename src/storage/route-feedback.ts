@@ -55,4 +55,6 @@ export function applyRouteFeedback(db: Database.Database, plan: RoutePlan): void
     candidate.weight *= 1 + adjustment;
     plan.reasons.push(`project feedback adjusted ${candidate.path} by ${Math.round(adjustment * 100)}% (${stat.votes} ratings)`);
   }
+  // Keep the router's documented execution order after changing weights.
+  plan.paths.sort((a, b) => b.weight - a.weight || a.path.localeCompare(b.path));
 }

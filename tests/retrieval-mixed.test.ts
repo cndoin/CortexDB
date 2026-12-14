@@ -337,3 +337,36 @@ describe("running a plan", () => {
     assert.deepEqual(toScoredNodes(fused, new Map()), []);
   });
 });
+
+
+describe("independent retrieval evidence", () => {
+  it("does not reward duplicate candidates or repeated variants of one path", () => {
+    const baseline = fuse([pathResult("lexical", 1, ["a", "b"]), pathResult("vector", 1, ["b"])]);
+    const repeated = fuse([pathResult("lexical", 1, ["a", "b", "a"]),
+      pathResult("lexical", 1, ["a", "b"]), pathResult("vector", 1, ["b"])]);
+    assert.deepEqual(repeated, baseline);
+    assert.equal(repeated[0].id, "b");
+  });
+
+  it("does not confuse protected rank with additional answer evidence", () => {
+    const nodes = new Map(["a", "b", "c", "d", "e"].map(id =>
+      [id, makeNode({ id, content: "billing timeout" })]));
+    const raw = fuse([pathResult("graph", 1, ["a", "b", "c", "d", "e"])]);
+    const protectedRank = fuse([pathResult("graph", 1, ["a", "b", "c", "d", "e"])],
+      { protectedOrder: ["a"] });
+    const vocabulary = corpusVocabulary(nodes.values());
+    assert.equal(assessAnswerability("billing timeout", raw, { nodes, vocabulary }).verdict,
+      assessAnswerability("billing timeout", protectedRank, { nodes, vocabulary }).verdict);
+    assert.equal(protectedRank[0].evidenceScore, raw[0].score);
+    assert.ok(protectedRank[0].score > raw[0].score);
+  });
+
+  it("treats a lexical miss with semantic evidence as a lead, never a confirmed answer", () => {
+    const nodes = new Map([["a", makeNode({ id: "a", content: "the car stopped" })]]);
+    const vocabulary = corpusVocabulary(nodes.values());
+    const semantic = fuse([pathResult("vector", 1, ["a"])]);
+    assert.equal(assessAnswerability("automobile halted", semantic, { nodes, vocabulary }).verdict, "WEAK");
+    const lexical = fuse([pathResult("lexical", 1, ["a"])]);
+    assert.equal(assessAnswerability("automobile halted", lexical, { nodes, vocabulary }).verdict, "INSUFFICIENT");
+  });
+});

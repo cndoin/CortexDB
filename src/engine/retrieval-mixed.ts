@@ -74,6 +74,8 @@ export interface PathExecution {
 export interface FusedCandidate {
   id: string;
   score: number;
+  /** Unboosted RRF evidence; protected ordering is not additional evidence. */
+  evidenceScore?: number;
   /** Per-path contribution, so a caller can see what put it here. */
   contributions: { path: string; rank: number; contribution: number }[];
 }
@@ -96,18 +98,29 @@ export function fuse(results: PathResult[], options: { k?: number; limit?: numbe
     // The path's own ranking is taken as given: a candidate generator that returns ties has already decided,
     // and re-sorting here by a score whose scale differs per path would be the calibration problem RRF exists
     // to avoid.
+    // Repeated query variants and duplicate hits from one ranker are correlated,
+    // not independent votes. Keep its strongest contribution per candidate.
     result.candidates.forEach((candidate, index) => {
       const rank = index + 1;
       const contribution = result.weight / (k + rank);
       const existing = fused.get(candidate.id) ?? { id: candidate.id, score: 0, contributions: [] };
-      existing.score += contribution;
-      existing.contributions.push({ path: result.path, rank, contribution });
+      const previous = existing.contributions.find(c => c.path === result.path);
+      if (!previous) {
+        existing.contributions.push({ path: result.path, rank, contribution });
+      } else if (contribution > previous.contribution) {
+        previous.rank = rank;
+        previous.contribution = contribution;
+      }
       fused.set(candidate.id, existing);
     });
   }
 
   const candidates = [...fused.values()];
-  const protectedOrder = options.protectedOrder ?? [];
+  for (const candidate of candidates) {
+    candidate.evidenceScore = candidate.contributions.reduce((sum, c) => sum + c.contribution, 0);
+    candidate.score = candidate.evidenceScore;
+  }
+  const protectedOrder = [...new Set(options.protectedOrder ?? [])];
   if (protectedOrder.length > 0) {
     // A step of one full RRF range keeps the evidence path's order. The
     // RRF score still combines the supporting paths within each rank.
@@ -281,8 +294,9 @@ export function assessAnswerability(
 
   // Margin is measured on the FUSED distribution, top against the fifth, because that is where a flat ranking
   // shows itself. Using the second would make a two-way tie look decisive.
-  const top = ranked[0]?.score ?? 0;
-  const fifth = ranked[Math.min(4, ranked.length - 1)]?.score ?? 0;
+  const top = ranked[0]?.evidenceScore ?? ranked[0]?.score ?? 0;
+  const fifthCandidate = ranked[Math.min(4, ranked.length - 1)];
+  const fifth = fifthCandidate?.evidenceScore ?? fifthCandidate?.score ?? 0;
   const margin = top === 0 ? 0 : Math.max(0, (top - fifth) / top);
 
   const signals = {
@@ -321,6 +335,10 @@ export function assessAnswerability(
   //
   // Coverage of zero is not a weak signal; it is proof that the question cannot be answered from this store.
   const zeroCoverage = tokens.length > 0 && coverage === 0;
+  // Lexical absence is not proof against a semantic paraphrase. A vector hit
+  // is a lead, not verified support; never label this case ANSWERABLE.
+  const semanticLead = zeroCoverage && ranked.some(candidate =>
+    candidate.contributions.some(c => c.path === "vector" && c.contribution > 0));
   const attribute = requestedAttribute(query);
   const unsupportedAttribute = attribute && !ranked.some(({ id }) => {
     const node = corpus.nodes.get(id);
@@ -339,14 +357,15 @@ export function assessAnswerability(
   }
 
   const verdict: Answerability =
-    ranked.length === 0 || zeroCoverage || unsupportedAttribute || fired >= 2 ? "INSUFFICIENT"
-      : fired === 1 || unsupported ? "WEAK" : "ANSWERABLE";
+    ranked.length === 0 || (zeroCoverage && !semanticLead) || unsupportedAttribute || fired >= 2 ? "INSUFFICIENT"
+      : semanticLead || fired === 1 || unsupported ? "WEAK" : "ANSWERABLE";
 
   return {
     verdict,
     signals,
     missing_terms: missing,
     summary:
+      semanticLead && verdict === "WEAK" ? "Semantic retrieval found a possible paraphrase, but the query terms are absent; verify the source before answering." :
       unsupported && verdict === "WEAK" ? "Check the requested detail against the sources: " + unsupported.join(" ") :
       unsupported ? "The retrieved evidence does not establish the requested attribute: " + unsupported.join(" ") :
       verdict === "ANSWERABLE"
@@ -365,6 +384,8 @@ export interface MixedRetrievalOptions {
   limit?: number;
   /** Query variants to run. */
   multiVector?: boolean;
+  /** Corpus vocabulary for deterministic rewrites. */
+  vocabulary?: Set<string>;
   /** Preserve candidates backed by structural evidence through the final cutoff. */
   protect?: (paths: PathResult[]) => readonly string[];
 }
@@ -390,7 +411,7 @@ export function runPlan(
   const started = performance.now();
   const limit = options.limit ?? 30;
 
-  const variants = options.multiVector ? rewriteQuery(query, new Set()) : [{ text: query, kind: "original" as const }];
+  const variants = options.multiVector ? rewriteQuery(query, options.vocabulary ?? new Set()) : [{ text: query, kind: "original" as const }];
 
   const results: PathResult[] = [];
   const rewrites: { text: string; kind: string }[] = [];

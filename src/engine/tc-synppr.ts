@@ -1536,12 +1536,16 @@ export function localSubgraph(
   const queue: { id: string; hop: number }[] = [];
 
   for (const id of [...seedIds].sort()) {
+    // A positive node cap includes the seeds and explicit inclusions.
+    // Zero retains the existing seed-only (no expansion) convention.
+    if (limit.maxNodes > 0 && chosen.size >= limit.maxNodes) break;
     if (!corpus.nodes.has(id) || chosen.has(id)) continue;
     chosen.add(id);
     byHop.push(0);
     queue.push({ id, hop: 0 });
   }
   for (const id of [...(limit.include ?? [])].sort()) {
+    if (limit.maxNodes > 0 && chosen.size >= limit.maxNodes) break;
     if (!corpus.nodes.has(id) || chosen.has(id)) continue;
     chosen.add(id);
     byHop.push(0);
@@ -1560,7 +1564,7 @@ export function localSubgraph(
 
     for (const neighbour of neighbours) {
       if (chosen.size >= limit.maxNodes) break;
-      if (chosen.has(neighbour)) continue;
+      if (chosen.has(neighbour) || !corpus.nodes.has(neighbour)) continue;
       chosen.add(neighbour);
       byHop.push(hop + 1);
       queue.push({ id: neighbour, hop: hop + 1 });
