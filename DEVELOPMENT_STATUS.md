@@ -1,5 +1,11 @@
 # V2 验证状态
 
+## 2026-12-14 全流程实测与 11 小时 4× 加速稳定性压测
+
+- 基于提交 `c330698` 执行完整 8 阶段联跑验证：Typecheck、CLI 构建（`2.0.0-beta.1`）、1,583 项 Node 测试（核心覆盖率：行 93.76% / 分支 90.60% / 函数 92.30%）、23 项 Python SDK 测试、35 项 Chromium Inspector E2E（含新版 UI 与 WCAG 对比度）、搜索 Worker、README 对照、配对归档复核、稠密 ANN（含原生 USearch HNSW）与 510 题竞品框架对照全部通过。
+- 510 题竞品框架实测（6,820 条事实）：TC-SynPPR Recall@10 **97.06%**、NDCG@10 **72.25%**、MRR **0.640**、过期泄漏 **0.00%**、P95 **1.03 ms**、平均上下文 **144 tokens**（对比 Long-Context 全量 158,125 tokens）。
+- 4× 加速稳定性压测（`scripts/soak-rest.mjs`，`interval_ms=250`）：连续稳定运行 **11 小时**（等效约 **44 小时**标准 1 秒负载），完成 **148,800 轮**完整 `/health` + `/v1/write` + `/v1/search` 循环（约 44.6 万次 HTTP 调用）及 621 次增量写入，零故障；峰值内存 RSS 前 8 小时稳定在 **139.44 MiB**，第 11 小时 **142.79 MiB**（11 小时净增仅 +3.35 MiB，无内存泄漏），吞吐量保持 ~13,500 轮/小时（衰减 < 0.9%）。168 小时长期认证留待后续独立主机执行。
+
 ## 2026-12-14 Beta 预发布与默认分支切换
 
 - 已基于 `next/cortexdb-v2` 发布 GitHub Beta Pre-release `v2.0.0-beta.1`（附 `.tgz`、CycloneDX SBOM、`SHA256SUMS` 与基准/消融记录），并将 GitHub 默认分支切换为 `next/cortexdb-v2`（旧版 V1 完整保留在 `main` 分支，未修改 `main` 历史）。
