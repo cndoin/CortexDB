@@ -12,13 +12,33 @@ type Native = { Index: new (options: {
 }) => NativeIndex };
 
 type Embeddings = ReadonlyMap<string, Float32Array>;
-const indexes = new WeakMap<Embeddings, { index: NativeIndex; ids: string[] }>();
+type Snapshot = { index: NativeIndex; ids: string[] };
+const indexes = new WeakMap<Embeddings, Map<number, Snapshot>>();
+// Selectivity-aware exact fallback: no ANN construction or approximation is needed
+// when the eligible set is small. This is a bounded candidate scan, not ACORN traversal.
+const EXACT_SCOPE_LIMIT = 512;
 const require = createRequire(import.meta.url);
 let addon: Native | null | undefined;
 
 export function searchHnsw(
   vectors: Embeddings, query: Float32Array, eligible: (id: string) => boolean, limit: number,
 ): { id: string; score: number }[] | undefined {
+  // Iterate keys first so cold vectors are decoded only for eligible IDs. Stop
+  // counting as soon as the exact-path budget is exceeded.
+  const scoped: { id: string; score: number }[] = [];
+  let largeScope = false;
+  for (const id of vectors.keys()) {
+    if (!eligible(id)) continue;
+    const vector = vectors.get(id)!;
+    if (vector.length !== query.length) continue;
+    if (scoped.length === EXACT_SCOPE_LIMIT) {
+      largeScope = true;
+      break;
+    }
+    scoped.push({ id, score: cosineSimilarity(query, vector) });
+  }
+  if (!largeScope) return scoped;
+
   if (addon === undefined) {
     try {
       addon = require("usearch") as Native;
@@ -27,7 +47,9 @@ export function searchHnsw(
     }
   }
   if (!addon || limit > 512) return;
-  let snapshot = indexes.get(vectors);
+  let byDimension = indexes.get(vectors);
+  if (!byDimension) indexes.set(vectors, byDimension = new Map());
+  let snapshot = byDimension.get(query.length);
   if (!snapshot) {
     const index = new addon.Index({
       dimensions: query.length,
@@ -54,7 +76,7 @@ export function searchHnsw(
       if (++used === batch) flush();
     }
     if (used) flush();
-    indexes.set(vectors, snapshot = { index, ids });
+    byDimension.set(query.length, snapshot = { index, ids });
   }
   const target = Math.max(64, 4 * limit);
   const max = Math.min(2048, snapshot.ids.length);

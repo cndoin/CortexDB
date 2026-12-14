@@ -10,3 +10,6 @@ Base: `65447b7a0a3779c99297ca71d13d5bd07b3f5000`. This is a development candidat
 
 ## Compatibility and limits
 The single-successor schema is retained. Existing ambiguous legacy graphs need explicit reconciliation; rebuild reports skipped edges, never claims that the underlying conflicting graph is healthy. The stricter write/import contract is intentional. No benchmark improvement, formal proof, long-running stability claim, npm publication, or GitHub release is asserted here.
+
+## Selective dense retrieval
+A bounded exact scope path (at most 512 dimension-compatible eligible vectors) avoids building or consulting HNSW when the filter is sufficiently selective, including installations without USearch. The scan stops early for broad filters. Native index snapshots are keyed by vector dimension. The existing benchmark gains a 1% selectivity case; this candidate reports no measured speedup or recall change until execution. This is motivated by filter-aware planning (ACORN, https://arxiv.org/abs/2403.04871), not an implementation of ACORN or PathSeer. Cache invalidation follows SQLite data_version semantics (https://sqlite.org/pragma.html#pragma_data_version). 

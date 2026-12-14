@@ -281,15 +281,6 @@ export class TemporalRedirectIndex {
    * safe, and is what `verify` recommends when it finds the two disagree.
    */
   rebuild(): { entries: number; cycles: string[][]; skipped: number } {
-    const edges = this.store.db
-      .prepare(
-        `SELECT e.from_id, e.to_id, t.valid_from, t.recorded_at
-           FROM memory_edges e JOIN memory_nodes t ON t.id = e.to_id
-          WHERE e.kind = 'REPLACED_BY'
-          ORDER BY e.from_id, t.valid_from DESC, t.recorded_at DESC, e.to_id`,
-      )
-      .all() as { from_id: string; to_id: string; valid_from: string; recorded_at: string }[];
-
     const cycles: string[][] = [];
     let entries = 0;
     let skipped = 0;
@@ -297,35 +288,43 @@ export class TemporalRedirectIndex {
 
     try {
       this.store.db.transaction(() => {
+        const edges = this.store.db
+          .prepare(
+            `SELECT e.from_id, e.to_id, t.valid_from, t.recorded_at
+               FROM memory_edges e JOIN memory_nodes t ON t.id = e.to_id
+              WHERE e.kind = 'REPLACED_BY'
+              ORDER BY e.from_id, t.valid_from DESC, t.recorded_at DESC, e.to_id`,
+          )
+          .all() as { from_id: string; to_id: string; valid_from: string; recorded_at: string }[];
         this.store.db.exec("DELETE FROM memory_redirects");
         for (const edge of edges) {
-      if (sources.has(edge.from_id)) {
-        skipped++;
-        continue;
-      }
-      if (edge.from_id === edge.to_id) {
-        cycles.push([edge.from_id, edge.to_id]);
-        skipped++;
-        continue;
-      }
-      // Sequential insertion with the same cycle guard the write path uses: a rebuild must not
-      // import a cycle that the write path would have refused.
-      const cycle = this.findCycle(edge.from_id, edge.to_id);
-      if (cycle) {
-        cycles.push(cycle);
-        skipped++;
-        continue;
-      }
-      const result = this.add({
-        from_id: edge.from_id,
-        to_id: edge.to_id,
-        effective_at: edge.valid_from,
-        recorded_at: edge.recorded_at || edge.valid_from,
-      });
-      if (result.created) {
-        entries++;
-        sources.add(edge.from_id);
-      } else skipped++;
+          if (sources.has(edge.from_id)) {
+            skipped++;
+            continue;
+          }
+          if (edge.from_id === edge.to_id) {
+            cycles.push([edge.from_id, edge.to_id]);
+            skipped++;
+            continue;
+          }
+          // Sequential insertion with the same cycle guard the write path uses: a rebuild must not
+          // import a cycle that the write path would have refused.
+          const cycle = this.findCycle(edge.from_id, edge.to_id);
+          if (cycle) {
+            cycles.push(cycle);
+            skipped++;
+            continue;
+          }
+          const result = this.add({
+            from_id: edge.from_id,
+            to_id: edge.to_id,
+            effective_at: edge.valid_from,
+            recorded_at: edge.recorded_at || edge.valid_from,
+          });
+          if (result.created) {
+            entries++;
+            sources.add(edge.from_id);
+          } else skipped++;
         }
       }).immediate();
     } finally {

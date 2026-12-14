@@ -85,10 +85,11 @@ function benchSize(size: number, dims = 384, queriesCount = 20, topK = 10): void
   const queryVecs = Array.from({ length: queriesCount }, (_, i) => vectors.get(`v-${Math.floor((i * size) / queriesCount)}`)!);
   const allEligible = () => true;
   const halfEligible = (id: string) => Number(id.slice(2)) % 2 === 0;
+  const onePercentEligible = (id: string) => Number(id.slice(2)) % 100 === 0;
 
   console.log(`\n=== Dense ANN benchmark: N=${size.toLocaleString()}, dim=${dims}, queries=${queriesCount}, topK=${topK} ===`);
 
-  for (const [label, eligible] of [["unfiltered", allEligible], ["50%-filtered", halfEligible]] as const) {
+  for (const [label, eligible] of [["unfiltered", allEligible], ["50%-filtered", halfEligible], ["1%-filtered", onePercentEligible]] as const) {
     const exactTimes: number[] = [];
     const truths: string[][] = [];
     for (const q of queryVecs) {

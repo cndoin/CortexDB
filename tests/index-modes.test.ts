@@ -178,3 +178,35 @@ test("cold vectors decode on demand and LRU capacity counts distinct hashes", ()
   const uncached = new TieredVectors(ids, cold, 1, 0);
   assert.notEqual(uncached.get("a"), uncached.get("a"));
 });
+
+
+test("HNSW exact scoped fallback is complete for selective filters, including without the native addon", () => {
+  const vectors = new Map<string, Float32Array>();
+  for (let i = 0; i < 12000; i++) {
+    const theta = i / 12000 * Math.PI;
+    vectors.set(`v-${i}`, Float32Array.of(Math.cos(theta), Math.sin(theta)));
+  }
+  vectors.set("v-12000", Float32Array.of(1)); // matching filter, incompatible dimension
+  const query = Float32Array.of(1, 0);
+  const eligible = (id: string) => Number(id.slice(2)) % 100 === 0;
+  const expected = [...vectors].filter(([id, v]) => eligible(id) && v.length === query.length)
+    .map(([id, v]) => ({ id, score: v[0] }));
+  const hits = searchApproximate("hnsw", vectors, query, eligible, 10);
+  assert.deepEqual(hits, expected);
+  assert.deepEqual(searchApproximate("hnsw", vectors, query, () => false, 10), []);
+});
+
+test("HNSW uses separate native snapshots for different embedding dimensions", () => {
+  const vectors = new Map<string, Float32Array>();
+  for (let i = 0; i < 600; i++) {
+    const theta = i / 600 * Math.PI;
+    vectors.set(`two-${i}`, Float32Array.of(Math.cos(theta), Math.sin(theta)));
+    vectors.set(`three-${i}`, Float32Array.of(Math.cos(theta), Math.sin(theta), 0));
+  }
+  const a = searchApproximate("hnsw", vectors, Float32Array.of(1, 0), () => true, 10);
+  if (a === undefined) return; // optional native library
+  const b = searchApproximate("hnsw", vectors, Float32Array.of(1, 0, 0), () => true, 10);
+  assert.ok(b?.length);
+  assert.ok(a.every(hit => hit.id.startsWith("two-")));
+  assert.ok(b.every(hit => hit.id.startsWith("three-")));
+});
