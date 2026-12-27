@@ -1,0 +1,407 @@
+{
+  "chains": 12,
+  "replacements_per_chain": 4,
+  "distractors_per_chain": 3,
+  "exact_historical_checks": 48,
+  "old_topic_empty_checks": 48,
+  "exact_terminal_scoped_checks": 12,
+  "restart_receipts": 12,
+  "retired_leak_checks": 60,
+  "stats": {
+    "nodes": 96,
+    "live": 48,
+    "invalidated": 48,
+    "edges": 48,
+    "commits": 96
+  },
+  "aggregate": {
+    "auto": {
+      "terminal_recall_at_5": 0,
+      "terminal_top1": 0,
+      "distractor_returns": 36
+    },
+    "graph": {
+      "terminal_recall_at_5": 12,
+      "terminal_top1": 12,
+      "distractor_returns": 36
+    },
+    "routed": {
+      "terminal_recall_at_5": 12,
+      "terminal_top1": 12,
+      "distractor_returns": 36
+    },
+    "lexical": {
+      "terminal_recall_at_5": 0,
+      "terminal_top1": 0,
+      "distractor_returns": 36
+    },
+    "blended": {
+      "terminal_recall_at_5": 12,
+      "terminal_top1": 12,
+      "distractor_returns": 36
+    }
+  },
+  "rows": [
+    {
+      "chain": 0,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 1,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 2,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 3,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 4,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 5,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 6,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 7,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 8,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 9,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 10,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    },
+    {
+      "chain": 11,
+      "mode_results": {
+        "auto": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 3
+        },
+        "graph": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "routed": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        },
+        "lexical": {
+          "terminal_rank": null,
+          "returned_distractors": 3,
+          "returned_count": 5
+        },
+        "blended": {
+          "terminal_rank": 1,
+          "returned_distractors": 3,
+          "returned_count": 4
+        }
+      }
+    }
+  ],
+  "elapsed_s": 3.527
+}

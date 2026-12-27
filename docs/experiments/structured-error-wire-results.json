@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "compiled": true,
+  "transports": [
+    "typescript-stdio",
+    "python-rest",
+    "typescript-mcp-http",
+    "stateless-mcp-http-wire"
+  ],
+  "keyedReplayAfterEachRestart": true,
+  "strictConflict": true,
+  "keyMismatch": true,
+  "invalidKey": true,
+  "candidateDecision": true,
+  "legacyUnknown": true,
+  "newCommitCount": 2,
+  "dbIntegrity": true,
+  "modelCalls": 0,
+  "previousSdkCompatibilityChecked": true
+}

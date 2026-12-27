@@ -84,7 +84,8 @@ submitted text. Existing databases erased by older versions can still contain
 legacy digests: a confirmed erasure of that same ID again clears its retained
 fingerprints and reports `receipt_fingerprints_scrubbed` even when the node is
 already absent. Read-only operations do not rewrite legacy databases or
-backups. Historical copies, WAL/filesystem retention, and exports remain
+backups. Use the [read-only aggregate privacy audit](local-operations.md#audit-erased-write-receipt-fingerprints-read-only) to identify whether legacy erased digests still need review.
+Historical copies, WAL/filesystem retention, and exports remain
 outside the logical erasure guarantee. A retry after a screening-policy
 change may conflict rather than create a duplicate. MCP writes are recorded as
 `AI_INFERRED`; a client-supplied source cannot assign itself `USER_STATED`

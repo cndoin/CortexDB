@@ -193,6 +193,9 @@ class TestRetryingAgainstARealServer(unittest.TestCase):
         self.assertEqual(limited.status, 429)
         self.assertGreater(limited.retry_after_ms, 0, "a wait must say how long")
         self.assertEqual(limited.limit, 2)
+        self.assertEqual(limited.code, "rate_limited")
+        self.assertEqual(limited.outcome, "rejected")
+        self.assertEqual(limited.recovery, "bounded_backoff")
 
 
 if __name__ == "__main__":

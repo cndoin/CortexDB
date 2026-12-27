@@ -3,7 +3,7 @@
  *
  * The properties under test are about the DECISION PROCEDURE, not about retrieval:
  *
- *   PRECEDENCE      a block beats a confirm beats an undecidable beats an allow, regardless of rule order.
+ *   PRECEDENCE      a block beats an undecidable beats a confirm beats an allow, regardless of rule order.
  *   SCOPE           an unset dimension matches everything, and a scoped rule cannot be assumed to apply to
  *                   a request that never named the dimension.
  *   HONESTY         a rule that cannot be evaluated makes the verdict UNDECIDED, never ALLOW -- but only
@@ -162,6 +162,38 @@ describe("undecidable rules", () => {
       [rule({ id: "prose", text: "deploying should be reviewed", effect: "confirm", severity: "warn" })],
     );
     assert.equal(decision.verdict, "UNDECIDED");
+  });
+
+  it("does not issue a confirmation token while another potentially blocking policy is unevaluated", () => {
+    const request = { action: "deploy billing", now: NOW };
+    const confirm = rule({ id: "confirm", text: "review deploy", severity: "warn", effect: "confirm", antiPattern: "deploy" });
+    const prose = rule({ id: "prose", text: "never deploy without legal approval", effect: "block" });
+    const corrupt = rulesFromMemories([makeNode({
+      id: "corrupt", content: "invalid managed policy text", topic: MANAGED_POLICY_TOPIC,
+      is_guardrail: true, valid_from: "2026-01-01T00:00:00Z",
+    })], NOW);
+    assert.equal(corrupt.length, 1);
+    for (const unchecked of [prose, { ...prose, effect: "confirm" as const }, corrupt[0]]) {
+      for (const policies of [[unchecked, confirm], [confirm, unchecked]]) {
+        const result = evaluatePolicy(request, policies);
+        assert.equal(result.verdict, "UNDECIDED");
+        assert.equal(result.confirmation, undefined);
+        assert.match(result.summary, new RegExp(unchecked.id));
+        assert.equal(result.fired.some(fired => fired.id === confirm.id), true);
+      }
+    }
+    const advisory = evaluatePolicy(request, [confirm, { ...prose, effect: "warn", severity: "info" }]);
+    assert.equal(advisory.verdict, "REQUIRE_CONFIRMATION");
+    assert.ok(advisory.confirmation);
+  });
+
+  it("reports only mechanical evaluation, not prose advisory review", () => {
+    const result = evaluatePolicy({ action: "deploy", now: NOW }, [
+      rule({ id: "warn", text: "prefer a maintenance window", effect: "warn", severity: "info" }),
+    ]);
+    assert.equal(result.verdict, "ALLOW");
+    assert.equal(result.evaluated, false);
+    assert.match(result.summary, /no applicable rule is mechanically enforceable/);
   });
 
   it("prefers a fired block rule over an undecidable one", () => {

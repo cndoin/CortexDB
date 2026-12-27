@@ -1,0 +1,57 @@
+{
+  "scenario": "cycle",
+  "metrics": {
+    "wireCalls": 10
+  },
+  "result": {
+    "outcomes": [
+      {
+        "body": {
+          "id": 4,
+          "created": true,
+          "commit": {
+            "id": 10,
+            "hash": "000010-f6800b85"
+          },
+          "interpretation": "the edge was created"
+        },
+        "error": false
+      },
+      {
+        "body": {
+          "id": 3,
+          "created": true,
+          "commit": {
+            "id": 9,
+            "hash": "000009-951c2a09"
+          },
+          "interpretation": "the edge was created"
+        },
+        "error": false
+      }
+    ],
+    "edgeRows": [
+      {
+        "from_id": "mem_bee89372-8857-49f8-8fe1-d555a730753d",
+        "to_id": "mem_e74d96fc-df5f-405c-94ff-de9c326d859c"
+      },
+      {
+        "from_id": "mem_e74d96fc-df5f-405c-94ff-de9c326d859c",
+        "to_id": "mem_bee89372-8857-49f8-8fe1-d555a730753d"
+      }
+    ],
+    "redirectRows": [
+      {
+        "from_id": "mem_bee89372-8857-49f8-8fe1-d555a730753d",
+        "to_id": "mem_e74d96fc-df5f-405c-94ff-de9c326d859c"
+      },
+      {
+        "from_id": "mem_e74d96fc-df5f-405c-94ff-de9c326d859c",
+        "to_id": "mem_bee89372-8857-49f8-8fe1-d555a730753d"
+      }
+    ],
+    "expected": "one succeeds, opposite cycle rolls back",
+    "passed": false
+  },
+  "failure": null
+}

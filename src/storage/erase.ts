@@ -37,6 +37,7 @@ import { embeddingKey } from "../engine/embedder.js";
 import type { Database } from "better-sqlite3";
 import { decryptText, isEncrypted } from "./encryption.js";
 import { verifyEmbeddingKey } from "./embedding-encryption.js";
+import { reconcileRedirectSource, redirectPredecessors } from "./redirect-coordinates.js";
 
 /** Keep the request key reserved without retaining a verifier for erased text. */
 export const ERASED_WRITE_FINGERPRINT = "privacy-erased";
@@ -197,6 +198,7 @@ export function eraseFacts(
         // useless for proving that a specific request was honoured.
         digestParts.push(`${id}:${nowIso}`);
 
+        const predecessors = redirectPredecessors(db,id);
         deleteFts?.run(id);
         deleteRedirects.run(id, id);
         const operations = readOps.all(id) as { before_json: string | null; after_json: string | null }[];
@@ -222,6 +224,9 @@ export function eraseFacts(
         scrubRequestFingerprints(id);
         clearCandidate?.run(id);
         deleteNode.run(id);
+        // Erasing the newest successor may leave a historical branch in the
+        // graph. Restore the matching derived redirect inside the same erase.
+        for (const predecessor of predecessors) reconcileRedirectSource(db,predecessor);
         versionsRemoved++;
       }
 

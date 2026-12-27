@@ -6,6 +6,7 @@ import { screenForStorage } from "../engine/redact.js";
 import { decryptText, encryptText } from "./encryption.js";
 import type { MemoryService } from "./service.js";
 import { CandidateDecisionConflict } from "./operation-errors.js";
+import { canonicalInstant } from "../engine/temporal.js";
 
 type State = "pending" | "approved" | "rejected";
 type Entry = {
@@ -30,7 +31,15 @@ function evidenceFor(value: unknown, now: number): Evidence[] {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Every evidence record must be an object");
     const { kind, ref, at } = item as Partial<Evidence>;
     if (kind !== "test" && kind !== "commit" && kind !== "user" && kind !== "runtime") throw new Error("Invalid evidence kind");
-    const when = at === undefined ? now : typeof at === "string" ? Date.parse(at) : NaN;
+    // Validate the original caller timestamp before Date.parse can roll an
+    // impossible date forward or interpret a zone-less clock in the host TZ.
+    let when = now;
+    if (at !== undefined) {
+      when = NaN;
+      if (typeof at === "string") {
+        try { when = Date.parse(canonicalInstant(at)); } catch { /* preserve the evidence-specific refusal below */ }
+      }
+    }
     if (!Number.isFinite(when) || when > now) throw new Error("Evidence date must be a valid instant no later than now");
     return { kind, ref: text(ref, "evidence.ref", 1024), at: new Date(when).toISOString() };
   });

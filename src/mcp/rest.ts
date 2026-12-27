@@ -40,7 +40,8 @@ import { CORE_TOOLS } from "./tools.js";
 import type { TenantAccess } from "./tenancy.js";
 import type { HandlerContext } from "./handlers.js";
 import { prepareTokenizer } from "../engine/local-tokenizer.js";
-import { StrictReplacementConflict, CandidateDecisionConflict } from "../storage/operation-errors.js";
+import { knownRejection } from "./error-response.js";
+import { operationErrorInfoSchema, rejectionInfo } from "./error-contract.js";
 
 /** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
 export const REST_ROUTES = [
@@ -64,6 +65,7 @@ export const REST_ROUTES = [
  */
 export function openApiDocument(options: { version?: string } = {}): Record<string, unknown> {
   const paths: Record<string, unknown> = {};
+  const errorEnvelope = { "application/json": { schema: { $ref: "#/components/schemas/CortexErrorEnvelope" } } };
   for (const route of REST_ROUTES) {
     const entry = (paths[route.path] ?? {}) as Record<string, unknown>;
     const schema = route.tool === "memory_search" || route.tool === "memory_context"
@@ -90,21 +92,22 @@ export function openApiDocument(options: { version?: string } = {}): Record<stri
               // The list below is every status `clientErrorStatus` can produce plus the two the request path emits
               // directly, which is why it is written beside the router rather than in a separate spec file: the whole
               // point of generating the document from the route table is that the two cannot disagree.
-              "400": { description: "The request body or its fields were invalid" },
+              "400": { description: "Invalid request or write-key conflict. Only recognized error_info proves rejection.", content: errorEnvelope },
               "401": { description: "A bearer token is required and was missing or wrong" },
               "403": { description: "Request origin or project access was denied" },
               "404": { description: "No route matches this path and method combination" },
               "405": { description: "The path exists but not for this method" },
               ...(route.tool === "memory_write" ? {
-                "409": { description: "Strict correction predecessor is no longer eligible; refresh current memory before deciding whether to retry. No correction was committed." },
+                "409": { description: "Strict correction predecessor is no longer eligible; refresh current memory before deciding whether to retry. No correction was committed.", content: errorEnvelope },
               } : route.tool === "memory_manage" ? {
-                "409": { description: "The candidate already has the opposite final review decision; refresh its state. No new decision was committed." },
+                "409": { description: "The candidate already has the opposite final review decision; refresh its state. No new decision was committed.", content: errorEnvelope },
               } : {}),
               "413": { description: "The request body exceeded maxBodyBytes" },
               "429": {
                 description:
                   "The client is over its request allowance. The request was NOT executed; retry after retry_after_ms. " +
                   "Headers: Retry-After (seconds), X-RateLimit-Limit, X-RateLimit-Remaining.",
+                content: errorEnvelope,
                 headers: {
                   "retry-after": {
                     description: "Whole seconds until at least one request is available",
@@ -116,7 +119,8 @@ export function openApiDocument(options: { version?: string } = {}): Record<stri
                   },
                 },
               },
-              "503": { description: "The per-request deadline expired before the handler returned" },
+              "500": { description: "Unexpected server failure; mutation outcome may be unknown", content: errorEnvelope },
+              "503": { description: "Queue admission refusal (known error_info) or deadline expiration (outcome may be unknown)", content: errorEnvelope },
             },
           }),
     };
@@ -138,6 +142,13 @@ export function openApiDocument(options: { version?: string } = {}): Record<stri
     servers: [{ url: "/", description: `API version ${API_VERSION}` }],
     paths,
     components: {
+      schemas: {
+        CortexErrorEnvelope: {
+          type: "object", required: ["error"],
+          properties: { error: { type: "string" }, error_info: operationErrorInfoSchema() },
+          additionalProperties: true,
+        },
+      },
       securitySchemes: {
         bearer: { type: "http", scheme: "bearer" },
       },
@@ -277,13 +288,8 @@ async function readBody(req: IncomingMessage, maxBytes: number): Promise<string>
  * would hide a bug from the caller and from the logs.
  */
 function clientErrorStatus(error: Error): number | undefined {
-  // A strict replacement is an atomic compare-and-correct operation. A stale,
-  // missing, archived or otherwise ineligible predecessor is a state conflict,
-  // not a server outage. Use the domain type, never a substring of the message:
-  // unexpected receipt/SQLite failures must remain opaque server errors.
-  if (error instanceof StrictReplacementConflict || error instanceof CandidateDecisionConflict) return 409;
   const explicit = (error as { statusCode?: number }).statusCode;
-  if (typeof explicit === "number") return explicit;
+  if (typeof explicit === "number" && Number.isInteger(explicit) && explicit >= 400 && explicit <= 599) return explicit;
 
   const message = error.message ?? "";
   // The shapes the handlers actually produce, verified against their source rather than imagined:
@@ -312,11 +318,7 @@ function clientErrorStatus(error: Error): number | undefined {
     /\bunknown metadata key\b/i.test(message) ||
     /\bline \d+ has type\b/i.test(message) ||
     /\brefuses\b/i.test(message) ||
-    /\bcannot be set on write\b/i.test(message) ||
-    // These are exact caller-input errors. Returning 500 invites unsafe
-    // retries and obscures the idempotency key conflict.
-    message === "Invalid request_id" ||
-    message === "request_id already used with different input";
+    /\bcannot be set on write\b/i.test(message);
 
   return isValidation ? 400 : undefined;
 }
@@ -371,13 +373,14 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       try {
         await route(req, res, abort.signal);
       } catch (error) {
-        const thrown = error as Error;
-        const status = clientErrorStatus(thrown) ?? 500;
+        const thrown = error instanceof Error ? error : undefined;
+        const rejected = knownRejection(thrown);
+        const status = rejected?.status ?? (thrown ? clientErrorStatus(thrown) : undefined) ?? 500;
         // A 5xx does not echo the message, because an unexpected throw can contain a file path or a query. A 4xx
         // does, because the caller needs to know which field was wrong.
         if (thrown instanceof WorkQueueFull) res.setHeader("retry-after", "1");
-        const message = status >= 500 && !(thrown instanceof WorkQueueFull) ? "internal error" : thrown.message;
-        if (!res.writableEnded) send(res, status, { error: message });
+        const message = status >= 500 && !(thrown instanceof WorkQueueFull) ? "internal error" : (thrown?.message ?? "internal error");
+        if (!res.writableEnded) send(res, status, { error: message, ...(rejected && { error_info: rejected.info }) });
       } finally {
         clearTimeout(timer);
       }
@@ -482,6 +485,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
           .end(
             JSON.stringify({
               error: "rate limited",
+              error_info: rejectionInfo("rate_limited"),
               limit: decision.limit,
               retry_after_ms: decision.retryAfterMs,
               interpretation:

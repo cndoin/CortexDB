@@ -82,6 +82,8 @@ class TestResponseIntegrity(unittest.TestCase):
             with self.assertRaises(CortexDBError) as caught:
                 client.write("synthetic fact")
             self.assertEqual(caught.exception.status, 0)
+            self.assertEqual(caught.exception.outcome, "unknown")
+            self.assertEqual(caught.exception.recovery, "verify_outcome")
             self.assertIn(reason, caught.exception.message.lower())
             self.assertIn("outcome", caught.exception.message.lower())
             self.assertIn("unknown", caught.exception.message.lower())
@@ -156,6 +158,73 @@ class TestResponseIntegrity(unittest.TestCase):
             self.assertEqual(caught.exception.message, message)
             self.assertEqual(len(received), 1)
             self.assertTrue(received[0][1]["strict_replaces"])
+
+    def test_versioned_rejection_metadata_is_conservative(self):
+        message = "strict_replaces predecessor: predecessor already invalidated"
+        info = {"version": 1, "code": "strict_replacement_conflict",
+                "outcome": "rejected", "recovery": "refresh_state"}
+        cases = [
+            (409, {"error": message, "error_info": info}, True),
+            (409, {"error": message}, False),
+            (500, {"error": message, "error_info": info}, False),
+            (409, {"error": message, "error_info": {**info, "version": True}}, False),
+            (409, {"error": message, "error_info": {**info, "version": 2}}, False),
+            (409, {"error": message, "error_info": {**info, "code": "candidate_decision_conflict"}}, False),
+            (409, {"error": message, "error_info": {**info, "recovery": "bounded_backoff"}}, False),
+            (409, {"error": message, "error_info": {**info, "outcome": "unknown"}}, False),
+        ]
+        for status, payload, known in cases:
+            with self.subTest(status=status, payload=payload), response_server(json.dumps(payload).encode(), status=status) as (client, received):
+                with self.assertRaises(CortexDBError) as caught:
+                    client.write("synthetic correction", replaces=["predecessor"], request_id="once", strict_replaces=True)
+                error = caught.exception
+                self.assertEqual(error.status, status)
+                self.assertEqual(error.message, message)
+                self.assertEqual(error.code, info["code"] if known else None)
+                self.assertEqual(error.outcome, "rejected" if known else "unknown")
+                self.assertEqual(error.recovery, "refresh_state" if known else "verify_outcome")
+                self.assertEqual(len(received), 1)
+
+    def test_wrong_operation_or_truncated_error_never_proves_rejection(self):
+        info = {"version": 1, "code": "strict_replacement_conflict", "outcome": "rejected", "recovery": "refresh_state"}
+        response = json.dumps({"error": "synthetic conflict", "error_info": info}).encode()
+        for truncated in (False, True):
+            with response_server(response, status=409, content_length=len(response)+10 if truncated else None) as (client, received):
+                with self.assertRaises(CortexDBError) as caught:
+                    if truncated:
+                        client.write("synthetic correction", replaces=["old"], strict_replaces=True)
+                    else:
+                        client.search("synthetic")
+                self.assertEqual(caught.exception.outcome, "unknown")
+                self.assertEqual(len(received), 1)
+
+    def test_non_json_or_duplicate_error_metadata_is_not_proof(self):
+        info = {"version": 1, "code": "strict_replacement_conflict", "outcome": "rejected", "recovery": "refresh_state"}
+        raw = json.dumps({"error": "synthetic conflict", "error_info": info}).encode()
+        for body in (raw[:-1] + b',"extra":NaN}', raw[:-1] + b',"error":"duplicate"}',
+                     raw.replace(b"synthetic conflict", b"synthetic \xff conflict")):
+            with response_server(body, status=409) as (client, received):
+                with self.assertRaises(CortexDBError) as caught:
+                    client.write("synthetic correction", replaces=["old"], strict_replaces=True)
+                self.assertEqual(caught.exception.outcome, "unknown")
+                self.assertEqual(len(received), 1)
+
+    def test_generic_503_and_rate_limit_vs_known_admission_rejection(self):
+        for status, code, include, known in ((503, "request_queue_full", True, True),
+                                               (503, "request_queue_full", False, False),
+                                               (429, "rate_limited", True, True),
+                                               (429, "rate_limited", False, False)):
+            info = {"version": 1, "code": code, "outcome": "rejected", "recovery": "bounded_backoff"}
+            response = {"error": "synthetic rejection"}
+            if include:
+                response["error_info"] = info
+            with self.subTest(code=code, include=include), response_server(json.dumps(response).encode(), status=status) as (client, received):
+                with self.assertRaises(CortexDBError) as caught:
+                    client.write("synthetic")
+                self.assertEqual(caught.exception.outcome, "rejected" if known else "unknown")
+                self.assertEqual(caught.exception.recovery, "bounded_backoff" if known else "verify_outcome")
+                self.assertEqual(isinstance(caught.exception, RateLimited), status == 429)
+                self.assertEqual(len(received), 1)
 
     def test_http_error_status_survives_incomplete_body(self):
         with response_server(b'{"error":', status=400, content_length=100) as (client, received):

@@ -193,3 +193,59 @@ it("blocks a backup if an erased ID has been reintroduced as a live row", async 
     } finally { service.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+it("does not invent previous node text from the current row, and preserves legitimate redacted after-images", async () => {
+  const dir = fixture();
+  try {
+    const path = join(dir, "source.db"), rejected = join(dir, "rejected.db");
+    const service = new MemoryService({ dbPath: path, redactLedgerContent: true, fullTextIndex: false });
+    try {
+      const initial = service.upsert({ id: "text", content: "synthetic original value" });
+      const changed = service.upsert({ id: "text", content: "synthetic replacement value" });
+      const later = service.upsert({ id: "later", content: "must not be reverted on refusal" });
+      const db = service.store.db;
+      const op = db.prepare("SELECT before_json,after_json FROM commit_ops WHERE commit_id=? AND seq=0")
+        .get(changed.commit.id) as { before_json: string; after_json: string };
+      assert.equal(JSON.parse(op.before_json).content, initial.node.content);
+      assert.equal(Object.hasOwn(JSON.parse(op.after_json), "content"), false);
+      assert.equal(inspectDatabase(path).ok, true);
+
+      // Only the prior content is missing. Everything else (incl. prior
+      // created_commit/validity and valid redacted after-image) is intact.
+      const missingText = JSON.parse(op.before_json);
+      delete missingText.content;
+      db.prepare("UPDATE commit_ops SET before_json=? WHERE commit_id=? AND seq=0")
+        .run(JSON.stringify(missingText), changed.commit.id);
+      assert.equal(inspectDatabase(path).ok, false);
+      assert.match(inspectDatabase(path).issues.join("; "), /rollback image is inconsistent/);
+      assert.throws(() => service.store.rollbackCandidates(changed.commit.id), /invalid rollback operation image/);
+      assert.throws(() => service.rollback(changed.commit.id), /invalid rollback operation image/);
+      assert.equal(service.store.getNode("text")?.content, changed.node.content);
+      assert.equal(service.store.getNode("text")?.created_commit, changed.commit.id);
+      assert.equal(service.store.getNode("later")?.content, later.node.content);
+      assert.equal(service.log(10).find(e => e.id === later.commit.id)?.reverted, 0);
+      assert.equal(cli("db-backup", rejected, "--db", path).status, 1);
+      assert.equal(existsSync(rejected), false);
+
+      // Format-1 stores remain structurally readable / backupable, but old
+      // incomplete content cannot support exact undo. No newer edit is lost.
+      db.prepare("UPDATE memory_commits SET rollback_format=1 WHERE id=?").run(changed.commit.id);
+      assert.equal(inspectDatabase(path).ok, true);
+      assert.throws(() => service.store.rollbackCandidates(changed.commit.id), /incomplete legacy before-image/);
+      assert.throws(() => service.rollback(changed.commit.id), /incomplete legacy before-image/);
+      assert.equal(service.store.getNode("text")?.content, changed.node.content);
+      assert.equal(service.store.getNode("later")?.content, later.node.content);
+      assert.equal(service.log(10).find(e => e.id === later.commit.id)?.reverted, 0);
+
+      // A genuine complete prior image works for old format and a redacted
+      // after-image. This is an exact restoration, not a forced refusal.
+      db.prepare("UPDATE commit_ops SET before_json=? WHERE commit_id=? AND seq=0")
+        .run(op.before_json, changed.commit.id);
+      assert.equal(service.rollback(changed.commit.id).undone, 2);
+      assert.equal(service.store.getNode("text")?.content, initial.node.content);
+      assert.equal(service.store.getNode("text")?.created_commit, initial.commit.id);
+      assert.equal(service.store.getNode("later"), undefined);
+      assert.equal(inspectDatabase(path).ok, true);
+    } finally { service.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

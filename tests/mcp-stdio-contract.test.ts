@@ -319,3 +319,40 @@ it("stdio discovery does not advertise an unavailable write end-time, and legacy
     assert.match(core.description ?? "", /invalidate/);
   } finally { await client.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+it("stdio preserves old text errors and adds real typed rejection receipts across restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cortex-mcp-structured-errors-"));
+  let first = connect(dir, false);
+  let second: ReturnType<typeof connect> | undefined;
+  try {
+    await first.ready;
+    const seeded = await call(first.client,"memory_write",{content:"Synthetic predecessor",request_id:"seed"});
+    assert.equal(seeded.error,false);
+    await new Promise(resolve=>setTimeout(resolve,5));
+    const correction = {content:"Synthetic correction",request_id:"correction",strict_replaces:true,replaces:[seeded.body.id]};
+    const winner = await call(first.client,"memory_write",correction);
+    assert.equal(winner.error,false);
+    const stats = await call(first.client,"memory_stats",{});
+    const stale = await first.client.callTool({name:"memory_write",arguments:{...correction,request_id:"loser",content:"Synthetic loser"}});
+    assert.equal(stale.isError,true);
+    const payload = JSON.parse((stale.content as {type:string;text:string}[])[0]!.text);
+    assert.match(payload.error,/predecessor already invalidated/);
+    assert.deepEqual(payload.error_info,{version:1,code:"strict_replacement_conflict",outcome:"rejected",recovery:"refresh_state"});
+    assert.deepEqual(stale.structuredContent,payload);
+    await first.client.close();
+    second=connect(dir,false);await second.ready;
+    assert.deepEqual(await call(second.client,"memory_write",correction),winner);
+    const wrong=await call(second.client,"memory_write",{...correction,content:"Different synthetic correction"});
+    assert.equal(wrong.error,true);
+    assert.equal(wrong.body.error,"request_id already used with different input");
+    assert.deepEqual(wrong.body.error_info,{version:1,code:"write_request_key_conflict",outcome:"rejected",recovery:"inspect_request_key"});
+    const invalid=await call(second.client,"memory_write",{content:"Synthetic invalid key",request_id:"has space"});
+    assert.equal(invalid.error,true);
+    assert.equal(invalid.body.error_info.code,"invalid_write_request_id");
+    assert.deepEqual(await call(second.client,"memory_stats",{}),stats);
+  }finally{
+    await second?.client.close();
+    await first.client.close();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});

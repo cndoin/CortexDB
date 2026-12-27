@@ -1,0 +1,38 @@
+{
+  "scenario": "nested-link",
+  "metrics": {
+    "wireCalls": 3
+  },
+  "result": {
+    "writeResult": {
+      "body": {
+        "id": "mem_34a15fb0-b411-433f-bddb-99bb6c7b0d98",
+        "content": "Synthetic C",
+        "valid_from": "2026-12-27T14:33:34.965Z",
+        "memory_type": "SEMANTIC",
+        "superseded": [],
+        "source": "AI_INFERRED",
+        "commit": {
+          "id": 3,
+          "hash": "000003-7d6f6a47"
+        }
+      },
+      "error": false
+    },
+    "edgeRows": [
+      {
+        "from_id": "mem_34a15fb0-b411-433f-bddb-99bb6c7b0d98",
+        "to_id": "mem_151d515c-bb33-4362-a057-993f3ad24a9a"
+      }
+    ],
+    "redirectRows": [
+      {
+        "from_id": "mem_34a15fb0-b411-433f-bddb-99bb6c7b0d98",
+        "to_id": "mem_151d515c-bb33-4362-a057-993f3ad24a9a"
+      }
+    ],
+    "expected": "one edge and matching redirect",
+    "passed": true
+  },
+  "failure": null
+}

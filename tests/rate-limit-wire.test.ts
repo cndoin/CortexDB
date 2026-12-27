@@ -102,6 +102,7 @@ describe("an exhausted allowance answers 429 with what a client needs", () => {
     const refused = await search(base, "tok");
     assert.equal(refused.status, 429);
     assert.equal(refused.body.error, "rate limited");
+    assert.deepEqual(refused.body.error_info, {version:1,code:"rate_limited",outcome:"rejected",recovery:"bounded_backoff"});
     assert.equal(refused.body.limit, 3);
     assert.ok(typeof refused.body.retry_after_ms === "number" && (refused.body.retry_after_ms as number) > 0);
   });

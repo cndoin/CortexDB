@@ -15,11 +15,13 @@
  * because an agent that reads the JSON and stops there must still not conclude it was approved.
  */
 
+import { InvalidWriteRequestId } from "../storage/operation-errors.js";
 import { DENSE_INDEX_MODES, type DenseIndexMode } from "../engine/dense-index.js";
 import { workerSearch } from "./search-pool.js";
 import { RATED_ROUTE_PATHS, recordRouteFeedback, type RatedRoutePath } from "../storage/route-feedback.js";
 import { readEntities, saveEntities } from "../storage/entity-directory.js";
 import { detectFactConflicts } from "../engine/conflict.js";
+import { canonicalInstant } from "../engine/temporal.js";
 import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
 import { isHistoricallyEligible } from "../engine/historical-retrieval.js";
 import { RETRIEVAL_MODES, type RetrievalMode } from "../engine/router.js";
@@ -108,9 +110,13 @@ const optionalInstant = (input: Record<string, unknown>, field: string): number 
     return raw;
   }
 
-  const parsed = Date.parse(String(raw));
-  if (!Number.isFinite(parsed)) throw new Error(`${field} must be an ISO-8601 instant or epoch milliseconds`);
-  return parsed;
+  // Use the same strict calendar/zone contract as validity writes. A bare
+  // date is UTC; a full date-time must identify its offset. Never coerce
+  // arbitrary request values or let Date.parse normalise an impossible date.
+  if (typeof raw === "string") {
+    try { return Date.parse(canonicalInstant(raw)); } catch { /* field-specific error below */ }
+  }
+  throw new Error(`${field} must be an ISO-8601 instant (with Z or offset for date-times) or epoch milliseconds`);
 };
 
 const edgeKinds = (input: Record<string, unknown>, field = "kinds"): EdgeKind[] | undefined => {
@@ -291,7 +297,10 @@ function validateWriteInput(input: Record<string, unknown>): void {
   if (input.is_guardrail !== undefined && typeof input.is_guardrail !== "boolean") {
     throw new Error("is_guardrail must be a boolean");
   }
-  for (const key of ["request_id", "topic", "session_id", "memory_type"] as const) {
+  if (input.request_id !== undefined && typeof input.request_id !== "string") {
+    throw new InvalidWriteRequestId("request_id must be a string");
+  }
+  for (const key of ["topic", "session_id", "memory_type"] as const) {
     if (input[key] !== undefined && typeof input[key] !== "string") throw new Error(key + " must be a string");
   }
   if (input.memory_type !== undefined && !Object.hasOwn(TYPE_PROFILES, input.memory_type as string)) {
@@ -433,7 +442,7 @@ export const verify: ToolHandler = async (input, { service, now }) => {
       decision.verdict === "DENY"
         ? "Do not run this. The fired rules name the violation and the matched text."
         : decision.verdict === "REQUIRE_CONFIRMATION"
-          ? "A human must confirm this exact action. The token is bound to it: a token issued for one action cannot authorise another."
+          ? "A human must independently confirm this exact action. The action-bound token is correlation metadata only, not execution authorization or evidence of approval."
           : decision.verdict === "UNDECIDED"
             ? "NOT approved. A rule that could have prevented this action could not be evaluated mechanically."
             : "No applicable rule fired. This is the absence of a match, not a proof of safety.",

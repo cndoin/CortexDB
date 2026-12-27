@@ -23,3 +23,20 @@ export class CandidateDecisionConflict extends Error {
     this.name = "CandidateDecisionConflict";
   }
 }
+
+/** A durable write key is already committed to different sanitized input.
+ * The new attempt was refused, but its previous operation may have succeeded.
+ */
+export class WriteRequestKeyConflict extends Error {
+  constructor() {
+    super("request_id already used with different input");
+    this.name = "WriteRequestKeyConflict";
+  }
+}
+
+export class InvalidWriteRequestId extends Error {
+  constructor(message = "Invalid request_id") {
+    super(message);
+    this.name = "InvalidWriteRequestId";
+  }
+}

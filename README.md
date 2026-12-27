@@ -370,6 +370,8 @@ longer exists.
 
 ```bash
 node dist/cli.js db-check --db ./memory.db
+# Optional read-only aggregate check of legacy erased-request digests
+node dist/cli.js db-privacy-check --db ./memory.db
 node dist/cli.js db-checkpoint --db ./memory.db
 node dist/cli.js db-backup ./memory-snapshot.db --db ./memory.db
 node dist/cli.js db-restore ./memory-snapshot.db --db ./restored.db
@@ -395,7 +397,11 @@ mode for the Playwright suite.
 The SQLite migration adds explicit rollback markers and rebuilds the FTS index from
 stored text. New batch commits record each change, and rollback rejects older commits
 whose logs do not contain enough information to restore nodes and links exactly.
-Keep a database backup if you need to restore a point before one of those commits.
+A prior node image must retain the previous text (plain or sealed); a missing
+prior text is not reconstructed from the current row. An intentionally redacted
+after-image is still valid. Modern incomplete undo images fail integrity and
+backup admission; an older readable ledger may instead refuse exact rollback.
+Keep a verified database backup if you need to restore a point before one of those commits.
 
 | Setting | Behavior |
 |---|---|
@@ -482,7 +488,9 @@ The tool descriptions state what the engine **cannot** do. `memory_reinforce` sa
 
 ### Executable guardrails
 
-Context injection is advice. `memory_verify` is an interlock:
+Context injection is advice. `memory_verify` provides a decision for a host interlock, not permission to execute.
+A `REQUIRE_CONFIRMATION` token is action-bound correlation metadata only; CortexDB has no approval/execute endpoint
+that consumes it. The guard hook denies this verdict pending independent operator review:
 
 ```jsonc
 // call
@@ -641,11 +649,11 @@ const packed = await cortex.context("billing timeout", { maxTokens: 800 });
 const check = await cortex.verify("git push --force origin main");
 if (check.verdict === "DENY") throw new Error(check.interpretation);
 
-// Errors are typed, because a refused write and a dead socket need different handling.
+// A tool-level error is not by itself proof that nothing was written.
 try {
   await cortex.write({ content: "" });
 } catch (error) {
-  if (error instanceof ToolError) console.error("refused:", error.message);
+  if (error instanceof ToolError) console.error(error.code, error.outcome, error.recovery, error.message);
 }
 ```
 

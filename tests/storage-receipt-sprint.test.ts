@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { MemoryService } from "../src/storage/service.js";
-import { inspectDatabase } from "../src/storage/maintenance.js";
+import { copyDatabase, inspectDatabase } from "../src/storage/maintenance.js";
+import { ERASED_WRITE_FINGERPRINT } from "../src/storage/erase.js";
 import { validWriteReceipt } from "../src/storage/store.js";
 
 const cli = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", "src/cli-entry.ts", ...args],
@@ -107,4 +108,36 @@ it("refuses a receipt detached from its originating node write, including valid 
     assert.equal(cli("db-backup", join(dir,"bad.db"), "--db", source).status, 1);
     assert.equal(existsSync(join(dir,"bad.db")), false);
   } finally { service.close(); rmSync(dir,{recursive:true,force:true}); }
+});
+
+it("refuses a malformed receipt fingerprint instead of blessing a broken retry or backup", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cortex-receipt-fingerprint-"));
+  const source = join(dir, "source.db"), backup = join(dir, "backup.db");
+  const service = new MemoryService({ dbPath: source });
+  try {
+    const input = { id: "synthetic", content: "synthetic receipt fact", request_id: "once" };
+    const written = service.upsert(input);
+    const original = service.store.writeRequest("once")!;
+    const mutate = service.store.db.prepare("UPDATE memory_write_requests SET fingerprint=? WHERE request_id='once'");
+    for (const corrupt of [ERASED_WRITE_FINGERPRINT, "invalid-shape", "a".repeat(64) + "\n",
+      "G".repeat(64), Buffer.from("a".repeat(64))]) {
+      mutate.run(corrupt);
+      assert.throws(() => service.upsert(input), /Stored idempotent write receipt is invalid/);
+      assert.equal(service.stats().commits, 1);
+      assert.equal(inspectDatabase(source).ok, false);
+      assert.match(inspectDatabase(source).issues.join("; "), /receipt fingerprint is invalid/);
+      await assert.rejects(copyDatabase(source, backup), /receipt fingerprint is invalid/);
+      assert.equal(existsSync(backup), false);
+    }
+    const checked = cli("db-check", "--db", source);
+    assert.equal(checked.status, 1, checked.stderr || checked.stdout);
+    assert.match(checked.stdout, /receipt fingerprint is invalid/);
+    assert.throws(() => service.store.saveWriteRequest("bad", ERASED_WRITE_FINGERPRINT,
+      written.commit.id, original.result_json), /Invalid idempotent write receipt/);
+    mutate.run(original.fingerprint);
+    assert.deepEqual(service.upsert(input), written);
+    assert.equal(inspectDatabase(source).ok, true);
+    await copyDatabase(source, backup);
+    assert.equal(inspectDatabase(backup).ok, true);
+  } finally { service.close(); rmSync(dir, { recursive: true, force: true }); }
 });

@@ -172,8 +172,8 @@ const CONFIRMATION_TTL_MS = 15 * 60 * 1000;
  * on iteration order:
  *
  *   1. Any fired `block` rule          -> DENY. A prohibition is absolute.
- *   2. Any fired `confirm` rule        -> REQUIRE_CONFIRMATION (with a token).
- *   3. Any applicable undecidable rule -> UNDECIDED. Not approval.
+ *   2. Any potentially blocking undecidable rule -> UNDECIDED. No confirmation token.
+ *   3. Any fired `confirm` rule        -> REQUIRE_CONFIRMATION (with a token).
  *   4. Otherwise                       -> ALLOW.
  *
  * A `warn` rule that fires is reported in `fired` and does not change the verdict. That is the same
@@ -262,25 +262,6 @@ export function evaluatePolicy(
     };
   }
 
-  const confirming = fired.filter((entry) => entry.effect === "confirm");
-  if (confirming.length > 0) {
-    const ttl = options.confirmationTtlMs ?? CONFIRMATION_TTL_MS;
-    const digest = actionDigest(request);
-    return {
-      verdict: "REQUIRE_CONFIRMATION",
-      applicable,
-      fired,
-      skipped,
-      confirmation: {
-        token: createHash("sha256").update(`${digest}:${request.now}:${ttl}`, "utf8").digest("hex").slice(0, 32),
-        actionDigest: digest,
-        expiresAt: new Date(request.now + ttl).toISOString(),
-      },
-      evaluated: applicable.some((entry) => entry.enforceable),
-      summary: `confirmation required by ${confirming.map((entry) => entry.id).join(", ")}`,
-    };
-  }
-
   // ONLY RULES THAT COULD HAVE STOPPED SOMETHING make the verdict undecided.
   //
   // The first version forced UNDECIDED whenever ANY applicable rule was prose-only, and the result was
@@ -305,16 +286,42 @@ export function evaluatePolicy(
     };
   }
 
+  // Human confirmation of one matching policy cannot establish that another
+  // applicable, unevaluated prohibition permits the action. Issue a token
+  // only after every potentially blocking rule has a mechanical answer.
+  const confirming = fired.filter((entry) => entry.effect === "confirm");
+  if (confirming.length > 0) {
+    const ttl = options.confirmationTtlMs ?? CONFIRMATION_TTL_MS;
+    const digest = actionDigest(request);
+    return {
+      verdict: "REQUIRE_CONFIRMATION",
+      applicable,
+      fired,
+      skipped,
+      confirmation: {
+        token: createHash("sha256").update(`${digest}:${request.now}:${ttl}`, "utf8").digest("hex").slice(0, 32),
+        actionDigest: digest,
+        expiresAt: new Date(request.now + ttl).toISOString(),
+      },
+      evaluated: applicable.some((entry) => entry.enforceable),
+      summary: `confirmation required by ${confirming.map((entry) => entry.id).join(", ")}`,
+    };
+  }
+
   return {
     verdict: "ALLOW",
     applicable,
     fired,
     skipped,
-    evaluated: applicable.length > 0,
+    evaluated: applicable.some(entry => entry.enforceable),
     summary:
       applicable.length === 0
         ? "no rule applies to this request"
-        : `${applicable.length} applicable rule(s) evaluated and none fired`,
+        : !applicable.some(entry => entry.enforceable)
+          ? "no applicable rule is mechanically enforceable; advisory rules are not approval"
+          : fired.length > 0
+            ? `${fired.length} advisory rule(s) fired; no blocking or confirmation rule fired`
+            : "no enforceable blocking or confirmation rule fired",
   };
 }
 

@@ -1,0 +1,34 @@
+{
+  "scenario": "rollback-edge",
+  "metrics": {
+    "wireCalls": 4
+  },
+  "result": {
+    "edge": {
+      "id": 1,
+      "created": true,
+      "commit": {
+        "id": 3,
+        "hash": "000003-c24a0698"
+      },
+      "interpretation": "the edge was created"
+    },
+    "rollback": {
+      "body": {
+        "undone": 1,
+        "ops": 1
+      },
+      "error": false
+    },
+    "edgeRows": [],
+    "redirectRows": [
+      {
+        "from_id": "mem_bc26f43e-9731-4de6-989b-5a229de39b94",
+        "to_id": "mem_27fabbf3-08b7-48dd-8229-9d7993f68c2e"
+      }
+    ],
+    "expected": "no edge or redirect after rollback of direct link",
+    "passed": false
+  },
+  "failure": null
+}

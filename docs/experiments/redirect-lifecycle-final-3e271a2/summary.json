@@ -1,0 +1,44 @@
+{
+  "commit": "3e271a2cbb49167916c18bdbe7518b8ea118c093",
+  "tree": "6bbfed1719648c4841bdb2677c6fd226a6d33afc",
+  "scope": "three compiled stdio processes + CLI portability and independent synthetic SQLite lock; no actual native agent or model",
+  "metrics": {
+    "wireCalls": 432,
+    "eraseReplayGroups": 12,
+    "eraseStrictGroups": 12,
+    "rollbackGroups": 12,
+    "importEraseGroups": 6,
+    "successfulBeforeEraseReplays": 9,
+    "afterEraseReplaysRejected": 3,
+    "linkBeforeEraseAccepted": 11,
+    "linkAfterEraseRejected": 1,
+    "strictBeforeEraseAccepted": 6,
+    "strictAfterEraseRejected": 6,
+    "replayBeforeRollbackAccepted": 6,
+    "replayAfterRollbackRejected": 6,
+    "importCrossVisibility": 3,
+    "lockRetries": 1,
+    "restarts": 3,
+    "modernCoordinateRepair": 1
+  },
+  "elapsed_s": 44.618,
+  "integrity": {
+    "quick": [
+      {
+        "quick_check": "ok"
+      }
+    ],
+    "full": [
+      {
+        "integrity_check": "ok"
+      }
+    ],
+    "fk": [],
+    "nodes": 35,
+    "commits": 99,
+    "receipts": 81
+  },
+  "passed": true,
+  "failure": null,
+  "log_sha256": "7ce0eedb3434923d75767b9f9bc8bd4e6bd660e755580776c68dbcc51bb9f681"
+}

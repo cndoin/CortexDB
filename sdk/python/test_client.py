@@ -397,10 +397,46 @@ class TestWriteRetryPersistence(unittest.TestCase):
                     restarted.write("different synthetic fact", topic="retry-fixture", request_id="write-once-test")
                 self.assertEqual(conflict.exception.status, 400)
                 self.assertIn("different input", conflict.exception.message)
+                self.assertEqual(conflict.exception.code, "write_request_key_conflict")
+                self.assertEqual(conflict.exception.outcome, "rejected")
+                self.assertEqual(conflict.exception.recovery, "inspect_request_key")
                 self.assertEqual(restarted.stats(), before)
                 with self.assertRaises(CortexDBError) as empty:
                     restarted.write("invalid empty key", request_id="")
                 self.assertEqual(empty.exception.status, 400)
+                self.assertEqual(empty.exception.code, "invalid_write_request_id")
+                self.assertEqual(empty.exception.outcome, "rejected")
+                self.assertEqual(restarted.stats(), before)
+
+    def test_strict_conflict_and_candidate_conflict_machine_receipts(self) -> None:
+        from uuid import uuid4
+        with tempfile.TemporaryDirectory(prefix="cortexdb-structured-errors-") as workdir:
+            database = Path(workdir) / "structured.db"
+            with self.live_client(database) as initial:
+                old = initial.write("Synthetic old fact", request_id="old")
+                time.sleep(0.02)
+                winner = initial.write("Synthetic corrected fact", request_id="winner",
+                                       strict_replaces=True, replaces=[old["id"]])
+                candidate = initial.submit_candidate("Synthetic candidate", str(uuid4()))
+                self.assertEqual(initial.review_candidate(candidate["id"], "reject")["state"], "rejected")
+                before = initial.stats()
+            with self.live_client(database) as restarted:
+                self.assertEqual(restarted.write("Synthetic corrected fact", request_id="winner",
+                                                strict_replaces=True, replaces=[old["id"]]), winner)
+                with self.assertRaises(CortexDBError) as stale:
+                    restarted.write("Synthetic losing fact", request_id="loser",
+                                    strict_replaces=True, replaces=[old["id"]])
+                self.assertEqual(stale.exception.status, 409)
+                self.assertEqual(stale.exception.code, "strict_replacement_conflict")
+                self.assertEqual(stale.exception.outcome, "rejected")
+                self.assertEqual(stale.exception.recovery, "refresh_state")
+                with self.assertRaises(CortexDBError) as opposite:
+                    restarted.review_candidate(candidate["id"], "approve")
+                self.assertEqual(opposite.exception.status, 409)
+                self.assertEqual(opposite.exception.code, "candidate_decision_conflict")
+                self.assertEqual(opposite.exception.outcome, "rejected")
+                self.assertEqual(opposite.exception.recovery, "refresh_state")
+                self.assertEqual(restarted.review_candidate(candidate["id"], "reject")["state"], "rejected")
                 self.assertEqual(restarted.stats(), before)
 
     @contextmanager
@@ -448,6 +484,8 @@ class TestWriteRetryPersistence(unittest.TestCase):
                         losing.write(fact, topic="lost-ack-fixture", request_id=key)
                     self.assertEqual(unknown.exception.status, 0)
                     self.assertIn("outcome is unknown", unknown.exception.message)
+                    self.assertEqual(unknown.exception.outcome, "unknown")
+                    self.assertEqual(unknown.exception.recovery, "verify_outcome")
                 self.assertEqual(len(receipts), 1)
                 self.assertEqual(receipts[0][0], 200)
                 committed = direct.stats()

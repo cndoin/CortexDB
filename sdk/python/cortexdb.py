@@ -31,7 +31,8 @@ class CortexDBError(Exception):
     """Raised when the server answers with an error or a usable response is not received.
 
     Status 0 denotes a transport or response-integrity error. It does not prove
-    that a request (in particular a write) was never executed.
+    that a request (in particular a write) was never executed. Inspect outcome
+    and recovery; neither a 4xx nor a 5xx alone proves non-execution.
 
     Known HTTP errors retain their status: a 400 means the request was wrong and the message
     says which field, a 401 means auth, a 404/405 means the route, a 409 means a current-state conflict (refresh before retry),
@@ -39,10 +40,14 @@ class CortexDBError(Exception):
     one exception would make a caller retry a request that will never succeed.
     """
 
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, *, error_info: Optional[Dict[str, Any]] = None) -> None:
         super().__init__(f"{status}: {message}")
         self.status = status
         self.message = message
+        self.error_info = error_info
+        self.code = error_info["code"] if error_info is not None else None
+        self.outcome = error_info["outcome"] if error_info is not None else "unknown"
+        self.recovery = error_info["recovery"] if error_info is not None else "verify_outcome"
 
 
 class RateLimited(CortexDBError):
@@ -59,10 +64,50 @@ class RateLimited(CortexDBError):
     execution, but a generic 429 alone cannot prove a write never ran.
     """
 
-    def __init__(self, status: int, message: str, retry_after_ms: int = 0, limit: int = 0) -> None:
-        super().__init__(status, message)
+    def __init__(self, status: int, message: str, retry_after_ms: int = 0, limit: int = 0,
+                 *, error_info: Optional[Dict[str, Any]] = None) -> None:
+        super().__init__(status, message, error_info=error_info)
         self.retry_after_ms = retry_after_ms
         self.limit = limit
+
+
+# Keep this small allowlist synchronized with src/mcp/error-contract.ts and
+# error-response.ts. No "safe retry" inference from a message or status alone.
+_ERROR_CONTRACT = {
+    "strict_replacement_conflict": (409, "refresh_state"),
+    "candidate_decision_conflict": (409, "refresh_state"),
+    "write_request_key_conflict": (400, "inspect_request_key"),
+    "invalid_write_request_id": (400, "correct_input"),
+    "request_queue_full": (503, "bounded_backoff"),
+    "rate_limited": (429, "bounded_backoff"),
+}
+
+
+def _rejection_info(parsed: Any, status: int, path: str,
+                    request: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Decode a known version and code/status/recovery/operation combination."""
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("error"), str) or not parsed["error"].strip():
+        return None
+    info = parsed.get("error_info")
+    if not isinstance(info, dict) or type(info.get("version")) is not int or info["version"] != 1:
+        return None
+    code = info.get("code")
+    if not isinstance(code, str) or code not in _ERROR_CONTRACT:
+        return None
+    required_status, recovery = _ERROR_CONTRACT[code]
+    if (status != required_status or info.get("outcome") != "rejected"
+            or info.get("recovery") != recovery):
+        return None
+    request = request or {}
+    if code == "strict_replacement_conflict" and (path != "/v1/write" or request.get("strict_replaces") is not True):
+        return None
+    if code == "candidate_decision_conflict" and (path != "/v1/manage" or request.get("op") != "candidate_review"):
+        return None
+    if code == "write_request_key_conflict" and (path != "/v1/write" or not isinstance(request.get("request_id"), str)):
+        return None
+    if code == "invalid_write_request_id" and (path != "/v1/write" or "request_id" not in request):
+        return None
+    return {"version": 1, "code": code, "outcome": "rejected", "recovery": recovery}
 
 
 def _unknown_outcome(message: str) -> CortexDBError:
@@ -75,6 +120,15 @@ def _reject_json_constant(token: str) -> None:
     # Python accepts these non-standard values by default, unlike JSON.parse
     # on the CortexDB REST server.
     raise ValueError("non-JSON numeric constant")
+
+
+def _unique_json_object(pairs) -> Dict[str, Any]:
+    result: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON error key")
+        result[key] = value
+    return result
 
 
 def _finite_json_float(token: str) -> float:
@@ -222,10 +276,17 @@ class Client:
         except urllib.error.HTTPError as error:
             # The status is already known even if its error body is truncated.
             # Keep ordinary HTTP errors (and 429's headers) distinguishable.
+            valid_encoding = True
             try:
                 with error:
-                    raw = error.read().decode("utf-8", errors="replace")
+                    error_bytes = error.read()
+                try:
+                    raw = error_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    valid_encoding = False
+                    raw = error_bytes.decode("utf-8", errors="replace")
             except (OSError, http.client.HTTPException):
+                valid_encoding = False
                 raw = "could not read the HTTP error response"
             try:
                 parsed = json.loads(raw)
@@ -234,6 +295,17 @@ class Client:
                 # A response parser failure must not hide the HTTP status.
                 parsed = None
             message = parsed.get("error", raw) if isinstance(parsed, dict) else raw
+            info = None
+            if valid_encoding and isinstance(parsed, dict) and "error_info" in parsed:
+                try:
+                    # Preserve legacy error text/rate fallbacks above, but do not
+                    # trust malformed JSON as affirmative proof of rejection.
+                    proof = json.loads(raw, parse_constant=_reject_json_constant,
+                                       parse_float=_finite_json_float,
+                                       object_pairs_hook=_unique_json_object)
+                    info = _rejection_info(proof, error.code, path, payload)
+                except (ValueError, RecursionError):
+                    pass
 
             if error.code == 429:
                 # TWO SOURCES FOR THE SAME NUMBER, either sufficient. The body carries `retry_after_ms` for a caller
@@ -257,9 +329,9 @@ class Client:
                 wait = (f"retry after {retry_after_ms} ms" if retry_after_ms else
                         "retry interval unknown; apply bounded backoff, not an immediate retry")
                 detail = f"{message}. If returned by CortexDB's own limiter, the request was not executed; {wait}."
-                raise RateLimited(error.code, detail, retry_after_ms=retry_after_ms, limit=limit) from None
+                raise RateLimited(error.code, detail, retry_after_ms=retry_after_ms, limit=limit, error_info=info) from None
 
-            raise CortexDBError(error.code, str(message)) from None
+            raise CortexDBError(error.code, str(message), error_info=info) from None
         except urllib.error.URLError as error:
             raise _unknown_outcome(f"could not reach {self.base_url}: {error.reason}") from None
         except (OSError, http.client.HTTPException):

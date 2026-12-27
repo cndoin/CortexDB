@@ -1488,9 +1488,19 @@ async function syncSnapshotCommand(args: ParsedArgs): Promise<void> {
 }
 
 async function databaseCommand(args: ParsedArgs): Promise<void> {
-  const { inspectDatabase, checkpointDatabase, copyDatabase, importCollisionDetails } = await import("../storage/maintenance.js");
+  const { inspectDatabase, inspectReceiptPrivacy, checkpointDatabase, copyDatabase, importCollisionDetails } = await import("../storage/maintenance.js");
   const override = flagString(args.flags, "db");
   if (args.flags.has("db") && !override?.trim()) fail("--db requires a path");
+  if (args.command === "db-privacy-check") {
+    if (!override?.trim() || args.positionals.length || [...args.flags.keys()].some(key => key !== "db")) {
+      fail("usage: cortexdb db-privacy-check --db <existing-database>");
+    }
+    const report = inspectReceiptPrivacy(resolvedDbPath(args.flags));
+    line(JSON.stringify(report, null, 2));
+    if (report.status === "review_required") process.exitCode = 2;
+    else if (report.status === "unavailable") process.exitCode = 1;
+    return;
+  }
   const database = resolvedDbPath(args.flags);
 
   if (args.command === "db-graph-snapshot") {
@@ -1833,6 +1843,7 @@ function helpCommand(): void {
   line(`  db-merge       Preview or apply a manual duplicate merge (--db, --keep, --apply)`);
   line(`  db-consolidate  Report duplicates and retention actions (--db, --policy, --archive, --interval-ms, --semantic)`);
   line(`  db-check     Inspect database and audit log integrity`);
+  line(`  db-privacy-check --db <file>  Read-only aggregate audit of erased request fingerprints`);
   line(`  db-checkpoint  Run a passive WAL checkpoint`);
   line(`  md-export    Write an editable Markdown view of the memory`);
   line(`  model-install <directory> [--dtype q8|q4] [--mirror]  Install verified multilingual ONNX weights`);
@@ -2046,6 +2057,7 @@ export async function run(argv: string[]): Promise<void> {
     case "db-file-encrypt":
     case "db-file-rotate":
     case "db-check":
+    case "db-privacy-check":
     case "db-checkpoint":
     case "md-export":
     case "md-import":

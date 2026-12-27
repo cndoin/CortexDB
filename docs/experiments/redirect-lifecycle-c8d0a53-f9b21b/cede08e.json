@@ -1,0 +1,47 @@
+{
+  "erase-branch": {
+    "before": "c",
+    "after": "a",
+    "historical": "a",
+    "original": {
+      "from_id": "a",
+      "to_id": "b",
+      "effective_at": "2026-01-02T00:00:00.000Z",
+      "recorded_at": "2026-12-27T14:43:18.595Z"
+    },
+    "row": null,
+    "graph": [
+      {
+        "from_id": "a",
+        "to_id": "b"
+      }
+    ],
+    "verified": false,
+    "passed": false
+  },
+  "rollback-time": {
+    "before": "c",
+    "after": "b",
+    "historical": "a",
+    "original": {
+      "from_id": "a",
+      "to_id": "b",
+      "effective_at": "2026-01-02T00:00:00.000Z",
+      "recorded_at": "2026-12-27T14:43:18.698Z"
+    },
+    "row": {
+      "from_id": "a",
+      "to_id": "b",
+      "effective_at": "2026-02-01T00:00:00.000Z",
+      "recorded_at": "2026-12-27T14:43:18.716Z"
+    },
+    "graph": [
+      {
+        "from_id": "a",
+        "to_id": "b"
+      }
+    ],
+    "verified": true,
+    "passed": false
+  }
+}

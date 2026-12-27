@@ -319,9 +319,9 @@ export const CORE_TOOLS: ToolDefinition[] = [
       "Evaluate a proposed action against the rules that apply to it, before performing it. " +
       "Returns ALLOW, DENY, REQUIRE_CONFIRMATION or UNDECIDED. " +
       "READ THE VERDICT CAREFULLY: UNDECIDED means a rule that could have prevented this action could not " +
-      "be evaluated mechanically. It is NOT approval. REQUIRE_CONFIRMATION returns a token bound to this " +
-      "exact action, principal, project and environment; a token issued for staging cannot be replayed " +
-      "against production. " +
+      "be evaluated mechanically. It is NOT approval. REQUIRE_CONFIRMATION returns correlation metadata " +
+      "bound to this exact action, principal, project and environment; the token is not an execution credential or " +
+      "evidence of human approval. An external operator must independently approve before any execution. " +
       "This evaluates the FULL rule set, not a retrieved subset -- a rule that did not rank is still " +
       "applied.",
     inputSchema: {

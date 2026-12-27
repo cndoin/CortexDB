@@ -1,0 +1,56 @@
+{
+  "rounds": 6,
+  "markers_per_direct_scope": 8,
+  "pace_s": 0,
+  "stats": {
+    "current_reads": 102,
+    "historical_reads": 96,
+    "cross_topic_empty_reads": 96,
+    "cross_scope_reads": 96,
+    "exact_replays": 131,
+    "stale_conflicts": 6,
+    "key_conflicts": 6,
+    "denied_requests": 15,
+    "ambiguous_receipts": 3,
+    "review_approvals": 4,
+    "review_rejections": 2
+  },
+  "direct_commits_per_scope": 56,
+  "review_commits": 4,
+  "normal_worker_restarts": 1,
+  "receipt_fault_modes": [
+    "truncated-json",
+    "missing-commit",
+    "wrong-outcome"
+  ],
+  "snapshots": [
+    {
+      "round": 1,
+      "before": 9,
+      "after": 10,
+      "commits": 10,
+      "restored_reads": 10,
+      "restored_replays": 8
+    },
+    {
+      "round": 4,
+      "before": 33,
+      "after": 34,
+      "commits": 34,
+      "restored_reads": 16,
+      "restored_replays": 8
+    },
+    {
+      "round": 6,
+      "before": 49,
+      "after": 51,
+      "commits": 50,
+      "restored_reads": 16,
+      "restored_replays": 8
+    }
+  ],
+  "audit_events": 576,
+  "quick_check": "ok",
+  "foreign_key_check": "empty",
+  "elapsed_s": 15.848
+}

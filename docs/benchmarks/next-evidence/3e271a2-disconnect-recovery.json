@@ -1,0 +1,83 @@
+{
+  "waves": [
+    {
+      "wave": 0,
+      "partial_body_attempts": 16,
+      "complete_query_disconnect_attempts": 32,
+      "send_outcomes": {
+        "sent_then_closed": 48
+      },
+      "queue_full_observed": 0,
+      "recovery_ms": 479.501,
+      "commits": 66
+    },
+    {
+      "wave": 1,
+      "partial_body_attempts": 16,
+      "complete_query_disconnect_attempts": 32,
+      "send_outcomes": {
+        "sent_then_closed": 48
+      },
+      "queue_full_observed": 0,
+      "recovery_ms": 1423.757,
+      "commits": 67
+    },
+    {
+      "wave": 2,
+      "partial_body_attempts": 16,
+      "complete_query_disconnect_attempts": 32,
+      "send_outcomes": {
+        "sent_then_closed": 48
+      },
+      "queue_full_observed": 0,
+      "recovery_ms": 363.697,
+      "commits": 68
+    },
+    {
+      "wave": 3,
+      "partial_body_attempts": 16,
+      "complete_query_disconnect_attempts": 32,
+      "send_outcomes": {
+        "sent_then_closed": 48
+      },
+      "queue_full_observed": 0,
+      "recovery_ms": 294.979,
+      "commits": 69
+    },
+    {
+      "wave": 4,
+      "partial_body_attempts": 16,
+      "complete_query_disconnect_attempts": 32,
+      "send_outcomes": {
+        "sent_then_closed": 48
+      },
+      "queue_full_observed": 0,
+      "recovery_ms": 388.211,
+      "commits": 70
+    },
+    {
+      "wave": 5,
+      "partial_body_attempts": 16,
+      "complete_query_disconnect_attempts": 32,
+      "send_outcomes": {
+        "sent_then_closed": 48
+      },
+      "queue_full_observed": 0,
+      "recovery_ms": 305.656,
+      "commits": 71
+    }
+  ],
+  "disconnect_attempts": 288,
+  "read_checks": 19,
+  "restart_replays": 6,
+  "stats": {
+    "nodes": 71,
+    "live": 65,
+    "invalidated": 6,
+    "edges": 6,
+    "commits": 71
+  },
+  "quick_check": "ok",
+  "foreign_key_check": "empty",
+  "elapsed_s": 7.113
+}

@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "log_sha256": "7ce0eedb3434923d75767b9f9bc8bd4e6bd660e755580776c68dbcc51bb9f681",
+  "events": 445,
+  "tool_calls": 432,
+  "unique_successful_keys": 81,
+  "privacy_erased_receipts": 36,
+  "rolled_back_receipts": 12,
+  "failed_strict_keys_without_receipt": 6,
+  "warm_stdio_import_visibility": 3,
+  "lock_retry_verified": 1,
+  "modern_coordinate_repair_verified": true,
+  "closed_processes": 6,
+  "database_counts": {
+    "memory_nodes": 35,
+    "memory_commits": 99,
+    "memory_write_requests": 81
+  },
+  "redirect_graph_consistent": true,
+  "integrity_check": "ok",
+  "foreign_key_check": "ok"
+}

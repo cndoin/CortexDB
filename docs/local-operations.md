@@ -486,6 +486,57 @@ To rotate only the whole-file key, generate a different key and run `cortexdb db
 
 This mode uses the optional SQLite3 Multiple Ciphers addon with its ChaCha20-Poly1305 page cipher. Field and vector-cache encryption can still be configured separately. Existing plaintext backups and intentionally exported JSON or Markdown need their own protection. [SQLite3 Multiple Ciphers](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_chacha20/)
 
+## Audit erased write-receipt fingerprints (read-only)
+
+Older CortexDB releases could remove a memory's content while retaining the
+deterministic digest used to match an idempotency request. A low-entropy input
+could then be guessed against that digest. To check one existing database or
+backup without changing its records, run:
+
+```sh
+cortexdb db-privacy-check --db ./project.db
+```
+
+The path must be explicit. Whole-file-encrypted files require their usual
+`CORTEXDB_FILE_KEY_FILE` setting. The audit takes a single read-only SQLite
+snapshot, checks structural integrity and receipt provenance, then returns only
+aggregate counts; it does not print memory IDs, request IDs, digest values,
+contents, or paths.
+
+| Status | Exit | Meaning |
+| --- | ---: | --- |
+| `no_legacy_digests_detected` | 0 | No known legacy erased-receipt digest shape detected in this file. |
+| `review_required` | 2 | One or more structurally proven erasure tombstones still carry a 64-character lowercase hex digest candidate. |
+| `not_applicable` | 0 | A structurally readable pre-idempotency schema legitimately has no write-receipt ledger. Counts are null. |
+| `unavailable` | 1 | The file or key could not be read, structure/provenance failed, or a fingerprint has an unexpected shape. Counts that cannot be trusted are null. |
+
+`legacyDigestReceipts` counts affected receipts, not unique facts:
+`legacyAffectedIds` counts distinct tombstoned IDs. `scrubbedReceipts`
+counts erased receipts already carrying the constant non-verifying marker.
+`unexpectedFingerprintReceipts` is a count of anomalous values, never their
+contents. An unexpected shape leaves the candidate remediation counts unknown.
+A digest-shaped string is a conservative candidate; the audit cannot establish
+its original input or authenticity.
+
+If review is required on an active database, identify the already-erased ID
+from your own authorized records, then explicitly repeat the existing confirmed
+`memory_manage` erasure for that known ID. The response's
+`receipt_fingerprints_scrubbed` count reports the logical change; rerun this
+audit to check it. An old request key remains permanently reserved. Do not
+infer which IDs to erase from the aggregate counts or apply a bulk deletion to
+unrelated records. A retained legacy backup remains unchanged: assess its
+retention separately and do not automatically modify or delete historical
+copies.
+
+This is a bounded receipt-fingerprint diagnostic, not a comprehensive privacy,
+forensic-erasure, filesystem-remanence, or backup-inventory certificate.
+`db-check` remains the independent structural check; a structurally healthy
+database can still require privacy review. A malformed fingerprint or a
+privacy-erased marker attached to a non-erased write is an integrity failure,
+so such a file is refused by `db-backup`. A well-formed but altered digest
+cannot be authenticated by a shape-only offline check. The audit does not migrate schemas,
+scrub rows, rotate keys or delete files.
+
 ## Protect an existing vector cache
 
 ```sh
@@ -665,4 +716,35 @@ Ordinary `memory_write` / REST `POST /v1/write` retains historical replacement b
 
 For an atomic correction of **current open memories**, specify `strict_replaces: true` with nonempty distinct predecessor IDs. Within the write transaction the service checks every predecessor and rejects the entire write if a target is absent, archived, already invalidated, future-dated, or already has bounded validity (including a scheduled successor). The new successor must be open, current, recorded now, begin strictly after every predecessor, and use a new ID. Existing guardrail and memory-type protections remain in force. A second correction racing for the same target fails instead of silently creating another competing current version. Reuse the same idempotency key only for the same request, including strict mode; changing strict mode changes the request fingerprint.
 
+Redirect verification and rebuild use the original recorded target times when a modern service edge and continuous node ledger prove those coordinates. A later in-place target edit must not retime that event. A mismatched derived timestamp is a verification issue, and rebuild restores the proven event; damaged modern edge evidence causes a refusal rather than a guessed rewrite. Legacy or unlogged portability imports cannot prove an event timestamp from an absent ledger. A surviving existing redirect (including a direct-index caller's explicit time) is preserved in that case; if its historical branch was overwritten, rebuild or erasure reconciliation can only use the remaining target-clock convention. Do not interpret such a legacy fallback as independently verified original history.
+
 Both TypeScript `write({content, replaces, strict_replaces: true, requestId})` and Python `write(content, replaces=ids, strict_replaces=True, request_id=key)` verify that the response names all requested predecessors as superseded. Use an updated CortexDB server. A missing or contradictory strict receipt is an **unknown outcome**, not proof that nothing was written: older servers can ignore an unfamiliar field, so inspect history and server version before attempting another write.
+
+### Machine-actionable rejection receipts
+
+New servers return optional, additive `error_info` in known refusal responses. REST retains its status and string `error`; MCP retains its `isError: true` flag and JSON text content (a matching `structuredContent` copy is also supplied). Example, for a stale strict correction:
+
+```json
+{
+  "error": "strict_replaces old: predecessor already invalidated",
+  "error_info": {
+    "version": 1,
+    "code": "strict_replacement_conflict",
+    "outcome": "rejected",
+    "recovery": "refresh_state"
+  }
+}
+```
+
+| V1 code | REST status | Suggested recovery |
+|---|---:|---|
+| `strict_replacement_conflict` | 409 | `refresh_state`: read current history before deciding whether to submit a **new** correction |
+| `candidate_decision_conflict` | 409 | `refresh_state`: read the candidate's existing final decision |
+| `write_request_key_conflict` | 400 | `inspect_request_key`: reconcile the original request/receipt; never generate a fresh key just to bypass the conflict |
+| `invalid_write_request_id` | 400 | `correct_input`: correct the invalid key before submitting |
+| `request_queue_full` | 503 | `bounded_backoff`: this queue refused before dispatch; caller may choose bounded waiting |
+| `rate_limited` | 429 | `bounded_backoff`: REST's own limiter refused before dispatch; honor its interval |
+
+The SDKs expose `code`, `outcome`, `recovery`, and the recognized metadata as TypeScript `errorInfo` or Python `error_info`, while retaining existing error classes, messages and Python status. The explicit `rejected` outcome refers only to **this attempt**: e.g. an idempotency-key conflict does not imply the earlier key never committed. The recovery is advisory, never an automatic retry instruction. Only recognized, applicable V1 metadata from a trusted intended server is considered proof of rejection; a reverse proxy is not inherently authoritative. Raw TypeScript HTTP JSON-RPC messages and tool text payloads reject duplicate decoded object members (including escaped names), non-finite values and excessive nesting before being trusted. For a custom transport or the official local stdio framing library, the SDK receives an already-decoded outer object: duplicate wire fields lost by that parser cannot be reconstructed, so the outer parser is part of the transport trust boundary; tool text is still checked independently.
+
+An old unstructured tool error, mismatched/unknown version, contradictory copies, transport failure, malformed reply, generic HTTP 4xx/5xx or request deadline has the conservative default `outcome: "unknown"`, `recovery: "verify_outcome"`. Unexpected storage failures do not get a rejection receipt. REST's rate-limit code does not imply that every intermediary 429 or MCP HTTP 429 is a pre-dispatch refusal. MCP HTTP non-success statuses outside tool dispatch remain transport errors in the TypeScript client. Verify state after ambiguous writes; use the exact saved idempotency key only for the same operation/database, and never automatically retry stale conflicts. Existing local validation may fail before any request; an unknown error outcome does not assert execution.

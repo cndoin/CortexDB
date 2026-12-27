@@ -1,0 +1,77 @@
+{
+  "source_sha": "3e271a2cbb49167916c18bdbe7518b8ea118c093",
+  "tree": "6bbfed1719648c4841bdb2677c6fd226a6d33afc",
+  "node": {
+    "tests": 1835,
+    "pass": 1835,
+    "fail": 0,
+    "skipped": 0,
+    "duration_ms": 106475.184393
+  },
+  "python": {
+    "files": [
+      23,
+      6,
+      28
+    ],
+    "pass": 57,
+    "fail": 0
+  },
+  "typecheck": "passed",
+  "cli_build": "passed",
+  "web_build": "passed",
+  "e2e": {
+    "passed": 100,
+    "description": "production Next.js; real local Chromium; all enumerated tests, no retries"
+  },
+  "isolated_home": true,
+  "mkdocs_strict": "not run locally: package unavailable; no download attempted",
+  "raw_logs_sha256": {
+    "typecheck.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli-build.log": {
+      "bytes": 121,
+      "sha256": "0c98c3ca934c37347fbc437d5fe98f0371dfd37b7cd5c6b381369e3886a3d041"
+    },
+    "node-full.log": {
+      "bytes": 171498,
+      "sha256": "26461a56f1a25b3ff1cc2434e1c5d88499c1c25817f9e0f5a5722a04c4ccac60"
+    },
+    "python-full.log": {
+      "bytes": 8415,
+      "sha256": "59ae7a1ad93ab98430465564b8d1ae8b7b391e481fc764fda674726e43a28366"
+    },
+    "web-build.log": {
+      "bytes": 2306,
+      "sha256": "d0371efbef15a7f4e5dfa30978abe5b84568453a7d114489cda96c01b24233cc"
+    },
+    "e2e.log": {
+      "bytes": 15951,
+      "sha256": "d103e3278750df6fa1e5c7c9ffa9645cd940010b5cf4f56edc8e8ee92c9dcf91"
+    },
+    "status.txt": {
+      "bytes": 569,
+      "sha256": "0ddaa174dca46cd17d2aefd43a7042b807b5a0518434cd30adc8ff0e520e13af"
+    }
+  },
+  "stage_status": [
+    "2026-12-27T22:45:38+0800 START typecheck",
+    "2026-12-27T22:46:14+0800 END typecheck status=0",
+    "2026-12-27T22:46:14+0800 START cli-build",
+    "2026-12-27T22:46:33+0800 END cli-build status=0",
+    "2026-12-27T22:46:33+0800 START node-full",
+    "2026-12-27T22:48:20+0800 END node-full status=0",
+    "2026-12-27T22:48:20+0800 START python-full",
+    "2026-12-27T22:48:51+0800 END python-full status=0",
+    "node_status=0 python_status=0",
+    "2026-12-27T22:48:51+0800 START web-build",
+    "2026-12-27T22:50:15+0800 END web-build status=0",
+    "2026-12-27T22:50:15+0800 START e2e",
+    "2026-12-27T22:53:52+0800 END e2e status=0",
+    "e2e_status=0"
+  ],
+  "compound_start": "2026-12-27T22:48:32+0800",
+  "compound_elapsed_s": 608.799
+}

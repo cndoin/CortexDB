@@ -257,6 +257,30 @@ describe("memory_search", () => {
     );
   });
 
+  it("validates absolute history timestamps consistently at the actual write/search/context boundaries", async () => {
+    for (const as_of of ["2026-01-01T00:00", "2026-02-30T00:00:00Z", "12", true]) {
+      await assert.rejects(() => HANDLERS.memory_search({ query: "billing", as_of }, ctx), /ISO-8601/);
+      await assert.rejects(() => HANDLERS.memory_context({ query: "billing", as_of }, ctx), /ISO-8601/);
+    }
+    await assert.rejects(() => HANDLERS.memory_write({ content: "invalid fixture", valid_from: "2026-02-30" }, ctx), /Not a timestamp/);
+    assert.equal(service.store.allNodes().length, 0);
+    assert.equal(service.store.db.prepare("SELECT COUNT(*) FROM memory_commits").pluck().get(), 0);
+    const written = await HANDLERS.memory_write({ content: "billing timeout is 30 seconds", valid_from: "2026-01-01T00:00+08:00" }, ctx);
+    assert.equal(written.valid_from, "2025-12-31T16:00:00.000Z");
+    for (const [input, expected] of [
+      ["2026-01-01", "2026-01-01T00:00:00.000Z"],
+      ["2026-01-01T00:00+08:00", "2025-12-31T16:00:00.000Z"],
+      [Date.parse("2026-01-01T00:00:00Z"), "2026-01-01T00:00:00.000Z"],
+    ] as const) {
+      const result = await HANDLERS.memory_search({ query: "billing timeout", as_of: input }, ctx);
+      assert.equal(result.as_of, expected);
+    }
+    assert.throws(() => service.asOf({ validTime: "2026-01-01T00:00" }), /Not a timestamp/);
+    assert.throws(() => service.asOf({ validTime: 1e20 }), /Not a timestamp/);
+    assert.throws(() => service.asOf({ validTime: "2026-01-01", transactionTime: "2026-02-30" }), /Not a timestamp/);
+    assert.deepEqual(service.asOf({ validTime: "2026-01-01" }).map(row => row.node.id), [written.id]);
+  });
+
   it("reports the route it took, so the choice is auditable", async () => {
     await HANDLERS.memory_write({ content: "the billing timeout is ninety seconds" }, ctx);
     const result = await HANDLERS.memory_search({ query: "billing timeout" }, ctx);

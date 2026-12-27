@@ -35,6 +35,7 @@
 
 import type { Store } from "../storage/store.js";
 import { toMillis } from "./temporal.js";
+import { replacementCoordinate } from "../storage/redirect-coordinates.js";
 
 export interface RedirectEntry {
   from_id: string;
@@ -81,6 +82,9 @@ export class TemporalRedirectIndex {
   private cache = new Map<string, ResolutionPath>();
   private cacheGeneration = 0;
   private loaded = false;
+  private loadedVersion = -1;
+  private loadedChanges = -1;
+  private loadedInTransaction = false;
 
   constructor(private readonly store: Store) {
     store.db.exec(SCHEMA);
@@ -92,7 +96,17 @@ export class TemporalRedirectIndex {
   }
 
   private load(): void {
-    if (this.loaded) return;
+    // PRAGMA data_version changes after commits by another connection. Local
+    // changes (including rollbacks and raw erase/import paths) require a
+    // separate stamp. Never reuse a snapshot populated inside a transaction
+    // after it ends: changes that were rolled back are not committed rows.
+    const version = Number(this.store.db.pragma("data_version", { simple: true }));
+    const changes = Number(this.store.db.prepare("SELECT total_changes() AS n").pluck().get());
+    const inTransaction = this.store.db.inTransaction;
+    if (this.loaded && this.loadedVersion === version && this.loadedChanges === changes &&
+        !this.loadedInTransaction && !inTransaction) return;
+    this.successors.clear();
+    this.invalidate();
     const rows = this.store.db
       .prepare("SELECT from_id, to_id, effective_at, recorded_at FROM memory_redirects")
       .all() as RedirectEntry[];
@@ -102,6 +116,9 @@ export class TemporalRedirectIndex {
       this.successors.set(row.from_id, list);
     }
     this.loaded = true;
+    this.loadedVersion = version;
+    this.loadedChanges = changes;
+    this.loadedInTransaction = inTransaction;
   }
 
   /** Release every cached resolution. Called after any write that could change a chain. */
@@ -132,21 +149,38 @@ export class TemporalRedirectIndex {
    * database that cannot answer for its own contents until someone runs a repair.
    */
   findCycle(from: string, to: string): string[] | null {
-    this.load();
     if (from === to) return [from, to];
 
-    // Follow successors from `to`; if we reach `from`, the new edge closes the loop.
-    const path = [to];
-    const seen = new Set([to]);
-    let current = to;
-    for (let guard = 0; guard < 100_000; guard++) {
-      const next = this.pickSuccessor(current, null);
-      if (next === null) return null;
-      path.push(next);
-      if (next === from) return [from, ...path];
-      if (seen.has(next)) return null; // an existing cycle elsewhere; not this write's fault
-      seen.add(next);
-      current = next;
+    // Write guards must use the persistent graph inside the caller's write
+    // transaction, never a process-local cache. Two independently warmed
+    // servers otherwise accepted A->B and B->A after SQLite serialized them.
+    // Include all graph branches, and conservatively include existing index
+    // rows for legacy/direct-index callers. A visited set bounds this walk by
+    // the reachable graph even in an already damaged database.
+    const successors = this.store.db.prepare(`
+      SELECT to_id FROM memory_edges WHERE from_id = ? AND kind = 'REPLACED_BY'
+      UNION
+      SELECT to_id FROM memory_redirects WHERE from_id = ?
+      ORDER BY to_id
+    `).pluck();
+    const queue = [to];
+    const parent = new Map<string, string | null>([[to, null]]);
+    for (let i = 0; i < queue.length; i++) {
+      const current = queue[i]!;
+      for (const next of successors.all(current, current) as string[]) {
+        if (parent.has(next)) continue;
+        parent.set(next, current);
+        if (next === from) {
+          const path: string[] = [];
+          let item: string | null = from;
+          while (item !== null) {
+            path.push(item);
+            item = parent.get(item) ?? null;
+          }
+          return [from, ...path.reverse()];
+        }
+        queue.push(next);
+      }
     }
     return null;
   }
@@ -156,44 +190,42 @@ export class TemporalRedirectIndex {
    * duplicate it, which matters because bulk importers replay.
    */
   add(entry: RedirectEntry): { created: boolean; cycle: string[] | null } {
-    this.load();
-    const cycle = this.findCycle(entry.from_id, entry.to_id);
-    if (cycle) return { created: false, cycle };
+    const apply = () => {
+      const cycle = this.findCycle(entry.from_id, entry.to_id);
+      if (cycle) return { created: false, cycle };
+      const existing = this.store.db.prepare(
+        "SELECT to_id FROM memory_redirects WHERE from_id=?",
+      ).pluck().get(entry.from_id);
+      if (existing === entry.to_id) return { created: false, cycle: null };
 
-    const existing = this.successors.get(entry.from_id) ?? [];
-    if (existing.some((candidate) => candidate.to_id === entry.to_id)) {
-      return { created: false, cycle: null };
-    }
+      const result = this.store.db.prepare(`
+        INSERT INTO memory_redirects (from_id, to_id, effective_at, recorded_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(from_id) DO UPDATE SET
+          to_id = excluded.to_id,
+          effective_at = excluded.effective_at,
+          recorded_at = excluded.recorded_at
+        WHERE excluded.effective_at > memory_redirects.effective_at
+           OR (excluded.effective_at = memory_redirects.effective_at AND
+              (excluded.recorded_at > memory_redirects.recorded_at OR
+               (excluded.recorded_at = memory_redirects.recorded_at AND excluded.to_id < memory_redirects.to_id)))
+      `).run(entry.from_id, entry.to_id, entry.effective_at, entry.recorded_at);
 
-    this.store.db
-      .prepare(
-        `INSERT INTO memory_redirects (from_id, to_id, effective_at, recorded_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(from_id) DO UPDATE SET
-           to_id = excluded.to_id,
-           effective_at = excluded.effective_at,
-           recorded_at = excluded.recorded_at
-         WHERE excluded.effective_at >= memory_redirects.effective_at`,
-      )
-      .run(entry.from_id, entry.to_id, entry.effective_at, entry.recorded_at);
-
-    // Keep the newest successor first for the common case, but resolve always re-sorts by
-    // effective time so insertion order cannot influence an answer.
-    const list = existing.filter((candidate) => candidate.to_id !== entry.to_id);
-    list.push(entry);
-    list.sort((a, b) => (a.effective_at < b.effective_at ? 1 : a.effective_at > b.effective_at ? -1 : 0));
-    this.successors.set(entry.from_id, list);
-    this.invalidate();
-    return { created: true, cycle: null };
+      // Don't put uncommitted rows into a process-local map. An outer write
+      // can still roll back any later edge, and a subsequent read must load
+      // the version actually committed to SQLite, not a phantom cache entry.
+      this.reset();
+      return { created: result.changes > 0, cycle: null };
+    };
+    // Standalone index callers get the same serialization as service writes.
+    return this.store.db.inTransaction ? apply() : this.store.db.transaction(apply).immediate();
   }
 
   remove(fromId: string): boolean {
-    this.load();
     const result = this.store.db
       .prepare("DELETE FROM memory_redirects WHERE from_id = ?")
       .run(fromId);
-    this.successors.delete(fromId);
-    this.invalidate();
+    this.reset();
     return result.changes > 0;
   }
 
@@ -236,6 +268,10 @@ export class TemporalRedirectIndex {
    */
   resolve(id: string, validTime: number | null = null): ResolutionPath {
     this.load();
+    return this.resolveLoaded(id, validTime);
+  }
+
+  private resolveLoaded(id: string, validTime: number | null): ResolutionPath {
     const cacheKey = `${id}|${validTime ?? "latest"}`;
     const cached = this.cache.get(cacheKey);
     if (cached) return { ...cached, cached: true };
@@ -285,50 +321,46 @@ export class TemporalRedirectIndex {
    * safe, and is what `verify` recommends when it finds the two disagree.
    */
   rebuild(): { entries: number; cycles: string[][]; skipped: number } {
-    const edges = this.store.db
-      .prepare(
-        `SELECT e.from_id, e.to_id, t.valid_from, t.recorded_at
-           FROM memory_edges e JOIN memory_nodes t ON t.id = e.to_id
-          WHERE e.kind = 'REPLACED_BY'`,
-      )
-      .all() as { from_id: string; to_id: string; valid_from: string; recorded_at: string }[];
+    return this.store.db.transaction(() => {
+      const edges = this.store.db
+        .prepare(
+          `SELECT e.id, e.from_id, e.to_id, t.valid_from, t.recorded_at
+             FROM memory_edges e JOIN memory_nodes t ON t.id = e.to_id
+            WHERE e.kind = 'REPLACED_BY'`,
+        )
+        .all() as { id: number; from_id: string; to_id: string; valid_from: string; recorded_at: string }[];
+      // Capture original event coordinates before dropping the derived table;
+      // an in-place edit to a target is not a rewrite of its old edge event.
+      const coordinates = edges.map(edge => replacementCoordinate(this.store.db,edge));
 
-    this.store.db.transaction(() => {
       this.store.db.exec("DELETE FROM memory_redirects");
+      this.reset();
+
+      const cycles: string[][] = [];
+      let entries = 0;
+      let skipped = 0;
+
+      for (const edge of coordinates) {
+        if (edge.from_id === edge.to_id) {
+          cycles.push([edge.from_id, edge.to_id]);
+          skipped++;
+          continue;
+        }
+        // Reuse the persistent-graph check in add(); a rebuild must not
+        // import a cycle that the write path would refuse.
+        const result = this.add({
+          from_id: edge.from_id,
+          to_id: edge.to_id,
+          effective_at: edge.effective_at,
+          recorded_at: edge.recorded_at,
+        });
+        if (result.cycle) cycles.push(result.cycle);
+        if (result.created) entries++;
+        else skipped++;
+      }
+
+      return { entries, cycles, skipped };
     }).immediate();
-
-    this.successors.clear();
-    this.invalidate();
-
-    const cycles: string[][] = [];
-    let entries = 0;
-    let skipped = 0;
-
-    for (const edge of edges) {
-      if (edge.from_id === edge.to_id) {
-        cycles.push([edge.from_id, edge.to_id]);
-        skipped++;
-        continue;
-      }
-      // Sequential insertion with the same cycle guard the write path uses: a rebuild must not
-      // import a cycle that the write path would have refused.
-      const cycle = this.findCycle(edge.from_id, edge.to_id);
-      if (cycle) {
-        cycles.push(cycle);
-        skipped++;
-        continue;
-      }
-      const result = this.add({
-        from_id: edge.from_id,
-        to_id: edge.to_id,
-        effective_at: edge.valid_from,
-        recorded_at: edge.recorded_at || edge.valid_from,
-      });
-      if (result.created) entries++;
-      else skipped++;
-    }
-
-    return { entries, cycles, skipped };
   }
 
   /**
@@ -355,7 +387,7 @@ export class TemporalRedirectIndex {
     let entries = 0;
     let maxChain = 0;
 
-    for (const [from, list] of this.successors) {
+    for (const [from, list] of [...this.successors]) {
       entries += list.length;
 
       if (list.length > 1) {
@@ -371,7 +403,29 @@ export class TemporalRedirectIndex {
         issues.push(`${from} redirects to a node that does not exist`);
       }
 
-      const path = this.resolve(from, null);
+      // A redirect is derived. When its original modern event can be
+      // proven, verify its times as well as its endpoints; legacy/unlogged
+      // events keep their existing coordinates and cannot be certified.
+      const entry = list[0];
+      if (entry) {
+        const edge = this.store.db.prepare(`
+          SELECT e.id,e.from_id,e.to_id,t.valid_from,t.recorded_at
+            FROM memory_edges e JOIN memory_nodes t ON t.id=e.to_id
+           WHERE e.from_id=? AND e.to_id=? AND e.kind='REPLACED_BY'
+        `).get(entry.from_id,entry.to_id) as {id:number;from_id:string;to_id:string;valid_from:string;recorded_at:string}|undefined;
+        if (edge) {
+          try {
+            const expected= replacementCoordinate(this.store.db,edge);
+            if (entry.effective_at !== expected.effective_at || entry.recorded_at !== expected.recorded_at) {
+              issues.push("redirect event coordinates disagree with the original ledger; run rebuild()");
+            }
+          } catch {
+            issues.push("redirect event coordinates cannot be verified from the ledger");
+          }
+        }
+      }
+
+      const path = this.resolveLoaded(from, null);
       maxChain = Math.max(maxChain, path.nodes.length);
       if (path.resolved === null) {
         const key = [...path.nodes].sort().join("->");

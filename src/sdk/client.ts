@@ -27,6 +27,10 @@ import type { PolicyDecision } from "../engine/policy.js";
 import type { TimelineEntry, ConflictPair } from "../engine/temporal.js";
 import type { BudgetBlock, CompressionVerdict } from "../engine/compiler-v2.js";
 import type { AnswerabilityReport } from "../engine/retrieval-mixed.js";
+import { readRejectionInfo, rejectionMatchesTool, sameRejection, type OperationErrorCode, type OperationErrorInfo,
+  type OperationOutcome, type OperationRecovery } from "../mcp/error-contract.js";
+import { parseUniqueJson } from "./unique-json.js";
+export type { OperationErrorCode, OperationErrorInfo, OperationOutcome, OperationRecovery } from "../mcp/error-contract.js";
 
 export type EdgeKind = "CAUSED_BY" | "SUPPORTS" | "CONSTRAINED_BY" | "REPLACED_BY";
 export type SourceAuthority = "USER_STATED" | "AI_INFERRED";
@@ -151,17 +155,25 @@ export interface VerifyResult extends Pick<PolicyDecision,
  * that has to inspect a message string to tell them apart will get it wrong.
  */
 export class CortexError extends Error {
+  /** Proof from a recognized server error envelope, not an inferred HTTP status. */
+  readonly code: OperationErrorCode | undefined;
+  readonly outcome: OperationOutcome;
+  readonly recovery: OperationRecovery;
   constructor(
     message: string,
     readonly kind: "transport" | "protocol" | "tool",
     readonly detail?: unknown,
+    readonly errorInfo?: OperationErrorInfo,
   ) {
     super(message);
     this.name = "CortexError";
+    this.code = errorInfo?.code;
+    this.outcome = errorInfo?.outcome ?? "unknown";
+    this.recovery = errorInfo?.recovery ?? "verify_outcome";
   }
 }
 
-/** The server could not be reached, or the socket died. Retrying may help. */
+/** A request or response failed in transport. Its mutation outcome may be unknown. */
 export class TransportError extends CortexError {
   constructor(message: string, detail?: unknown) {
     super(message, "transport", detail);
@@ -178,14 +190,13 @@ export class ProtocolError extends CortexError {
 }
 
 /**
- * The tool ran and refused.
- *
- * RETRYING WILL NOT HELP: a validation error, an unknown id or a refused write is the same on the
- * second attempt. This is the distinction that matters, and the reason the class exists.
+ * The server returned a tool-level error, not a successful result. This alone
+ * does not prove the tool made no changes. Inspect outcome/recovery, and never
+ * automatically retry an uncertain mutation or a current-state conflict.
  */
 export class ToolError extends CortexError {
-  constructor(message: string, detail?: unknown) {
-    super(message, "tool", detail);
+  constructor(message: string, detail?: unknown, info?: OperationErrorInfo) {
+    super(message, "tool", detail, info);
     this.name = "ToolError";
   }
 }
@@ -301,7 +312,13 @@ export class HttpTransport implements Transport {
 
       let body: unknown;
       try {
-        body = await response.json();
+        // Raw text is required here: response.json() would erase duplicate
+        // JSON-RPC or structured receipt fields before we could reject them.
+        const bytes = await response.arrayBuffer();
+        let raw: string;
+        try { raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+        catch { throw new SyntaxError("invalid UTF-8 JSON-RPC response"); }
+        body = parseUniqueJson(raw);
       } catch (error) {
         if (error instanceof SyntaxError) throw new ProtocolError("invalid JSON-RPC response JSON", error);
         throw error;
@@ -549,14 +566,27 @@ export class CortexClient {
     }
 
     const text = result.content?.find((item) => item.type === "text")?.text;
-    const payload = result?.structuredContent ?? (text === undefined ? undefined : safeParse(text));
+    const textPayload = text === undefined ? undefined : safeParse(text);
+    const payload = result?.structuredContent ?? textPayload;
 
     if (result?.isError) {
       const message =
         typeof payload === "object" && payload !== null && "error" in payload
           ? String((payload as { error: unknown }).error)
           : (text ?? `tool ${name} failed`);
-      throw new ToolError(message, payload);
+      // Legacy servers return just a JSON text error. When both structured
+      // and JSON text error copies are present, they must agree before the
+      // refusal can be treated as a known rejection. Unrecognized, malformed
+      // or contradictory metadata is not a receipt of non-execution.
+      let info = readRejectionInfo(payload);
+      if ((result.content?.filter(item => item.type === "text").length ?? 0) > 1) info = undefined;
+      if (result.structuredContent !== undefined && textPayload !== undefined
+          && (!sameRejection(info, readRejectionInfo(result.structuredContent))
+              || !sameRejection(info, readRejectionInfo(textPayload))
+              || typeof textPayload !== "object" || textPayload === null
+              || !("error" in textPayload) || textPayload.error !== message)) info = undefined;
+      if (info && !rejectionMatchesTool(info, name, args)) info = undefined;
+      throw new ToolError(message, payload, info);
     }
 
     return payload;
@@ -836,7 +866,7 @@ function encodeRequest(packet: object): string {
 
 function safeParse(text: string): unknown {
   try {
-    return JSON.parse(text);
+    return parseUniqueJson(text);
   } catch {
     // A tool may return plain text. Returning the string is correct; throwing here would turn a
     // valid response into a protocol error.

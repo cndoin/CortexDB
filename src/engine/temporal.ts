@@ -54,6 +54,39 @@ export function toMillis(value: string | number | Date | null | undefined): numb
   return Number.isFinite(time) ? time : null;
 }
 
+/** Parse caller-provided absolute timestamps, not legacy persisted rows.
+ * Date-only values are midnight UTC. Date-time values MUST carry a zone
+ * (Z or numeric offset): accepting a host-local time makes the same memory
+ * change its validity when moved between machines. Validate calendar fields
+ * before constructing a Date because JavaScript rolls impossible days into
+ * the following month. Retain millisecond precision, as in canonical storage.
+ */
+function absoluteTimestamp(text: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2}))?$/i.exec(text);
+  if (!match) return null;
+  const [, yyyy, mm, dd, hh, min, sec, fraction, zone] = match;
+  const year = Number(yyyy), month = Number(mm), day = Number(dd);
+  const hour = Number(hh ?? "0"), minute = Number(min ?? "0"), second = Number(sec ?? "0");
+  const milliseconds = Number((fraction ?? "").padEnd(3, "0").slice(0, 3));
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(year, month - 1, day);
+  calendar.setUTCHours(hour, minute, second, milliseconds);
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return null;
+  let offsetMinutes = 0;
+  if (zone && zone.toUpperCase() !== "Z") {
+    const digits = zone.slice(1).replace(":", "");
+    const offsetHours = Number(digits.slice(0, 2)), offsetMins = Number(digits.slice(2));
+    if (offsetHours > 23 || offsetMins > 59) return null;
+    offsetMinutes = (offsetHours * 60 + offsetMins) * (zone[0] === "-" ? -1 : 1);
+  }
+  const at = calendar.getTime() - offsetMinutes * 60_000;
+  // Canonical storage only uses four-digit ISO years; an offset crossing the
+  // representable wire boundary must not create a mixed sort-key format.
+  const utc = new Date(at);
+  return Number.isFinite(utc.getTime()) && utc.getUTCFullYear() >= 0 && utc.getUTCFullYear() <= 9999 ? at : null;
+}
+
 /**
  * Normalise any accepted timestamp to the canonical wire form.
  *
@@ -63,9 +96,12 @@ export function toMillis(value: string | number | Date | null | undefined): numb
  * before every ISO one. Storing one canonical form removes that whole class of bug.
  */
 export function canonicalInstant(value: string | number | Date): string {
-  const millis = toMillis(value);
-  if (millis === null) throw new Error(`Not a timestamp: ${String(value)}`);
-  return new Date(millis).toISOString();
+  const millis = typeof value === "string" ? absoluteTimestamp(value.trim()) : toMillis(value);
+  const date = millis === null ? null : new Date(millis);
+  if (!date || !Number.isFinite(date.getTime()) || date.getUTCFullYear() < 0 || date.getUTCFullYear() > 9999) {
+    throw new Error(`Not a timestamp: ${String(value)} (use a real YYYY-MM-DD date or a date-time with explicit Z/offset)`);
+  }
+  return date.toISOString();
 }
 
 /** True when the two intervals share at least one instant. Half-open, so touching is not sharing. */
@@ -350,16 +386,15 @@ export function parseTimeExpression(
 
   // Date only.
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-    const at = Date.parse(`${text}T00:00:00.000Z`);
-    if (!Number.isFinite(at)) throw new Error(`Not a date: ${text}`);
+    const at = absoluteTimestamp(text);
+    if (at === null) throw new Error(`Not a date: ${text}`);
     return { at, iso: new Date(at).toISOString(), kind: "date", expression: text };
   }
 
   // Full ISO instant, with or without fractional seconds.
   if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text)) {
-    const normalised = text.replace(" ", "T");
-    const at = Date.parse(normalised);
-    if (!Number.isFinite(at)) throw new Error(`Not a timestamp: ${text}`);
+    const at = absoluteTimestamp(text);
+    if (at === null) throw new Error(`Not a timestamp: ${text} (date-time requires explicit Z or numeric offset)`);
     return { at, iso: new Date(at).toISOString(), kind: "iso", expression: text };
   }
 

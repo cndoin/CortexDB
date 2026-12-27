@@ -17,6 +17,7 @@
  *   source of truth is not.
  */
 
+import { reconcileRedirectSource, redirectPredecessors } from "./redirect-coordinates.js";
 import type Database from "better-sqlite3";
 import { databaseFileKey, openDatabase } from "./database-connection.js";
 import { encryptText, decryptText, isEncrypted } from "./encryption.js";
@@ -28,6 +29,7 @@ import {
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { lexicalTokens } from "../engine/text.js";
+import { ERASED_WRITE_FINGERPRINT } from "./erase.js";
 
 export function ftsContent(content: string): string {
   // Preserve English FTS length and stemming. Separate Han characters before unicode61
@@ -58,6 +60,16 @@ export function validWriteReceipt(value: string): boolean {
   }
 }
 
+/** Existing versions used lowercase SHA-256 digests. Privacy-erased writes
+ * may instead have the fixed marker, but only alongside the corresponding
+ * canonical erased first operation. Treat arbitrary fingerprint shapes as
+ * damaged receipts rather than as a legitimate input conflict. */
+export function validStoredWriteFingerprint(value: unknown, after: string | null): boolean {
+  if (typeof value !== "string") return false;
+  if (value.length === 64 && /^[0-9a-f]{64}$/.test(value)) return true;
+  return value === ERASED_WRITE_FINGERPRINT && after === '{"erased":true}';
+}
+
 /** Format-2 ledger invariants understood by the exact rollback implementation.
  * Erasure tombstones intentionally retain no row identity/content. They are
  * structurally healthy history but are irreversible, not valid undo images.
@@ -69,7 +81,7 @@ export function validRollbackOperation(
   if (typeof target !== "string" || !target ||
       (kind === "edge" && (!/^\d+$/.test(target) || !Number.isSafeInteger(Number(target)) || Number(target) <= 0))) return false;
   if (op !== "insert" && op !== "update" && !(op === "invalidate" && kind === "node")) return false;
-  function image(value: string | null): boolean {
+  function image(value: string | null, isBefore: boolean): boolean {
     if (typeof value !== "string") return false;
     if (kind === "node" && value === '{"erased":true}') return true;
     try {
@@ -81,7 +93,10 @@ export function validRollbackOperation(
           && Number.isFinite(row.weight) && Number.isSafeInteger(row.coactivation_count);
       }
       return row.id === target
-        && (row.content === undefined || typeof row.content === "string")
+        // After-images may intentionally omit text. A before-image must
+        // preserve the previous content (plain or sealed), not silently take
+        // the possibly different current row's text during exact rollback.
+        && (typeof row.content === "string" || (!isBefore && row.content === undefined))
         && ["valid_from", "recorded_at", "source_authority", "last_activated_at", "session_id", "topic"]
           .every((key) => typeof row[key] === "string")
         && ["valid_to", "invalidated_at"].every((key) => row[key] === null || typeof row[key] === "string")
@@ -92,7 +107,18 @@ export function validRollbackOperation(
         && (row.archived_at === undefined || row.archived_at === null || typeof row.archived_at === "string");
     } catch { return false; }
   }
-  return (op === "insert" ? before === null : image(before)) && image(after);
+  return (op === "insert" ? before === null : image(before, true)) && image(after, false);
+}
+
+/** Historical format-1 ledgers may be incomplete but remain readable. Refuse
+ * exact undo when a prior node's text cannot be proven, rather than guessing. */
+function hasPriorNodeContent(value: string | null): boolean {
+  if (typeof value !== "string") return false;
+  if (value === '{"erased":true}') return true; // handled by the erasure guard
+  try {
+    const image = JSON.parse(value);
+    return image !== null && typeof image === "object" && !Array.isArray(image) && typeof image.content === "string";
+  } catch { return false; }
 }
 
 /** A durable write receipt must refer to the original upsert operation,
@@ -581,7 +607,7 @@ export class Store {
       target_id: string; before_json: string | null; after_json: string | null; first_count: number;
     }) | undefined;
     if (!row) return undefined;
-    if (!validWriteReceipt(row.result_json) || row.first_count !== 1 ||
+    if (!validWriteReceipt(row.result_json) || !validStoredWriteFingerprint(row.fingerprint, row.after_json) || row.first_count !== 1 ||
         !row.message?.startsWith("upsert ") ||
         !validReceiptOperation(row.commit_id, row.target_kind, row.op, row.target_id, row.after_json) ||
         (row.rollback_format === 2 && !validRollbackOperation(row.op, row.target_kind, row.target_id, row.before_json, row.after_json))) {
@@ -592,7 +618,11 @@ export class Store {
   }
 
   saveWriteRequest(requestId: string, fingerprint: string, commitId: number, resultJson: string): void {
-    if (!validWriteReceipt(resultJson)) throw new Error("Invalid idempotent write receipt");
+    // New writes cannot create erasure markers; only the confirmed erase
+    // transaction replaces an existing verifier with that marker.
+    if (!validWriteReceipt(resultJson) || !validStoredWriteFingerprint(fingerprint, null)) {
+      throw new Error("Invalid idempotent write receipt");
+    }
     this.db.prepare(`
       INSERT INTO memory_write_requests (request_id, fingerprint, commit_id, result_json)
       VALUES (?, ?, ?, ?)
@@ -790,9 +820,15 @@ export class Store {
   }
 
   deleteNode(id: string): void {
-    this.db.prepare("DELETE FROM memory_edges WHERE from_id = ? OR to_id = ?").run(id, id);
-    this.db.prepare("DELETE FROM memory_nodes WHERE id = ?").run(id);
-    if (this.ftsEnabled) this.db.prepare("DELETE FROM memory_fts WHERE id = ?").run(id);
+    const remove = () => {
+      const predecessors = redirectPredecessors(this.db,id);
+      this.db.prepare("DELETE FROM memory_edges WHERE from_id = ? OR to_id = ?").run(id, id);
+      this.db.prepare("DELETE FROM memory_nodes WHERE id = ?").run(id);
+      if (this.ftsEnabled) this.db.prepare("DELETE FROM memory_fts WHERE id = ?").run(id);
+      for (const predecessor of predecessors) reconcileRedirectSource(this.db,predecessor);
+    };
+    if (this.db.inTransaction) remove();
+    else this.db.transaction(remove).immediate();
   }
 
   // ---------------------------------------------------------------- edges
@@ -852,7 +888,15 @@ export class Store {
   }
 
   deleteEdge(id: number): void {
-    this.db.prepare("DELETE FROM memory_edges WHERE id = ?").run(id);
+    const remove = () => {
+      const edge = this.getEdge(id);
+      this.db.prepare("DELETE FROM memory_edges WHERE id = ?").run(id);
+      // A link-only rollback leaves both endpoints in place, so node foreign
+      // keys cannot remove this redirect. Reconcile this predecessor only.
+      if (edge?.kind === "REPLACED_BY") reconcileRedirectSource(this.db,String(edge.from_id));
+    };
+    if (this.db.inTransaction) remove();
+    else this.db.transaction(remove).immediate();
   }
 
   // ---------------------------------------------------------------- commits
@@ -967,29 +1011,14 @@ export class Store {
             } else {
               const before = entry.before_json ? JSON.parse(entry.before_json) : null;
               if (before) {
-                // A REDACTED IMAGE NEEDS `content` PUT BACK, and this is where it is put back.
-                //
-                // With `redactLedgerContent` on, the image has no `content` key -- that is the whole point of the option and the
-                // reason one plaintext copy disappears. But `upsertNode` needs all fifteen fields, so a restore raised
-                // `Missing named parameter "content"`. Found by running a rollback against a redacted ledger rather than by
-                // reading the code: the option and rollback looked independent and are not.
-                //
-                // The text is taken from the live row, which is the value the image described. If the row is gone there is
-                // nothing to restore and the honest answer is to raise rather than write a fact with empty content.
-                // TWO WAYS AN IMAGE CAN LACK READABLE TEXT, and both are handled:
-                //   - no `content` key at all   -> redacted after-image; the live row is the only source.
-                //   - `content` is a sealed string -> encrypted before-image; decrypt it, because writing it back verbatim
-                //     would put ciphertext into `memory_nodes` and the next read would decrypt it a second time.
-                if (before.content === undefined) {
-                  const live = this.getNode(String(before.id));
-                  if (live === undefined) {
-                    throw new Error(
-                      `cannot roll back ${String(before.id)}: the fact was deleted and its ledger image was redacted, so its ` +
-                        `text no longer exists anywhere`,
-                    );
-                  }
-                  before.content = live.content;
-                } else if (this.encryptionKey !== undefined && typeof before.content === "string" && isEncrypted(before.content)) {
+                // A before-image is the only proof of the old value. Even
+                // when forward ledger images omit text, the previous content
+                // must be present (sealed when encrypted). Never use the
+                // current row as a substitute for unknown previous text.
+                if (typeof before.content !== "string") {
+                  throw new Error(`Commit ${id} is missing prior node content; exact rollback requires a verified backup`);
+                }
+                if (this.encryptionKey !== undefined && isEncrypted(before.content)) {
                   before.content = decryptText(before.content, this.encryptionKey);
                 }
                 this.upsertNode(before);
@@ -1041,6 +1070,18 @@ export class Store {
       ORDER BY c.id DESC LIMIT 1
     `).get(commitId) as { id: number } | undefined;
     if (legacy) throw new Error(`Commit ${legacy.id} has incomplete legacy operation history; exact rollback requires a backup`);
+
+    this.db.function("cortexdb_has_prior_node_content", { deterministic: true },
+      (before: string | null) => Number(hasPriorNodeContent(before)));
+    const legacyMissingBefore = this.db.prepare(`
+      SELECT c.id FROM memory_commits c JOIN commit_ops o ON o.commit_id=c.id
+      WHERE c.id >= ? AND c.reverted=0 AND c.rollback_format=1 AND o.op <> 'insert'
+        AND (o.before_json IS NULL OR (o.target_kind='node' AND cortexdb_has_prior_node_content(o.before_json)=0))
+      LIMIT 1
+    `).get(commitId) as { id: number } | undefined;
+    if (legacyMissingBefore) {
+      throw new Error(`Commit ${legacyMissingBefore.id} has incomplete legacy before-image; exact rollback requires a verified backup`);
+    }
 
     // Validate before preview and again inside rollback's transaction. A
     // missing update image used to act as an instruction to DELETE the live row.

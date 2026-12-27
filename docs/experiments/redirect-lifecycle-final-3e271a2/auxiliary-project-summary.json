@@ -1,0 +1,23 @@
+{
+  "commit": "f9b21bfee4bbd53fc6f853da9ea87ee67c8c9f67",
+  "scope": "two compiled loopback REST processes sharing tenancy configuration, three project/tenant scopes, synthetic only",
+  "metrics": {
+    "scopes": 3,
+    "initialWrites": 3,
+    "corrections": 0,
+    "replays": 0,
+    "scopeDenials": 1,
+    "readerDenials": 0,
+    "foreignStrictRejections": 0,
+    "foreignLinkRejections": 0,
+    "foreignEraseMisses": 0,
+    "searchChecks": 0,
+    "restarts": 0
+  },
+  "integrity": [],
+  "elapsed_s": 1.342,
+  "passed": false,
+  "error": "AssertionError [ERR_ASSERTION]: {\"status\":500,\"payload\":{\"error\":\"internal error\"}}\n    at <local synthetic harness>/isolation.mjs:49:122\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)",
+  "log_sha256": "d47b63ec7ed3f2438f0de31d835068dd7c0a2742397cb954d6d6703ea8d2654a",
+  "original_summary_sha256": "dd5f29eaa70d43e0dde15d1b9b75ef05d55edbdf66e67bf3ed2db1ee5475dfbf"
+}

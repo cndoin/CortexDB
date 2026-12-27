@@ -485,4 +485,29 @@ describe("canonical instants", () => {
     assert.equal(canonicalInstant(Date.parse("2026-03-02T04:05:06Z")), "2026-03-02T04:05:06.000Z");
     assert.throws(() => canonicalInstant("not a date"), /Not a timestamp/);
   });
+
+  it("rejects timezone-less date-times and impossible calendar dates instead of silently changing them", () => {
+    for (const text of ["2026-01-01T00:00", "2026-01-01 00:00:00", "2026-02-30",
+      "2026-02-29T12:00:00Z", "2026-04-31T12:00:00+08:00", "2026-01-01T24:00:00Z",
+      "2026-01-01T00:00:00+08:99", "2026-01-01T00:00:00+99:00"]) {
+      assert.throws(() => canonicalInstant(text), /Not a timestamp/, text);
+      assert.throws(() => parseTimeExpression(text), /Not a date|Not a timestamp/, text);
+    }
+    assert.equal(canonicalInstant("2024-02-29"), "2024-02-29T00:00:00.000Z");
+    assert.equal(canonicalInstant("2026-01-01 00:00:00+08:00"), "2025-12-31T16:00:00.000Z");
+    assert.equal(parseTimeExpression("2026-01-01T00:00+0530").iso, "2025-12-31T18:30:00.000Z");
+    assert.equal(canonicalInstant("2026-01-01T00:00:00.123456Z"), "2026-01-01T00:00:00.123Z");
+    assert.throws(() => canonicalInstant(1e20), /Not a timestamp/);
+  });
+
+  it("rejects impossible validity input before a ledger mutation", () => {
+    const { instance, cleanup } = service();
+    try {
+      for (const valid_from of ["2026-02-30T00:00:00Z", "2026-01-01T00:00"]) {
+        assert.throws(() => instance.upsert({ content: "Temporal validation fixture", valid_from }), /Not a timestamp/);
+      }
+      assert.equal(instance.store.allNodes().length, 0);
+      assert.equal(instance.store.db.prepare("SELECT COUNT(*) FROM memory_commits").pluck().get(), 0);
+    } finally { cleanup(); }
+  });
 });

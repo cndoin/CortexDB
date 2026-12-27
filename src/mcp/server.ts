@@ -26,6 +26,8 @@ import { databasePath } from "../storage/location.js";
 import { resolveEncryption, ENCRYPTION_IMPLIED_OPTIONS } from "../storage/encryption-policy.js";
 import { embeddingStorage } from "../storage/embedding-codec.js";
 import { WorkQueue, workQueueFromEnv } from "./work-queue.js";
+import { knownRejection } from "./error-response.js";
+import type { OperationErrorInfo } from "./error-contract.js";
 import { MemoryService } from "../storage/service.js";
 import { EDGE_KINDS } from "../engine/types.js";
 import { prepareTokenizer } from "../engine/local-tokenizer.js";
@@ -345,10 +347,16 @@ async function handleTool(
     content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
   });
 
-  const fail = (message: string) => ({
-    content: [{ type: "text" as const, text: JSON.stringify({ error: message }) }],
-    isError: true,
-  });
+  const fail = (message: string, info?: OperationErrorInfo) => {
+    const body = { error: message, ...(info && { error_info: info }) };
+    return {
+      content: [{ type: "text" as const, text: JSON.stringify(body) }],
+      // Text is retained for legacy MCP clients, including clients that ignore
+      // structuredContent. Both copies carry the same legacy error message.
+      ...(info && { structuredContent: body }),
+      isError: true,
+    };
+  };
 
   // A LEGACY NAME IS TRANSLATED BEFORE THE SWITCH, once, so the dispatch below has exactly eight cases and
   // every one of them is a real capability. `memory_record_causal` needs no special case any more: it is
@@ -396,7 +404,7 @@ async function handleTool(
       return outcome.allowed ? ok(outcome.result) : fail("Project role does not permit this operation");
     });
   } catch (error) {
-    return fail(error instanceof Error ? error.message : String(error));
+    return fail(error instanceof Error ? error.message : String(error), knownRejection(error)?.info);
   }
 }
 

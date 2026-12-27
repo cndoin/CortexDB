@@ -1,0 +1,43 @@
+{
+  "scenario": "cycle",
+  "metrics": {
+    "wireCalls": 10
+  },
+  "result": {
+    "outcomes": [
+      {
+        "body": {
+          "error": "Refusing a replacement that would close a cycle: mem_a562a915-701a-448b-a7b2-140417b553ee -> mem_21872c16-3b98-41a2-8f53-0d0ab7ff1b68 -> mem_a562a915-701a-448b-a7b2-140417b553ee"
+        },
+        "error": true
+      },
+      {
+        "body": {
+          "id": 3,
+          "created": true,
+          "commit": {
+            "id": 9,
+            "hash": "000009-bd037852"
+          },
+          "interpretation": "the edge was created"
+        },
+        "error": false
+      }
+    ],
+    "edgeRows": [
+      {
+        "from_id": "mem_21872c16-3b98-41a2-8f53-0d0ab7ff1b68",
+        "to_id": "mem_a562a915-701a-448b-a7b2-140417b553ee"
+      }
+    ],
+    "redirectRows": [
+      {
+        "from_id": "mem_21872c16-3b98-41a2-8f53-0d0ab7ff1b68",
+        "to_id": "mem_a562a915-701a-448b-a7b2-140417b553ee"
+      }
+    ],
+    "expected": "one succeeds, opposite cycle rolls back",
+    "passed": true
+  },
+  "failure": null
+}

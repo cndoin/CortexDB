@@ -2,18 +2,110 @@
 import { constants, copyFileSync, existsSync, lstatSync } from "node:fs";
 import { databaseFileKey, rekeyDatabaseCopy, openDatabase, requireEncryptedDatabase } from "./database-connection.js";
 import type { ExportDocument } from "./portability.js";
-import { readErasedIds } from "./erase.js";
-import { ftsContent, STORAGE_SCHEMA_VERSION, validWriteReceipt, validRollbackOperation, validReceiptOperation } from "./store.js";
+import { ERASED_WRITE_FINGERPRINT, readErasedIds } from "./erase.js";
+import type { Database } from "better-sqlite3";
+import { ftsContent, STORAGE_SCHEMA_VERSION, validWriteReceipt, validRollbackOperation, validReceiptOperation, validStoredWriteFingerprint } from "./store.js";
 import { isEncrypted } from "./encryption.js";
 import { chmod, link, lstat, mkdtemp, open, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
-export function inspectDatabase(path: string, fileKey?: Buffer | null) {
+export interface ReceiptPrivacyReport {
+  scope: "erased_write_receipt_fingerprints_only";
+  status: "no_legacy_digests_detected" | "review_required" | "not_applicable" | "unavailable";
+  schemaVersion: number | null;
+  legacyDigestReceipts: number | null;
+  legacyAffectedIds: number | null;
+  scrubbedReceipts: number | null;
+  unexpectedFingerprintReceipts: number | null;
+  reason: "receipt_ledger_absent_in_legacy_schema" | "known_legacy_digest_shape" |
+    "no_known_legacy_digest_shape" | "unrecognized_fingerprint_shape" | "structural_integrity_failed" |
+    "read_or_integrity_error" | "receipt_ledger_schema_mismatch";
+}
+
+function unavailableReceiptPrivacy(
+  schemaVersion: number | null, reason: ReceiptPrivacyReport["reason"],
+  unexpectedFingerprintReceipts: number | null = null,
+): ReceiptPrivacyReport {
+  return {
+    scope: "erased_write_receipt_fingerprints_only", status: "unavailable", schemaVersion,
+    legacyDigestReceipts: null, legacyAffectedIds: null, scrubbedReceipts: null,
+    unexpectedFingerprintReceipts, reason,
+  };
+}
+
+/** Call only after structural integrity checks pass, inside the same read transaction. */
+function inspectReceiptPrivacyInTransaction(db: Database, schemaVersion: number): ReceiptPrivacyReport {
+  const hasReceipts = Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='memory_write_requests'").get());
+  if (schemaVersion < 2) {
+    if (hasReceipts) return unavailableReceiptPrivacy(schemaVersion, "receipt_ledger_schema_mismatch");
+    return {
+      ...unavailableReceiptPrivacy(schemaVersion, "receipt_ledger_absent_in_legacy_schema"),
+      status: "not_applicable",
+    };
+  }
+  if (!hasReceipts) return unavailableReceiptPrivacy(schemaVersion, "receipt_ledger_schema_mismatch");
+  // Provenance, unique first operation, reservation and lack of resurrected
+  // live rows have already been checked in this same snapshot. Count only
+  // canonical erasure tombstones. Never select a fingerprint or ID into JS.
+  // Hex shape identifies a legacy verifier candidate, not its authenticity.
+  const counts = db.prepare(`
+    WITH receipt_shapes AS (
+      SELECT o.target_id, o.after_json='{"erased":true}' AS erased,
+        typeof(r.fingerprint)='text' AND r.fingerprint=? AS scrubbed,
+        typeof(r.fingerprint)='text' AND length(r.fingerprint)=64
+          AND r.fingerprint NOT GLOB '*[^0-9a-f]*' AS digest_shaped
+      FROM memory_write_requests r JOIN commit_ops o
+        ON o.commit_id=r.commit_id AND o.seq=0
+    )
+    SELECT
+      COUNT(*) FILTER (WHERE erased AND digest_shaped) AS legacyDigestReceipts,
+      COUNT(DISTINCT target_id) FILTER (WHERE erased AND digest_shaped) AS legacyAffectedIds,
+      COUNT(*) FILTER (WHERE erased AND scrubbed) AS scrubbedReceipts,
+      COUNT(*) FILTER (WHERE (NOT digest_shaped AND NOT scrubbed) OR (scrubbed AND NOT erased))
+        AS unexpectedFingerprintReceipts
+    FROM receipt_shapes
+  `).get(ERASED_WRITE_FINGERPRINT) as Pick<ReceiptPrivacyReport,
+    "legacyDigestReceipts" | "legacyAffectedIds" | "scrubbedReceipts" | "unexpectedFingerprintReceipts">;
+  if (counts.unexpectedFingerprintReceipts) {
+    return unavailableReceiptPrivacy(schemaVersion, "unrecognized_fingerprint_shape", counts.unexpectedFingerprintReceipts);
+  }
+  return {
+    scope: "erased_write_receipt_fingerprints_only", schemaVersion, ...counts,
+    status: counts.legacyDigestReceipts ? "review_required" : "no_legacy_digests_detected",
+    reason: counts.legacyDigestReceipts ? "known_legacy_digest_shape" : "no_known_legacy_digest_shape",
+  };
+}
+
+/** Privacy-only output: never reveal private IDs, receipt digests or file paths in findings. */
+export function inspectReceiptPrivacy(path: string, fileKey?: Buffer | null): ReceiptPrivacyReport {
+  try {
+    return inspectDatabase(path, fileKey, { receiptPrivacy: true }).receiptPrivacy!;
+  } catch {
+    // A wrong key, unreadable file, or broken schema must not be mistaken
+    // for a clean ledger, and error details can contain private paths.
+    return unavailableReceiptPrivacy(null, "read_or_integrity_error");
+  }
+}
+
+export function inspectDatabase(
+  path: string, fileKey?: Buffer | null, options: { receiptPrivacy?: boolean } = {},
+): { ok: boolean; schemaVersion: number; issues: string[]; receiptPrivacy?: ReceiptPrivacyReport } {
   const db = openDatabase(resolve(path), { fileMustExist: true, readonly: true }, fileKey);
   try {
     return db.transaction(() => {
       const schemaVersion = db.pragma("user_version", { simple: true }) as number;
       const issues: string[] = [];
+      let unexpectedFingerprintReceipts: number | null = null;
+      const finish = () => ({
+        ok: issues.length === 0, schemaVersion, issues,
+        ...(options.receiptPrivacy ? {
+          receiptPrivacy: issues.length
+            ? unexpectedFingerprintReceipts
+              ? unavailableReceiptPrivacy(schemaVersion, "unrecognized_fingerprint_shape", unexpectedFingerprintReceipts)
+              : unavailableReceiptPrivacy(schemaVersion, "structural_integrity_failed")
+            : inspectReceiptPrivacyInTransaction(db, schemaVersion),
+        } : {}),
+      });
       const integrity = db.pragma("integrity_check(25)") as { integrity_check: string }[];
       for (const row of integrity) {
         if (row.integrity_check !== "ok") issues.push(row.integrity_check);
@@ -71,7 +163,7 @@ export function inspectDatabase(path: string, fileKey?: Buffer | null) {
           `).get()) issues.push("Idempotent write receipt is invalid");
         }
       }
-      if (issues.length > 0) return { ok: false, schemaVersion, issues };
+      if (issues.length > 0) return finish();
 
       if ((db.pragma("foreign_key_check") as unknown[]).length > 0) issues.push("Foreign key check failed");
       // A tombstone is legitimate history, but any live row carrying an erased
@@ -150,7 +242,23 @@ export function inspectDatabase(path: string, fileKey?: Buffer | null) {
             AND cortexdb_valid_rollback_op(o.op,o.target_kind,o.target_id,o.before_json,o.after_json)=0 LIMIT 1
         `).get()) issues.push("Commit operation rollback image is inconsistent");
       }
-      return { ok: issues.length === 0, schemaVersion, issues };
+      if (issues.length === 0 && schemaVersion >= 2) {
+        // A malformed verifier makes a real retry look like a different input.
+        // Validate it as part of ordinary integrity checks and backup admission,
+        // preserving legitimate pre-scrub erased SHA-256 receipts.
+        db.function("cortexdb_valid_stored_write_fingerprint", { deterministic: true },
+          (fingerprint: unknown, after: string | null) => Number(validStoredWriteFingerprint(fingerprint, after)));
+        const condition = `FROM memory_write_requests r JOIN commit_ops o ON o.commit_id=r.commit_id AND o.seq=0
+          WHERE cortexdb_valid_stored_write_fingerprint(r.fingerprint,o.after_json)=0`;
+        const bad = db.prepare(options.receiptPrivacy ? `SELECT COUNT(*) AS n ${condition}` : `SELECT 1 AS n ${condition} LIMIT 1`)
+          .get() as { n: number } | undefined;
+        if (bad?.n) {
+          // Only report an aggregate count when all other structural checks passed.
+          if (options.receiptPrivacy) unexpectedFingerprintReceipts = bad.n;
+          issues.push("Idempotent write receipt fingerprint is invalid");
+        }
+      }
+      return finish();
     })();
   } finally {
     db.close();

@@ -144,7 +144,7 @@ the SDK tests only exercised a server with no limit configured, so nothing caugh
 real `cortexdb serve` with `CORTEXDB_HTTP_RATE_LIMIT=2` and asserts the client sees the refusal with a usable interval.
 ## Errors
 
-`CortexDBError` carries `status` and `message`:
+`CortexDBError` carries `status` and `message`, plus optional recognized V1 `code` / `error_info` and conservative `outcome` / `recovery`:
 
 | `status` | Meaning | What to do |
 |---:|---|---|
@@ -153,9 +153,22 @@ real `cortexdb serve` with `CORTEXDB_HTTP_RATE_LIMIT=2` and asserts the client s
 | 403 | Project scope or role denied the request | Check the credential and expected tenant/project/role |
 | 404 / 405 | No such route / wrong method for an existing route | Fix the path |
 | 413 | Body over the 1 MB ceiling | Send less |
+| 409 | Strict replacement or candidate decision state conflict | Refresh state; never automatically retry a stale correction |
 | 429 | Over the server's request allowance | Catch `RateLimited`; use a bounded backoff policy and verify ambiguous writes |
-| 503 | The server's per-request deadline expired | Retry reads if appropriate; for writes check the outcome or replay the exact saved key. Increasing the client timeout does not change a server deadline |
+| 503 | Queue refusal or server deadline | Retry reads if appropriate; for writes check the outcome or replay the exact saved key. Increasing the client timeout does not change a server deadline |
 | 0 | Transport or response-integrity error (e.g. unreachable server, timeout while reading, empty or malformed response) | Check the connection and verify any attempted write before retrying |
+
+The recognized codes and their recovery advice are:
+`strict_replacement_conflict` and `candidate_decision_conflict` → `refresh_state`,
+`write_request_key_conflict` → `inspect_request_key`, `invalid_write_request_id` →
+`correct_input`, and `request_queue_full` / `rate_limited` → `bounded_backoff`.
+A known response has `outcome == "rejected"` for this attempted operation only;
+an earlier operation with the same idempotency key may already have committed.
+Without a recognized V1 envelope matching the HTTP status and requested operation,
+the SDK reports `code is None`, `outcome == "unknown"`, `recovery == "verify_outcome"`.
+Do not infer a rejection from the HTTP status or error prose alone. No automatic
+retry is performed. The machine envelope is documented in the repository's
+local operations guide.
 
 A status 0 does not prove the request was never executed: a write may already
 have landed when its response is lost. The SDK does not retry automatically.

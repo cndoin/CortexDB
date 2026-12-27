@@ -1,0 +1,85 @@
+{
+  "source_sha": "22e77b5aea9a6c4a2153fb5e6339b20e72678828",
+  "tree": "a9dc1da7a9fc376795ecc317a5f79bf435838681",
+  "typecheck": "passed",
+  "cli_build": "passed",
+  "node": {
+    "tests": 1820,
+    "pass": 1816,
+    "fail": 4,
+    "skipped": 0,
+    "duration_ms": 136178.578013,
+    "failures": [
+      {
+        "test": "encrypts when the flag asks",
+        "file": "tests/encryption-policy.test.ts",
+        "reason": "default HOME key directory ENOENT in execution environment"
+      },
+      {
+        "test": "drives a real service: encrypted when asked, plaintext otherwise",
+        "file": "tests/encryption-policy.test.ts",
+        "reason": "default HOME key directory ENOENT in execution environment"
+      },
+      {
+        "test": "verify says UNDECIDED is not approval",
+        "file": "tests/mcp-tools.test.ts",
+        "reason": "description contract phrase bound to this exact action no longer matched"
+      },
+      {
+        "test": "does not declare a status the router never returns",
+        "file": "tests/openapi-completeness.test.ts",
+        "reason": "POST /v1/search declares 500, router-status extraction did not recognize it"
+      }
+    ]
+  },
+  "python": {
+    "pass": 57,
+    "fail": 0,
+    "files": [
+      23,
+      6,
+      28
+    ]
+  },
+  "encryption_isolated_home_rerun": {
+    "test_file": "tests/encryption-policy.test.ts",
+    "pass": 6,
+    "fail": 0,
+    "skipped": 0,
+    "empty_writable_home": true,
+    "test_source_unchanged": true
+  },
+  "web_build": "interrupted on parent instruction; no completed result",
+  "e2e": "not started",
+  "mixed_lifecycle": "not started on this snapshot",
+  "raw_logs_local_digests": {
+    "typecheck.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli-build.log": {
+      "bytes": 119,
+      "sha256": "19c0904f70eb4dc3a4fdd86997c8501353463f250a7b0b710530aec6176ba0a6"
+    },
+    "node-full.log": {
+      "bytes": 176393,
+      "sha256": "d1b8e3792b90310788bcc4f851d52138d7e84db39885559b0ef9f6b2a620ccee"
+    },
+    "python-full.log": {
+      "bytes": 8415,
+      "sha256": "9af2167b5c0a262f0f2026e42132cb7403759a4a5cb43ee63ed547d9321a2c13"
+    },
+    "encryption-isolated-home.log": {
+      "bytes": 685,
+      "sha256": "bc1700687be02ace268f8000860065b8be105eeed71e9515504fff1b56b39bd5"
+    },
+    "web-build.log": {
+      "bytes": 113,
+      "sha256": "1a57ff5d98adcc728e47be1e6b3c79692039e082b585b31e21b1ddecfa745b47"
+    },
+    "status.txt": {
+      "bytes": 431,
+      "sha256": "ac3915c997b35a5f5e8bfe0ae1c02ceda1106126b77c932eb6781354b4fae990"
+    }
+  }
+}

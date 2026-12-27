@@ -1,6 +1,11 @@
 # ADR-0006: Capability tokens over permission modes
 
-**Status:** accepted
+**Status:** accepted design; current implementation issues correlation metadata only.
+
+The current CortexDB release does not consume a confirmation token or expose an approval/execute endpoint.
+The deterministic token, digest and expiry correlate a proposed action for an external operator workflow,
+not a bearer capability, signed authorization, or proof of approval. The installed guard hook denies
+`REQUIRE_CONFIRMATION`; a caller must not treat possession of the token as permission to run anything.
 
 ## Context
 
@@ -25,8 +30,9 @@ Four verdicts, not three:
 type PolicyVerdict = "ALLOW" | "DENY" | "REQUIRE_CONFIRMATION" | "UNDECIDED";
 ```
 
-`REQUIRE_CONFIRMATION` carries a token **bound to a digest of the exact action**. Confirming one action yields a token that
-is only valid for that action; presenting it for a different one fails. A `block` rule produces `DENY`, a `confirm` rule
+`REQUIRE_CONFIRMATION` carries correlation metadata **bound to a digest of the exact action**. A future capability
+implementation must validate the exact action and scope against authenticated, independent operator approval and consume
+the authorization once. The current correlation metadata does not perform that authorization. A `block` rule produces `DENY`, a `confirm` rule
 produces `REQUIRE_CONFIRMATION`, and the two are never collapsed into one severity — "never do this" and "this needs eyes
 on it" are different instructions.
 
@@ -38,11 +44,11 @@ approved**: it is not a pass, and a caller that treats it as one has inverted th
 **Makes easy:** a caller can tell the three refusal-ish outcomes apart — blocked outright, needing a human, and not
 recognised. Each calls for a different response, and a two-way branch silently merges two of them.
 
-**Makes hard:** the caller must handle four outcomes and must carry a token for the confirmation path. And because
+**Makes hard:** the caller must handle four outcomes and arrange independent operator review for the confirmation path. And because
 `UNDECIDED` is not a pass, a host integrating this has to decide what to do with an unrecognised action — which is work the
 verdict deliberately does not do for them.
 
-**Checked by:** `tests/policy.test.ts` (the four verdicts and the token binding), `tests/guardrail-patterns.test.ts`
+**Checked by:** `tests/policy.test.ts` (the four verdicts and the deterministic digest binding, not authenticated approval or execution), `tests/guardrail-patterns.test.ts`
 (the block/confirm distinction), and the README's worked example, which uses a **benign** action on purpose: demonstrating
 unknown-action behaviour with "delete the production database" returns `DENY` from a builtin rule rather than `UNDECIDED`,
 which hides the distinction the example exists to show.

@@ -64,7 +64,7 @@ import { canSupersede, classifyMemory, type MemoryType } from "../engine/memory-
 import { evaluateRetention, type RetentionPolicy } from "./retention.js";
 import { EXPORT_FORMAT, EXPORT_VERSION, buildExport, parseExport, type ExportedNode, type ExportedEdge } from "./portability.js";
 import { readErasedIds } from "./erase.js";
-import { StrictReplacementConflict } from "./operation-errors.js";
+import { InvalidWriteRequestId, StrictReplacementConflict, WriteRequestKeyConflict } from "./operation-errors.js";
 import { TemporalRedirectIndex } from "../engine/redirect-index.js";
 import {
   configForPlan,
@@ -76,6 +76,7 @@ import {
 } from "../engine/router.js";
 import { executeRetrievalPlan, toScoredNodes, type PathExecution } from "../engine/retrieval-mixed.js";
 import { retrieveAtValidityTime } from "../engine/historical-retrieval.js";
+import { inspectStoredReplacementEvidence, type ReplacementEvidenceOptions } from "../engine/replacement-evidence.js";
 import { tokenize } from "../engine/text.js";
 import type { DenseIndexMode } from "../engine/dense-index.js";
 import { applyRouteFeedback } from "./route-feedback.js";
@@ -231,10 +232,8 @@ function rowToEdge(row: Record<string, unknown>): MemoryEdge {
 }
 
 /** Parse a temporal query argument, rejecting anything that is not an instant. */
-function canonicalMillis(value: string): number {
-  const millis = toMillis(value);
-  if (millis === null) throw new Error(`Not a timestamp: ${value}`);
-  return millis;
+function canonicalMillis(value: string | number): number {
+  return Date.parse(canonicalInstant(value));
 }
 
 interface CorpusRows {
@@ -565,7 +564,7 @@ export class MemoryService {
       }
       let fingerprint: string | undefined;
       if (requestId !== undefined) {
-        if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId)) throw new Error("Invalid request_id");
+        if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId)) throw new InvalidWriteRequestId();
         fingerprint = createHash("sha256").update(JSON.stringify([
           requestedId, content, source, Boolean(input.is_guardrail), input.valid_from,
           input.valid_to ?? null, input.recorded_at ?? null,
@@ -584,7 +583,7 @@ export class MemoryService {
           if (recorded.after_json === '{"erased":true}') {
             throw new Error("privacy-erased write cannot be replayed; the fact no longer exists");
           }
-          if (previous.fingerprint !== fingerprint) throw new Error("request_id already used with different input");
+          if (previous.fingerprint !== fingerprint) throw new WriteRequestKeyConflict();
           if (previous.reverted) throw new Error("request_id belongs to a rolled-back write");
 
           // THE NODE IS REBUILT FROM `memory_nodes`, NOT FROM THE LEDGER, when the ledger image is redacted.
@@ -629,7 +628,7 @@ export class MemoryService {
           // across an upgrade). Reject a supplied different type by the original
           // receipt; omission continues to replay legacy keys unchanged.
           if (explicitMemoryType && String(explicitMemoryType) !== (replayed.memory_type || "SEMANTIC")) {
-            throw new Error("request_id already used with different input");
+            throw new WriteRequestKeyConflict();
           }
           // The original and replayed serialized receipts remain identical; the
           // non-enumerable marker only controls server-side notifications.
@@ -825,8 +824,21 @@ export class MemoryService {
 
       let edgeCount = 0;
       for (const link of input.links ?? []) {
-        if (!this.store.getNode(link.to)) continue;
-        this.store.recordEdgeInsert(commit, { from_id: id, to_id: link.to, kind: link.kind });
+        const target = this.store.getNode(link.to);
+        if (!target) continue;
+        if (link.kind === "REPLACED_BY") {
+          const cycle = this.redirects.findCycle(id, link.to);
+          if (cycle) throw new Error(`Refusing a replacement that would close a cycle: ${cycle.join(" -> ")}`);
+        }
+        const inserted = this.store.recordEdgeInsert(commit, { from_id: id, to_id: link.to, kind: link.kind });
+        if (link.kind === "REPLACED_BY" && inserted.created) {
+          const redirect = this.redirects.add({
+            from_id: id, to_id: link.to,
+            effective_at: String(target.valid_from),
+            recorded_at: String(target.recorded_at || target.valid_from),
+          });
+          if (redirect.cycle) throw new Error(`Refusing a replacement that would close a cycle: ${redirect.cycle.join(" -> ")}`);
+        }
         edgeCount++;
       }
 
@@ -1266,6 +1278,14 @@ export class MemoryService {
     };
   }
 
+  /** Opt-in current-time inspection only. Never called by search or compilation.
+   * Capture the same selected database snapshot as retrieval and apply exact
+   * topic/session filtering inside the diagnostic (including every path hop). */
+  replacementEvidence(query: string, options: ReplacementEvidenceOptions = {}) {
+    const now = this.clock(options.now);
+    return inspectStoredReplacementEvidence(this.indexed, query, { ...options, now });
+  }
+
   async executeRoute(
     text: string,
     options: RouteExecutionOptions = {},
@@ -1659,14 +1679,10 @@ export class MemoryService {
     transactionTime?: number | string | null;
     topic?: string;
   }): { node: MemoryNode; verdict: string }[] {
-    const validTime = typeof coordinate.validTime === "number"
-      ? coordinate.validTime
-      : canonicalMillis(coordinate.validTime);
+    const validTime = canonicalMillis(coordinate.validTime);
     const transactionTime = coordinate.transactionTime === null || coordinate.transactionTime === undefined
       ? null
-      : typeof coordinate.transactionTime === "number"
-        ? coordinate.transactionTime
-        : canonicalMillis(coordinate.transactionTime);
+      : canonicalMillis(coordinate.transactionTime);
 
     const nodes = this.allNodesAsNodes();
     const results: { node: MemoryNode; verdict: string }[] = [];
@@ -2138,6 +2154,12 @@ export class MemoryService {
         if (blocked.has(edge.from) || blocked.has(edge.to)) continue;
         // Edges are keyed on (from, to, kind) by the store, so a re-import of the same document is idempotent
         // without a separate check here.
+        // Portability imports must not bypass the same replacement-cycle
+        // guard or leave a graph edge without its derived redirect.
+        if (edge.kind === "REPLACED_BY") {
+          const cycle = this.redirects.findCycle(edge.from, edge.to);
+          if (cycle) throw new Error("Imported replacements form a cycle; no changes were applied.");
+        }
         this.store.upsertEdge({
           from_id: edge.from,
           to_id: edge.to,
@@ -2145,11 +2167,19 @@ export class MemoryService {
           weight: edge.weight,
           coactivation_count: edge.coactivation_count,
         });
+        if (edge.kind === "REPLACED_BY") {
+          const target = this.store.getNode(edge.to)!;
+          const redirect = this.redirects.add({
+            from_id: edge.from, to_id: edge.to,
+            effective_at: String(target.valid_from),
+            recorded_at: String(target.recorded_at || target.valid_from),
+          });
+          if (redirect.cycle) throw new Error("Imported replacements form a cycle; no changes were applied.");
+        }
         edges++;
       }
-
       this.refresh(now);
       return { inserted, skipped, edges };
-    })();
+    }).immediate();
   }
 }
