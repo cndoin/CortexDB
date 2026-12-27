@@ -12,6 +12,7 @@ Run with:  python -m pytest sdk/python/test_client.py -q
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -401,6 +402,37 @@ class TestWriteRetryPersistence(unittest.TestCase):
                 self.assertEqual(empty.exception.status, 400)
                 self.assertEqual(restarted.stats(), before)
 
+    @contextmanager
+    def dropping_ack(self, direct, receipts):
+        class DropAck(BaseHTTPRequestHandler):
+            def log_message(self, *_args) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                # Forward exactly one request to the actual REST server.
+                # Record its response only in this synthetic fixture, then
+                # disconnect before forwarding any acknowledgement.
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                port = int(direct.base_url.rsplit(":", 1)[1])
+                upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                try:
+                    upstream.request("POST", self.path, body, {"Content-Type": "application/json"})
+                    result = upstream.getresponse()
+                    receipts.append((result.status, json.loads(result.read())["result"]))
+                finally:
+                    upstream.close()
+                    self.connection.shutdown(socket.SHUT_RDWR)
+
+        proxy = HTTPServer(("127.0.0.1", 0), DropAck)
+        thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield Client(f"http://127.0.0.1:{proxy.server_port}", timeout=10)
+        finally:
+            proxy.shutdown()
+            proxy.server_close()
+            thread.join(timeout=10)
+
     def test_committed_write_with_lost_ack_replays_once_after_restart(self) -> None:
         fact = "The synthetic amber observatory has a timber roof."
         key = "lost-ack-test"
@@ -410,38 +442,11 @@ class TestWriteRetryPersistence(unittest.TestCase):
             with self.live_client(database) as direct:
                 before = direct.stats()
 
-                class DropAck(BaseHTTPRequestHandler):
-                    def log_message(self, *_args) -> None:
-                        pass
-
-                    def do_POST(self) -> None:
-                        # Forward exactly one request to the actual REST server.
-                        # Record its response only in this synthetic fixture, then
-                        # disconnect before forwarding any acknowledgement.
-                        body = self.rfile.read(int(self.headers["Content-Length"]))
-                        port = int(direct.base_url.rsplit(":", 1)[1])
-                        upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-                        try:
-                            upstream.request("POST", self.path, body, {"Content-Type": "application/json"})
-                            result = upstream.getresponse()
-                            receipts.append((result.status, json.loads(result.read())["result"]))
-                        finally:
-                            upstream.close()
-                            self.connection.shutdown(socket.SHUT_RDWR)
-
-                proxy = HTTPServer(("127.0.0.1", 0), DropAck)
-                thread = threading.Thread(target=proxy.serve_forever, daemon=True)
-                thread.start()
-                try:
-                    losing = Client(f"http://127.0.0.1:{proxy.server_port}", timeout=10)
+                with self.dropping_ack(direct, receipts) as losing:
                     with self.assertRaises(CortexDBError) as unknown:
                         losing.write(fact, topic="lost-ack-fixture", request_id=key)
                     self.assertEqual(unknown.exception.status, 0)
                     self.assertIn("outcome is unknown", unknown.exception.message)
-                finally:
-                    proxy.shutdown()
-                    proxy.server_close()
-                    thread.join(timeout=10)
                 self.assertEqual(len(receipts), 1)
                 self.assertEqual(receipts[0][0], 200)
                 committed = direct.stats()
@@ -452,6 +457,52 @@ class TestWriteRetryPersistence(unittest.TestCase):
                 self.assertEqual(restarted.stats(), committed)
                 hits = restarted.search("amber observatory timber roof", topic="lost-ack-fixture")["ranked"]
                 self.assertEqual([row["id"] for row in hits], [replay["id"]])
+
+    def test_correction_lost_ack_preserves_current_and_historical_views_after_restart(self) -> None:
+        topic = "temporal-retry-fixture"
+        query = "synthetic cobalt observatory roof"
+        before_fact = "The synthetic cobalt observatory roof uses timber."
+        after_fact = "The synthetic cobalt observatory roof uses copper."
+        key = "correction-once-test"
+        receipts = []
+        def correct(client):
+            return client.write(after_fact, topic=topic, source="USER_STATED",
+                                replaces=[original["id"]], request_id=key)
+        def ids(client, **options):
+            return [row["id"] for row in client.search(query, topic=topic, **options)["ranked"]]
+        with tempfile.TemporaryDirectory(prefix="cortexdb-temporal-retry-") as workdir:
+            database = Path(workdir) / "temporal.db"
+            with self.live_client(database) as direct:
+                original = direct.write(before_fact, topic=topic, source="USER_STATED")
+                self.assertEqual(ids(direct), [original["id"]])
+                before = direct.stats()
+                # Separate the old and new effective timestamps, even on a fast host.
+                time.sleep(0.02)
+                with self.dropping_ack(direct, receipts) as losing:
+                    with self.assertRaises(CortexDBError) as unknown:
+                        correct(losing)
+                    self.assertEqual(unknown.exception.status, 0)
+                    self.assertIn("outcome is unknown", unknown.exception.message)
+                self.assertEqual(len(receipts), 1)
+                status, replacement = receipts[0]
+                self.assertEqual(status, 200)
+                self.assertNotEqual(replacement["id"], original["id"])
+                self.assertEqual(replacement["superseded"], [original["id"]])
+                committed = direct.stats()
+                self.assertEqual(committed["commits"], before["commits"] + 1)
+            with self.live_client(database) as restarted:
+                self.assertEqual(restarted.stats(), committed)
+                self.assertEqual(correct(restarted), replacement)
+                self.assertEqual(restarted.stats(), committed)
+                effective = datetime.fromisoformat(replacement["valid_from"].replace("Z", "+00:00"))
+                old_effective = datetime.fromisoformat(original["valid_from"].replace("Z", "+00:00"))
+                just_before = effective - timedelta(milliseconds=1)
+                self.assertGreaterEqual(just_before, old_effective)
+                self.assertEqual(ids(restarted), [replacement["id"]])
+                self.assertEqual(ids(restarted, as_of=original["valid_from"]), [original["id"]])
+                self.assertEqual(ids(restarted, as_of=just_before.isoformat()), [original["id"]])
+                self.assertEqual(ids(restarted, as_of=replacement["valid_from"]), [replacement["id"]])
+                self.assertEqual(restarted.stats(), committed)
 
     def test_explicit_memory_type_conflict_does_not_replay_wrong_receipt(self) -> None:
         # The REST route exposes memory_type even though the convenience

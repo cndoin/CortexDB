@@ -55,6 +55,29 @@ store fragile.
 keeps its history on purpose — that is what makes "what did we believe last week" answerable. A user who asked for
 deletion did not ask for a version trail, so erasure is separate and irreversible.
 
+## Reproduce a durable temporal correction
+
+From the repository root, after installing the Node dependencies, run the isolated
+real-server acceptance test (no model or external data required):
+
+```bash
+cd sdk/python
+python -B -m unittest -v test_client.TestWriteRetryPersistence.test_correction_lost_ack_preserves_current_and_historical_views_after_restart
+```
+
+The test creates an old synthetic fact in temporary SQLite storage, then replaces it
+using `memory.write(new_text, replaces=[old_id], request_id=key)`. A loopback-only
+proxy forwards the correction and discards the successful acknowledgement. After
+restarting the server on the same database, retrying the exact request returns the
+original receipt without creating another commit. The test checks exact returned IDs:
+now and the correction's `valid_from` instant return only the new fact;
+`search(query, as_of=...)` one millisecond before that instant and at the old fact's
+start returns only the old fact. It uses timestamps from the server receipts rather
+than guessing when the correction took effect.
+
+This checks one supersession, one lost response and one process restart. It is not a
+test of machine power loss or concurrent writers.
+
 ## A 429 is a wait, not a failure
 
 The server rate-limits. A client that treats that as an error is worse than no client: an agent that gives up on the
@@ -139,7 +162,7 @@ drop, truncate or corrupt acknowledgements, and checks that the SDK reports an
 unknown outcome without resending the write. It does not replace the real
 CortexDB service tests.
 
-20 real-service client tests, covering the round trip, keyed replay and a lost acknowledgement across process restart, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
+21 real-service client tests, covering the round trip, keyed replay and a lost acknowledgement across process restart, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
 unreachable-server case, and the auth asymmetry: an unauthenticated `/health` answers `{ok: true}` and nothing else,
 so a container probe works without a secret while an anonymous caller learns nothing about the surface.
 
