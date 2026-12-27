@@ -1,0 +1,59 @@
+{
+  "commit": "eb8fe8e16f0137b44d2e58b19442747dc77a04a3",
+  "consumer": "<local installed package fixture; path omitted>",
+  "scope": "three independent installed stdio CortexDB processes configured via generated Codex/Claude Code/Gemini CLI fragments; no native AI GUI/sign-in/model calls",
+  "targets": [
+    "codex",
+    "claude-code",
+    "gemini"
+  ],
+  "duration_requested_s": 720,
+  "elapsed_s": 722.027,
+  "metrics": {
+    "cycles": 698,
+    "writes": 1396,
+    "replays": 1408,
+    "latestReads": 710,
+    "historicalReads": 698,
+    "chainReads": 698,
+    "strictStaleRejected": 70,
+    "restarts": 12,
+    "restartChecks": 12,
+    "wireCalls": 4980
+  },
+  "integrity": {
+    "quick_check": [
+      {
+        "quick_check": "ok"
+      }
+    ],
+    "foreign_key_check": [],
+    "nodes": 1396,
+    "live": 698,
+    "closed": 698,
+    "commits": 1396,
+    "receipts": 1396,
+    "replacement_edges": 698,
+    "tables": [
+      "commit_ops",
+      "memory_commits",
+      "memory_edges",
+      "memory_embedding_security",
+      "memory_embeddings",
+      "memory_fts",
+      "memory_fts_config",
+      "memory_fts_content",
+      "memory_fts_data",
+      "memory_fts_docsize",
+      "memory_fts_idx",
+      "memory_ids",
+      "memory_nodes",
+      "memory_redirects",
+      "memory_write_requests",
+      "sqlite_sequence"
+    ]
+  },
+  "log_sha256": "02c050e00f00322369c3fc74f66b891f2c5f53e4437fd7041719299ab5ce1750",
+  "passed": true,
+  "error": null
+}

@@ -1,0 +1,761 @@
+{
+  "experiment_only": true,
+  "base_runtime_commit": "eb8fe8e16f0137b44d2e58b19442747dc77a04a3",
+  "platform": {
+    "os": "Linux x86_64",
+    "node": "24.24.0",
+    "npm": "11.21.3",
+    "install_mode": "fresh local tarball; source-lock-derived consumer; npm ci --offline --ignore-scripts --omit=dev"
+  },
+  "full": {
+    "tarball_bytes": 17318492,
+    "artifact_files": 521,
+    "sha256": "acd4a1f6f6acd11e776eb8d15a60b07993cb954f9815e645ea8e65f4a1f59360",
+    "npm_installed_packages": 218,
+    "npm_report_seconds": 37,
+    "installed_apparent_bytes": 1124722110
+  },
+  "experimental_v1": {
+    "tarball_bytes": 647268,
+    "artifact_files": 332,
+    "sha256": "4f095efb4569661c363ab2b706334f5e1c86c20b9895e8d8d5cf3f628d260a0f",
+    "npm_installed_packages": 107,
+    "npm_report_seconds": 9,
+    "installed_apparent_bytes": 126063444,
+    "installed_routes": {
+      "version": "2.0.0-beta.1",
+      "binLinked": true,
+      "coreTools": 8,
+      "dryRunClean": true,
+      "missingTargetFails": true,
+      "auditCollisionRefused": true,
+      "projectOnly": true,
+      "stableReinstall": true,
+      "doctor": true,
+      "exactCommandWithoutPath": true,
+      "selectedDb": true,
+      "restartReplay": true,
+      "search": true,
+      "readOnlyProbeTools": 5,
+      "readOnlyProbeDbBytesUnchanged": true,
+      "advancedProbeRefused": true,
+      "configExports": [
+        "claude-code",
+        "codex",
+        "cursor",
+        "windsurf",
+        "devin",
+        "cline",
+        "roo-code",
+        "copilot",
+        "continue",
+        "claude-desktop",
+        "gemini",
+        "opencode",
+        "opencode-v1",
+        "openclaw",
+        "hermes",
+        "continue-cli",
+        "langchain"
+      ],
+      "nativeCodex": "codex-cli 0.172.0-alpha.2",
+      "modelCalls": 0,
+      "scope": "installed package CLI + raw stdio and optional Codex native config discovery"
+    },
+    "native_codex": {
+      "client": "codex",
+      "version": "codex-cli 0.172.0-alpha.2",
+      "modelRequests": 0,
+      "executionEnvironment": "disabled",
+      "wireClient": "codex-mcp-client",
+      "protocol": "2025-06-18",
+      "handshake": "initialize",
+      "tools": 8,
+      "databaseIntegrity": true,
+      "calls": [
+        "memory_write",
+        "memory_write",
+        "memory_link",
+        "memory_search",
+        "memory_context",
+        "memory_history",
+        "memory_feedback",
+        "memory_verify",
+        "memory_manage"
+      ]
+    },
+    "doctor": {
+      "version": "2.0.0-beta.1",
+      "readinessReports": [
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "agent:claude-code",
+              "status": "not_ready",
+              "reason": "config_missing"
+            }
+          ]
+        },
+        {
+          "status": "first_use",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "database",
+              "status": "first_use",
+              "reason": "database_parent_not_created"
+            },
+            {
+              "id": "agent:claude-code",
+              "status": "ready",
+              "reason": "registration_matches"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_database_missing_or_unsafe"
+            }
+          ]
+        },
+        {
+          "status": "ready",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "database",
+              "status": "ready",
+              "reason": "database_path_accessible"
+            }
+          ]
+        },
+        {
+          "status": "ready",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "ready",
+              "reason": "probe_discovered",
+              "tool_count": 5
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_advanced_environment"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "agent:claude-code",
+              "status": "not_ready",
+              "reason": "registration_disabled"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            },
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_prerequisites_not_ready"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            },
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_prerequisites_not_ready"
+            }
+          ]
+        }
+      ],
+      "permissions": "effective_posix_read_and_write_denial_verified",
+      "dbBytesUnchanged": true,
+      "configBytesUnchanged": true,
+      "modelCalls": 0
+    },
+    "boundaries": {
+      "experimentPrivate": true,
+      "omittedDependencies": 12,
+      "retainedNativeOptionalPackages": true,
+      "excludedCliCommands": 5,
+      "unsupportedNeuralTokenizerPaths": 6,
+      "noUnexpectedDbOrModel": true,
+      "restHealth": true,
+      "restWriteSearch": true,
+      "textImportRead": 1,
+      "richPdfSkipped": true,
+      "importDidNotPromote": true,
+      "dbIntegrity": true
+    },
+    "package_identity": "historical isolated trial using original package name; do not use"
+  },
+  "experimental_v2": {
+    "tarball_bytes": 647575,
+    "artifact_files": 332,
+    "sha256": "f19a16dc7d9facf4e4d5b59a44ff10bde8bf9667a20b8e30f8bcb2bfb6ecb890",
+    "npm_installed_packages": 107,
+    "npm_report_seconds": 8,
+    "installed_apparent_bytes": 126064344,
+    "installed_routes": {
+      "version": "2.0.0-beta.1",
+      "binLinked": true,
+      "coreTools": 8,
+      "dryRunClean": true,
+      "missingTargetFails": true,
+      "auditCollisionRefused": true,
+      "projectOnly": true,
+      "stableReinstall": true,
+      "doctor": true,
+      "exactCommandWithoutPath": true,
+      "selectedDb": true,
+      "restartReplay": true,
+      "search": true,
+      "readOnlyProbeTools": 5,
+      "readOnlyProbeDbBytesUnchanged": true,
+      "advancedProbeRefused": true,
+      "configExports": [
+        "claude-code",
+        "codex",
+        "cursor",
+        "windsurf",
+        "devin",
+        "cline",
+        "roo-code",
+        "copilot",
+        "continue",
+        "claude-desktop",
+        "gemini",
+        "opencode",
+        "opencode-v1",
+        "openclaw",
+        "hermes",
+        "continue-cli",
+        "langchain"
+      ],
+      "nativeCodex": "codex-cli 0.172.0-alpha.2",
+      "modelCalls": 0,
+      "scope": "installed package CLI + raw stdio and optional Codex native config discovery"
+    },
+    "native_codex": {
+      "client": "codex",
+      "version": "codex-cli 0.172.0-alpha.2",
+      "modelRequests": 0,
+      "executionEnvironment": "disabled",
+      "wireClient": "codex-mcp-client",
+      "protocol": "2025-06-18",
+      "handshake": "initialize",
+      "tools": 8,
+      "databaseIntegrity": true,
+      "calls": [
+        "memory_write",
+        "memory_write",
+        "memory_link",
+        "memory_search",
+        "memory_context",
+        "memory_history",
+        "memory_feedback",
+        "memory_verify",
+        "memory_manage"
+      ]
+    },
+    "doctor": {
+      "version": "2.0.0-beta.1",
+      "readinessReports": [
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "agent:claude-code",
+              "status": "not_ready",
+              "reason": "config_missing"
+            }
+          ]
+        },
+        {
+          "status": "first_use",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "database",
+              "status": "first_use",
+              "reason": "database_parent_not_created"
+            },
+            {
+              "id": "agent:claude-code",
+              "status": "ready",
+              "reason": "registration_matches"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_database_missing_or_unsafe"
+            }
+          ]
+        },
+        {
+          "status": "ready",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "database",
+              "status": "ready",
+              "reason": "database_path_accessible"
+            }
+          ]
+        },
+        {
+          "status": "ready",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "ready",
+              "reason": "probe_discovered",
+              "tool_count": 5
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_advanced_environment"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "agent:claude-code",
+              "status": "not_ready",
+              "reason": "registration_disabled"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            },
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_prerequisites_not_ready"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            },
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_prerequisites_not_ready"
+            }
+          ]
+        }
+      ],
+      "permissions": "effective_posix_read_and_write_denial_verified",
+      "dbBytesUnchanged": true,
+      "configBytesUnchanged": true,
+      "modelCalls": 0
+    },
+    "boundaries": {
+      "experimentPrivate": true,
+      "omittedDependencies": 12,
+      "retainedNativeOptionalPackages": true,
+      "excludedCliCommands": 5,
+      "unsupportedNeuralTokenizerPaths": 6,
+      "noUnexpectedDbOrModel": true,
+      "restHealth": true,
+      "restWriteSearch": true,
+      "textImportRead": 1,
+      "richPdfSkipped": true,
+      "importDidNotPromote": true,
+      "dbIntegrity": true,
+      "customConfigProfile": true,
+      "doctorCapabilitiesExplicit": true,
+      "doctorProfile": {
+        "package_profile": "agent-only-local-experiment",
+        "included_features": {
+          "core_mcp": true,
+          "core_rest": true,
+          "inspector_ui": false,
+          "neural_embeddings": false,
+          "model_tokenizer": false,
+          "rich_document_capture": false
+        },
+        "status": "ready"
+      },
+      "doctorUnsupportedModesRefused": true,
+      "probeBytesUnchanged": true
+    },
+    "package_identity": "historical isolated trial using original package name; do not use"
+  },
+  "limitations": [
+    "No online registry or unrestricted lifecycle installation",
+    "No cross-platform validation",
+    "Only Codex native; other 17 exports direct stdio",
+    "No UI/neural/tokenizer/rich capture; intentionally excluded",
+    "No new benchmark of optional encryption or usearch",
+    "Private local artifact; not a release/default install"
+  ],
+  "experimental_v3": {
+    "package_name": "@cndoin/cortexdb-agent-local-experiment",
+    "bin_name": "cortexdb-agent-local-experiment",
+    "private": true,
+    "tarball_bytes": 647715,
+    "artifact_files": 332,
+    "sha256": "d807f02d60663826fd3dedb74e79367277290947ef98fbd548b1ddce55005f33",
+    "npm_installed_packages": 107,
+    "npm_report_seconds": 10,
+    "installed_apparent_bytes": 126064939,
+    "installed_routes": {
+      "version": "2.0.0-beta.1",
+      "binLinked": true,
+      "coreTools": 8,
+      "dryRunClean": true,
+      "missingTargetFails": true,
+      "auditCollisionRefused": true,
+      "projectOnly": true,
+      "stableReinstall": true,
+      "doctor": true,
+      "exactCommandWithoutPath": true,
+      "selectedDb": true,
+      "restartReplay": true,
+      "search": true,
+      "readOnlyProbeTools": 5,
+      "readOnlyProbeDbBytesUnchanged": true,
+      "advancedProbeRefused": true,
+      "configExports": [
+        "claude-code",
+        "codex",
+        "cursor",
+        "windsurf",
+        "devin",
+        "cline",
+        "roo-code",
+        "copilot",
+        "continue",
+        "claude-desktop",
+        "gemini",
+        "opencode",
+        "opencode-v1",
+        "openclaw",
+        "hermes",
+        "continue-cli",
+        "langchain"
+      ],
+      "nativeCodex": "codex-cli 0.172.0-alpha.2",
+      "modelCalls": 0,
+      "scope": "installed package CLI + raw stdio and optional Codex native config discovery"
+    },
+    "native_codex": {
+      "client": "codex",
+      "version": "codex-cli 0.172.0-alpha.2",
+      "modelRequests": 0,
+      "executionEnvironment": "disabled",
+      "wireClient": "codex-mcp-client",
+      "protocol": "2025-06-18",
+      "handshake": "initialize",
+      "tools": 8,
+      "databaseIntegrity": true,
+      "calls": [
+        "memory_write",
+        "memory_write",
+        "memory_link",
+        "memory_search",
+        "memory_context",
+        "memory_history",
+        "memory_feedback",
+        "memory_verify",
+        "memory_manage"
+      ]
+    },
+    "doctor": {
+      "version": "2.0.0-beta.1",
+      "readinessReports": [
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "agent:claude-code",
+              "status": "not_ready",
+              "reason": "config_missing"
+            }
+          ]
+        },
+        {
+          "status": "first_use",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "database",
+              "status": "first_use",
+              "reason": "database_parent_not_created"
+            },
+            {
+              "id": "agent:claude-code",
+              "status": "ready",
+              "reason": "registration_matches"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_database_missing_or_unsafe"
+            }
+          ]
+        },
+        {
+          "status": "ready",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "database",
+              "status": "ready",
+              "reason": "database_path_accessible"
+            }
+          ]
+        },
+        {
+          "status": "ready",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "ready",
+              "reason": "probe_discovered",
+              "tool_count": 5
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_advanced_environment"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "agent:claude-code",
+              "status": "not_ready",
+              "reason": "registration_disabled"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            },
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_prerequisites_not_ready"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            },
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_prerequisites_not_ready"
+            }
+          ]
+        }
+      ],
+      "permissions": "effective_posix_read_and_write_denial_verified",
+      "dbBytesUnchanged": true,
+      "configBytesUnchanged": true,
+      "modelCalls": 0
+    },
+    "boundaries": {
+      "experimentPrivate": true,
+      "independentPackageAndBin": true,
+      "omittedDependencies": 12,
+      "retainedNativeOptionalPackages": true,
+      "excludedCliCommands": 5,
+      "unsupportedNeuralTokenizerPaths": 6,
+      "noUnexpectedDbOrModel": true,
+      "restHealth": true,
+      "restWriteSearch": true,
+      "textImportRead": 1,
+      "richPdfSkipped": true,
+      "importDidNotPromote": true,
+      "dbIntegrity": true,
+      "customConfigProfile": true,
+      "doctorCapabilitiesExplicit": true,
+      "doctorProfile": {
+        "package_profile": "agent-only-local-experiment",
+        "included_features": {
+          "core_mcp": true,
+          "core_rest": true,
+          "inspector_ui": false,
+          "neural_embeddings": false,
+          "model_tokenizer": false,
+          "rich_document_capture": false
+        },
+        "status": "ready"
+      },
+      "doctorUnsupportedModesRefused": true,
+      "probeBytesUnchanged": true
+    },
+    "generator_guards": {
+      "existing_output_refused": true,
+      "existing_consumer_refused": true,
+      "source_overlap_refused": true,
+      "safe_generator_stage_byte_identical": true
+    }
+  },
+  "recommendation": "Use only v3 as a disposable local private experiment; distinct package and bin, no global install, no real profile registration, no product release; full package remains default."
+}

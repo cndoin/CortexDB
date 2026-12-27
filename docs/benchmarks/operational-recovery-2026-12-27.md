@@ -208,3 +208,29 @@ python examples/bounded-soak-probe.py --seconds 1800 --interval 0.5 --restart-ev
 | SQLite quick_check / foreign_key_check | ok / empty |
 
 Environment reported Linux x86_64, Node v24.24.0, Python 3.12.16, 9 logical CPUs visible, 10,206,448 KiB total OS-visible memory and no swap; these are host-visible values, not guaranteed isolated allocation (cgroup quota was not visible). Shared concurrent development and another independent soak may overlap. No neural model, actual user data, remote network, Windows machine, isolated benchmark CPU or encrypted DB was used. These are bounded operational observations, not a production SLA, peak throughput, leak proof or a cross-hardware performance claim.
+
+## Fixed-corpus read soak on latest hardening build
+
+Measured from `54823d1b6794330111ea627ed19c7285e06a2241` in an independent checkout after the other sustained probes ended. Started at 2026-12-27 21:32:03 +0800, before CLI startup and the initial 24 fact writes. The measured loop lasted **600.31 seconds** and used one continuously running local service, 24 fixed synthetic topics, two current plus two historical requests per iteration, and nominal half-second pacing. No new fact-write or correction commands were submitted during measurement. Internal query bookkeeping is not asserted byte-identical. No user data or embedding model was used.
+
+```sh
+python examples/fixed-corpus-soak-probe.py --seconds 600 --interval 0.5
+```
+
+Observed 1,184 rounds, 4,736 exact current/historical ID checks, 24 nodes/24 live/24 commits both before and after, zero invalidated nodes and edges; SQLite quick_check ok / foreign_key_check empty. Search request elapsed p50 9.766ms and p95 173.780ms on this shared cloud run, not a performance guarantee.
+
+| Elapsed (s) | Sampled service RSS (KiB) |
+|---:|---:|
+| 0.00 | 57,660 |
+| 60.31 | 64,524 |
+| 120.47 | 74,136 |
+| 180.38 | 74,552 |
+| 240.35 | 75,288 |
+| 300.24 | 76,448 |
+| 360.39 | 80,508 |
+| 420.50 | 80,692 |
+| 480.23 | 87,168 |
+| 540.10 | 87,736 |
+| 600.31 | 87,840 |
+
+The sampled RSS rose about 29.5 MiB despite a fixed fact count, with a smaller increment in the last two minutes. This shows that growing data volume is not the only possible explanation for warm-process RSS growth. RSS includes the V8 heap, native allocations and allocator retention, among other components; this probe does not isolate them, demonstrate a plateau or prove leak absence/presence. A controlled longer fixed-workload/idle follow-up with heap and GC measurements would be needed to attribute the increase. No VRAM, user Windows hardware or production workload was tested.

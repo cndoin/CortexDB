@@ -13,7 +13,7 @@
 
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, chmodSync, statSync, symlinkSync, lstatSync, copyFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, chmodSync, statSync, symlinkSync, lstatSync, copyFileSync, linkSync, accessSync, constants } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -120,6 +120,29 @@ describe("JSON injection", () => {
     });
     assert.equal(injectJsonServer(content, "cortexdb", entry).changed, false);
     assert.throws(() => injectJsonServer(original.replace("stdio", "sse"), "cortexdb", entry), /not stdio/);
+  });
+
+  it("writes OpenCode V2 nested local entries, preserves permissions and rejects V1 or remote shapes", () => {
+    const entry = {...ENTRY, nativeOpenCode:true};
+    const original = JSON.stringify({ model:"unchanged", mcp:{servers:{
+      cortexdb:{type:"local",command:["old"],disabled:true,environment:{CUSTOM:"keep"}},
+      other:{type:"remote",url:"https://example.test/mcp"},
+    }}});
+    const output = injectJsonServer(original,"cortexdb",entry);
+    const parsed = JSON.parse(output.content);
+    assert.equal(parsed.model,"unchanged");
+    assert.deepEqual(parsed.mcp.servers.cortexdb,{type:"local",command:["node",...ENTRY.args],disabled:true,environment:{CUSTOM:"keep",...ENTRY.env}});
+    assert.equal(parsed.mcp.servers.other.url,"https://example.test/mcp");
+    assert.equal(injectJsonServer(output.content,"cortexdb",entry).changed,false);
+    assert.throws(()=>injectJsonServer('{"mcp":{"other":{"type":"local"}}}',"cortexdb",entry),/V1/);
+    assert.throws(()=>injectJsonServer('{"mcp":{"servers":{"cortexdb":{"type":"remote","url":"https://example.test"}}}}',"cortexdb",entry),/not a local/);
+  });
+
+  it("refuses malformed or remote entries rather than silently combining launch fields", () => {
+    for (const bad of [[],null,42,{url:"https://example.test"},{type:"sse"},{env:["x"]},{transport:{type:"http"}}]) {
+      assert.throws(()=>injectJsonServer(JSON.stringify({mcpServers:{cortexdb:bad}}),"cortexdb",ENTRY),/refusing|stdio|environment/);
+    }
+    assert.throws(()=>injectTomlServer('[mcp_servers.cortexdb]\nurl = "https://example.test"\n',"cortexdb",ENTRY),/not a local/);
   });
 
   it("targets distinct global settings for Devin and Windsurf", () => {
@@ -708,7 +731,7 @@ describe("agent registry", () => {
 
     assert.deepEqual(ids.sort(), [
       "claude-code", "claude-desktop", "cline", "codex", "continue",
-      "copilot", "cursor", "devin", "roo-code", "windsurf",
+      "copilot", "cursor", "devin", "gemini", "opencode", "roo-code", "windsurf",
     ]);
   });
 
@@ -727,7 +750,7 @@ describe("agent registry", () => {
     );
 
     assert.equal(formats.codex, "toml");
-    for (const id of ["claude-code", "cursor", "windsurf", "devin", "cline", "roo-code", "copilot", "continue", "claude-desktop"]) {
+    for (const id of ["claude-code", "cursor", "windsurf", "devin", "cline", "roo-code", "copilot", "continue", "claude-desktop", "gemini", "opencode"]) {
       assert.equal(formats[id], "json", `${id} should be JSON`);
     }
   });
@@ -740,6 +763,8 @@ describe("agent registry", () => {
     assert.equal(normaliseAgentId("github-copilot"), "copilot");
     assert.equal(normaliseAgentId("all"), "all");
     assert.equal(normaliseAgentId("nonsense"), null);
+    assert.equal(normaliseAgentId("constructor"), null);
+    assert.equal(normaliseAgentId("__proto__"), null);
   });
 
   it("expands ~ against the home directory", () => {
@@ -965,7 +990,7 @@ describe("cortexdb ui options", () => {
 });
 
 describe("CLI installer arguments fail closed", () => {
-  function runCli(args: string[]) {
+  function runCli(args: string[], envOverride: Record<string,string> = {}) {
     const home = file("home");
     const cwd = file("workspace");
     mkdirSync(home, { recursive: true });
@@ -975,7 +1000,7 @@ describe("CLI installer arguments fail closed", () => {
     ], {
       cwd, encoding: "utf8",
       env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData"),
-        XDG_CONFIG_HOME: join(home, ".config"), COPILOT_HOME: join(home, ".copilot"), NO_COLOR: "1" },
+        XDG_CONFIG_HOME: join(home, ".config"), COPILOT_HOME: join(home, ".copilot"), CODEX_HOME: "", GEMINI_CLI_HOME: home, CLINE_DIR: join(home,".cline"), CLINE_MCP_SETTINGS_PATH: "", NO_COLOR: "1", ...envOverride },
     });
   }
 
@@ -1042,6 +1067,436 @@ describe("CLI installer arguments fail closed", () => {
     assert.equal(force.status, 0, force.stderr);
     assert.match(force.stdout, /would create/);
     assert.equal(existsSync(file("home/.codex")), false);
+  });
+
+  it("project-only selects native workspace files and never touches global clients", () => {
+    const global = write("home/.claude.json", '{"mcpServers":{}}');
+    const paths = {
+      "claude-code":".mcp.json", cursor:".cursor/mcp.json", codex:".codex/config.toml",
+      gemini:".gemini/settings.json", opencode:".opencode/opencode.json", continue:".continue/mcpServers/cortexdb.json",
+    } as const;
+    for (const [target,path] of Object.entries(paths)) {
+      const preview = runCli(["install","--target",target,"--project-only","--dry-run"]);
+      assert.equal(preview.status,0,preview.stderr+preview.stdout);
+      assert.equal(existsSync(file("workspace/"+path)),false);
+      const actual = runCli(["install","--target",target,"--project-only"]);
+      assert.equal(actual.status,0,actual.stderr+actual.stdout);
+      assert.equal(existsSync(file("workspace/"+path)),true);
+      const second = runCli(["install","--target",target,"--project-only","--dry-run"]);
+      assert.match(second.stdout,/would leave unchanged/);
+    }
+    assert.equal(readFileSync(global,"utf8"),'{"mcpServers":{}}');
+    assert.equal(existsSync(file("home/.cursor")),false);
+    assert.equal(existsSync(file("home/.gemini")),false);
+    assert.equal(runCli(["install","--project-only"]).status,1);
+    assert.equal(runCli(["install","--project-only","--target","claude-desktop"]).status,1);
+  });
+
+  it("prints native configuration fragments and installs Gemini/OpenCode in disposable profile", () => {
+    write("home/.gemini/settings.json",'{"theme":"dark"}');
+    write("home/.config/opencode/opencode.json",'{"model":"local"}');
+    for (const target of ["gemini","opencode"]) {
+      const fragment=runCli(["mcp-config","--target",target]);
+      assert.equal(fragment.status,0,fragment.stderr);
+      const obj=JSON.parse(fragment.stdout);
+      assert.ok(target==="gemini"?obj.mcpServers.cortexdb.command:obj.mcp.servers.cortexdb.command[0]);
+      const install=runCli(["install","--target",target]);
+      assert.equal(install.status,0,install.stdout+install.stderr);
+      assert.match(runCli(["doctor"]).stdout,/matches current CortexDB launcher/);
+    }
+    assert.equal(JSON.parse(readFileSync(file("home/.gemini/settings.json"),"utf8")).theme,"dark");
+    assert.equal(JSON.parse(readFileSync(file("home/.config/opencode/opencode.json"),"utf8")).model,"local");
+    const codex=runCli(["mcp-config","--target","codex"]);
+    assert.equal(codex.status,0,codex.stderr);
+    assert.match(codex.stdout,/\[mcp_servers.cortexdb\]/);
+  });
+
+  it("real no-op install fails without printing restart guidance, but dry-run succeeds", () => {
+    const args=["install","--target","gemini"];
+    const preview=runCli([...args,"--dry-run"]);
+    assert.equal(preview.status,0,preview.stderr);
+    assert.match(preview.stdout,/would skip/);
+    const actual=runCli(args);
+    assert.equal(actual.status,1,actual.stdout+actual.stderr);
+    assert.match(actual.stdout,/No agent was configured/);
+    assert.doesNotMatch(actual.stdout,/Restart the agent|database will be created/);
+    assert.equal(existsSync(file("home/.gemini")),false);
+    const project=runCli([...args,"--project"]);
+    assert.equal(project.status,0,project.stdout+project.stderr);
+    assert.match(project.stdout,/Restart the agent/);
+    assert.equal(existsSync(file("workspace/.mcp.json")),true);
+  });
+
+  it("writes paired audit events to a separate file and supports an unchanged repeat install", () => {
+    const cfg = write("home/.claude.json", '{"mcpServers":{}}');
+    const audit = file("install.jsonl");
+    for (const action of ["updated","unchanged"]) {
+      const result = runCli(["install","--target","claude-code","--audit-log",audit]);
+      assert.equal(result.status,0,result.stdout+result.stderr);
+      const events = readFileSync(audit,"utf8").trim().split("\n").map(line=>JSON.parse(line));
+      const [start,finish] = events.slice(-2);
+      assert.equal(start.stage,"started");
+      assert.equal(finish.stage,"finished");
+      assert.equal(finish.action,action);
+      assert.equal(start.path,cfg);
+      assert.equal(start.request_id,finish.request_id);
+    }
+    assert.equal(readFileSync(audit,"utf8").trim().split("\n").length,4);
+  });
+
+  it("rejects audit-log paths aliasing configurations or database before any write", () => {
+    const original = '{"mcpServers":{"existing":{"command":"sentinel"}}}';
+    const cfg = write("selected.jsonl", original);
+    const defaultCfg = write("home/.claude.json", original);
+    const projectCfg = write("workspace/.mcp.json", original);
+    const database = write("memory.jsonl", "database sentinel");
+    for (const args of [
+      ["--config", cfg, "--audit-log", cfg],
+      ["--config", cfg, "--audit-log", cfg, "--dry-run"],
+      ["--config", cfg, "--db", database, "--audit-log", database],
+      ["--project", "--audit-log", projectCfg], // wrong extension must also fail before global config writes
+    ]) {
+      const result = runCli(["install", "--target", "claude-code", ...args]);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /--audit-log/);
+    }
+    const fresh = file("new.jsonl");
+    const result = runCli(["install", "--target", "claude-code", "--config", fresh, "--audit-log", fresh, "--create"]);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(existsSync(fresh), false);
+    assert.equal(readFileSync(cfg, "utf8"), original);
+    assert.equal(readFileSync(defaultCfg, "utf8"), original);
+    assert.equal(readFileSync(projectCfg, "utf8"), original);
+    assert.equal(readFileSync(database, "utf8"), "database sentinel");
+    assert.equal(readdirSync(file("home")).filter(name=>name.endsWith(".bak")).length,0);
+    assert.equal(readdirSync(file("workspace")).filter(name=>name.endsWith(".bak")).length,0);
+  });
+
+  it("rejects hard-linked config and audit aliases, including prior target of a multi-target install", () => {
+    const original = '{"mcpServers":{}}';
+    const cfg = write("selected.jsonl", original);
+    const first = write("home/.claude.json", original);
+    const project = write("workspace/.mcp.json", original);
+    const alias = file("alias.jsonl");
+    linkSync(cfg, alias);
+    const direct = runCli(["install","--target","claude-code","--config",cfg,"--audit-log",alias]);
+    assert.equal(direct.status,1,direct.stdout+direct.stderr);
+    assert.match(direct.stderr,/linked alias|hard-linked/);
+    const projectAlias = file("project-audit.jsonl");
+    linkSync(project,projectAlias);
+    const withProject = runCli(["install","--target","claude-code","--project","--audit-log",projectAlias]);
+    assert.equal(withProject.status,1,withProject.stdout+withProject.stderr);
+    assert.match(withProject.stderr,/linked alias|hard-linked/);
+    const multiAlias = file("multi.jsonl");
+    linkSync(first,multiAlias);
+    const multi = runCli(["install","--audit-log",multiAlias]);
+    assert.equal(multi.status,1,multi.stdout+multi.stderr);
+    assert.match(multi.stderr,/linked alias|hard-linked/);
+    for (const path of [cfg,alias,first,project,projectAlias,multiAlias]) assert.equal(readFileSync(path,"utf8"),original);
+  });
+
+  it("rejects symbolic audit aliases and aliases through an existing symlink parent", { skip: process.platform === "win32" }, () => {
+    const original = '{"mcpServers":{}}';
+    const cfg = write("real/config.jsonl",original);
+    const link = file("audit.jsonl");
+    symlinkSync(cfg,link);
+    const leaf = runCli(["install","--target","claude-code","--config",cfg,"--audit-log",link]);
+    assert.equal(leaf.status,1,leaf.stdout+leaf.stderr);
+    assert.match(leaf.stderr,/symbolic link/);
+    const aliasDir = file("alias-dir");
+    symlinkSync(file("real"),aliasDir,"dir");
+    const parent = runCli(["install","--target","claude-code","--config",cfg,"--audit-log",join(aliasDir,"config.jsonl")]);
+    assert.equal(parent.status,1,parent.stdout+parent.stderr);
+    assert.match(parent.stderr,/separate from/);
+    const missing = runCli(["install","--target","claude-code","--config",file("real/missing.jsonl"),"--audit-log",join(aliasDir,"missing.jsonl"),"--create"]);
+    assert.equal(missing.status,1,missing.stdout+missing.stderr);
+    assert.equal(existsSync(file("real/missing.jsonl")),false);
+    const dangling = file("real/dangling.jsonl");
+    const futureAudit = file("future.jsonl");
+    symlinkSync(futureAudit,dangling);
+    const danglingAlias = runCli(["install","--target","claude-code","--config",dangling,"--audit-log",futureAudit,"--create"]);
+    assert.equal(danglingAlias.status,1,danglingAlias.stdout+danglingAlias.stderr);
+    assert.match(danglingAlias.stderr,/separate from/);
+    assert.equal(existsSync(futureAudit),false);
+    assert.equal(readFileSync(cfg,"utf8"),original);
+  });
+
+  it("honors existing CODEX_HOME and rejects invalid non-empty override with no default writes",()=>{
+    const defaultPath=write("home/.codex/config.toml",'# default sentinel\nmodel = "default"\n');
+    const alternate=write("home/alternate/config.toml",'# alternate sentinel\nmodel = "alternate"\n');
+    const env={CODEX_HOME:file("home/alternate")};
+    assert.equal(runCli(["install","--target","codex","--dry-run"],env).status,0);
+    assert.equal(readFileSync(defaultPath,"utf8"),'# default sentinel\nmodel = "default"\n');
+    assert.equal(readFileSync(alternate,"utf8"),'# alternate sentinel\nmodel = "alternate"\n');
+    assert.equal(runCli(["install","--target","codex"],env).status,0);
+    assert.match(readFileSync(alternate,"utf8"),/mcp_servers.cortexdb/);
+    assert.match(runCli(["install","--target","codex","--dry-run"],env).stdout,/would leave unchanged/);
+    assert.equal(readFileSync(defaultPath,"utf8"),'# default sentinel\nmodel = "default"\n');
+    for (const invalid of [file("home/nonexistent"),defaultPath]) {
+      assert.equal(runCli(["install","--target","codex","--create","--force"],{CODEX_HOME:invalid}).status,1);
+      assert.equal(runCli(["doctor","--target","codex"],{CODEX_HOME:invalid}).status,1);
+      assert.equal(readFileSync(defaultPath,"utf8"),'# default sentinel\nmodel = "default"\n');
+    }
+    assert.equal(existsSync(file("home/nonexistent")),false);
+  });
+
+  it("explicit custom config path is isolated and requires a named target",()=>{
+    const cfg=write("workspace/custom/gemini.json",'{"theme":"dark"}');
+    const preview=runCli(["install","--target","gemini","--config",cfg,"--dry-run"]);
+    assert.equal(preview.status,0,preview.stdout+preview.stderr);
+    assert.equal(readFileSync(cfg,"utf8"),'{"theme":"dark"}');
+    assert.equal(runCli(["install","--target","gemini","--config",cfg]).status,0);
+    assert.equal(runCli(["doctor","--target","gemini","--config",cfg]).status,0);
+    assert.equal(JSON.parse(readFileSync(cfg,"utf8")).theme,"dark");
+    assert.equal(existsSync(file("home/.gemini")),false);
+    assert.equal(runCli(["install","--config",cfg]).status,1);
+    assert.equal(runCli(["install","--target","gemini","--config",cfg,"--project-only"]).status,1);
+  });
+
+  it("refuses ambiguous paired OpenCode files and comment-bearing JSONC without writes",()=>{
+    const cfg=write("workspace/.opencode/opencode.json",'{}');
+    const alt=write("workspace/.opencode/opencode.jsonc",'{// preserve\n}');
+    const refused=runCli(["install","--target","opencode","--project-only"]);
+    assert.equal(refused.status,1);
+    assert.match(refused.stdout,/both OpenCode JSON and JSONC/);
+    assert.equal(readFileSync(cfg,"utf8"),'{}');
+    assert.equal(readFileSync(alt,"utf8"),'{// preserve\n}');
+    rmSync(cfg);
+    const jsonc=runCli(["install","--target","opencode","--project-only"]);
+    assert.equal(jsonc.status,1);
+    assert.equal(readFileSync(alt,"utf8"),'{// preserve\n}');
+  });
+
+  it("targeted doctor distinguishes missing, configured and disabled expected launchers without writes", () => {
+    const cfg=write("home/.gemini/settings.json",'{}');
+    const missing=runCli(["doctor","--target","gemini"]);
+    assert.equal(missing.status,1,missing.stdout+missing.stderr);
+    assert.match(missing.stdout,/missing or different/);
+    assert.equal(readFileSync(cfg,"utf8"),'{}');
+    assert.equal(runCli(["install","--target","gemini"]).status,0);
+    assert.equal(runCli(["doctor","--target","gemini"]).status,0);
+    const config=JSON.parse(readFileSync(cfg,"utf8"));
+    config.mcpServers.cortexdb.disabled=true;
+    writeFileSync(cfg,JSON.stringify(config));
+    const disabled=runCli(["doctor","--target","gemini"]);
+    assert.equal(disabled.status,1);
+    assert.match(disabled.stdout,/disabled by client/);
+    assert.equal(JSON.parse(readFileSync(cfg,"utf8")).mcpServers.cortexdb.disabled,true);
+    assert.equal(runCli(["install","--target","opencode","--project-only"]).status,0);
+    assert.equal(runCli(["doctor","--target","opencode","--project-only"]).status,0);
+  });
+
+  it("doctor --json gives one versioned readiness report with matching exit semantics and no writes", () => {
+    function report(args:string[]) {
+      const machine = runCli(["doctor", ...args, "--json"]);
+      const human = runCli(["doctor", ...args]);
+      assert.equal(machine.status,human.status,machine.stdout+machine.stderr+human.stdout+human.stderr);
+      assert.equal(machine.stdout.trim().split("\n").length,1,machine.stdout);
+      const result = JSON.parse(machine.stdout);
+      assert.equal(result.schema_version,1);
+      assert.equal(result.command,"doctor");
+      assert.equal(result.exit_code,machine.status);
+      assert.ok(Array.isArray(result.checks));
+      return {result,machine,human};
+    }
+    const inventory=report([]);
+    assert.equal(inventory.machine.status,0);
+    assert.equal(inventory.result.target,"all");
+    assert.equal(inventory.result.status,"not_ready");
+    assert.ok(inventory.result.checks.some((check:{id:string,status:string})=>check.id==="agent:codex"&&check.status==="not_ready"));
+
+    const missing=report(["--target","codex"]);
+    assert.equal(missing.machine.status,1);
+    assert.equal(missing.result.status,"not_ready");
+    assert.deepEqual(missing.result.checks.find((check:{id:string})=>check.id==="agent:codex"),
+      {id:"agent:codex",status:"not_ready",reason:"config_missing"});
+    assert.equal(existsSync(file("home/.codex")),false);
+
+    const defaultCfg=write("home/.claude.json",'{"mcpServers":{}}');
+    const cfg=write("custom-profile/settings.json",'{"mcpServers":{}}');
+    const db=file("not-created/memory.db");
+    const install=runCli(["install","--target","claude-code","--config",cfg,"--db",db]);
+    assert.equal(install.status,0,install.stdout+install.stderr);
+    const original=readFileSync(cfg,"utf8");
+    const folderBefore=readdirSync(file("custom-profile"));
+    const args=["--target","claude-code","--config",cfg,"--db",db];
+    const first=report(args);
+    assert.equal(first.machine.status,0);
+    assert.equal(first.result.scope,"custom");
+    assert.equal(first.result.status,"first_use");
+    assert.deepEqual(first.result.checks.find((check:{id:string})=>check.id==="database"),
+      {id:"database",status:"first_use",reason:"database_parent_not_created"});
+    assert.deepEqual(first.result.checks.find((check:{id:string})=>check.id==="agent:claude-code"),
+      {id:"agent:claude-code",status:"ready",reason:"registration_matches"});
+    assert.equal(first.result.probe_requested,false);
+    assert.equal(first.result.checks.some((check:{id:string})=>check.id==="mcp_probe"),false);
+
+    const probe=report([...args,"--probe"]);
+    assert.equal(probe.machine.status,1);
+    assert.equal(probe.result.status,"not_ready");
+    assert.equal(probe.result.probe_requested,true);
+    const probeCheck=probe.result.checks.find((check:{id:string})=>check.id==="mcp_probe");
+    assert.equal(probeCheck.status,"not_ready");
+    assert.ok(["probe_database_missing_or_unsafe","probe_launcher_uncompiled"].includes(probeCheck.reason));
+    assert.equal(existsSync(file("not-created")),false);
+    assert.equal(readFileSync(cfg,"utf8"),original);
+    assert.equal(readFileSync(defaultCfg,"utf8"),'{"mcpServers":{}}');
+    assert.deepEqual(readdirSync(file("custom-profile")),folderBefore);
+
+    const modified=JSON.parse(original);
+    modified.mcpServers.cortexdb.env.PRIVATE_FIXTURE="very-secret-fixture";
+    const customized=JSON.stringify(modified,null,2)+"\n";
+    writeFileSync(cfg,customized);
+    const customProbe=report([...args,"--probe"]);
+    assert.equal(customProbe.machine.status,1);
+    assert.deepEqual(customProbe.result.checks.find((check:{id:string})=>check.id==="mcp_probe"),
+      {id:"mcp_probe",status:"not_ready",reason:"probe_custom_registration"});
+    assert.doesNotMatch(customProbe.machine.stdout,/PRIVATE_FIXTURE|very-secret-fixture|custom-profile|memory\.db/);
+    assert.equal(readFileSync(cfg,"utf8"),customized);
+    assert.equal(existsSync(db),false);
+
+    // The report is path/config readiness only (plain doctor does not inspect
+    // database contents); it must still avoid claiming actual tool execution.
+    write("not-created/memory.db","untouched fixture");
+    const ready=report(args);
+    assert.equal(ready.result.status,"ready");
+    assert.equal(ready.result.checks.find((check:{id:string})=>check.id==="database").reason,"database_path_accessible");
+    assert.equal(readFileSync(db,"utf8"),"untouched fixture");
+    assert.equal(readFileSync(cfg,"utf8"),customized);
+    assert.doesNotMatch(ready.machine.stdout,/very-secret-fixture|untouched fixture|custom-profile|memory\.db/);
+
+    const malformed=runCli(["doctor","--target","codex","--json=false"]);
+    assert.equal(malformed.status,1);
+    assert.equal(malformed.stdout,"");
+    assert.match(malformed.stderr,/does not take a value/);
+  });
+
+  it("probe requires a named exact registration and does not pass custom env or create a database", () => {
+    const cfg = write("home/.claude.json",'{"mcpServers":{}}');
+    const db = file("absent.db");
+    const install = runCli(["install","--target","claude-code","--db",db,"--core-tools"]);
+    assert.equal(install.status,0,install.stdout+install.stderr);
+    const expected = readFileSync(cfg,"utf8");
+    const args = ["doctor","--target","claude-code","--db",db,"--core-tools","--probe"];
+    const noTarget = runCli(["doctor","--probe"]);
+    assert.equal(noTarget.status,1,noTarget.stdout+noTarget.stderr);
+    assert.match(noTarget.stderr,/requires a named/);
+    const absent = runCli(args);
+    assert.equal(absent.status,1,absent.stdout+absent.stderr);
+    assert.match(absent.stdout,/existing regular database|requires a compiled/);
+    assert.equal(existsSync(db),false);
+    assert.equal(readFileSync(cfg,"utf8"),expected);
+    const modified = JSON.parse(expected);
+    modified.mcpServers.cortexdb.env.SECRET_SENTINEL = "private-fixture-value";
+    const custom = JSON.stringify(modified,null,2)+"\n";
+    writeFileSync(cfg,custom);
+    const unsupported = runCli(args);
+    assert.equal(unsupported.status,1,unsupported.stdout+unsupported.stderr);
+    assert.match(unsupported.stdout,/no server was started/);
+    assert.doesNotMatch(unsupported.stdout+unsupported.stderr,/private-fixture-value|SECRET_SENTINEL/);
+    assert.equal(readFileSync(cfg,"utf8"),custom);
+    assert.equal(existsSync(db),false);
+  });
+
+  it("read-only compiled MCP discovery works without rewriting registration or database bytes", {
+    skip: !existsSync(fileURLToPath(new URL("../dist/mcp/server.js", import.meta.url))),
+  }, async () => {
+    const db = file("existing.db");
+    const { MemoryService } = await import("../src/storage/service.js");
+    const service = new MemoryService({dbPath:db});
+    service.close();
+    const prior = readFileSync(db);
+    const configs = [
+      ["claude-code",write("home/.claude.json",'{"mcpServers":{}}')],
+      ["codex",write("home/.codex/config.toml",'# unrelated setting\nmodel = "sentinel"\n')],
+    ];
+    for (const [target,cfg] of configs) {
+      const install = runCli(["install","--target",target,"--db",db,"--core-tools"]);
+      assert.equal(install.status,0,install.stdout+install.stderr);
+      const before=readFileSync(cfg,"utf8");
+      const args=["doctor","--target",target,"--db",db,"--core-tools","--probe"];
+      const supported = runCli(args);
+      assert.equal(supported.status,0,supported.stdout+supported.stderr);
+      assert.match(supported.stdout,/read-only discovery verified \(5 tools; native Agent approval not checked\)/);
+      if(target==="codex"){
+        const machine=runCli([...args,"--json"]);
+        assert.equal(machine.status,0,machine.stdout+machine.stderr);
+        assert.equal(machine.stdout.trim().split("\n").length,1);
+        const result=JSON.parse(machine.stdout);
+        assert.equal(result.status,"ready");
+        assert.deepEqual(result.checks.find((check:{id:string})=>check.id==="mcp_probe"),
+          {id:"mcp_probe",status:"ready",reason:"probe_discovered",tool_count:5});
+      }
+      const guarded=runCli(args,{CORTEXDB_ENCRYPTION_KEY:"private-fixture-value"});
+      assert.equal(guarded.status,1,guarded.stdout+guarded.stderr);
+      assert.match(guarded.stdout,/advanced environment settings/);
+      assert.doesNotMatch(guarded.stdout+guarded.stderr,/private-fixture-value/);
+      assert.equal(readFileSync(cfg,"utf8"),before);
+      assert.deepEqual(readFileSync(db),prior);
+    }
+  });
+
+  it("probe bounds a stalled MCP process and cleans up the child", {timeout: 20_000}, async () => {
+    const {probeLauncher} = await import("../src/cli/doctor-probe.js");
+    const db = write("probe-existing.db","sentinel");
+    const pidPath = file("child.pid");
+    const script = write("stalled.cjs",`require("node:fs").writeFileSync(${JSON.stringify(pidPath)}, String(process.pid)); setInterval(()=>{},1000);`);
+    const start = Date.now();
+    const result = await probeLauncher({command:process.execPath,args:[script],env:{CORTEXDB_PATH:db}},db,"node");
+    assert.equal(result.ok,false);
+    assert.match(result.ok?"":result.detail,/timed out/);
+    assert.ok(Date.now()-start<16_000,"probe plus SDK cleanup must be bounded");
+    const pid=Number(readFileSync(pidPath,"utf8"));
+    let alive=true;
+    try {
+      for(let i=0;i<20;i++){
+        try {process.kill(pid,0);} catch {alive=false;break;}
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+      assert.equal(alive,false,"stalled child must not remain running");
+    } finally {
+      if(alive) try{process.kill(pid,"SIGKILL");}catch{}
+    }
+    assert.equal(readFileSync(db,"utf8"),"sentinel");
+  });
+
+  it("doctor rejects inaccessible existing DB files despite a writable parent, including JSON and probe", {
+    skip: process.platform === "win32" || process.getuid?.() === 0,
+  }, (t) => {
+    const cfg = write("home/.claude.json",'{"mcpServers":{}}');
+    const db = write("existing.db","untouched fixture");
+    const args=["--target","claude-code","--db",db];
+    const install=runCli(["install",...args]);
+    assert.equal(install.status,0,install.stdout+install.stderr);
+    const before=readFileSync(cfg,"utf8");
+    accessSync(file("."),constants.W_OK|constants.X_OK);
+    try{
+      // Use OS-effective access rather than assuming POSIX mode bits alone;
+      // privileged/container configurations can bypass these restrictions.
+      chmodSync(db,0o400);
+      try{accessSync(db,constants.W_OK); t.skip("effective process permissions bypass read-only fixture");return;}
+      catch{}
+      for(const mode of [0o400,0o200]){
+        chmodSync(db,mode);
+        assert.throws(()=>accessSync(db,constants.R_OK|constants.W_OK));
+        const human=runCli(["doctor",...args]);
+        assert.equal(human.status,1,human.stdout+human.stderr);
+        assert.match(human.stdout,/existing database is not readable\/writable/);
+        for(const flags of [[],["--probe"]]){
+          const result=runCli(["doctor",...args,"--json",...flags]);
+          assert.equal(result.status,human.status,result.stdout+result.stderr);
+          const report=JSON.parse(result.stdout);
+          assert.equal(report.status,"not_ready");
+          assert.equal(report.exit_code,1);
+          assert.deepEqual(report.checks.find((check:{id:string})=>check.id==="database"),
+            {id:"database",status:"not_ready",reason:"database_file_inaccessible"});
+          if(flags.length)assert.deepEqual(report.checks.find((check:{id:string})=>check.id==="mcp_probe"),
+            {id:"mcp_probe",status:"not_ready",reason:"probe_prerequisites_not_ready"});
+        }
+      }
+    }finally{chmodSync(db,0o600);}
+    assert.equal(readFileSync(cfg,"utf8"),before);
+    assert.equal(readFileSync(db,"utf8"),"untouched fixture");
   });
 
   it("doctor rejects impossible database paths, but a creatable first-use path is not a failure", () => {

@@ -33,6 +33,7 @@ let issued = false,
 let endpoint;
 let observed = false;
 let hookCompleted = false;
+let directProviderCalls = 0;
 let expectedId;
 const trusted = process.argv.includes("--reviewed-fixture");
 if (hook) {
@@ -75,6 +76,36 @@ if (hook) {
       { flag: "wx" },
     );
   }
+}
+if (!hook) {
+  // Direct App Server MCP calls need no model turn. Pin every model endpoint
+  // to this loopback dead-end before App Server even starts so an accidental
+  // model request cannot touch a real provider/account.
+  endpoint = createServer((req,res) => {
+    directProviderCalls++;
+    req.resume();
+    res.writeHead(503, {"content-type":"application/json"});
+    res.end(JSON.stringify({error:"unexpected model request in MCP-only fixture"}));
+  });
+  endpoint.listen(0,"127.0.0.1");
+  await once(endpoint,"listening");
+  const base = "http://127.0.0.1:" + endpoint.address().port + "/v1";
+  config.model_provider = "fixture";
+  config.model_providers = { fixture: {
+    name: "Local fixture", base_url: base, wire_api:"responses", requires_openai_auth:false,
+  }};
+  writeFileSync(run+"/profile/config.toml", [
+    'model = "gpt-5.4"',
+    'model_provider = "fixture"',
+    '[analytics]',
+    'enabled = false',
+    '[model_providers.fixture]',
+    'name = "Local fixture"',
+    'base_url = '+JSON.stringify(base),
+    'wire_api = "responses"',
+    'requires_openai_auth = false',
+    '',
+  ].join("\n"), {flag:"wx"});
 }
 if (trusted) {
   endpoint = createServer(async (req, res) => {
@@ -183,7 +214,10 @@ try {
   const start = await rpc("thread/start", {
     cwd: project,
     ephemeral: true,
-    ...(trusted && { modelProvider: "fixture", model: "gpt-5.4" }),
+    // A direct MCP call needs no execution environment. Avoid bringing up
+    // a shell/filesystem sandbox helper merely to run the isolated scenario.
+    ...(!hook && { environments: [] }),
+    ...((trusted || !hook) && { modelProvider: "fixture", model: "gpt-5.4" }),
     sandbox: "read-only",
     approvalPolicy: "never",
     config,
@@ -259,6 +293,7 @@ try {
     if (i === 0)
       expectedId = JSON.stringify(result).match(/mem_[0-9a-f-]{36}/i)?.[0];
   }
+  if (!hook) assert.equal(directProviderCalls, 0, "MCP-only probe invoked the local model endpoint");
   if (hook) {
     await rpc("turn/start", {
       threadId,

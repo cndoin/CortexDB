@@ -1,0 +1,85 @@
+# Agent 接入：从第一次安装到可核验的共享记忆
+
+这份指南用于 CortexDB V2 预览版。不要把“配置已写入”“MCP 已握手”“Agent 已经实际调用工具”混为一谈。先用独立测试库确认流程，再连接自己的项目记忆。
+
+## 一、准备工作
+
+- Windows、macOS 或 Linux 上安装 Node.js 22 及以上、Git。
+- 安装已审查的版本/提交。如果从源码开始，执行仓库的 [Quick start](quick-start.md)；本开发分支不是已发布的 npm 正式版本。
+- 下面的命令在 PowerShell 和常用 POSIX shell 中都可以执行。路径包含空格时使用引号。
+- 完整安装包含 Inspector 界面、神经模型等依赖，独立 Linux 缓存安装实测依赖占用约 1.05 GiB，不代表所有平台或版本的安装大小。[实测记录](installed-agent-smoke.md)
+
+## 二、先连接一个 Agent（以 Codex 为例）
+
+在已经安装 CortexDB 的终端运行：
+
+```powershell
+node --version
+cortexdb --version
+cortexdb install --target codex --db "./memory.db" --dry-run
+cortexdb install --target codex --db "./memory.db"
+cortexdb doctor --target codex --db "./memory.db" --json
+```
+
+第一条安装命令只预览，不写配置；确认输出的路径与选择的数据库都正确后，再执行真实注册。工具会合并已有配置，备份修改文件；不认识的配置结构拒绝覆盖。重复安装一致配置不会重写。
+
+如果配置不存在，先打开目标 Agent 完成它自己的初始化，再重新预览。在 Agent 的配置目录已存在并确认需要创建文件时才使用 `--create --dry-run`，审核后去掉 `--dry-run`。
+
+完成安装后，重启目标 Agent。通过其原生 MCP 工具列表确认 CortexDB 出现，然后用无敏感信息的测试事实做一次写入和检索。
+
+## 三、选择正确的接入方式
+
+| 类别 | target | 接入方式 |
+|---|---|---|
+| CLI / 编辑器 | `claude-code`, `codex`, `cursor`, `gemini` | 自动注册；支持仅当前项目配置 |
+| 编辑器 / 工作流 | `copilot`, `continue`, `opencode` | 自动注册；支持仅当前项目的对应原生格式 |
+| 其他原生配置 | `windsurf`, `devin`, `cline`, `roo-code`, `claude-desktop` | 自动注册已存在/确认创建的配置路径，先预览 |
+| 仅导出 | `opencode-v1`, `openclaw`, `hermes`, `continue-cli`, `langchain` | 生成配置片段，按各客户端文档手工合并；不自动覆盖 |
+
+仅当前工作区注册，避免修改其他项目的用户级配置：
+
+```powershell
+cortexdb install --target codex --project-only --db "./memory.db" --dry-run
+cortexdb install --target codex --project-only --db "./memory.db"
+cortexdb doctor --target codex --project-only --db "./memory.db" --json
+```
+
+自定义配置文件使用单一目标 `--config "绝对路径"`，不能同时使用 `--project-only`。如果客户端只支持手动配置：
+
+```powershell
+cortexdb mcp-config --target hermes --db "./memory.db"
+```
+
+将输出合并到客户端原生配置中的正确位置，不替换整个文件。参阅 [各客户端原生路径和格式](local-operations.md#install-in-a-single-project-or-print-a-configuration)。
+
+## 四、诊断与实际连接是两回事
+
+| `doctor --json` 状态 | 含义 | 下一步 |
+|---|---|---|
+| `first_use` | 配置匹配，但数据库/父目录尚未创建 | 通过目标 Agent 完成一次正常使用 |
+| `ready` | 静态注册、运行时和普通数据库路径检查符合预期 | 重启 Agent，核对它的工具列表 |
+| `not_ready` | 一个或多个必要检查不匹配 | 看 `checks[].reason`，改正确路径/权限后重试 |
+
+已有数据库时，使用相同的安装参数追加只读本地探测：
+
+```powershell
+cortexdb doctor --target codex --db "./memory.db" --json --probe
+```
+
+探测在匹配普通注册且数据库存在时限时启动正确的本地 MCP 命令，读取工具列表，不调用模型、不写记忆或创建文件。普通 SQLite 查询仍可能涉及 journal/shared-memory sidecar。自定义加密、tenant/project 或高级环境设置须由原生客户端验收；本地探测不代替它的信任对话和权限审批。批量自动化脚本必须读取 JSON 中的 `status`，不要仅依赖退出码；全局无指定目标的诊断可以在没有 Agent 注册时仍退出 0。
+
+## 五、如何让多个 Agent 共用一份记忆
+
+在同一台电脑上，先为固定工作区选择一个明确的库路径，例如项目内的 `./memory.db`，给各 Agent 的注册都传入**同一个绝对解析路径**。不同工作区要明确选择独立路径，避免意外把私密项目混在一起。安装器不代替客户端访问权限设置。
+
+启动前对每个目标分别预览和验证。多个进程共用本地 SQLite 不等于分布式数据库；跨项目、租户、角色或网络访问请使用 [project isolation](project-isolation.md)，不要公开暴露本地 Inspector 或绕过 Agent 的授权机制。
+
+## 六、现在实际验证到哪里
+
+- 17 种配置导出形态都通过了真实 stdio 连接测试，并选择各自的独立 SQLite 数据库；这不是 17 个原生 AI 客户端实际会话。
+- 本次独立 Linux 验收的真实 Codex CLI 原生 App Server，协议握手后发现 8 个核心工具并完成 9 次真实工具调用，未调用外部模型。
+- 三种生成配置对应的真实 MCP stdio 服务共用同一个合成 SQLite 数据库，完成了独立 12 分钟读写、严格修正、重启及日志对账。[共享记忆实测](experiments/shared-memory-soak-eb8fe8e/README.md)；这仍不是三个登录 AI 会话。
+- 当前完整包测试验证了本地只读诊断、重复注册、配置文件安全、有效权限及机器可读状态；其他客户端的新原生版本、真实 Windows 桌面交互、权限弹窗与云端模型行为仍需各自验收。
+- 如需逐条追溯版本和命令，请查阅 [安装包实测](installed-agent-smoke.md) 和 [MCP compatibility](mcp-compatibility.md)。
+
+遇到问题先使用预览、诊断和本地测试库；不要为了“连接成功”删除其他 Agent 的原有配置或跳过授权。

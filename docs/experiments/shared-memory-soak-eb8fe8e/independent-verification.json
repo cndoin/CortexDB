@@ -1,0 +1,26 @@
+{
+  "passed": true,
+  "events": 5022,
+  "unique_writes": 1396,
+  "replays": 1408,
+  "cycles": 698,
+  "new_writes_by_target": {
+    "codex": 465,
+    "claude-code": 466,
+    "gemini": 465
+  },
+  "reads": {
+    "latest": 710,
+    "historical": 698,
+    "chain": 698
+  },
+  "restarts": {
+    "codex": 4,
+    "claude-code": 4,
+    "gemini": 4
+  },
+  "child_count": 15,
+  "full_integrity_check": "ok",
+  "foreign_key_check": "ok",
+  "log_sha256": "02c050e00f00322369c3fc74f66b891f2c5f53e4437fd7041719299ab5ce1750"
+}

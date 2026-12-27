@@ -1,0 +1,66 @@
+{
+  "configured_seconds": 600,
+  "interval_s": 0.5,
+  "elapsed_s": 600.31,
+  "fixed_nodes": 24,
+  "new_writes_during_measurement": 0,
+  "rounds": 1184,
+  "read_checks": 4736,
+  "stats": {
+    "nodes": 24,
+    "live": 24,
+    "invalidated": 0,
+    "edges": 0,
+    "commits": 24
+  },
+  "rss_samples": [
+    {
+      "elapsed_s": 0.0,
+      "rss_kib": 57660
+    },
+    {
+      "elapsed_s": 60.31,
+      "rss_kib": 64524
+    },
+    {
+      "elapsed_s": 120.47,
+      "rss_kib": 74136
+    },
+    {
+      "elapsed_s": 180.38,
+      "rss_kib": 74552
+    },
+    {
+      "elapsed_s": 240.35,
+      "rss_kib": 75288
+    },
+    {
+      "elapsed_s": 300.24,
+      "rss_kib": 76448
+    },
+    {
+      "elapsed_s": 360.39,
+      "rss_kib": 80508
+    },
+    {
+      "elapsed_s": 420.5,
+      "rss_kib": 80692
+    },
+    {
+      "elapsed_s": 480.23,
+      "rss_kib": 87168
+    },
+    {
+      "elapsed_s": 540.1,
+      "rss_kib": 87736
+    },
+    {
+      "elapsed_s": 600.31,
+      "rss_kib": 87840
+    }
+  ],
+  "search_p50_ms": 9.766,
+  "search_p95_ms": 173.78,
+  "quick_check": "ok",
+  "foreign_key_check": "empty"
+}

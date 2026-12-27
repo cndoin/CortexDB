@@ -15,7 +15,7 @@
 
 import { homedir, platform } from "node:os";
 import { join, resolve } from "node:path";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, realpathSync } from "node:fs";
 
 export type AgentId =
   | "claude-code"
@@ -27,7 +27,9 @@ export type AgentId =
   | "roo-code"
   | "copilot"
   | "continue"
-  | "claude-desktop";
+  | "claude-desktop"
+  | "gemini"
+  | "opencode";
 
 export type ConfigFormat = "json" | "toml";
 
@@ -38,6 +40,8 @@ export interface AgentDefinition {
   format: ConfigFormat;
   /** Write explicit stdio transport and the default tool set for native Copilot. */
   nativeCopilot?: boolean;
+  /** OpenCode V2 uses mcp.servers and argv/environment. */
+  nativeOpenCode?: boolean;
   /**
    * Candidate config paths in priority order.
    *
@@ -50,6 +54,8 @@ export interface AgentDefinition {
   hint?: string;
   /** True when the file is scoped to a project rather than the user. */
   projectScoped?: boolean;
+  /** Invalid explicit profile override must never silently fall back. */
+  resolutionError?: string;
 }
 
 export interface ResolvedAgent {
@@ -112,6 +118,20 @@ function editorExtensionCandidates(extension: string, file: string): string[] {
 }
 
 
+function codexProfile(): Pick<AgentDefinition,"candidates"|"resolutionError"> {
+  const override = process.env.CODEX_HOME;
+  if (override === undefined || override === "") return {candidates:[join(homedir(),".codex","config.toml")]};
+  // Match the official resolver: non-empty override must exist and be a directory,
+  // and is canonicalized before use. Do not trim or expand literal path characters.
+  const requested=resolve(override);
+  try {
+    if (!statSync(requested).isDirectory()) throw new Error("not a directory");
+    return {candidates:[join(realpathSync(requested),"config.toml")]};
+  } catch {
+    return {candidates:[join(requested,"config.toml")],resolutionError:"Invalid CODEX_HOME: expected an existing accessible directory; refusing fallback or creation"};
+  }
+}
+
 export function agentDefinitions(): AgentDefinition[] {
   return [
     {
@@ -125,7 +145,7 @@ export function agentDefinitions(): AgentDefinition[] {
       id: "codex",
       label: "OpenAI Codex CLI",
       format: "toml",
-      candidates: [join(homedir(), ".codex", "config.toml")],
+      ...codexProfile(),
       hint: "Install the Codex CLI and run it once, or pass --create to write ~/.codex/config.toml now.",
     },
     {
@@ -156,10 +176,12 @@ export function agentDefinitions(): AgentDefinition[] {
       id: "cline",
       label: "Cline",
       format: "json",
-      candidates: [
-        join(homedir(), ".cline", "data", "settings", "cline_mcp_settings.json"),
-        ...editorExtensionCandidates("saoudrizwan.claude-dev", "cline_mcp_settings.json"),
-      ],
+      candidates: process.env.CLINE_MCP_SETTINGS_PATH?.trim()
+        ? [expandPath(process.env.CLINE_MCP_SETTINGS_PATH.trim())]
+        : process.env.CLINE_DIR?.trim()
+          ? [join(expandPath(process.env.CLINE_DIR.trim()), "data", "settings", "cline_mcp_settings.json")]
+          : [join(homedir(), ".cline", "data", "settings", "cline_mcp_settings.json"),
+            ...editorExtensionCandidates("saoudrizwan.claude-dev", "cline_mcp_settings.json")],
       hint: "Install the Cline extension in VS Code and open it once, or pass --create.",
     },
     {
@@ -186,6 +208,21 @@ export function agentDefinitions(): AgentDefinition[] {
       hint: "Pass --create to add CortexDB to this Continue workspace.",
     },
     {
+      id: "gemini",
+      label: "Gemini CLI",
+      format: "json",
+      candidates: [join(process.env.GEMINI_CLI_HOME?.trim() || homedir(), ".gemini", "settings.json")],
+      hint: "Open Gemini CLI once or pass --create; preview with --dry-run.",
+    },
+    {
+      id: "opencode",
+      label: "OpenCode V2",
+      format: "json",
+      nativeOpenCode: true,
+      candidates: [join(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "opencode", "opencode.json"), join(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "opencode", "opencode.jsonc")],
+      hint: "Open OpenCode V2 first, or print a configuration with mcp-config --target opencode.",
+    },
+    {
       id: "claude-desktop",
       label: "Claude Desktop",
       format: "json",
@@ -193,6 +230,18 @@ export function agentDefinitions(): AgentDefinition[] {
       hint: "Install Claude Desktop and launch it once, or pass --create.",
     },
   ];
+}
+
+/** Native project paths; absent entry means there is no verified project-only writer. */
+export function projectAgentDefinition(definition: AgentDefinition, cwd = process.cwd()): AgentDefinition | null {
+  const paths: Partial<Record<AgentId, string[]>> = {
+    "claude-code": [".mcp.json"], copilot: [".mcp.json"], cursor: [".cursor/mcp.json"],
+    codex: [".codex/config.toml"], gemini: [".gemini/settings.json"],
+    continue: [".continue/mcpServers/cortexdb.json"],
+    opencode: [".opencode/opencode.json", ".opencode/opencode.jsonc", "opencode.json", "opencode.jsonc"],
+  };
+  const candidates = paths[definition.id];
+  return candidates ? {...definition, projectScoped: true, candidates: candidates.map(path => join(cwd, path))} : null;
 }
 
 /** Project-scoped `.mcp.json`, which several agents read from the working directory. */
@@ -209,7 +258,7 @@ export function projectMcpJsonPath(cwd = process.cwd()): string {
  * already exist.
  */
 export function resolveAgent(definition: AgentDefinition): ResolvedAgent {
-  for (let index = 0; index < definition.candidates.length; index++) {
+  for (let index = 0; !definition.resolutionError && index < definition.candidates.length; index++) {
     const candidate = expandPath(definition.candidates[index]);
     if (existsSync(candidate)) {
       return { definition, configPath: candidate, existed: true, matchedIndex: index };
@@ -251,6 +300,10 @@ export function normaliseAgentId(input: string): AgentId | "all" | null {
     roo: "roo-code",
     roocode: "roo-code",
     continue: "continue",
+    gemini: "gemini",
+    "gemini-cli": "gemini",
+    opencode: "opencode",
+    "open-code": "opencode",
     copilot: "copilot",
     "github-copilot": "copilot",
     "claude-desktop": "claude-desktop",
@@ -258,7 +311,7 @@ export function normaliseAgentId(input: string): AgentId | "all" | null {
     desktop: "claude-desktop",
   };
 
-  return aliases[key] ?? null;
+  return Object.hasOwn(aliases, key) ? aliases[key] : null;
 }
 
 /** Create the parent directory of a config file, so a first-time install does not fail. */

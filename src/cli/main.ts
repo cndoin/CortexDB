@@ -24,9 +24,11 @@ import { homedir } from "node:os";
 
 import {
   agentDefinitions,
+  expandPath,
   ensureParentDirectory,
   normaliseAgentId,
   projectMcpJsonPath,
+  projectAgentDefinition,
   resolveAgent,
   resolveAllAgents,
   type AgentId,
@@ -34,6 +36,9 @@ import {
 } from "./agents.js";
 import {
   writeAgentConfig,
+  injectJsonServer,
+  injectTomlServer,
+  findTomlTable,
   type ServerEntry,
   type WriteResult,
 } from "./config-writer.js";
@@ -247,31 +252,47 @@ export function buildServerEntry(
 }
 
 function mcpConfigCommand(args: ParsedArgs): void {
-  const target = flagString(args.flags, "target");
-  if (args.positionals.length || (target !== "openclaw" && target !== "hermes" &&
-      target !== "langchain" && target !== "continue" && target !== "continue-cli")) {
-    fail("usage: cortexdb mcp-config --target <openclaw|hermes|langchain|continue|continue-cli> [--db <file>] [--core-tools]");
+  validateInstallerFlags(args, ["core-tools"], ["target", "db"]);
+  const raw = flagString(args.flags, "target") ?? "";
+  const target = normaliseAgentId(raw) ?? raw;
+  const definition = agentDefinitions().find(agent => agent.id === target);
+  const exports = ["openclaw","hermes","langchain","continue-cli","opencode-v1"];
+  if (args.positionals.length || (!definition && !exports.includes(target))) {
+    fail("usage: cortexdb mcp-config --target <agent|openclaw|hermes|langchain|continue-cli|opencode-v1> [--db <file>] [--core-tools]");
   }
-  if (args.flags.has("db") && !flagString(args.flags, "db")?.trim()) fail("--db requires a path");
   const server = resolveMcpServerPath();
+  if (!existsSync(server.path)) fail("MCP server entry point missing; run npm run build:cli");
   const entry = buildServerEntry(server.path, server.runner, resolvedDbPath(args.flags), args.flags.get("core-tools") === true);
+  if (server.runner === "node") entry.command = process.execPath;
   const servers = { [SERVER_NAME]: entry };
-  const configs = {
+  if (definition) {
+    if (definition.resolutionError) fail(definition.resolutionError);
+    const adapted = {...entry, nativeCopilot: definition.nativeCopilot,
+      nativeOpenCode: definition.nativeOpenCode, nativeCline: definition.id === "cline"};
+    const config = definition.format === "toml"
+      ? injectTomlServer(null, SERVER_NAME, adapted).content
+      : injectJsonServer(null, SERVER_NAME, adapted).content;
+    process.stdout.write(config);
+    return;
+  }
+  const configs: Record<string, unknown> = {
     openclaw: { mcp: { servers } },
-    // Bare node can trigger a managed runtime download in Hermes. Use the
-    // local interpreter that successfully launched this compiled CLI.
-    hermes: { mcp_servers: server.runner === "node"
-      ? { [SERVER_NAME]: { ...entry, command: process.execPath } }
-      : servers },
-
+    hermes: { mcp_servers: servers },
     langchain: { [SERVER_NAME]: { transport: "stdio", ...entry } },
-    continue: { mcpServers: servers },
     "continue-cli": { mcpServers: [{ name: SERVER_NAME, type: "stdio", ...entry }] },
+    "opencode-v1": { mcp: { [SERVER_NAME]: { type:"local", command:[entry.command,...entry.args], environment:entry.env } } },
   };
   line(JSON.stringify(configs[target], null, 2));
 }
 
 // ---------------------------------------------------------------------------- install
+
+function confirmConfigLayout(agent: ResolvedAgent): void {
+  if (agent.definition.resolutionError) throw new Error(agent.definition.resolutionError);
+  if (!agent.definition.nativeOpenCode) return;
+  const other = agent.configPath.endsWith(".jsonc") ? agent.configPath.slice(0,-1) : agent.configPath + "c";
+  if (existsSync(other)) throw new Error("both OpenCode JSON and JSONC files exist; review precedence and merge manually");
+}
 
 interface InstallOutcome {
   agent: ResolvedAgent;
@@ -297,23 +318,20 @@ function validateInstallerFlags(args: ParsedArgs, booleans: string[], values: st
 }
 
 function installCommand(args: ParsedArgs): void {
-  validateInstallerFlags(args, ["dry-run", "create", "force", "project", "core-tools"], ["target", "db", "audit-log"]);
+  validateInstallerFlags(args, ["dry-run", "create", "force", "project", "project-only", "core-tools"], ["target", "db", "audit-log", "config"]);
   if (args.positionals.length > 1 || (args.flags.has("target") && args.positionals.length > 0)) {
     fail("provide exactly one install target, either positionally or with --target");
   }
   const targetSpec = flagString(args.flags, "target") ?? args.positionals[0] ?? "all";
-  const create = args.flags.get("create") === true;
+  const projectOnly = args.flags.get("project-only") === true;
+  const customConfig = flagString(args.flags,"config");
+  if (projectOnly && args.flags.has("project")) fail("--project-only and --project are mutually exclusive");
+  if (customConfig && (projectOnly || args.flags.has("project"))) fail("--config cannot be combined with project options");
+  const create = args.flags.get("create") === true || projectOnly;
   const force = args.flags.get("force") === true;
   const dryRun = args.flags.get("dry-run") === true;
   const auditPath = flagString(args.flags, "audit-log");
   if (args.flags.has("audit-log") && !auditPath?.trim()) fail("--audit-log requires a JSON Lines file path");
-  // Constructing the audit writer only validates its path; it does not create the log.
-  const audit = auditPath ? createInstallAudit(auditPath, () => {
-    warn("Could not finish a configuration audit event. Inspect the configuration and audit log before retrying.");
-    process.exitCode = 1;
-  }) : undefined;
-  const audited = (target: string, path: string, write: () => WriteResult) => !dryRun && audit ? audit(target, path, write) : write();
-
   const normalised = normaliseAgentId(targetSpec);
   if (normalised === null) {
     fail(
@@ -323,13 +341,32 @@ function installCommand(args: ParsedArgs): void {
   }
 
   const server = resolveMcpServerPath();
+  if (!existsSync(server.path)) fail("MCP server entry point missing; run npm run build:cli");
   const dbPath = resolvedDbPath(args.flags);
   const entry = buildServerEntry(server.path, server.runner, dbPath, args.flags.get("core-tools") === true);
 
+  if (server.runner === "node") entry.command = process.execPath;
   const all = resolveAllAgents();
-  const selected = normalised === "all"
+  let selected = normalised === "all"
     ? all.filter((agent) => !agent.definition.projectScoped)
     : all.filter((agent) => agent.definition.id === normalised);
+  if (customConfig) {
+    if (normalised === "all") fail("--config requires an explicit agent target");
+    selected = [resolveAgent({...selected[0].definition,candidates:[expandPath(customConfig)]})];
+  }
+  if (projectOnly) {
+    if (normalised === "all") fail("--project-only requires an explicit agent target");
+    const definition = projectAgentDefinition(selected[0].definition);
+    if (!definition) fail("this agent has no verified project-only config path; use mcp-config");
+    selected = [resolveAgent(definition)];
+  }
+
+  // Constructing the audit writer only validates its path; it does not create the log.
+  const audit = auditPath ? createInstallAudit(auditPath, () => {
+    warn("Could not finish a configuration audit event. Inspect the configuration and audit log before retrying.");
+    process.exitCode = 1;
+  }, [...selected.map(agent => agent.configPath), ...(args.flags.get("project") === true ? [projectMcpJsonPath()] : []), dbPath]) : undefined;
+  const audited = (target: string, path: string, write: () => WriteResult) => !dryRun && audit ? audit(target, path, write) : write();
 
   line();
   line(bold("cortexdb install"));
@@ -344,6 +381,7 @@ function installCommand(args: ParsedArgs): void {
 
   for (const agent of selected) {
     try {
+      confirmConfigLayout(agent);
       // `--create` means "write the config even though I have not launched the agent yet".
       //
       // It does NOT mean "create a whole installation tree for an agent the user does not
@@ -385,6 +423,7 @@ function installCommand(args: ParsedArgs): void {
         {
           ...entry,
           nativeCopilot: agent.definition.nativeCopilot,
+          nativeOpenCode: agent.definition.nativeOpenCode,
           nativeCline: agent.definition.id === "cline" && agent.matchedIndex <= 0,
         }, { create, preview: dryRun },
       ));
@@ -401,13 +440,15 @@ function installCommand(args: ParsedArgs): void {
 
   printInstallTable(outcomes, { create, dryRun, selected: normalised });
 
+  let projectConfigured = false;
   // Also write the project-level .mcp.json when asked. Several agents read it and it is the
   // only option that can be committed alongside the code.
-  if (args.flags.get("project") === true) {
+  if (!projectOnly && args.flags.get("project") === true) {
     const projectPath = projectMcpJsonPath();
     try {
       const projectEntry = { ...entry, nativeCopilot: normalised === "copilot" };
       const result = audited("project", projectPath, () => writeAgentConfig(projectPath, "json", SERVER_NAME, projectEntry, { create: true, preview: dryRun }));
+      projectConfigured = result.action !== "skipped";
       const status = dryRun ? previewAction(result.action) : result.action;
       line(`  ${dryRun ? dim("·") : result.changed ? green("✓") : dim("·")} .mcp.json ${status} ${dim(projectPath)}`);
     } catch (error) {
@@ -419,17 +460,12 @@ function installCommand(args: ParsedArgs): void {
 
   // A blank DB is created on first MCP start, but telling the user where it will be is the
   // difference between "it works" and "where did my memories go".
-  if (!dryRun && !existsSync(dbPath)) {
+  const anyRegistration = projectConfigured || outcomes.some(outcome => outcome.result !== null && outcome.result.action !== "skipped");
+  if (!dryRun && anyRegistration && !existsSync(dbPath)) {
     line(dim(`  the database will be created at ${dbPath} on first use`));
     line();
   }
 
-  const configured = outcomes.filter(
-    (outcome) => outcome.result !== null && outcome.result.changed
-  ).length;
-  const unchanged = outcomes.filter(
-    (outcome) => outcome.result !== null && outcome.result.action === "unchanged"
-  ).length;
   const skipped = outcomes.filter(
     (outcome) => outcome.result !== null && outcome.result.action === "skipped"
   ).length;
@@ -442,14 +478,15 @@ function installCommand(args: ParsedArgs): void {
 
   if (dryRun) return;
 
-  if (configured === 0 && unchanged === 0 && skipped > 0) {
+  if (!anyRegistration && skipped > 0) {
+    process.exitCode = 1;
     line(yellow("No agent was configured."));
     if (!create) line(dim("  Use --target <agent> --create to add a missing config in an existing directory."));
     else line(dim("  Open the selected agent once to initialise its settings directory, then retry."));
     line();
   }
 
-  if (configured > 0 || unchanged > 0 || skipped > 0) {
+  if (anyRegistration) {
     line(dim("Next: `cortexdb init-rules` writes the protocol into AGENTS.md / CLAUDE.md."));
     line(dim("Restart the agent so it picks up the new MCP server."));
     line();
@@ -458,7 +495,7 @@ function installCommand(args: ParsedArgs): void {
   // The config just written points wherever this package lives. Under npx that is a cache
   // directory, and npm documents that clearing the cache removes it — which would leave every
   // agent configured above pointing at a missing file, with no error that leads back here.
-  if ((configured > 0 || unchanged > 0) && isRunningFromNpxCache()) {
+  if (anyRegistration && isRunningFromNpxCache()) {
     line(yellow("Heads up: this package is running from npm's npx cache."));
     line(dim("  The agent config points into that cache, which is temporary — `npm cache clean`"));
     line(dim("  removes it, and the server will then fail to start with a bare ENOENT."));
@@ -629,74 +666,190 @@ function initRulesCommand(args: ParsedArgs): void {
  * file, the server path is wrong, the database directory is not writable, or the agent was
  * never restarted. Printing all four takes a second and saves a round trip.
  */
+type DoctorStatus = "ready" | "not_ready" | "first_use";
+interface DoctorCheck {
+  id: string;
+  name: string;
+  ok: boolean; // Preserve the existing human check presentation.
+  status: DoctorStatus;
+  reason: string;
+  detail: string;
+  toolCount?: number;
+}
+
 /** Inspect the ordinary writable DB path without creating files or opening a database. */
-function databaseDirectoryCheck(dbPath: string): { ok: boolean; blocked: boolean; detail: string } {
+function databaseDirectoryCheck(dbPath: string): { ok: boolean; blocked: boolean; detail: string; status: DoctorStatus; reason: string } {
   const directory = dirname(dbPath);
   try {
     const file = statSync(dbPath, { throwIfNoEntry: false });
     if (file && !file.isFile()) {
-      return { ok: false, blocked: true, detail: `${dbPath} (not a regular file)` };
+      return { ok: false, blocked: true, detail: `${dbPath} (not a regular file)`, status: "not_ready", reason: "database_not_regular" };
+    }
+    if (file) {
+      try {
+        // Parent permission is not enough for an existing database. The
+        // default Agent registration intends to open it for reading/writing.
+        accessSync(dbPath, constants.R_OK | constants.W_OK);
+      } catch {
+        return { ok: false, blocked: true, detail: `${dbPath} (existing database is not readable/writable)`, status: "not_ready", reason: "database_file_inaccessible" };
+      }
     }
     let ancestor = directory;
     while (true) {
       const found = statSync(ancestor, { throwIfNoEntry: false });
       if (found) {
-        if (!found.isDirectory()) return { ok: false, blocked: true, detail: `${ancestor} (not a directory)` };
+        if (!found.isDirectory()) return { ok: false, blocked: true, detail: `${ancestor} (not a directory)`, status: "not_ready", reason: "database_parent_not_directory" };
         accessSync(ancestor, constants.W_OK | constants.X_OK);
         return ancestor === directory
-          ? { ok: true, blocked: false, detail: directory }
-          : { ok: false, blocked: false, detail: `${directory} (created on first use; existing parent is accessible)` };
+          ? { ok: true, blocked: false, detail: directory, status: file ? "ready" : "first_use", reason: file ? "database_path_accessible" : "database_not_created" }
+          : { ok: false, blocked: false, detail: `${directory} (created on first use; existing parent is accessible)`, status: "first_use", reason: "database_parent_not_created" };
       }
       const parent = dirname(ancestor);
-      if (parent === ancestor) return { ok: false, blocked: true, detail: `${directory} (no accessible parent directory)` };
+      if (parent === ancestor) return { ok: false, blocked: true, detail: `${directory} (no accessible parent directory)`, status: "not_ready", reason: "database_parent_unavailable" };
       ancestor = parent;
     }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     const detail = code === "ENOTDIR" ? "parent is not a directory" : "could not access directory";
-    return { ok: false, blocked: true, detail: `${directory} (${detail}${code ? `: ${code}` : ""})` };
+    return { ok: false, blocked: true, detail: `${directory} (${detail}${code ? `: ${code}` : ""})`, status: "not_ready", reason: code === "ENOTDIR" ? "database_parent_not_directory" : "database_path_unavailable" };
   }
 }
 
-function doctorCommand(args: ParsedArgs): void {
+async function doctorCommand(args: ParsedArgs): Promise<void> {
+  validateInstallerFlags(args, ["core-tools","project-only","probe","json"], ["target","db","config"]);
+  if (args.positionals.length) fail("doctor accepts --target, not positional arguments");
+  const raw = flagString(args.flags,"target") ?? "all";
+  const selectedTarget = normaliseAgentId(raw);
+  if (!selectedTarget) fail("unknown doctor target");
+  const projectOnly = args.flags.get("project-only") === true;
+  const customConfig = flagString(args.flags,"config");
+  const probe = args.flags.get("probe") === true;
+  const json = args.flags.get("json") === true;
+  if (probe && selectedTarget === "all") fail("--probe requires a named --target");
+  if ((projectOnly || customConfig) && selectedTarget === "all") fail("workspace or custom config requires --target");
+  if (projectOnly && customConfig) fail("--config cannot be combined with --project-only");
+  let inspected = resolveAllAgents().filter(agent => selectedTarget === "all" || agent.definition.id === selectedTarget);
+  if (customConfig) {
+    inspected = [resolveAgent({...inspected[0].definition,candidates:[expandPath(customConfig)]})];
+  }
+  if (projectOnly) {
+    const definition = projectAgentDefinition(inspected[0].definition);
+    if (!definition) fail("this agent has no verified project-only config path");
+    inspected = [resolveAgent(definition)];
+  }
   const server = resolveMcpServerPath();
   const dbPath = resolvedDbPath(args.flags);
 
-  line();
-  line(bold("cortexdb doctor"));
-  line();
+  if (!json) {
+    line();
+    line(bold("cortexdb doctor"));
+    line();
+  }
 
-  const checks: { name: string; ok: boolean; detail: string }[] = [];
+  const checks: DoctorCheck[] = [];
+  const serverExists = existsSync(server.path);
 
   checks.push({
-    name: "mcp server",
-    ok: existsSync(server.path),
+    id: "mcp_server", name: "mcp server",
+    ok: serverExists, status: serverExists ? "ready" : "not_ready",
+    reason: serverExists ? (server.runner === "tsx" ? "source_fallback" : "server_present") : "server_missing",
     detail: server.path,
   });
 
   if (server.note) {
-    checks.push({ name: "server note", ok: false, detail: server.note });
+    checks.push({ id: "server_note", name: "server note", ok: false, status: serverExists ? "ready" : "not_ready", reason: serverExists ? "source_fallback" : "server_missing", detail: server.note });
   }
 
   const dbCheck = databaseDirectoryCheck(dbPath);
-  checks.push({ name: "db directory", ok: dbCheck.ok, detail: dbCheck.detail });
+  checks.push({ id: "database", name: "db directory", ok: dbCheck.ok, status: dbCheck.status, reason: dbCheck.reason, detail: dbCheck.detail });
 
   // Keep this floor aligned with package.json engines.node and the install guide.
   const supportedNode = Number(process.versions.node.split(".")[0]) >= 22;
   checks.push({
-    name: "node version",
-    ok: supportedNode,
+    id: "node", name: "node version",
+    ok: supportedNode, status: supportedNode ? "ready" : "not_ready",
+    reason: supportedNode ? "node_supported" : "node_unsupported",
     detail: supportedNode ? process.version : `${process.version} (requires Node.js 22 or later)`,
   });
 
-  if (!existsSync(server.path) || dbCheck.blocked || !supportedNode) process.exitCode = 1;
+  if (!serverExists || dbCheck.blocked || !supportedNode) process.exitCode = 1;
 
-  for (const agent of resolveAllAgents()) {
-    checks.push({
-      name: agent.definition.label,
-      ok: agent.existed,
-      detail: agent.existed ? agent.configPath : `not found (${agent.configPath})`,
-    });
+  const entry = buildServerEntry(server.path, server.runner, dbPath, args.flags.get("core-tools") === true);
+  if (server.runner === "node") entry.command = process.execPath;
+  let probeAllowed = false;
+  for (const agent of inspected) {
+    let ok = false;
+    let detail = `not found (${agent.configPath})`;
+    let reason = "config_missing";
+    if (agent.definition.resolutionError) {
+      detail = agent.definition.resolutionError;
+      reason = "config_resolution_failed";
+    }
+    else if (agent.existed) {
+      try {
+        confirmConfigLayout(agent);
+        const adapted = {
+          ...entry, nativeCopilot: agent.definition.nativeCopilot, nativeOpenCode: agent.definition.nativeOpenCode,
+          nativeCline: agent.definition.id === "cline" && agent.matchedIndex <= 0,
+        };
+        const result = writeAgentConfig(agent.configPath, agent.definition.format, SERVER_NAME, adapted, { preview: true });
+        const content = readFileSync(agent.configPath,"utf8");
+        let disabled = false;
+        if (agent.definition.format === "toml") {
+          const section = findTomlTable(content,`mcp_servers.${SERVER_NAME}`);
+          if (section) disabled = /^\s*enabled\s*=\s*false\s*(?:#.*)?$/m.test(content.split(/\r?\n/).slice(section.start,section.end).join("\n"));
+        } else {
+          const config = JSON.parse(content);
+          const stored = agent.definition.nativeOpenCode ? config.mcp?.servers?.[SERVER_NAME] : config.mcpServers?.[SERVER_NAME];
+          disabled = stored?.disabled === true || stored?.enabled === false;
+        }
+        ok = result.action === "unchanged" && !disabled;
+        if (probe && ok) {
+          const {probeSupportsRegistration} = await import("./doctor-probe.js");
+          probeAllowed = probeSupportsRegistration(content, agent.definition.format, adapted);
+        }
+        reason = disabled ? "registration_disabled" : ok ? "registration_matches" : "registration_missing_or_different";
+        detail = disabled ? `CortexDB entry disabled by client settings (${agent.configPath})` : ok ? `matches current CortexDB launcher (${agent.configPath})`
+          : `config exists; CortexDB entry missing or different from this invocation (${agent.configPath})`;
+      } catch {
+        ok = false;
+        reason = "config_manual_review";
+        detail = `config requires manual review (${agent.configPath})`;
+      }
+    }
+    checks.push({ id: `agent:${agent.definition.id}`, name: agent.definition.label, ok, status: ok ? "ready" : "not_ready", reason, detail });
+    if (selectedTarget !== "all" && !ok) process.exitCode = 1;
+  }
+
+  if (probe) {
+    const result = process.exitCode === 1
+      ? {ok:false as const, reason:"probe_prerequisites_not_ready", detail:"selected registration or local runtime is not ready; no server was started"}
+      : !probeAllowed
+        ? {ok:false as const, reason:"probe_custom_registration", detail:"custom registration fields or layout need native client review; no server was started"}
+        : await (await import("./doctor-probe.js")).probeLauncher(entry, dbPath, server.runner);
+    checks.push({id:"mcp_probe", name:"MCP probe", ok:result.ok, status:result.ok ? "ready" : "not_ready",
+      reason:result.reason, ...(result.ok ? {toolCount:result.tools}:{}), detail:result.ok
+      ? `read-only discovery verified (${result.tools} tools; native Agent approval not checked)`
+      : result.detail});
+    if (!result.ok) process.exitCode = 1;
+  }
+
+  if (json) {
+    // Inventory-wide doctor deliberately exits zero when the runtime is usable
+    // even if no optional Agent is installed. Keep that exit convention while
+    // exposing readiness as a separate, honest machine-readable status.
+    const exitCode = Number(process.exitCode ?? 0);
+    const anyRegistration = checks.some(check => check.id.startsWith("agent:") && check.status === "ready");
+    const status: DoctorStatus = exitCode !== 0 || !anyRegistration ? "not_ready" : dbCheck.status;
+    line(JSON.stringify({
+      schema_version: 1, command: "doctor", status, exit_code: exitCode,
+      target: selectedTarget, scope: projectOnly ? "project" : customConfig ? "custom" : "default",
+      probe_requested: probe, server_runner: server.runner, node_version: process.version,
+      // Intentionally exclude paths, human details, environment and config bytes.
+      checks: checks.filter(check => check.id !== "server_note").map(({id,status,reason,toolCount}) =>
+        ({id,status,reason,...(toolCount === undefined ? {} : {tool_count:toolCount})})),
+    }));
+    return;
   }
 
   const width = Math.max(...checks.map((check) => check.name.length));
@@ -1660,7 +1813,7 @@ function helpCommand(): void {
   line(`  mcp          Run the MCP server on stdio (used by agents, not by you)`);
   line(`  serve        Run the REST API (--port, --host, --token, --openapi)`);
   line(`               rate limiting: CORTEXDB_HTTP_RATE_LIMIT and CORTEXDB_HTTP_RATE_WINDOW_MS`);
-  line(`  doctor       Check that the server, database and agent configs are in place`);
+  line(`  doctor       Check server, database and agent configs (--target, --project-only, --probe, --json)`);
   line(`  capture-watch  Watch documents, emit JSON Lines or submit for review (--queue with --db or --rest, --once, --state)`);
   line(`                 All capture commands support --queue --db <file> or --queue --rest <origin> --tenant <id> --project <id> --token-file <path>`);
   line(`                 Optional exact constraints: --task-os, --task-arch, --task-engine, --task-version`);
@@ -1670,7 +1823,7 @@ function helpCommand(): void {
   line(`  hooks             Preview project hooks --agent codex|claude --db <file> [--guard] [--remove] [--apply]`);
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);
   line(`  hook-guard        Check project rules before supported Agent shell actions`);
-  line(`  mcp-config        Print an OpenClaw, Hermes, Continue, Continue CLI or LangChain MCP configuration`);
+  line(`  mcp-config        Print a native agent configuration (JSON or Codex TOML) without writing`);
   line(`  project-token     List, issue, rotate or revoke credentials (--dir, --tenant, --project, --role or --actor)`);
   line(`  project-init      Create private project credentials (--dir, --tenant, --project, --require-review, --systemd)`);
   line(`  mcp-proxy         Use a shared CortexDB from a stdio client without opening SQLite`);
@@ -1706,7 +1859,10 @@ function helpCommand(): void {
   line(`  --core-tools      advertise canonical MCP tools only (install and mcp-config)`);
   line(`  --target <name>   all (default), ${agentDefinitions().map((a) => a.id).join(", ")}`);
   line(`  --create          Write config files for agents that are not installed yet`);
-  line(`  --project         Also write ./.mcp.json`);
+  line(`  --project         Also write ./.mcp.json (legacy behavior)
+`);
+  line(`  --project-only    Write only the selected agent’s native workspace config; requires --target`);
+  line(`  --config <path>   Explicit custom config location for a named target; no project options`);
   line(`  --audit-log       Record install configuration operations in a local JSONL file`);
   line(`  --db <path>       Database location (default ${defaultDatabasePath()})`);
   line(`  --dry-run         Show what would change without writing`);
@@ -1722,6 +1878,8 @@ function helpCommand(): void {
   line(dim("  cortexdb ui"));
   line(dim("  cortexdb ui --port 4000"));
   line(dim("  cortexdb doctor"));
+  line(dim("  cortexdb doctor --target codex --probe  # read-only local MCP discovery"));
+  line(dim("  cortexdb doctor --target codex --json   # machine-readable readiness"));
   line();
 }
 
@@ -1744,7 +1902,7 @@ export async function run(argv: string[]): Promise<void> {
       initRulesCommand(args);
       return;
     case "doctor":
-      doctorCommand(args);
+      await doctorCommand(args);
       return;
     case "ui":
       await uiCommand(args);

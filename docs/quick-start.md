@@ -34,11 +34,12 @@ For several teams or projects, use [project-scoped credentials](project-isolatio
 Preview the local client configuration changes, then register the same database with your agent.
 
 ```sh
-node dist/cli.js install --dry-run --db ./data/memory.db
-node dist/cli.js install --db ./data/memory.db
+node dist/cli.js install --target codex --dry-run --db ./data/memory.db
+node dist/cli.js install --target codex --db ./data/memory.db
+node dist/cli.js doctor --target codex --db ./data/memory.db
 ```
 
-Restart the client and ask it to search CortexDB for the billing database. For a shared network endpoint, use [MCP Streamable HTTP](project-isolation.md#start-the-services).
+Replace `codex` with your actual target. Supported project-only profiles and custom config paths are described in [local operations](local-operations.md#install-in-a-single-project-or-print-a-configuration). If you already created the database in the REST example, run the matching doctor command with `--probe` for read-only local tool discovery. Restart the client and ask it to search CortexDB for the billing database. For a shared network endpoint, use [MCP Streamable HTTP](project-isolation.md#start-the-services).
 
 ## Open the Inspector
 

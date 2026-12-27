@@ -7,6 +7,12 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 const env = { ...process.env };
 for (const key of Object.keys(env))
   if (/^CORTEXDB_/i.test(key)) delete env[key];
+Object.assign(env, {
+  CORTEXDB_TOOL_PROFILE: "core",
+  CORTEXDB_NEURAL: "0",
+  HF_HUB_OFFLINE: "1",
+  TRANSFORMERS_OFFLINE: "1",
+});
 const child = spawn(
   process.execPath,
   [repo + "/dist/cli.js", "mcp", "--db", db],

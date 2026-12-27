@@ -50,6 +50,7 @@ export interface ServerEntry {
   nativeCopilot?: boolean;
   /** Cline 4 stores launch options under transport. */
   nativeCline?: boolean;
+  nativeOpenCode?: boolean;
 }
 
 export interface WriteResult {
@@ -187,6 +188,31 @@ export function injectJsonServer(
     }
   }
 
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+
+  if (entry.nativeOpenCode) {
+    const mcp = parsed.mcp ?? {};
+    if (!isRecord(mcp)) throw new Error("existing OpenCode mcp is not an object; refusing to overwrite it");
+    // V1 put names directly under mcp. Never silently migrate files or mix V1/V2.
+    if (Object.entries(mcp).some(([key,value]) => key !== "servers" && isRecord(value) && (value.type === "local" || value.type === "remote" || Object.hasOwn(value,"command") || Object.hasOwn(value,"url")))) {
+      throw new Error("existing OpenCode mcp layout may be V1; review manually or print mcp-config --target opencode-v1");
+    }
+    const servers = mcp.servers ?? {};
+    if (!isRecord(servers)) throw new Error("existing OpenCode mcp.servers is not an object");
+    const previous = servers[serverName];
+    if (previous !== undefined && (!isRecord(previous) || previous.type !== "local" ||
+        Object.hasOwn(previous, "url") || Object.hasOwn(previous, "oauth") || Object.hasOwn(previous, "headers"))) {
+      throw new Error("existing OpenCode server is not a local stdio configuration; review it manually");
+    }
+    const previousEnv = isRecord(previous) ? previous.environment : undefined;
+    if (previousEnv !== undefined && !isRecord(previousEnv)) throw new Error("existing OpenCode environment is not an object");
+    const merged = { ...(isRecord(previous) ? previous : {}), type: "local",
+      command: [entry.command, ...entry.args], environment: {...(previousEnv ?? {}), ...entry.env} };
+    if (JSON.stringify(previous) === JSON.stringify(merged)) return {content: original ?? "", changed: false, notes};
+    return {content: JSON.stringify({...parsed, mcp:{...mcp, servers:{...servers,[serverName]:merged}}},null,2)+"\n",changed:true,notes};
+  }
+
   const servers = parsed.mcpServers;
 
   if (servers !== undefined && (typeof servers !== "object" || servers === null || Array.isArray(servers))) {
@@ -195,6 +221,12 @@ export function injectJsonServer(
 
   const existingServers = (servers ?? {}) as Record<string, unknown>;
   const previous = existingServers[serverName];
+  if (previous !== undefined && !isRecord(previous)) throw new Error("existing server is not an object; refusing to overwrite it");
+  if (isRecord(previous) && (Object.hasOwn(previous, "url") || Object.hasOwn(previous, "httpUrl") ||
+      Object.hasOwn(previous, "headers") || (previous.type !== undefined && previous.type !== "stdio") ||
+      (!entry.nativeCline && previous.transport !== undefined))) {
+    throw new Error("existing server is not an unambiguous local stdio configuration; review it manually");
+  }
 
   const desired: Record<string, unknown> = {
     command: entry.command,
@@ -226,6 +258,7 @@ export function injectJsonServer(
     throw new Error("Existing Cline transport is not stdio. Review it before installing CortexDB.");
   }
   const launch = (transport as Record<string, unknown> | undefined) ?? previousRecord;
+  if (launch && launch.env !== undefined && !isRecord(launch.env)) throw new Error("existing environment is not an object; review it manually");
   const previousEnv =
     launch !== null &&
     typeof launch.env === "object" &&
@@ -416,6 +449,7 @@ export function injectTomlServer(
         (full === parentPath || full?.startsWith(`${parentPath}.`) || full === "mcp_servers")) {
       throw new Error("TOML inline or dotted MCP settings require manual review before installing");
     }
+    if (section === parentPath && ["url","bearer_token_env_var","http_headers","env_http_headers"].includes(name ?? "")) throw new Error("existing TOML server is not a local stdio configuration; review manually");
     if (section === parentPath && (name === "env" || name?.startsWith("env.") || name?.startsWith("command.") || name?.startsWith("args."))) {
       throw new Error("TOML inline or dotted MCP settings require manual review before installing");
     }

@@ -29,8 +29,9 @@ Use Node.js 22 or later and Git. The unscoped npm name belongs to a different pr
 
 ```bash
 npm install -g "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"
-cortexdb install --dry-run
-cortexdb install
+cortexdb install --target codex --dry-run # choose your agent
+cortexdb install --target codex
+cortexdb doctor --target codex
 cortexdb init-rules
 ```
 
@@ -53,10 +54,12 @@ the second run reports `unchanged`.
 | **GitHub Copilot** | `~/.copilot/mcp-config.json` or `$COPILOT_HOME/mcp-config.json` | JSON | `cortexdb install --target copilot` |
 | **Continue** | `.continue/mcpServers/cortexdb.json` in the current workspace | JSON | `cortexdb install --target continue --create` |
 | **Claude Desktop** | `claude_desktop_config.json` (OS-specific, below) | JSON | `cortexdb install --target claude-desktop` |
+| **Gemini CLI** | `~/.gemini/settings.json` | JSON | `cortexdb install --target gemini` |
+| **OpenCode V2** | existing native user config | JSON | `cortexdb install --target opencode` |
 | **Hermes / any other MCP client** | you edit it | JSON | see the snippet below |
 
 Run `cortexdb install --dry-run` to see what it would do, and `cortexdb doctor` to
-check the server path, the database location and which agents were detected.
+check the server path, database and matching registration. Use `--project-only` for a supported workspace-local target or `--config /path/to/file` with a single target. After the selected database exists, `cortexdb doctor --target codex --probe` optionally checks read-only local tool discovery; it does not log in to Codex or invoke a model. Automating setup? Add `--json` for a versioned, path-free readiness report (`ready`, `first_use`, or `not_ready`); inspect status, not just the exit code. [Setup and verification →](docs/local-operations.md#install-in-a-single-project-or-print-a-configuration) · [Installed-package evidence →](docs/installed-agent-smoke.md)
 
 ### See what your agents actually remembered
 
@@ -70,7 +73,7 @@ the inspector at exactly that database and prints the URL, so you can watch the 
 than trusting that it works. On first run it builds the inspector (~1 minute); after that it
 starts in under a second. `--db <path>` inspects a different database.
 
-### All five commands
+### First-run commands
 
 | Command | What it does |
 |---|---|
@@ -78,7 +81,8 @@ starts in under a second. `--db <path>` inspects a different database.
 | `cortexdb init-rules` | Writes the Memory & Guardrail Protocol into `AGENTS.md` / `CLAUDE.md` / `.cursorrules` |
 | `cortexdb ui` | Opens the web inspector against your global memory database |
 | `cortexdb mcp` | Runs the MCP server on stdio (what agents call, not what you call) |
-| `cortexdb doctor` | Checks the server, database, Node version and detected agents |
+| `cortexdb doctor` | Checks the server, database, Node version and matching registrations |
+| `cortexdb mcp-config` | Prints a native configuration fragment without writing agent files |
 
 <details>
 <summary><b>Manual setup</b> — if you would rather edit the file yourself</summary>

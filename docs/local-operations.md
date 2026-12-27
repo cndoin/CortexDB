@@ -255,6 +255,127 @@ The hook checks supported shell calls against the built-in rules and the active 
 
 Use `cortexdb install --target roo-code` for the Roo Code global settings. For the native Copilot settings shared by VS Code and the Copilot CLI, use `cortexdb install --target copilot`. Add `--dry-run` to see the resolved destination. Copilot keeps any existing tool list for the CortexDB server. [Roo Code MCP](https://roocodeinc.github.io/Roo-Code/features/mcp/using-mcp-in-roo/) · [Copilot MCP configuration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
 
+## First-run setup (Node 22+)
+
+Install a trusted, pinned CortexDB release or reviewed Git commit, and make a
+supported Node.js executable available on your local machine. On Windows, open
+PowerShell; on Linux/macOS, use your normal terminal. Verify the runtime and CLI
+before modifying any Agent settings:
+
+```powershell
+node --version
+cortexdb --version
+cortexdb install --target codex --dry-run
+cortexdb install --target codex
+cortexdb doctor --target codex
+```
+
+The same commands work in POSIX shells; use the actual target name for your Agent.
+If its config is not found, open the Agent once, then run
+`cortexdb install --target codex --create --dry-run` and apply without `--dry-run`
+only after reviewing the destination. The preview is read-only. A real install
+that skips every requested profile and creates no project registration exits
+nonzero. A matching existing installation is success and is not rewritten.
+Use the custom path option below for nonstandard profiles rather than guessing.
+
+The configured command points to the absolute Node executable of a compiled
+CortexDB CLI, helping GUI/terminal Agents that do not inherit the same PATH.
+Regenerate after relocating Node or CortexDB. A source checkout uses the
+development fallback; build the CLI for durable installation. Restart the Agent
+only after successful registration, then use its native MCP list or status view.
+Trust and permission dialogs remain under your control. The PowerShell example is
+documented for Windows; this adapter revision was tested on Linux fixtures, not
+a new Windows desktop or signed-in Agent session.
+
+After the normal Agent has created its database, optionally verify local MCP
+discovery without starting or signing into that Agent:
+
+```powershell
+cortexdb doctor --target codex --probe
+```
+
+Repeat the same `--db`, `--project-only`, `--config`, or `--core-tools` arguments
+used during installation, if any. This checks the exact matching generated Node
+launcher and selected existing database, **with read-only and neural-disabled
+safety overrides**. It does not call memory tools, mutate memory contents, or
+write Agent configuration. SQLite can still use journal/shared-memory sidecars
+while opening an existing database. The probe has an 8-second discovery deadline
+plus child shutdown, suppresses raw server logs, and fails rather than creates a
+missing database or executes a customized registration. Advanced configurations
+(including encryption/tenancy settings and custom client environment) should be
+validated from the native Agent instead. Successful local tool discovery does
+not verify native Agent approvals, settings scopes beyond the selected file,
+model sign-in or tool execution.
+
+For scripts and onboarding checks, use `cortexdb doctor --target codex --json`
+(optionally with `--probe` after the database exists). The output for a valid
+invocation is exactly one JSON object: schema version 1, target, scope, runtime,
+overall status, exit code, and machine check IDs/reason codes. It deliberately
+omits paths, environment values, client configuration and raw errors.
+
+- `ready`: the normal static checks match; if `--probe` was requested, local
+  read-only discovery also succeeded. An existing DB must pass the ordinary
+  readable/writable file check (even for a requested read-only probe) as well
+  as its parent-directory check. These are OS access checks, not a guarantee
+  against later locking or permission changes. Without a probe, doctor does not
+  inspect DB contents or verify that the native client can start.
+- `first_use`: registration matches and the database path is creatable, but the
+  database does not exist yet. It is not created by this command.
+- `not_ready`: selected registration/runtime is not ready, no optional agents
+  matched in an inventory-wide check, or the requested probe did not succeed.
+
+Exit codes are the same as the human-readable doctor: explicit target or probe
+failure is nonzero, while default all-agent inventory can exit zero with no
+optional registration matched. Check `status` as well as the exit code when
+deciding readiness. Invalid command arguments return a nonzero exit with a
+diagnostic on stderr rather than a readiness report.
+
+## Install in a single project or print a configuration
+
+Use `cortexdb install --target <agent> --project-only --dry-run` to preview a
+workspace-only registration without writing any user profile configuration. Remove
+`--dry-run` to apply. The supported target paths are:
+
+| Target | Workspace path |
+| --- | --- |
+| Claude Code, GitHub Copilot CLI | `.mcp.json` |
+| Cursor | `.cursor/mcp.json` |
+| Codex | `.codex/config.toml` |
+| Gemini CLI | `.gemini/settings.json` |
+| OpenCode V2 | Existing `.opencode/opencode.json(c)` or `opencode.json(c)`; otherwise `.opencode/opencode.json` |
+| Continue | `.continue/mcpServers/cortexdb.json` |
+
+For a custom agent profile, `cortexdb install --target gemini --config /absolute/path/settings.json --dry-run` previews an explicit file; the matching `doctor --target gemini --config /absolute/path/settings.json` checks it. Custom paths require a single named target and cannot be combined with project options. Codex honors non-empty `CODEX_HOME` only when it identifies an existing directory, matching the [official resolver](https://github.com/openai/codex/blob/main/codex-rs/utils/home-dir/src/lib.rs); invalid overrides fail without falling back or creating files.
+
+The older `--project` flag retains its behavior of adding a project `.mcp.json`
+in addition to the selected global installation. Project configurations reference the
+installed executable and database on the current machine; review and exclude local
+paths, credentials, and backup files from source control. Trust and approval controls
+remain each client's responsibility.
+
+For Gemini CLI and OpenCode V2, use `cortexdb install --target gemini` or
+`cortexdb install --target opencode`. The installer supports ordinary JSON files;
+existing JSONC comments or incompatible layouts require manual merge rather than
+silent reformatting or migration. For older OpenCode V1 use
+`cortexdb mcp-config --target opencode-v1` and manually merge the generated snippet.
+`mcp-config --target <agent>` prints a native configuration fragment without writing
+files; Codex emits TOML, other targets emit JSON. With compiled CLI builds, it records
+the absolute Node executable that launched the CLI and the database path. Regenerate
+the configuration after moving Node or CortexDB.
+
+`cortexdb doctor --target <agent>` or `cortexdb doctor --target <agent> --project-only` checks a named profile or workspace and fails if the expected registration is missing, disabled or different. Plain `cortexdb doctor` distinguishes missing files, a configuration already matching the
+current launcher and database, and settings requiring review. It does not launch
+external Agents or bypass their approvals. An existing config alone is not a verified
+connection. Gemini/OpenCode support in this change is schema/fixture-tested;
+live native clients must be verified separately. For real Codex CLI config discovery in a disposable profile, run `node scripts/check-native-codex-registration.mjs /path/to/codex` after building. It verifies the alternate CODEX_HOME and preserves a separate default config sentinel. No cloud model login is required. For a local stdio protocol check of the exact generated launch commands, run `npm run build:cli` then `node scripts/check-agent-configs.mjs`: it exercises 17 native/export shapes through the MCP SDK with isolated database files, without requiring a model account.
+
+[Gemini MCP](https://geminicli.com/docs/tools/mcp-server/) ·
+[Gemini configuration](https://geminicli.com/docs/reference/configuration/) ·
+[OpenCode V2 MCP](https://opencode.ai/docs/mcp-servers/) ·
+[OpenCode locations](https://opencode.ai/docs/config) ·
+[Cursor MCP](https://cursor.com/guides/coding-agent-mcp) ·
+[Copilot CLI MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
+
 ## Use CortexDB in Continue, OpenClaw, Hermes or LangChain
 
 From a Continue workspace, run `cortexdb install --target continue --create --db ./memory.db`. The installer writes only CortexDB’s dedicated workspace file. [Continue MCP setup](https://docs.continue.dev/customize/deep-dives/mcp)

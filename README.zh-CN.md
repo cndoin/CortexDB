@@ -129,12 +129,13 @@ const check = await cortex.verify("reorder the imports in main.ts");
 
 ```bash
 npm install -g "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"
-cortexdb install          # 自动检测并写入已安装 Agent 的配置
-cortexdb install --dry-run # 只显示会改什么，不动文件
+cortexdb install --target codex --dry-run # 先预览，换成实际使用的 Agent
+cortexdb install --target codex           # 确认配置位置后安装
+cortexdb doctor --target codex            # 检查实际注册是否一致
 ```
 
-已支持的配置目标：Claude Code、Cursor、Windsurf、Cline/Roo Code，以及项目级 `.mcp.json`（`--project`）。
-每个目标都会先读取现有配置再合并，遇到无法解析的 `mcpServers` 会**拒绝覆盖**而不是破坏它。
+支持 Claude Code、Codex CLI、Cursor、Windsurf、Cline/Roo Code、Claude Desktop、Copilot CLI、Gemini CLI、OpenCode V2 等原生配置格式；部分目标支持 `--project-only`（只修改当前工作区）及单目标自定义 `--config`。旧 OpenCode V1 可通过 `mcp-config` 导出配置，不自动写入。
+每个目标都会先读取现有配置再合并，遇到无法解析的配置会**拒绝覆盖**而不是破坏它。数据库已存在后，可用 `cortexdb doctor --target codex --probe` 进行限时、只读的本地 MCP 工具发现，不登录 Agent、不调用模型。给其他 Agent 自动接入时可加 `--json` 获取版本化、无配置路径的状态报告（`ready`／`first_use`／`not_ready`），不应只看退出码判断是否就绪。详见[中文 Agent 快速接入指南](docs/agent-quickstart.zh-CN.md)・[安装与适配](docs/local-operations.md#install-in-a-single-project-or-print-a-configuration)和[安装包实测记录](docs/installed-agent-smoke.md)。
 
 ### 跨 Agent 共享一份记忆
 

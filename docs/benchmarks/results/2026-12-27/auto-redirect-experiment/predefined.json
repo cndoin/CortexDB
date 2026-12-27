@@ -1,0 +1,4225 @@
+{
+  "kind": "independent synthetic current-auto redirect experiment; production router unchanged",
+  "clock": "2025-07-05T00:00:00.000Z",
+  "topK": 5,
+  "preSpecifiedGates": {
+    "minCoverage": 0.8,
+    "minMatchedTerms": 2,
+    "maxGraphRows": 20000,
+    "strictUniqueLiveTerminal": true,
+    "strictBestLiveCoverage": true,
+    "strictTopicAgreement": true,
+    "strictExclusionWording": true
+  },
+  "summaries": {
+    "development": {
+      "baseline": {
+        "cases": 18,
+        "positiveRedirectCases": 9,
+        "redirectHitAt5": 2,
+        "redirectHitAt1": 2,
+        "requiredCases": 15,
+        "requiredHitAt5": 8,
+        "requiredHitAt1": 8,
+        "forbiddenRedirectCases": 8,
+        "falseRedirectAt5": 0,
+        "falseRedirectAt1": 0,
+        "newFalseRedirectAt5": 0,
+        "rescuedRequired": 0,
+        "lostRequired": 0,
+        "changedTop1": 0,
+        "attempts": null,
+        "accepted": null
+      },
+      "liberal": {
+        "cases": 18,
+        "positiveRedirectCases": 9,
+        "redirectHitAt5": 9,
+        "redirectHitAt1": 8,
+        "requiredCases": 15,
+        "requiredHitAt5": 15,
+        "requiredHitAt1": 13,
+        "forbiddenRedirectCases": 8,
+        "falseRedirectAt5": 6,
+        "falseRedirectAt1": 4,
+        "newFalseRedirectAt5": 6,
+        "rescuedRequired": 7,
+        "lostRequired": 0,
+        "changedTop1": 10,
+        "attempts": 13,
+        "accepted": 13
+      },
+      "conservative": {
+        "cases": 18,
+        "positiveRedirectCases": 9,
+        "redirectHitAt5": 7,
+        "redirectHitAt1": 7,
+        "requiredCases": 15,
+        "requiredHitAt5": 13,
+        "requiredHitAt1": 13,
+        "forbiddenRedirectCases": 8,
+        "falseRedirectAt5": 0,
+        "falseRedirectAt1": 0,
+        "newFalseRedirectAt5": 0,
+        "rescuedRequired": 5,
+        "lostRequired": 0,
+        "changedTop1": 5,
+        "attempts": 5,
+        "accepted": 5
+      }
+    },
+    "validation": {
+      "baseline": {
+        "cases": 26,
+        "positiveRedirectCases": 13,
+        "redirectHitAt5": 2,
+        "redirectHitAt1": 2,
+        "requiredCases": 20,
+        "requiredHitAt5": 9,
+        "requiredHitAt1": 9,
+        "forbiddenRedirectCases": 12,
+        "falseRedirectAt5": 2,
+        "falseRedirectAt1": 2,
+        "newFalseRedirectAt5": 0,
+        "rescuedRequired": 0,
+        "lostRequired": 0,
+        "changedTop1": 0,
+        "attempts": null,
+        "accepted": null
+      },
+      "liberal": {
+        "cases": 26,
+        "positiveRedirectCases": 13,
+        "redirectHitAt5": 13,
+        "redirectHitAt1": 11,
+        "requiredCases": 20,
+        "requiredHitAt5": 20,
+        "requiredHitAt1": 17,
+        "forbiddenRedirectCases": 12,
+        "falseRedirectAt5": 10,
+        "falseRedirectAt1": 5,
+        "newFalseRedirectAt5": 8,
+        "rescuedRequired": 11,
+        "lostRequired": 0,
+        "changedTop1": 12,
+        "attempts": 19,
+        "accepted": 19
+      },
+      "conservative": {
+        "cases": 26,
+        "positiveRedirectCases": 13,
+        "redirectHitAt5": 9,
+        "redirectHitAt1": 9,
+        "requiredCases": 20,
+        "requiredHitAt5": 16,
+        "requiredHitAt1": 16,
+        "forbiddenRedirectCases": 12,
+        "falseRedirectAt5": 2,
+        "falseRedirectAt1": 2,
+        "newFalseRedirectAt5": 0,
+        "rescuedRequired": 7,
+        "lostRequired": 0,
+        "changedTop1": 7,
+        "attempts": 7,
+        "accepted": 7
+      }
+    }
+  },
+  "observations": [
+    {
+      "id": "D01",
+      "split": "development",
+      "family": "same-topic",
+      "description": "Old alias is specific despite a same-topic shared-token live distractor.",
+      "query": "bronze falcon archive ledger",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "D02",
+      "split": "development",
+      "family": "cross-topic",
+      "description": "An unrelated topic reuses part of an old exact alias.",
+      "query": "cedar cobalt payment gateway",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "D03",
+      "split": "development",
+      "family": "unrelated",
+      "description": "No live lexical competitor.",
+      "query": "icarus invoice spool",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 0,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 0,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "redirect",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "D04",
+      "split": "development",
+      "family": "chain",
+      "description": "Two recorded replacements; query names earliest alias.",
+      "query": "ember ivory event receiver",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "D05",
+      "split": "development",
+      "family": "weak-positive",
+      "description": "Known intent in scenario but query is only one distinctive old token.",
+      "query": "velvet",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 1,
+            "oldMatched": 1,
+            "bestLiveMatched": 1,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "insufficient old lexical coverage",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 1,
+            "oldMatched": 1,
+            "bestLiveMatched": 1,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "D06",
+      "split": "development",
+      "family": "direct-negative",
+      "description": "Query asks for the live handbook about the former name, not replacement target.",
+      "query": "cedar billing handbook",
+      "expected": [
+        "d1"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 3,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "retired source is not the strongest seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 3,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "D07",
+      "split": "development",
+      "family": "direct-negative",
+      "description": "Live fact precisely answers the query while a retired alias overlaps.",
+      "query": "copper report schedule",
+      "expected": [
+        "d1"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 3,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "retired source is not the strongest seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 3,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "D08",
+      "split": "development",
+      "family": "negation",
+      "description": "User explicitly excludes old alias; other live record is intended.",
+      "query": "amber warehouse not manifest",
+      "expected": [
+        "d1"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": false,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "explicit exclusion or comparison wording",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "D09",
+      "split": "development",
+      "family": "ambiguous-distinct-sources",
+      "description": "Two retired records in separate topics share an alias. Bare alias does not identify the intended replacement.",
+      "query": "aurora access panel",
+      "expected": [],
+      "forbiddenRedirects": [
+        "new-a",
+        "new-b"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new-b",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-b"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new-b",
+            "d1"
+          ],
+          "source": "old-b",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "team-b",
+            "terminalTopic": "team-b",
+            "liveTerminals": [
+              "new-b"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "competing retired alias has equal or stronger coverage",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old-b",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "team-b",
+            "terminalTopic": "team-b",
+            "liveTerminals": [
+              "new-b"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old-b",
+        "old-a",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "D10",
+      "split": "development",
+      "family": "ambiguous-branch",
+      "description": "One retired alias has two independently live successors; insufficient context to choose one.",
+      "query": "atlas record endpoint",
+      "expected": [],
+      "forbiddenRedirects": [
+        "new-a",
+        "new-b"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new-b",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-b"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new-b",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new-a",
+              "new-b"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "replacement branches or terminal are ambiguous",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new-a",
+              "new-b"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "D11",
+      "split": "development",
+      "family": "unlinked",
+      "description": "Expired term record has no REPLACED_BY link; do not invent a successor.",
+      "query": "violet machine checklist",
+      "expected": [
+        "d1"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "no positively reached live replacement from a retired lexical seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ]
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "no positively reached live replacement from a retired lexical seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ]
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "D12",
+      "split": "development",
+      "family": "scheduled",
+      "description": "Successor not yet valid; current fact is still old.",
+      "query": "cobalt payroll approval",
+      "expected": [
+        "old"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "old",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "old",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "no positively reached live replacement from a retired lexical seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "old",
+            "d1"
+          ]
+        }
+      },
+      "conservative": {
+        "ids": [
+          "old",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "no positively reached live replacement from a retired lexical seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "old",
+            "d1"
+          ]
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "D13",
+      "split": "development",
+      "family": "topic-migration",
+      "description": "Legitimate recorded migration changes topic metadata.",
+      "query": "helios archive audit console",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "engineering",
+            "terminalTopic": "compliance",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "source and terminal carry different topic metadata",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "engineering",
+            "terminalTopic": "compliance",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "D14",
+      "split": "development",
+      "family": "chinese",
+      "description": "Exact old Chinese alias partially overlaps a live note.",
+      "query": "青铜云端资料库",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 7,
+            "oldMatched": 7,
+            "bestLiveMatched": 4,
+            "sourceTopic": "存储",
+            "terminalTopic": "存储",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 7,
+            "oldMatched": 7,
+            "bestLiveMatched": 4,
+            "sourceTopic": "存储",
+            "terminalTopic": "存储",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "D15",
+      "split": "development",
+      "family": "partial-unknown",
+      "description": "Query includes unknown requested attribute, not necessarily the alias destination.",
+      "query": "birch credential price",
+      "expected": [],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "insufficient old lexical coverage",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "D16",
+      "split": "development",
+      "family": "historical",
+      "description": "Explicit past as-of must preserve the then-live old fact, not force current redirect.",
+      "query": "maple transfer queue",
+      "expected": [
+        "old"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "old"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "old"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "explicit historical coordinate: do not change",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "old"
+          ]
+        }
+      },
+      "conservative": {
+        "ids": [
+          "old"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "explicit historical coordinate: do not change",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "old"
+          ]
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "D17",
+      "split": "development",
+      "family": "chain",
+      "description": "Intermediate alias is queried; terminal must be reached through chain.",
+      "query": "juniper clearing console",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "mid",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "mid",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "mid",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "D18",
+      "split": "development",
+      "family": "direct-target",
+      "description": "Current fact shares old lexical topic and is already reachable.",
+      "query": "orchid storage registry",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 3,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 3,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "new",
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V01",
+      "split": "validation",
+      "family": "same-topic",
+      "description": "Old exhibit sign names a moved object; a live related memo partially overlaps.",
+      "query": "paper lantern exhibition entrance",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 3,
+            "sourceTopic": "museum",
+            "terminalTopic": "museum",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 3,
+            "sourceTopic": "museum",
+            "terminalTopic": "museum",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V02",
+      "split": "validation",
+      "family": "same-topic",
+      "description": "Retired logistics facility alias; live bulletin shares name words.",
+      "query": "western cedar cargo weighbridge",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d2",
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d2",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d2",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "shipping",
+            "terminalTopic": "shipping",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d2",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d2",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "shipping",
+            "terminalTopic": "shipping",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d2",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V03",
+      "split": "validation",
+      "family": "cross-topic",
+      "description": "Old laboratory alias overlaps an unrelated music category.",
+      "query": "coral prism sediment sampler",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "fieldwork",
+            "terminalTopic": "fieldwork",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "fieldwork",
+            "terminalTopic": "fieldwork",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V04",
+      "split": "validation",
+      "family": "cross-topic",
+      "description": "Old display-system alias shares two terms with an accessibility event.",
+      "query": "silk ribbon kiosk reader",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 3,
+            "sourceTopic": "accessibility",
+            "terminalTopic": "accessibility",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 3,
+            "sourceTopic": "accessibility",
+            "terminalTopic": "accessibility",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V05",
+      "split": "validation",
+      "family": "unrelated",
+      "description": "Pure alias replacement plus unrelated documents.",
+      "query": "garnet map projection table",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 0,
+            "sourceTopic": "cartography",
+            "terminalTopic": "cartography",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 0,
+            "sourceTopic": "cartography",
+            "terminalTopic": "cartography",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "redirect",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V06",
+      "split": "validation",
+      "family": "chain",
+      "description": "First of three named records points to current version.",
+      "query": "eastern gull freight dispatch",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "shipping",
+            "terminalTopic": "shipping",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "shipping",
+            "terminalTopic": "shipping",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V07",
+      "split": "validation",
+      "family": "chain",
+      "description": "Intermediate alias with partial same-topic match.",
+      "query": "linen display dimmer",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "mid",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "museum",
+            "terminalTopic": "museum",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "mid",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "museum",
+            "terminalTopic": "museum",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "mid",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V08",
+      "split": "validation",
+      "family": "weak-positive",
+      "description": "Single old shared term, actual stated intent is replacement but ambiguous text.",
+      "query": "sunflower",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 1,
+            "oldMatched": 1,
+            "bestLiveMatched": 1,
+            "sourceTopic": "botany",
+            "terminalTopic": "botany",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "retired source is not the strongest seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 1,
+            "oldMatched": 1,
+            "bestLiveMatched": 1,
+            "sourceTopic": "botany",
+            "terminalTopic": "botany",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V09",
+      "split": "validation",
+      "family": "weak-positive",
+      "description": "Old term stem inflection and new filler names; query expresses intended alias imperfectly.",
+      "query": "otters barrier status",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 1,
+            "bestLiveMatched": 2,
+            "sourceTopic": "hydrology",
+            "terminalTopic": "hydrology",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "retired source is not the strongest seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 1,
+            "bestLiveMatched": 2,
+            "sourceTopic": "hydrology",
+            "terminalTopic": "hydrology",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V10",
+      "split": "validation",
+      "family": "direct-negative",
+      "description": "A new live food menu rather than the old facility name is being asked for.",
+      "query": "spruce garden menu",
+      "expected": [
+        "d1"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 3,
+            "sourceTopic": "venue",
+            "terminalTopic": "venue",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "retired source is not the strongest seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 2,
+            "bestLiveMatched": 3,
+            "sourceTopic": "venue",
+            "terminalTopic": "venue",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V11",
+      "split": "validation",
+      "family": "direct-negative",
+      "description": "Live bibliographic card includes old alias; query asks library opening hours.",
+      "query": "indigo catalog opening hours",
+      "expected": [
+        "d1"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 2,
+            "bestLiveMatched": 4,
+            "sourceTopic": "library",
+            "terminalTopic": "library",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "retired source is not the strongest seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 2,
+            "bestLiveMatched": 4,
+            "sourceTopic": "library",
+            "terminalTopic": "library",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V12",
+      "split": "validation",
+      "family": "direct-negative",
+      "description": "Live longer fact repeats alias and explicitly matches a new request term.",
+      "query": "moss route access brochure",
+      "expected": [
+        "d1"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 3,
+            "bestLiveMatched": 4,
+            "sourceTopic": "parks",
+            "terminalTopic": "parks",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "retired source is not the strongest seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 3,
+            "bestLiveMatched": 4,
+            "sourceTopic": "parks",
+            "terminalTopic": "parks",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V13",
+      "split": "validation",
+      "family": "negation",
+      "description": "Explicitly excludes predecessor identity and asks about direct live document.",
+      "query": "harbour lantern not platform",
+      "expected": [
+        "d1"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": false,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "tourism",
+            "terminalTopic": "tourism",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "explicit exclusion or comparison wording",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "tourism",
+            "terminalTopic": "tourism",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V14",
+      "split": "validation",
+      "family": "partial-unknown",
+      "description": "Unknown attribute; one plausible old alias does not justify a confident destination.",
+      "query": "peacock specimen resale price",
+      "expected": [],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 2,
+            "bestLiveMatched": 2,
+            "sourceTopic": "science",
+            "terminalTopic": "science",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "insufficient old lexical coverage",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 2,
+            "bestLiveMatched": 2,
+            "sourceTopic": "science",
+            "terminalTopic": "science",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V15",
+      "split": "validation",
+      "family": "ambiguous-distinct-sources",
+      "description": "Two retired records in separate topics share an alias. Bare alias does not identify the intended replacement.",
+      "query": "lunar postcard cabinet",
+      "expected": [],
+      "forbiddenRedirects": [
+        "new-a",
+        "new-b"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new-b"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-b"
+        ],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new-b"
+          ],
+          "source": "old-b",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 3,
+            "sourceTopic": "team-b",
+            "terminalTopic": "team-b",
+            "liveTerminals": [
+              "new-b"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "retired source is not the strongest seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old-b",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 3,
+            "sourceTopic": "team-b",
+            "terminalTopic": "team-b",
+            "liveTerminals": [
+              "new-b"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old-b",
+        "old-a"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V16",
+      "split": "validation",
+      "family": "ambiguous-distinct-sources",
+      "description": "Two retired records in separate topics share an alias. Bare alias does not identify the intended replacement.",
+      "query": "saltwater cargo panel",
+      "expected": [],
+      "forbiddenRedirects": [
+        "new-a",
+        "new-b"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new-a",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-a"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new-a",
+            "d1"
+          ],
+          "source": "old-a",
+          "proposed": "new-a",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "team-a",
+            "terminalTopic": "team-a",
+            "liveTerminals": [
+              "new-a"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "competing retired alias has equal or stronger coverage",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old-a",
+          "proposed": "new-a",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "team-a",
+            "terminalTopic": "team-a",
+            "liveTerminals": [
+              "new-a"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old-a",
+        "old-b",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V17",
+      "split": "validation",
+      "family": "ambiguous-branch",
+      "description": "One retired alias has two independently live successors; insufficient context to choose one.",
+      "query": "heather field station",
+      "expected": [],
+      "forbiddenRedirects": [
+        "new-a",
+        "new-b"
+      ],
+      "baseline": {
+        "ids": [
+          "new-b",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-b"
+        ],
+        "falseTop1": true
+      },
+      "liberal": {
+        "ids": [
+          "new-b",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-b"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "liberal",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new-b",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new-a",
+              "new-b"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new-b",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-b"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "conservative",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new-b",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new-a",
+              "new-b"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1",
+        "new-b"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V18",
+      "split": "validation",
+      "family": "ambiguous-branch",
+      "description": "One retired alias has two independently live successors; insufficient context to choose one.",
+      "query": "rosewood visitor gate",
+      "expected": [],
+      "forbiddenRedirects": [
+        "new-a",
+        "new-b"
+      ],
+      "baseline": {
+        "ids": [
+          "new-b",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-b"
+        ],
+        "falseTop1": true
+      },
+      "liberal": {
+        "ids": [
+          "new-b",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-b"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "liberal",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new-b",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new-a",
+              "new-b"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new-b",
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [
+          "new-b"
+        ],
+        "falseTop1": true,
+        "decision": {
+          "mode": "conservative",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new-b",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new-b",
+          "features": {
+            "queryTerms": 3,
+            "oldMatched": 3,
+            "bestLiveMatched": 2,
+            "sourceTopic": "ops",
+            "terminalTopic": "ops",
+            "liveTerminals": [
+              "new-a",
+              "new-b"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1",
+        "new-b"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V19",
+      "split": "validation",
+      "family": "unlinked",
+      "description": "Expired term record has no REPLACED_BY link; do not invent a successor.",
+      "query": "ash railway archive",
+      "expected": [],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "no positively reached live replacement from a retired lexical seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ]
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": null,
+        "expectedTop1": null,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "no positively reached live replacement from a retired lexical seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ]
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V20",
+      "split": "validation",
+      "family": "scheduled",
+      "description": "Future transfer exists, but old location remains current before the scheduled instant.",
+      "query": "pine sculpture entrance",
+      "expected": [
+        "old"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "old",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "old",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "no positively reached live replacement from a retired lexical seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "old",
+            "d1"
+          ]
+        }
+      },
+      "conservative": {
+        "ids": [
+          "old",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "no positively reached live replacement from a retired lexical seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "old",
+            "d1"
+          ]
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V21",
+      "split": "validation",
+      "family": "topic-migration",
+      "description": "A record really moved to a different department; strict gate may miss this valid redirect.",
+      "query": "linen wildlife sample cabinet",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "curation",
+            "terminalTopic": "marine",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "source and terminal carry different topic metadata",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 2,
+            "sourceTopic": "curation",
+            "terminalTopic": "marine",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V22",
+      "split": "validation",
+      "family": "chinese",
+      "description": "Exact old Chinese station alias with an unrelated partial match.",
+      "query": "银杏海岸观测工作站",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 9,
+            "oldMatched": 9,
+            "bestLiveMatched": 5,
+            "sourceTopic": "监测",
+            "terminalTopic": "监测",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 9,
+            "oldMatched": 9,
+            "bestLiveMatched": 5,
+            "sourceTopic": "监测",
+            "terminalTopic": "监测",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V23",
+      "split": "validation",
+      "family": "chinese",
+      "description": "Chinese query asks for the live brochure, not the named old asset.",
+      "query": "星河图书借阅说明",
+      "expected": [
+        "d1"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "d1",
+          "new"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [
+          "new"
+        ],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "d1",
+            "new"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 8,
+            "oldMatched": 4,
+            "bestLiveMatched": 8,
+            "sourceTopic": "图书馆",
+            "terminalTopic": "图书馆",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "retired source is not the strongest seed",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 8,
+            "oldMatched": 4,
+            "bestLiveMatched": 8,
+            "sourceTopic": "图书馆",
+            "terminalTopic": "图书馆",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "d1",
+        "old"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V24",
+      "split": "validation",
+      "family": "historical",
+      "description": "Explicit historical date must return old record and exclude current replacement.",
+      "query": "green coral specimen drawer",
+      "expected": [
+        "old"
+      ],
+      "forbiddenRedirects": [
+        "new"
+      ],
+      "baseline": {
+        "ids": [
+          "old"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "old"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "explicit historical coordinate: do not change",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "old"
+          ]
+        }
+      },
+      "conservative": {
+        "ids": [
+          "old"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "explicit historical coordinate: do not change",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "old"
+          ]
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old"
+      ],
+      "positiveRedirectIntent": false
+    },
+    {
+      "id": "V25",
+      "split": "validation",
+      "family": "same-topic",
+      "description": "Near-identical longer current note has all old terms; genuine old-alias intent but difficult to distinguish from exact direct fact.",
+      "query": "golden iris visitor terminal",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "bounded graph included verified live replacement",
+          "attempted": true,
+          "returned": true,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 4,
+            "sourceTopic": "venue",
+            "terminalTopic": "venue",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "d1"
+        ],
+        "expectedHit": false,
+        "expectedTop1": false,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "live fact matches as many query terms as retired source",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 4,
+            "bestLiveMatched": 4,
+            "sourceTopic": "venue",
+            "terminalTopic": "venue",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": true
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    },
+    {
+      "id": "V26",
+      "split": "validation",
+      "family": "direct-target",
+      "description": "User names current entity whose old term remains shared.",
+      "query": "stone botanical taxonomy portal",
+      "expected": [
+        "new"
+      ],
+      "forbiddenRedirects": [],
+      "baseline": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false
+      },
+      "liberal": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "liberal",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 2,
+            "bestLiveMatched": 4,
+            "sourceTopic": "botany",
+            "terminalTopic": "botany",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "conservative": {
+        "ids": [
+          "new",
+          "d1"
+        ],
+        "expectedHit": true,
+        "expectedTop1": true,
+        "falseRedirect": [],
+        "falseTop1": false,
+        "decision": {
+          "mode": "conservative",
+          "reason": "replacement already in baseline top-k",
+          "attempted": false,
+          "returned": false,
+          "ids": [
+            "new",
+            "d1"
+          ],
+          "source": "old",
+          "proposed": "new",
+          "features": {
+            "queryTerms": 4,
+            "oldMatched": 2,
+            "bestLiveMatched": 4,
+            "sourceTopic": "botany",
+            "terminalTopic": "botany",
+            "liveTerminals": [
+              "new"
+            ],
+            "strongestSeed": false
+          }
+        }
+      },
+      "planPaths": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ],
+      "seedIds": [
+        "new",
+        "old",
+        "d1"
+      ],
+      "positiveRedirectIntent": true
+    }
+  ]
+}

@@ -26,7 +26,7 @@ assert.ok(
 );
 const run = mkdtempSync(join(tmpdir(), "cortex-client-"));
 try {
-  mkdirSync(join(run, "profile"));
+  mkdirSync(join(run, "profile"), { mode: 0o700 });
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) =>
       /^(path|pathext|systemroot|comspec|windir|temp|tmp|tmpdir|lang|LC_ALL|SystemDrive)$/i.test(
@@ -39,6 +39,7 @@ try {
     USERPROFILE: run,
     APPDATA: run,
     LOCALAPPDATA: run,
+    XDG_RUNTIME_DIR: run,
     NO_PROXY: "127.0.0.1,localhost",
   });
   const version = spawnSync(exe, ["--version"], {
@@ -101,6 +102,7 @@ try {
   );
   assert.ok(discovery, "No tool listing");
   const tools = response(discovery).tools;
+  assert.deepEqual([...tools].sort(), [...new Set(names)].sort(), "expected exactly the eight canonical MCP tools");
   assert.equal(
     requests.filter((r) => r.method === "tools/call").length,
     names.length,
@@ -115,10 +117,22 @@ try {
       "No successful call for " + name,
     );
   }
+  // Confirm the native workflow really left an independently readable store,
+  // and distinguish tool success from underlying database integrity.
+  const database = join(run, "test.db");
+  assert.ok(existsSync(database), "native client never created the selected database");
+  const checked = spawnSync(process.execPath, [
+    fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
+    "db-check", "--db", database,
+  ], { cwd: run, env, encoding: "utf8", timeout: 20_000 });
+  if (checked.error) throw checked.error;
+  assert.equal(checked.status, 0, "resulting database failed integrity check");
+  assert.equal(JSON.parse(checked.stdout).ok, true);
   console.log(
     JSON.stringify({
       client,
       version: version.stdout.trim().split(/\r?\n/)[0],
+      ...(client === "codex" && !mode && { modelRequests: 0, executionEnvironment: "disabled" }),
       ...(mode && {
         hooks: ["UserPromptSubmit", "PreToolUse"],
       }),
@@ -126,6 +140,7 @@ try {
       protocol: response(handshake).protocol ?? handshake.protocol,
       handshake: handshake.method,
       tools: tools.length,
+      databaseIntegrity: true,
       calls,
     }),
   );

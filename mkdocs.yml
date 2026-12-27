@@ -24,11 +24,16 @@ nav:
   - MCP compatibility: mcp-compatibility.md
   - Transport reliability: transport-reliability.md
   - Local operations: local-operations.md
+  - Installed agent smoke: installed-agent-smoke.md
+  - Agent setup (中文): agent-quickstart.zh-CN.md
+  - Agent-only experimental local package: experiments/agent-only-local-pack.md
+  - Shared installed-agent soak: experiments/shared-memory-soak-eb8fe8e/README.md
   - Inspector UX principles: inspector-ux-principles.md
   - Evaluation:
       - Operational recovery: benchmarks/operational-recovery-2026-12-27.md
       - Independent durability: benchmarks/independent-durability-2026-12-27.md
       - Independent temporal retrieval: benchmarks/retrieval-independent-2026-12-27.md
+      - Experimental auto redirect (rejected): benchmarks/auto-redirect-experiment-2026-12-27.md
       - Paired sprint retrieval: benchmarks/retrieval-sprint-2026-12-27.md
       - Routed retrieval: benchmarks/routed-retrieval-2026-12-10.md
       - Chinese and mixed-language retrieval: benchmarks/retrieval-2026-12-10.md
