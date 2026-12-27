@@ -131,11 +131,11 @@ describe("the ratios quoted in the source are the ratios the colours have", () =
     // THE POINT OF THE WHOLE FILE. Each entry is (role, surface, threshold) with the value the comment asserts. A colour
     // edited without re-measuring fails here rather than shipping a quoted number that is no longer true.
     const CLAIMS: Array<{ mode: ThemeMode; role: keyof Palette; surface: keyof Palette; min: number; quoted: number }> = [
-      { mode: "dark", role: "muted", surface: "panel", min: 4.5, quoted: 7.06 },
-      { mode: "dark", role: "muted", surface: "ink", min: 4.5, quoted: 7.63 },
-      { mode: "dark", role: "accent", surface: "panel", min: 4.5, quoted: 4.9 },
-      { mode: "dark", role: "line", surface: "ink", min: 3, quoted: 3.36 },
-      { mode: "dark", role: "line", surface: "panel", min: 3, quoted: 3.11 },
+      { mode: "dark", role: "muted", surface: "panel", min: 4.5, quoted: 8.32 },
+      { mode: "dark", role: "muted", surface: "ink", min: 4.5, quoted: 9.15 },
+      { mode: "dark", role: "accent", surface: "panel", min: 4.5, quoted: 7.96 },
+      { mode: "dark", role: "line", surface: "ink", min: 3, quoted: 3.45 },
+      { mode: "dark", role: "line", surface: "panel", min: 3, quoted: 3.13 },
       { mode: "light", role: "text", surface: "ink", min: 4.5, quoted: 13.98 },
       { mode: "light", role: "text", surface: "panel", min: 4.5, quoted: 14.63 },
       { mode: "light", role: "muted", surface: "ink", min: 4.5, quoted: 7.24 },
@@ -207,4 +207,15 @@ describe("the stylesheet receives exactly the measured values", () => {
       assert.equal(css.match(/--[a-z]+:/g)?.length, 8, "exactly eight roles, so no role is silently dropped");
     }
   });
+});
+
+it("heatmap text clears 4.5:1 on each fixed color band and neutral light empty cell", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const matches = [...css.matchAll(/\.activity-heatmap-cell\[data-level="[0-7]"\] \{ background: (#[0-9a-f]{6}); color: (#[0-9a-f]{3,6}); \}/gi)];
+  assert.equal(matches.length,9);
+  for (const [_, bg, fg] of matches) {
+    const expanded=fg!.length===4?"#"+fg!.slice(1).split("").map(c=>c+c).join(""):fg!;
+    assert.ok(contrast(bg!,expanded)>=BODY, `${bg}/${fg} misses text contrast`);
+  }
 });

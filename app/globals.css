@@ -6,10 +6,9 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --ink: #0a0c11; --panel: #12161f; --line: #57667f; --text: #d7e0ee; --muted: #94a3b8; --faint: #7c8ba1; --accent: #3b82f6; --thumb: #232c3b;
-  --surface-glow: radial-gradient(ellipse 75% 42% at 50% -12%, rgba(59, 130, 246, 0.16), transparent 68%),
-    radial-gradient(ellipse 40% 30% at 88% 8%, rgba(16, 185, 129, 0.07), transparent 60%);
-  --card-shadow: 0 10px 30px -16px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --ink: #0e0f11; --panel: #181a1d; --line: #66686f; --text: #d5d9e0; --muted: #abb4c0; --faint: #8f969f; --accent: #58b9ee; --thumb: #44484f;
+  --surface-glow: none;
+  --card-shadow: none;
   --card-border: color-mix(in srgb, var(--line) 38%, transparent);
   --header-bg: color-mix(in srgb, var(--panel) 84%, transparent);
 }
@@ -186,3 +185,45 @@ table tbody tr:hover {
 [data-theme="light"] [data-testid="benchmark-panel"] .text-amber-400 { color: #92400e; }
 [data-theme="light"] [data-testid="benchmark-panel"] .text-emerald-400 { color: #047857; }
 [data-theme="light"] [data-testid="benchmark-panel"] .text-rose-400 { color: #be123c; }
+
+/* Activity intensity carries a numeric label, not only color. Future hours get
+   a distinct hatch. The fixed 24-column table scrolls within its own region. */
+.activity-heatmap-table { border-collapse: separate; border-spacing: 3px; width: 100%; min-width: 810px; table-layout: fixed; }
+.activity-heatmap-table th { font-size: 11px; font-weight: 500; color: var(--muted); }
+.activity-heatmap-table th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); width: 52px; text-align: left; padding-right: 3px; }
+.activity-heatmap-table .activity-heatmap-cell { position: relative; height: 24px; border-radius: 1px; }
+.activity-heatmap-cell { text-align: center; border-radius: 3px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Fixed, non-quantile spectrum: same counts always get the same colors. */
+.activity-heatmap-cell[data-level="0"] { background: #1c1625; color: #c9c8cc; }
+.activity-heatmap-cell[data-level="1"] { background: #493692; color: #fff; }
+.activity-heatmap-cell[data-level="2"] { background: #326bd1; color: #fff; }
+.activity-heatmap-cell[data-level="3"] { background: #24bed7; color: #07191d; }
+.activity-heatmap-cell[data-level="4"] { background: #54e67b; color: #102418; }
+.activity-heatmap-cell[data-level="5"] { background: #d7f04b; color: #1a260b; }
+.activity-heatmap-cell[data-level="6"] { background: #ff922f; color: #30180a; }
+.activity-heatmap-cell[data-level="7"] { background: #b62a18; color: #fff; }
+.activity-heatmap-cell[data-level="future"] { background: repeating-linear-gradient(135deg, #181a1d 0 4px, #303238 4px 6px); color: #d5d9e0; }
+[data-theme="light"] .activity-heatmap-cell[data-level="0"] { background: #eeeaf3; color: #3d3249; }
+[data-theme="light"] .activity-heatmap-cell[data-level="future"] { background: repeating-linear-gradient(135deg, #f3f6fa 0 4px, #d4dee9 4px 6px); color: #334155; }
+@media (forced-colors: active) {
+  .activity-heatmap-cell { border: 1px solid CanvasText; }
+  .activity-heatmap-cell[data-level="future"] { border-style: dashed; }
+}
+
+/* Compact, flat observability dashboard rather than decorative hero cards. */
+.cortex-dashboard section, .cortex-dashboard .dashboard-tile {
+  border-radius: 4px;
+  border-color: color-mix(in srgb, var(--line) 62%, var(--panel));
+  box-shadow: none;
+}
+.cortex-dashboard .dashboard-tile { background: var(--panel); }
+.cortex-dashboard .dashboard-metric { font-size: clamp(1.8rem, 3vw, 2.9rem); line-height: 1.1; }
+.cortex-dashboard .dashboard-tile:hover { border-color: var(--accent); }
+:root, [data-theme="dark"] {
+  --metric-green: #73bf69; --metric-red: #f2495c; --metric-blue: #5794f2; --metric-amber: #ff9830; --metric-purple: #b877d9;
+}
+[data-theme="light"] {
+  --metric-green: #31772c; --metric-red: #b52339; --metric-blue: #245ab6; --metric-amber: #9a470d; --metric-purple: #79419a;
+}
+.dashboard-trend-grid { stroke: var(--line); opacity: .45; stroke-width: 1; }
+.dashboard-chart-label { fill: var(--muted); font-size: 11px; }

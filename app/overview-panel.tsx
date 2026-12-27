@@ -2,6 +2,7 @@
 
 import { ArrowRight, CircleDot, CircleSlash, Database, GitCommitVertical, Network, Package, Search, Settings, ShieldCheck } from "lucide-react";
 import type { Locale } from "./i18n";
+import ActivityHeatmapPanel from "./activity-heatmap";
 
 type Destination = "graph" | "timeline" | "commits" | "context" | "comparison" | "verify" | "management" | "diff";
 
@@ -35,8 +36,8 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
   ] as const;
 
   return (
-    <div data-testid="overview-panel" className="mx-auto max-w-6xl space-y-6 pb-4">
-      <section className="rounded-2xl border border-line bg-panel p-5 shadow-sm sm:p-8">
+    <div data-testid="overview-panel" className="cortex-dashboard mx-auto max-w-[96rem] space-y-4 pb-4">
+      <section className="dashboard-intro border-b border-line/60 pb-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="flex items-center gap-2 text-xs font-semibold tracking-wide text-muted">
             <Database size={14} aria-hidden="true" />
@@ -49,11 +50,11 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
             {inventoryState === "error" && <button type="button" className="min-h-10 rounded border border-line px-2 py-1 text-accent" onClick={onRetryInventory}>{zh ? "重试" : "Retry"}</button>}
           </div>
         </div>
-        <h1 className="mt-5 text-2xl font-semibold tracking-tight text-text sm:text-3xl">{zh ? "记忆工作台" : "Memory workspace"}</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-text">{zh ? "记忆工作台" : "Memory workspace"}</h1>
+        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
           {zh ? "从查询、关系到历史版本，在同一个工作台了解记忆如何被存储、使用和更新。" : "Follow your memories from retrieval and relationships to their history, all in one workspace."}
         </p>
-        <div className="mt-5 flex flex-wrap gap-2">
+        <div className="mt-2 flex flex-wrap gap-2">
           <button type="button" data-testid="overview-primary" onClick={empty ? onImport : () => onNavigate("graph")} className="flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             {empty ? (zh ? "导入第一批记忆" : "Import your first memories") : (zh ? "开始查询" : "Start a retrieval")}
             <ArrowRight size={15} aria-hidden="true" />
@@ -70,14 +71,16 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
         <span className="text-xs text-muted">{zh ? "当前数据库计数 · 未失效不代表现时有效" : "Database counts · not invalidated does not imply current validity"}</span></div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {metrics.map(({ key, icon: Icon, label, value, destination }) => (
-            <button key={key} type="button" onClick={() => onNavigate(destination)} className="min-w-0 rounded-xl border border-line bg-panel p-4 text-left transition-colors hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-              <div className="flex items-center gap-2 text-xs font-medium text-muted"><Icon size={15} className="shrink-0 text-accent" aria-hidden="true" />{label}</div>
-              <div data-testid={`overview-count-${key}`} className="mt-3 text-2xl font-semibold tabular-nums text-text">{ready ? value.toLocaleString(locale === "zh" ? "zh-CN" : "en-US") : "—"}</div>
-              <div className="mt-2 flex items-center gap-1 text-xs text-muted">{zh ? "查看详情" : "View details"}<ArrowRight size={12} aria-hidden="true" /></div>
+            <button key={key} type="button" onClick={() => onNavigate(destination)} className="dashboard-tile min-w-0 border border-line p-3 text-center transition-colors hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              <div className="flex items-center justify-center gap-2 text-xs font-medium text-muted"><Icon size={15} className="shrink-0 text-accent" aria-hidden="true" />{label}</div>
+              <div data-testid={`overview-count-${key}`} className="dashboard-metric mt-2 font-semibold tabular-nums" style={{color: ready ? ({live:"var(--metric-green)", invalidated:"var(--metric-red)", edges:"var(--metric-blue)", commits:"var(--metric-amber)"} as const)[key] : "var(--muted)"}}>{ready ? value.toLocaleString(locale === "zh" ? "zh-CN" : "en-US") : "—"}</div>
+              <div className="mt-1 flex items-center justify-center gap-1 text-xs text-muted">{zh ? "查看详情" : "View details"}<ArrowRight size={12} aria-hidden="true" /></div>
             </button>
           ))}
         </div>
       </section>
+
+      <ActivityHeatmapPanel locale={locale} revision={commits} />
 
       <section aria-label={zh ? "工作流程" : "Workflows"}>
         <h2 className="mb-3 text-base font-semibold text-text">{zh ? "常用工作流程" : "Common workflows"}</h2>

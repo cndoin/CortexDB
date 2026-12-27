@@ -41,25 +41,16 @@ export interface Palette {
   readonly thumb: string;
 }
 
-/**
- * Dark, which is what the Inspector has always been. Kept byte-identical to the previous values (#0a0c11 / #12161f /
- * #1f2633) so the existing screenshots and E2E expectations do not change meaning.
- */
+/** Neutral charcoal monitoring-dashboard palette, with independently measured readable text and controls. */
 export const DARK: Palette = {
-  ink: "#0a0c11",
-  panel: "#12161f",
-  // MEASURED DEFECT, MINE AND PRE-EXISTING: this was #1f2633, which reads at **1.29:1 on ink and 1.19:1 on panel** -- a
-  // divider nobody can see, shipped since the Inspector was written. #57667f is the darkest value that clears 3:1 on
-  // both surfaces (3.36 and 3.11), so it is what a border has to be. The visible change is intended: the previous value
-  // was not a quiet border, it was an invisible one.
-  line: "#57667f",
-  text: "#d7e0ee", // 14.0:1 on ink, 13.1:1 on panel
-  muted: "#94a3b8", // slate-400: 7.06:1 on panel, 7.63:1 on ink (my first comment said 7.4 -- measured before writing it down)
-  // MEASURED DEFECT, also pre-existing: #64748b reads at 4.11:1 on ink, under the 4.5 a small label needs. #7c8ba1 is
-  // 5.65:1 on ink and 5.23:1 on panel, so `faint` keeps its meaning (quieter than muted) without failing.
-  faint: "#7c8ba1",
-  accent: "#3b82f6", // blue-500: 4.90:1 on panel, 5.29:1 on ink
-  thumb: "#232c3b",
+  ink: "#0e0f11",
+  panel: "#181a1d",
+  line: "#66686f", // 3.45:1 on ink, 3.13:1 on panel
+  text: "#d5d9e0", // 13.54:1 on ink, 12.31:1 on panel
+  muted: "#abb4c0", // 9.15:1 on ink, 8.32:1 on panel
+  faint: "#8f969f", // 6.42:1 on ink, 5.84:1 on panel
+  accent: "#58b9ee", // 8.76:1 on ink, 7.96:1 on panel
+  thumb: "#44484f",
 };
 
 /**
