@@ -16,6 +16,7 @@ typo that the server interprets as something else.
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import urllib.error
@@ -24,7 +25,10 @@ from typing import Any, Dict, List, Optional
 
 
 class CortexDBError(Exception):
-    """Raised when the server answers with a non-200 status.
+    """Raised when the server answers with an error or a usable response is not received.
+
+    Status 0 denotes a transport or response-integrity error. It does not prove
+    that a request (in particular a write) was never executed.
 
     The four cases worth distinguishing are kept distinguishable: a 400 means the request was wrong and the message
     says which field, a 401 means auth, a 404/405 means the route, and a 5xx means the server. Collapsing them into
@@ -54,6 +58,18 @@ class RateLimited(CortexDBError):
         super().__init__(status, message)
         self.retry_after_ms = retry_after_ms
         self.limit = limit
+
+
+def _unknown_outcome(message: str) -> CortexDBError:
+    # Do not retry a mutation just because its acknowledgement could not be
+    # read. The server might already have applied it.
+    return CortexDBError(0, f"{message}. Request outcome is unknown; verify a write before retrying")
+
+
+def _reject_json_constant(token: str) -> None:
+    # Python accepts these non-standard values by default, unlike JSON.parse
+    # on the CortexDB REST server.
+    raise ValueError("non-JSON numeric constant")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -109,11 +125,15 @@ class Client:
 
         try:
             with self._opener.open(request, timeout=self.timeout) as response:
-                raw = response.read().decode("utf-8")
+                raw_bytes = response.read()
         except urllib.error.HTTPError as error:
-            # The server's own message is the useful part; it names the field that was wrong.
-            with error:
-                raw = error.read().decode("utf-8", errors="replace")
+            # The status is already known even if its error body is truncated.
+            # Keep ordinary HTTP errors (and 429's headers) distinguishable.
+            try:
+                with error:
+                    raw = error.read().decode("utf-8", errors="replace")
+            except (OSError, http.client.HTTPException):
+                raw = "could not read the HTTP error response"
             try:
                 parsed = json.loads(raw)
             except json.JSONDecodeError:
@@ -156,15 +176,29 @@ class Client:
 
             raise CortexDBError(error.code, str(message)) from None
         except urllib.error.URLError as error:
-            raise CortexDBError(0, f"could not reach {self.base_url}: {error.reason}") from None
+            raise _unknown_outcome(f"could not reach {self.base_url}: {error.reason}") from None
+        except (OSError, http.client.HTTPException):
+            # IncompleteRead, socket timeouts and connection resets may happen
+            # after the server has already handled a write.
+            raise _unknown_outcome("could not read a complete server response") from None
 
-        if not raw:
-            return None
+        if not raw_bytes:
+            raise _unknown_outcome("server returned an empty JSON response")
         try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
-            # A non-JSON body from a JSON API means a proxy or a wrong port, and saying so beats a decode error.
-            raise CortexDBError(0, f"server returned non-JSON: {raw[:200]}") from None
+            raw = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            raise _unknown_outcome("server returned invalid UTF-8") from None
+        try:
+            parsed = json.loads(raw, parse_constant=_reject_json_constant)
+        except ValueError:
+            # Avoid echoing a broken response that could contain memory content.
+            raise _unknown_outcome("server returned non-JSON") from None
+        # REST uses 200 + {result: ...} and /health uses {ok: true, ...}.
+        # A wrapped result (even null) or an older unwrapped object keeps its
+        # existing behavior; a bare null, array or scalar is not a receipt.
+        if not isinstance(parsed, dict):
+            raise _unknown_outcome("server returned a non-object JSON response")
+        return parsed
 
     def _post(self, path: str, payload: Dict[str, Any]) -> Any:
         body = self._call("POST", path, payload)

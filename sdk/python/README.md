@@ -100,10 +100,13 @@ real `cortexdb serve` with `CORTEXDB_HTTP_RATE_LIMIT=2` and asserts the client s
 | 413 | Body over the 1 MB ceiling | Send less |
 | 429 | Over the server's request allowance | Catch `RateLimited`, wait `retry_after_ms`, retry |
 | 503 | The per-request deadline expired | Retry, or raise `timeout=` |
-| 0 | The server was unreachable; the message names the URL | Check the port |
+| 0 | Transport or response-integrity error (e.g. unreachable server, timeout while reading, empty or malformed response) | Check the connection and verify any attempted write before retrying |
 
-Collapsing these into one exception would make a caller retry a request that will never succeed — which is why a 400
-is not a retryable condition and a 0 is.
+A status 0 does not prove the request was never executed: a write may already
+have landed when its response is lost. The SDK does not retry automatically.
+Retry reads when appropriate; check the server state or use an explicitly
+idempotent operation before resending a mutation. Malformed HTTP success
+responses are reported as errors, not successful writes.
 
 ## Tests
 
@@ -111,8 +114,14 @@ The tests start a real `cortexdb serve` process rather than mocking HTTP, becaus
 client against my memory of the API:
 
 ```bash
-npm run test:python       # or: python sdk/python/test_client.py
+npm run test:python       # real service, rate limiting and response-integrity tests
+python sdk/python/test_transport.py  # stdlib-only loopback fault injection
 ```
+
+The response-integrity suite uses a small local HTTP fixture to deliberately
+drop, truncate or corrupt acknowledgements, and checks that the SDK reports an
+unknown outcome without resending the write. It does not replace the real
+CortexDB service tests.
 
 11 tests, covering the round trip, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
 unreachable-server case, and the auth asymmetry: an unauthenticated `/health` answers `{ok: true}` and nothing else,
