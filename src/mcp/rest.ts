@@ -303,7 +303,11 @@ function clientErrorStatus(error: Error): number | undefined {
     /\bunknown metadata key\b/i.test(message) ||
     /\bline \d+ has type\b/i.test(message) ||
     /\brefuses\b/i.test(message) ||
-    /\bcannot be set on write\b/i.test(message);
+    /\bcannot be set on write\b/i.test(message) ||
+    // These are exact caller-input errors. Returning 500 invites unsafe
+    // retries and obscures the idempotency key conflict.
+    message === "Invalid request_id" ||
+    message === "request_id already used with different input";
 
   return isValidation ? 400 : undefined;
 }

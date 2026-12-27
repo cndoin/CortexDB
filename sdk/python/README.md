@@ -113,7 +113,12 @@ real `cortexdb serve` with `CORTEXDB_HTTP_RATE_LIMIT=2` and asserts the client s
 A status 0 does not prove the request was never executed: a write may already
 have landed when its response is lost. The SDK does not retry automatically.
 Retry reads when appropriate; check the server state or use an explicitly
-idempotent operation before resending a mutation. Malformed HTTP success
+idempotent operation before resending a mutation. For writes, generate and persist a unique
+`request_id` before submitting `memory.write(..., request_id=key)`. Reuse that
+key only for the exact same write to the same database or project. The server
+can replay its original receipt instead of creating a second write; an ambiguous
+request without a pre-existing key should not be blindly resent. A different write
+using that key is rejected rather than silently reusing its receipt. Malformed HTTP success
 responses are reported as errors, not successful writes. JSON numbers that
 decode to non-finite floats (including overflowing exponents) and responses
 that exceed the JSON parser's nesting limit are also unusable. A known HTTP
@@ -134,7 +139,7 @@ drop, truncate or corrupt acknowledgements, and checks that the SDK reports an
 unknown outcome without resending the write. It does not replace the real
 CortexDB service tests.
 
-11 tests, covering the round trip, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
+20 real-service client tests, covering the round trip, keyed replay and a lost acknowledgement across process restart, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
 unreachable-server case, and the auth asymmetry: an unauthenticated `/health` answers `{ok: true}` and nothing else,
 so a container probe works without a secret while an anonymous caller learns nothing about the surface.
 

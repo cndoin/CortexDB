@@ -11,6 +11,9 @@ Run with:  python -m pytest sdk/python/test_client.py -q
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import http.client
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import shutil
@@ -18,6 +21,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -337,6 +341,140 @@ class TestAuth(ServerCase):
             except subprocess.TimeoutExpired:
                 proc.kill()
             shutil.rmtree(workdir, ignore_errors=True)
+
+
+class TestWriteRetryPersistence(unittest.TestCase):
+    @contextmanager
+    def live_client(self, database: Path):
+        """A fresh actual REST process, sharing only the synthetic SQLite path."""
+        port = free_port()
+        env = {**os.environ, "NO_COLOR": "1", "CORTEXDB_NEURAL": "0"}
+        with tempfile.TemporaryFile() as log:
+            proc = subprocess.Popen(
+                _serve_command(port, str(database)), cwd=str(REPO_ROOT),
+                stdout=log, stderr=log, env=env, shell=False,
+            )
+            client = Client(f"http://127.0.0.1:{port}", timeout=10)
+            try:
+                for _ in range(120):
+                    if proc.poll() is not None:
+                        log.seek(0)
+                        self.fail("server exited: " + log.read().decode("utf-8", errors="replace"))
+                    try:
+                        if client.health().get("ok"):
+                            break
+                    except CortexDBError:
+                        pass
+                    time.sleep(0.25)
+                else:
+                    self.fail("the real server did not become healthy")
+                yield client
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=10)
+
+    def test_keyed_write_replays_exact_receipt_after_service_restart(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cortexdb-retry-persistence-") as workdir:
+            database = Path(workdir) / "retry.db"
+            fact = "The synthetic quartz observatory uses a copper door."
+            with self.live_client(database) as first:
+                written = first.write(fact, topic="retry-fixture", request_id="write-once-test")
+                before = first.stats()
+            with self.live_client(database) as restarted:
+                hits = restarted.search("quartz observatory copper door", topic="retry-fixture")["ranked"]
+                self.assertIn(written["id"], [row["id"] for row in hits])
+                replay = restarted.write(fact, topic="retry-fixture", request_id="write-once-test")
+                self.assertEqual(replay, written)
+                self.assertEqual(restarted.stats(), before)
+                with self.assertRaises(CortexDBError) as conflict:
+                    restarted.write("different synthetic fact", topic="retry-fixture", request_id="write-once-test")
+                self.assertEqual(conflict.exception.status, 400)
+                self.assertIn("different input", conflict.exception.message)
+                self.assertEqual(restarted.stats(), before)
+                with self.assertRaises(CortexDBError) as empty:
+                    restarted.write("invalid empty key", request_id="")
+                self.assertEqual(empty.exception.status, 400)
+                self.assertEqual(restarted.stats(), before)
+
+    def test_committed_write_with_lost_ack_replays_once_after_restart(self) -> None:
+        fact = "The synthetic amber observatory has a timber roof."
+        key = "lost-ack-test"
+        receipts = []
+        with tempfile.TemporaryDirectory(prefix="cortexdb-lost-ack-") as workdir:
+            database = Path(workdir) / "lost.db"
+            with self.live_client(database) as direct:
+                before = direct.stats()
+
+                class DropAck(BaseHTTPRequestHandler):
+                    def log_message(self, *_args) -> None:
+                        pass
+
+                    def do_POST(self) -> None:
+                        # Forward exactly one request to the actual REST server.
+                        # Record its response only in this synthetic fixture, then
+                        # disconnect before forwarding any acknowledgement.
+                        body = self.rfile.read(int(self.headers["Content-Length"]))
+                        port = int(direct.base_url.rsplit(":", 1)[1])
+                        upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                        try:
+                            upstream.request("POST", self.path, body, {"Content-Type": "application/json"})
+                            result = upstream.getresponse()
+                            receipts.append((result.status, json.loads(result.read())["result"]))
+                        finally:
+                            upstream.close()
+                            self.connection.shutdown(socket.SHUT_RDWR)
+
+                proxy = HTTPServer(("127.0.0.1", 0), DropAck)
+                thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    losing = Client(f"http://127.0.0.1:{proxy.server_port}", timeout=10)
+                    with self.assertRaises(CortexDBError) as unknown:
+                        losing.write(fact, topic="lost-ack-fixture", request_id=key)
+                    self.assertEqual(unknown.exception.status, 0)
+                    self.assertIn("outcome is unknown", unknown.exception.message)
+                finally:
+                    proxy.shutdown()
+                    proxy.server_close()
+                    thread.join(timeout=10)
+                self.assertEqual(len(receipts), 1)
+                self.assertEqual(receipts[0][0], 200)
+                committed = direct.stats()
+                self.assertEqual(committed["commits"], before["commits"] + 1)
+            with self.live_client(database) as restarted:
+                replay = restarted.write(fact, topic="lost-ack-fixture", request_id=key)
+                self.assertEqual(replay, receipts[0][1])
+                self.assertEqual(restarted.stats(), committed)
+                hits = restarted.search("amber observatory timber roof", topic="lost-ack-fixture")["ranked"]
+                self.assertEqual([row["id"] for row in hits], [replay["id"]])
+
+    def test_explicit_memory_type_conflict_does_not_replay_wrong_receipt(self) -> None:
+        # The REST route exposes memory_type even though the convenience
+        # Python write method does not. Exercise the real route over HTTP.
+        payload = {"content": "A synthetic violet observatory.", "topic": "type-fixture",
+                   "request_id": "type-once-test", "memory_type": "WORKING"}
+        with tempfile.TemporaryDirectory(prefix="cortexdb-type-persistence-") as workdir:
+            database = Path(workdir) / "type.db"
+            with self.live_client(database) as first:
+                written = first._post("/v1/write", payload)
+                self.assertEqual(written["memory_type"], "WORKING")
+                before = first.stats()
+            with self.live_client(database) as restarted:
+                self.assertEqual(restarted._post("/v1/write", payload), written)
+                # Preserve replay compatibility for earlier keys, where the
+                # stored fingerprint omitted the explicit memory type.
+                without_type = {key: value for key, value in payload.items() if key != "memory_type"}
+                self.assertEqual(restarted._post("/v1/write", without_type), written)
+                with self.assertRaises(CortexDBError) as conflict:
+                    restarted._post("/v1/write", dict(payload, memory_type="PROCEDURAL"))
+                self.assertEqual(conflict.exception.status, 400)
+                self.assertIn("different input", conflict.exception.message)
+                self.assertEqual(restarted.stats(), before)
 
 
 if __name__ == "__main__":

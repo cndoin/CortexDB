@@ -543,6 +543,7 @@ export class MemoryService {
         input.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED";
       const requestedId = input.id?.trim() || undefined;
       const requestId = input.request_id;
+      const explicitMemoryType = (input as { memory_type?: string }).memory_type;
       const alpha = input.inferredAlpha;
       if (alpha !== undefined && (source !== "AI_INFERRED" || !Number.isFinite(alpha) || alpha < 0 || alpha > 0.58)) {
         throw new Error("inferredAlpha must be between 0 and 0.58 for an inferred memory.");
@@ -588,9 +589,19 @@ export class MemoryService {
             throw new Error("privacy-erased write cannot be replayed; the fact has since been rewritten");
           }
 
+          const replayed = (restored !== undefined
+            ? nodeFromRow(restored as unknown as Record<string, unknown>)
+            : image) as MemoryNode;
+          // The legacy fingerprint did not include the explicit memory type.
+          // Do not change persisted fingerprints (that would break valid retries
+          // across an upgrade). Reject a supplied different type by the original
+          // receipt; omission continues to replay legacy keys unchanged.
+          if (explicitMemoryType && String(explicitMemoryType) !== (replayed.memory_type || "SEMANTIC")) {
+            throw new Error("request_id already used with different input");
+          }
           return {
             ...JSON.parse(previous.result_json) as Pick<UpsertResult, "superseded" | "edges">,
-            node: (restored !== undefined ? nodeFromRow(restored as unknown as Record<string, unknown>) : image) as MemoryNode,
+            node: replayed,
             commit: { id: previous.commit_id, hash: previous.hash },
           };
         }
@@ -629,8 +640,8 @@ export class MemoryService {
         topic: String(input.topic ?? ""),
         // Module 09: the type is either stated or classified, never left to a default that later code has to
         // guess. A declared guardrail classifies as CONSTRAINT whatever its prose says.
-        memory_type: (input as { memory_type?: string }).memory_type
-          ? String((input as { memory_type?: string }).memory_type)
+        memory_type: explicitMemoryType
+          ? String(explicitMemoryType)
           : classifyMemory(content, { is_guardrail: Boolean(input.is_guardrail) }).type,
         created_commit: 0,
       };

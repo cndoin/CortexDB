@@ -1,5 +1,5 @@
-# Fast, dependency-free Python HTTP regression tests for the v2 integration
-# branch. The complete live-server, Node and platform suite stays in CI.
+# Python HTTP integrity and actual local SQLite service regression tests for
+# the v2 integration branch. The complete cross-platform suite stays in CI.
 name: Python SDK transport
 
 on:
@@ -7,6 +7,10 @@ on:
     branches: [next/cortexdb-v2]
     paths:
       - 'sdk/python/**'
+      - 'src/mcp/rest.ts'
+      - 'src/storage/service.ts'
+      - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/python-sdk-transport.yml'
 
 permissions:
@@ -25,8 +29,36 @@ jobs:
         working-directory: sdk/python
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Loopback HTTP transport and mocked rate-limit tests
         run: python -B -m unittest -v test_transport test_rate_limit.TestRateLimited
+
+  live-store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CORTEXDB_NEURAL: "0"
+      NO_PROXY: "127.0.0.1,localhost"
+      no_proxy: "127.0.0.1,localhost"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build CLI
+        run: npm run build:cli
+      - name: Live SQLite service and keyed restart regressions
+        working-directory: sdk/python
+        run: python -B -m unittest -v test_client test_rate_limit.TestRetryingAgainstARealServer

@@ -266,12 +266,18 @@ class Client:
         replaces: Optional[List[str]] = None,
         is_guardrail: bool = False,
         session_id: str = "",
+        *,
+        request_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Store a fact, optionally superseding others.
 
         `source` defaults to `AI_INFERRED` rather than `USER_STATED` on purpose: an agent writing through this
         client has not verified anything, and a fact that claims to be user-stated when it is not is exactly the
         confusion the authority field exists to prevent.
+
+        `request_id` is the server idempotency key. Persist a unique key before
+        a write and reuse it only for that exact write against the same database
+        or project if the acknowledgement is ambiguous. No automatic retry.
         """
         payload: Dict[str, Any] = {
             "content": content,
@@ -280,6 +286,8 @@ class Client:
             "is_guardrail": is_guardrail,
             "session_id": session_id,
         }
+        if request_id is not None:
+            payload["request_id"] = request_id
         if replaces:
             payload["replaces"] = list(replaces)
         return self._post("/v1/write", payload)
