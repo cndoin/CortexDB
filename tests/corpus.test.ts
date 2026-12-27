@@ -278,6 +278,33 @@ describe("corpus invariants", () => {
 });
 
 describe("corpus validator catches real violations", () => {
+  it("diagnoses malformed relevant, stale and edge indexes without throwing", () => {
+    const corpus = generateCorpus({ noiseRecords: 0 });
+    const query = corpus.queries.find((q) => q.kind === "multihop")!;
+    query.relevant = [-1, 1.5, corpus.facts.length];
+    query.stale = [-2];
+    corpus.links[0].to = corpus.facts.length;
+    const issues = validateCorpus(corpus);
+    assert.ok(issues.some((issue) => issue.includes("out-of-range relevant")));
+    assert.ok(issues.some((issue) => issue.includes("out-of-range stale")));
+    assert.ok(issues.some((issue) => issue.includes("link references out-of-range")));
+  });
+
+  it("rejects contradictory and duplicate grading labels", () => {
+    const corpus = generateCorpus({ noiseRecords: 0 });
+    const query = corpus.queries.find((q) => q.kind === "guardrail")!;
+    query.stale = [query.relevant[0], query.relevant[0]];
+    const issues = validateCorpus(corpus);
+    assert.ok(issues.some((issue) => issue.includes("duplicate stale")));
+    assert.ok(issues.some((issue) => issue.includes("overlapping relevant and stale")));
+  });
+
+  it("rejects missing deep-migration coverage", () => {
+    const corpus = generateCorpus({ noiseRecords: 0 });
+    corpus.queries = corpus.queries.filter((q) => q.kind !== "deep-migration");
+    assert.ok(validateCorpus(corpus).some((issue) => issue.includes('query kind "deep-migration"')));
+  });
+
   it("rejects a multihop answer that leaks a query term", () => {
     const broken = generateCorpus({ noiseRecords: 0 });
 
@@ -380,5 +407,12 @@ describe("grading functions", () => {
     assert.equal(ndcgAtK(["a"], [], 10), 0);
     assert.equal(mrrAtK(["a"], [], 10), 0);
     assert.equal(staleLeakage(["a"], [], 10), 0);
+  });
+});
+
+describe("NDCG robustness", () => {
+  it("does not credit repeated retrieval IDs multiple times", () => {
+    assert.equal(ndcgAtK(["a", "a", "a"], ["a"], 10), 1);
+    assert.equal(ndcgAtK(["a", "b"], ["a", "a"], 10), 1);
   });
 });

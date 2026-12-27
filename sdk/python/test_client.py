@@ -11,6 +11,7 @@ Run with:  python -m pytest sdk/python/test_client.py -q
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import http.client
@@ -502,6 +503,59 @@ class TestWriteRetryPersistence(unittest.TestCase):
                 self.assertEqual(ids(restarted, as_of=original["valid_from"]), [original["id"]])
                 self.assertEqual(ids(restarted, as_of=just_before.isoformat()), [original["id"]])
                 self.assertEqual(ids(restarted, as_of=replacement["valid_from"]), [replacement["id"]])
+                self.assertEqual(restarted.stats(), committed)
+
+    def test_concurrent_processes_agree_on_request_keys_after_restart(self) -> None:
+        topic = "concurrent-key-fixture"
+        shared = "Synthetic jade observatory has a copper dome."
+        alternatives = ["Synthetic jade observatory has a timber roof.",
+                        "Synthetic jade observatory has a slate roof."]
+
+        def race(left, right, key, texts):
+            # Synchronized client starts against distinct real REST processes
+            # sharing the same SQLite file; winner order is intentionally unknown.
+            gate = threading.Barrier(2)
+
+            def submit(client, content):
+                gate.wait(timeout=10)
+                try:
+                    receipt = client.write(content, topic=topic, request_id=key)
+                    return (content, 200, receipt)
+                except CortexDBError as error:
+                    return (content, error.status, error.message)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                pending = [pool.submit(submit, client, text)
+                           for client, text in zip((left, right), texts)]
+                return [future.result(timeout=20) for future in pending]
+
+        with tempfile.TemporaryDirectory(prefix="cortexdb-key-race-") as workdir:
+            database = Path(workdir) / "race.db"
+            with self.live_client(database) as left, self.live_client(database) as right:
+                before = left.stats()
+                same = race(left, right, "same-key", [shared, shared])
+                self.assertEqual([result[1] for result in same], [200, 200])
+                self.assertEqual(same[0][2], same[1][2])
+                self.assertEqual(left.stats()["commits"], before["commits"] + 1)
+                distinct = race(left, right, "conflict-key", alternatives)
+                self.assertEqual(sorted(result[1] for result in distinct), [200, 400])
+                winner = next(result for result in distinct if result[1] == 200)
+                loser = next(result for result in distinct if result[1] == 400)
+                self.assertIn("different input", loser[2])
+                committed = left.stats()
+                self.assertEqual(committed["commits"], before["commits"] + 2)
+                self.assertEqual(committed["nodes"], before["nodes"] + 2)
+                self.assertEqual(right.stats(), committed)
+            with self.live_client(database) as restarted:
+                self.assertEqual(restarted.stats(), committed)
+                self.assertEqual(restarted.write(shared, topic=topic, request_id="same-key"), same[0][2])
+                self.assertEqual(restarted.write(winner[0], topic=topic, request_id="conflict-key"), winner[2])
+                with self.assertRaises(CortexDBError) as conflict:
+                    restarted.write(loser[0], topic=topic, request_id="conflict-key")
+                self.assertEqual(conflict.exception.status, 400)
+                hits = restarted.search("synthetic jade observatory", topic=topic)["ranked"]
+                self.assertEqual({row["id"] for row in hits}, {same[0][2]["id"], winner[2]["id"]})
+                self.assertEqual(len(hits), 2)
                 self.assertEqual(restarted.stats(), committed)
 
     def test_explicit_memory_type_conflict_does_not_replay_wrong_receipt(self) -> None:

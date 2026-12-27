@@ -353,40 +353,34 @@ export default function Inspector() {
   }, []);
   const t = stringsFor(locale);
 
-  // THEME. One state, one effect, and no way for a mount-time read to undo a click.
-  //
-  // MEASURED, over three attempts. The first version had two effects: one read the preference on mount, one wrote the
-  // DOM. A MutationObserver on a single click recorded THREE writes -- dark, light, dark -- because the mount effect
-  // ran again on a remount and restored the stored value over the user's choice. A `useRef` latch did not help: a new
-  // instance gets a fresh ref, so the latch was still false.
-  //
-  // The structural fix is that there is nothing left to race. The stored preference is now read ONCE as the initial
-  // state via a lazy initialiser, which React guarantees runs before the first render and never again. The effect only
-  // writes what the state already says.
-  //
-  // It reads the browser at initialisation, so the first client render can differ from the server output -- but this
-  // component is `"use client"` and the theme lives on <html>, not in the markup React hydrates, so there is no
-  // mismatch to report. The alternative (render dark, correct after mount) is what produced the flicker above.
-  const [mode, setMode] = useState<ThemeMode>(() => {
-    const stored = typeof localStorage === "undefined" ? undefined : localStorage.getItem("cortexdb.theme");
-    const systemPrefersDark =
-      typeof window === "undefined" || typeof window.matchMedia !== "function"
-        ? undefined
-        : window.matchMedia("(prefers-color-scheme: dark)").matches;
-    return resolveMode(stored, systemPrefersDark);
-  });
+  // Match the server render during hydration. Browser preferences can change
+  // button text and icon labels, not just <html> styling, so reading storage in
+  // the initial render causes a React hydration mismatch. Only persist after
+  // the mount-time preference has been read; otherwise the default overwrites it.
+  const [mode, setMode] = useState<ThemeMode>("dark");
+  const [themeReady, setThemeReady] = useState(false);
+  useEffect(() => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem("cortexdb.theme");
+    } catch {
+      // Storage can be disabled, in which case use the browser preference.
+    }
+    const systemPrefersDark = typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches : undefined;
+    setMode(resolveMode(stored, systemPrefersDark));
+    setThemeReady(true);
+  }, []);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (!themeReady) return;
     document.documentElement.dataset.theme = mode;
-    // Persisted so the next load paints in the chosen theme. Stored as the mode rather than as a boolean so that
-    // adding a "follow the system" option later does not require migrating what is already on disk.
     try {
       localStorage.setItem("cortexdb.theme", mode);
     } catch {
-      // A browser with storage disabled is not a reason to fail to render; the theme simply does not persist.
+      // A browser with storage disabled is not a reason to fail to render.
     }
-  }, [mode]);
+  }, [mode, themeReady]);
 
   const [nodes, setNodes] = useState<MemoryNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
@@ -450,7 +444,9 @@ export default function Inspector() {
   }, [loadMemories, loadCommits]);
 
   async function runRetrieve() {
+    if (busy) return;
     setBusy(true);
+    setResult(null);
     setError(null);
     try {
       const response = await fetch("/api/retrieve", {
@@ -464,13 +460,17 @@ export default function Inspector() {
         return;
       }
       setResult(data);
+    } catch {
+      setError(isChinese ? "检索失败，请重试。" : "Retrieval failed. Try again.");
     } finally {
       setBusy(false);
     }
   }
 
   async function runCompile() {
+    if (busy) return;
     setBusy(true);
+    setContext(null);
     setError(null);
     try {
       const response = await fetch("/api/compile", {
@@ -484,6 +484,8 @@ export default function Inspector() {
         return;
       }
       setContext(data);
+    } catch {
+      setError(isChinese ? "编译上下文失败，请重试。" : "Context compilation failed. Try again.");
     } finally {
       setBusy(false);
     }
@@ -565,7 +567,7 @@ export default function Inspector() {
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden">
-      <header className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-2.5">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 sm:gap-3">
         <span className="flex h-6 w-6 items-center justify-center rounded-md border border-blue-500/30 bg-blue-500/15 text-blue-400 shadow-sm">
           <Network size={13} />
         </span>
@@ -592,6 +594,7 @@ export default function Inspector() {
         {/* Labelled with the mode it switches TO, for the same reason as the language toggle above. */}
         <button
           data-testid="theme-toggle"
+          disabled={!themeReady}
           onClick={() => setMode(otherMode(mode))}
           title={mode === "dark" ? t.themeLight : t.themeDark}
           aria-label={mode === "dark" ? t.themeLight : t.themeDark}
@@ -600,7 +603,7 @@ export default function Inspector() {
           {mode === "dark" ? t.themeLight : t.themeDark}
         </button>
 
-        <span data-testid="stats" className="ml-auto flex items-center gap-2 text-[11px] font-mono text-muted">
+        <span data-testid="stats" className="flex basis-full flex-wrap items-center gap-2 text-[11px] font-mono text-muted sm:ml-auto sm:basis-auto">
           <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-emerald-400">
             <CircleDot size={9} />
             {stats.live} {t.statLive.toLowerCase()}
@@ -637,6 +640,7 @@ export default function Inspector() {
             key={key}
             data-testid={`tab-${key}`}
             onClick={() => setTab(key)}
+            aria-pressed={tab === key}
             className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium ${
               tab === key
                 ? "bg-accent/15 text-accent shadow-xs ring-1 ring-accent/35"
@@ -685,13 +689,14 @@ export default function Inspector() {
             <div className="mb-3 flex gap-2">
               <input
                 data-testid="query-input"
+                disabled={busy}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") runRetrieve();
                 }}
                 placeholder="Ask the memory a question"
-                className="flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-text placeholder:text-faint outline-none focus:border-blue-600"
+                className="min-w-0 flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-text placeholder:text-faint outline-none focus:border-blue-600"
               />
               <button
                 data-testid="run-retrieve"
@@ -712,8 +717,8 @@ export default function Inspector() {
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2 space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="space-y-3 sm:col-span-2">
                   <section className="rounded border border-line bg-panel p-3">
                     <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
                       Ranked memories
@@ -878,14 +883,16 @@ export default function Inspector() {
             <div className="mb-3 flex gap-2">
               <input
                 data-testid="compile-query"
+                disabled={busy}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-text outline-none focus:border-blue-600"
+                className="min-w-0 flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-text outline-none focus:border-blue-600"
               />
               <div className="flex items-center gap-1 rounded border border-line bg-panel px-2">
                 <span className="text-[9px] text-muted">max tokens</span>
                 <input
                   data-testid="budget-input"
+                  disabled={busy}
                   type="number"
                   value={budget}
                   onChange={(e) => setBudget(Number(e.target.value))}
@@ -910,8 +917,8 @@ export default function Inspector() {
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3">
-                <section className="rounded border border-line bg-panel p-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <section className="min-w-0 rounded border border-line bg-panel p-3">
                   <h3 className="mb-2 flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted">
                     Compiled output
                     <span

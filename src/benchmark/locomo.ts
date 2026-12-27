@@ -76,7 +76,15 @@ export function loadLoCoMo(file: string) {
   const sha256 = createHash("sha256").update(data).digest("hex");
   const parsed: unknown = JSON.parse(data.toString("utf8"));
   if (!Array.isArray(parsed) || !parsed.length) throw new Error("Expected a LoCoMo JSON array.");
-  return { sha256, samples: parsed.map(validateSample) };
+  const samples = parsed.map(validateSample);
+  const sampleIds = new Set<string>();
+  for (const sample of samples) {
+    if (sampleIds.has(sample.sample_id)) {
+      throw new Error(`Duplicate LoCoMo sample ID: ${sample.sample_id}`);
+    }
+    sampleIds.add(sample.sample_id);
+  }
+  return { sha256, samples };
 }
 
 export async function compareLoCoMoIndexes(options: { file: string; topK: number; limit?: number; embedder: Embedder }) {
@@ -154,6 +162,10 @@ export async function runLoCoMo(options: { file: string; topK: number; limit?: n
         if (evaluated >= limit) break;
         const answerable = question.category !== 5;
         const expected = new Set(answerable ? (question.evidence ?? []).flatMap((label) => label.match(/\bD\d+:\d+\b/g) ?? []) : []);
+        const unknown = [...expected].filter((id) => !ids.has(id));
+        if (unknown.length > 0) {
+          throw new Error(`Unknown evidence turn for ${sample.sample_id}:${index + 1}: ${unknown.join(", ")}`);
+        }
         results.push(...await evaluateEvidence(service, {
           id: `${sample.sample_id}:${index + 1}`, type: String(question.category),
           text: question.question, answerable, expected,

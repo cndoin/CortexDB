@@ -67,7 +67,7 @@ function RelationMap({ graph, mode }: { graph: Neighbourhood; mode: ThemeMode })
     }
   }, [graph, mode]);
 
-  return <canvas ref={canvas} width={720} height={280} aria-hidden="true" className="w-full rounded bg-ink" />;
+  return <canvas ref={canvas} width={720} height={280} aria-hidden="true" className="block h-auto w-full max-w-full rounded bg-ink" />;
 }
 
 export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: ThemeMode }) {
@@ -83,10 +83,13 @@ export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: 
   const [graph, setGraph] = useState<Neighbourhood | null>(null);
   const [pageError, setPageError] = useState(false);
   const [graphError, setGraphError] = useState(false);
+  const [graphAttempt, setGraphAttempt] = useState(0);
 
   useEffect(() => {
     if (!enabled) return;
     const abort = new AbortController();
+    setPage(null);
+    setPageError(false);
     void fetch("/api/graph?" + new URLSearchParams({ after }), { signal: abort.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Graph page unavailable");
@@ -100,6 +103,8 @@ export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: 
   useEffect(() => {
     if (!enabled || !focus) return;
     const abort = new AbortController();
+    setGraph(null);
+    setGraphError(false);
     void fetch("/api/graph?" + new URLSearchParams({ focus, edge_after: String(edgeAfter) }), { signal: abort.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Relationships unavailable");
@@ -108,11 +113,15 @@ export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: 
       })
       .catch(() => { if (!abort.signal.aborted) setGraphError(true); });
     return () => abort.abort();
-  }, [enabled, focus, edgeAfter]);
+  }, [enabled, focus, edgeAfter, graphAttempt]);
 
   function select(id: string) {
     const target = id.trim();
-    if (!target || (target === focus && edgeAfter === 0)) return;
+    if (!target) return;
+    if (target === focus && edgeAfter === 0) {
+      if (graphError) setGraphAttempt(attempt => attempt + 1);
+      return;
+    }
     setFocus(target);
     setGraph(null);
     setGraphError(false);
@@ -130,8 +139,8 @@ export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: 
           value={lookup} maxLength={4096} onChange={(event) => setLookup(event.target.value)} />
         <button className={button} type="submit">{zh ? "定位" : "Find"}</button>
       </form>
-      <div className="grid gap-4 sm:grid-cols-[minmax(180px,1fr)_2fr]">
-        <div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(180px,1fr)_minmax(0,2fr)]">
+        <div className="min-w-0">
           {pageError ? <p role="alert">{zh ? "无法加载记忆。" : "Could not load memories."}</p>
             : !page ? <p role="status">{zh ? "加载中…" : "Loading…"}</p>
             : page.nodes.length === 0 ? <p>{zh ? "没有记忆。" : "No memories."}</p>
@@ -166,7 +175,7 @@ export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: 
                   const node = graph.neighbours.find((item) => item.id === id) ?? graph.center;
                   return <li key={edge.id} className="flex gap-2 text-xs">
                     <span className="shrink-0 font-mono text-muted">{outgoing ? "→" : "←"} {edge.kind}</span>
-                    <button className="truncate text-left text-accent hover:underline" onClick={() => select(id)}>
+                    <button className="min-w-0 flex-1 truncate text-left text-accent hover:underline" onClick={() => select(id)}>
                       {node.content || id}
                     </button>
                     {node.archived && <span className="shrink-0 text-muted">{zh ? "已归档" : "Archived"}</span>}

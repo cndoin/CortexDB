@@ -262,6 +262,14 @@ const writeTools = new Set([
   "memory_rollback", "memory_reinforce",
 ]);
 
+// The management tool contains both reads and destructive operations.
+// Discovery advertises read-only aliases for these four explicit reads.
+// Authorize the translated operation, never the alias's raw input.
+const readOnlyManageOps = new Set(["stats", "conflicts", "related", "rollback_preview"]);
+
+
+
+
 /**
  * Translate a legacy payload into the core tool's shape.
  *
@@ -353,8 +361,11 @@ async function handleTool(
   }
 
   try {
-    if (readOnly && writeTools.has(name)) return fail("This CortexDB connection is read-only");
     const input = normaliseInput(payload);
+    if (readOnly && writeTools.has(name) &&
+        !(name === "memory_manage" && typeof input.op === "string" && readOnlyManageOps.has(input.op))) {
+      return fail("This CortexDB connection is read-only");
+    }
 
     // THE DISPATCH IS A TABLE LOOKUP, not a switch. A switch invites a new tool to be added to the catalogue
     // and forgotten here, which surfaces as an unknown-tool error only when a user tries it. A table plus a

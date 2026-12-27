@@ -3,6 +3,8 @@ import { constants, copyFileSync, existsSync, lstatSync } from "node:fs";
 import { databaseFileKey, rekeyDatabaseCopy, openDatabase, requireEncryptedDatabase } from "./database-connection.js";
 import type { ExportDocument } from "./portability.js";
 import { readErasedIds } from "./erase.js";
+import { ftsContent, STORAGE_SCHEMA_VERSION } from "./store.js";
+import { isEncrypted } from "./encryption.js";
 import { chmod, link, lstat, mkdtemp, open, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
@@ -24,6 +26,31 @@ export function inspectDatabase(path: string, fileKey?: Buffer | null) {
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('memory_nodes','memory_edges','memory_commits','commit_ops')"
       ).get() as { count: number };
       if (tables.count !== 4) issues.push("CortexDB schema is missing required tables");
+      // Version 2 introduced the reservation/idempotency ledgers; version 3
+      // introduced embedding security. The v2/v3 fast-path migrations do not
+      // reconstruct missing ledgers. A missing table/trigger can break retries
+      // or permit reuse of a rolled-back ID even after migration.
+      if (schemaVersion > STORAGE_SCHEMA_VERSION) {
+        issues.push("CortexDB schema is newer than this version supports");
+      } else if (schemaVersion >= 2) {
+        const hasTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?");
+        const required = ["memory_ids", "memory_write_requests", "memory_embeddings"];
+        if (schemaVersion >= 3) required.push("memory_embedding_security");
+        for (const name of required) {
+          if (!hasTable.get(name)) issues.push(`CortexDB schema is missing required table ${name}`);
+        }
+        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='reserve_memory_id' AND tbl_name='memory_nodes'").get()) {
+          issues.push("CortexDB schema is missing the memory ID reservation trigger");
+        }
+        if (issues.length === 0 && db.prepare(`
+          SELECT 1 FROM memory_nodes n WHERE NOT EXISTS (SELECT 1 FROM memory_ids r WHERE r.id=n.id)
+          UNION ALL
+          SELECT 1 FROM commit_ops o WHERE o.target_kind='node'
+            AND NOT (o.target_id LIKE 'bulk:%' AND o.before_json IS NULL AND o.after_json IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM memory_ids r WHERE r.id=o.target_id)
+          LIMIT 1
+        `).get()) issues.push("Memory ID reservation ledger is incomplete");
+      }
       if (issues.length > 0) return { ok: false, schemaVersion, issues };
 
       if ((db.pragma("foreign_key_check") as unknown[]).length > 0) issues.push("Foreign key check failed");
@@ -43,6 +70,21 @@ export function inspectDatabase(path: string, fileKey?: Buffer | null) {
           SELECT 1 FROM memory_fts f LEFT JOIN memory_nodes n ON n.id = f.id
           WHERE n.id IS NULL LIMIT 1
         `).get()) issues.push("FTS contains an orphaned entry");
+        // A structurally valid FTS5 table can still contain stale or swapped
+        // text while its row count and ID set agree. Compare its stored content
+        // to the exact transformation used by the writer. Do not decrypt fact
+        // text during a file-level integrity check or expose it in the report.
+        // Ciphertext in an indexed store is outside this plain-content check.
+        if (schemaVersion === STORAGE_SCHEMA_VERSION) {
+          db.function("cortexdb_expected_fts", { deterministic: true }, (content: string) =>
+            isEncrypted(content) ? null : ftsContent(content));
+          if (db.prepare(`
+            SELECT 1 FROM memory_fts f JOIN memory_nodes n ON n.id = f.id
+            WHERE cortexdb_expected_fts(n.content) IS NOT NULL
+              AND f.content IS NOT cortexdb_expected_fts(n.content)
+            LIMIT 1
+          `).get()) issues.push("FTS content does not match the source facts");
+        }
       }
       if (db.prepare(`
         SELECT 1 FROM (
@@ -67,18 +109,40 @@ export function inspectDatabase(path: string, fileKey?: Buffer | null) {
   }
 }
 
-export function importCollisions(database: string, document: ExportDocument): Set<string> {
-  if (!existsSync(database)) return new Set();
+export function importCollisionDetails(database: string, document: ExportDocument): {
+  collisions: Set<string>; blocked: Set<string>;
+} {
+  if (!existsSync(database)) return { collisions: new Set(), blocked: new Set() };
   const reader = openDatabase(database, { readonly: true, fileMustExist: true });
   try {
-    const get = reader.prepare("SELECT 1 FROM memory_nodes WHERE id = ?");
     return reader.transaction(() => {
       const erased = readErasedIds(reader);
-      return new Set(document.nodes.filter(({ id }) => erased.has(id) || get.get(id)).map(({ id }) => id));
+      const hasIdLedger = reader.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'memory_ids'").get();
+      const live = reader.prepare("SELECT 1 FROM memory_nodes WHERE id = ?");
+      // A dry-run opens read-only, so it cannot perform MIGRATE_V1. For
+      // pre-ledger stores use the same historical reservation rule as migration.
+      const reserved = hasIdLedger
+        ? reader.prepare("SELECT 1 FROM memory_ids WHERE id = ?")
+        : reader.prepare(`SELECT 1 FROM commit_ops
+            WHERE target_kind = 'node' AND target_id = ?
+            AND NOT (target_id LIKE 'bulk:%' AND before_json IS NULL AND after_json IS NULL)
+            LIMIT 1`);
+      const collisions = new Set<string>();
+      const blocked = new Set<string>();
+      for (const { id } of document.nodes) {
+        const exists = live.get(id) !== undefined;
+        if (erased.has(id) || (!exists && reserved.get(id))) blocked.add(id);
+        if (exists || blocked.has(id)) collisions.add(id);
+      }
+      return { collisions, blocked };
     })();
   } finally {
     reader.close();
   }
+}
+
+export function importCollisions(database: string, document: ExportDocument): Set<string> {
+  return importCollisionDetails(database, document).collisions;
 }
 
 export function checkpointDatabase(path: string) {

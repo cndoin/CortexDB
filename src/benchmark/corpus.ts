@@ -26,7 +26,7 @@
  *
  *   DISTRACTORS. Thousands of plausible, topically-adjacent, WRONG facts.
  *
- * QUERY BUDGET: 100 update + 200 multihop + 60 guardrail + 100 migration = 460 queries.
+ * QUERY BUDGET: 100 update + 200 multihop + 60 guardrail + 100 migration + 50 deep migration = 510 queries.
  * The counts are fixed deliberately: at 6 multihop queries a single unlucky case moves the
  * mean by 17 percentage points, which is not a measurement.
  *
@@ -948,18 +948,34 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
 export function validateCorpus(corpus: GeneratedCorpus): string[] {
   const issues: string[] = [];
 
-  // 1. Every query must have at least one relevant fact that exists.
+  // Check references before dereferencing any fact below. A malformed grading set
+  // must produce diagnostic issues, never crash with an unrelated TypeError.
+  const validIndex = (index: number) =>
+    Number.isSafeInteger(index) && index >= 0 && index < corpus.facts.length;
   for (const query of corpus.queries) {
     if (query.relevant.length === 0) {
       issues.push(`query has no relevant fact: "${query.text}"`);
-      continue;
     }
-    for (const index of query.relevant) {
-      if (index < 0 || index >= corpus.facts.length) {
-        issues.push(`query references out-of-range fact ${index}: "${query.text}"`);
+    for (const [label, indices] of [["relevant", query.relevant], ["stale", query.stale]] as const) {
+      if (new Set(indices).size !== indices.length) {
+        issues.push(`query has duplicate ${label} fact references: "${query.text}"`);
+      }
+      for (const index of indices) {
+        if (!validIndex(index)) {
+          issues.push(`query references out-of-range ${label} fact ${index}: "${query.text}"`);
+        }
       }
     }
+    if (query.relevant.some((index) => query.stale.includes(index))) {
+      issues.push(`query has overlapping relevant and stale facts: "${query.text}"`);
+    }
   }
+  for (const link of corpus.links) {
+    if (!validIndex(link.from) || !validIndex(link.to)) {
+      issues.push(`link references out-of-range fact: ${link.from} -> ${link.to}`);
+    }
+  }
+  if (issues.length > 0) return issues;
 
   // 2. THE ALIASING INVARIANT, stated correctly.
   //
@@ -1155,6 +1171,7 @@ export function validateCorpus(corpus: GeneratedCorpus): string[] {
     multihop: 200,
     guardrail: 60,
     migration: 100,
+    "deep-migration": 50,
   };
   for (const [kind, minimum] of Object.entries(minimums)) {
     const actual = counts.get(kind) ?? 0;
@@ -1195,14 +1212,18 @@ export function recallAtK(hits: string[], relevant: string[], k: number): number
 export function ndcgAtK(hits: string[], relevant: string[], k: number): number {
   if (relevant.length === 0) return 0;
   const relevantSet = new Set(relevant);
+  const credited = new Set<string>();
 
   let dcg = 0;
   for (let i = 0; i < Math.min(k, hits.length); i++) {
-    if (relevantSet.has(hits[i])) dcg += 1 / Math.log2(i + 2);
+    if (relevantSet.has(hits[i]) && !credited.has(hits[i])) {
+      dcg += 1 / Math.log2(i + 2);
+      credited.add(hits[i]);
+    }
   }
 
   let idcg = 0;
-  for (let i = 0; i < Math.min(k, relevant.length); i++) {
+  for (let i = 0; i < Math.min(k, relevantSet.size); i++) {
     idcg += 1 / Math.log2(i + 2);
   }
 

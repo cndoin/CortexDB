@@ -162,7 +162,7 @@ drop, truncate or corrupt acknowledgements, and checks that the SDK reports an
 unknown outcome without resending the write. It does not replace the real
 CortexDB service tests.
 
-21 real-service client tests, covering the round trip, keyed replay and a lost acknowledgement across process restart, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
+22 real-service client tests, covering the round trip, keyed replay, concurrent competing REST processes, and a lost acknowledgement across process restart, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
 unreachable-server case, and the auth asymmetry: an unauthenticated `/health` answers `{ok: true}` and nothing else,
 so a container probe works without a secret while an anonymous caller learns nothing about the surface.
 

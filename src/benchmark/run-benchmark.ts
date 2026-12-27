@@ -65,6 +65,8 @@ export interface PerQueryMetrics {
   ndcg: number;
   stale_leak: number;
   stale_share: number;
+  /** Any invalidated corpus row in this result, irrespective of query-specific qrels. */
+  any_invalidated_hit?: boolean;
   ms: number;
   paths?: PathExecution[];
 }
@@ -101,6 +103,8 @@ export interface SystemSummary {
   mrr: number;
   stale_leakage_pct: number;
   stale_share_of_window_pct: number;
+  /** Percentage of all queries returning at least one invalidated corpus row. */
+  any_invalidated_hit_pct?: number;
   /**
    * How often a guardrail rule took the TOP rank on a query that was not about guardrails.
    *
@@ -144,7 +148,9 @@ export interface BenchmarkReport {
   corpus: {
     facts: number;
     chains: number;
+    /** Legacy nominal overwrite-chain length (not the length of every chain). */
     chain_length: number;
+    chain_stage_counts?: Record<string, number>;
     guardrails: number;
     noise_records: number;
     edges: number;
@@ -290,6 +296,12 @@ async function runWithService(
   }
 
   service.bulkInvalidate(invalidations);
+  const invalidatedIds = new Set(invalidations.map(({ id }) => id));
+  const chainStageCounts: Record<string, number> = {};
+  for (const members of chainMembers.values()) {
+    const stages = String(members.length);
+    chainStageCounts[stages] = (chainStageCounts[stages] ?? 0) + 1;
+  }
 
   const allLinks = [
     ...linksToCreate,
@@ -544,6 +556,9 @@ async function runWithService(
       const ms = performance.now() - started;
 
       const ids = hits.map((hit) => hit.id);
+      if (new Set(ids).size !== ids.length) {
+        throw new Error(`${retriever.name} returned duplicate ranked IDs for "${query.text}"`);
+      }
 
       timings.get(retriever.name)!.push(ms);
 
@@ -553,6 +568,7 @@ async function runWithService(
         ndcg: round(ndcgAtK(ids, query.relevant, K)),
         stale_leak: round(staleLeakage(ids, query.stale, K)),
         stale_share: round(staleShareOfWindow(ids, query.stale, K)),
+        any_invalidated_hit: ids.slice(0, K).some((id) => invalidatedIds.has(id)),
         ms: round(ms, 2),
         paths,
       };
@@ -637,6 +653,7 @@ async function runWithService(
         mean(rows.map((row) => row.stale_share)) * 100,
         2
       ),
+      any_invalidated_hit_pct: round(mean(rows.map((row) => Number(row.any_invalidated_hit))) * 100, 2),
       // A rule at rank 1 for a non-guardrail query. Counted from the recorded hits, so it
       // is the same evidence the recall numbers come from.
       guardrail_hijack_rate_pct: round(
@@ -758,6 +775,7 @@ async function runWithService(
   kindCompare("multihop", 100);
   kindCompare("guardrail", 50);
   kindCompare("migration_old_vocab", 50);
+  kindCompare("deep_migration", 50);
 
   // Tier B: the staleness measurement, stated as a number rather than a victory.
   //
@@ -790,6 +808,7 @@ async function runWithService(
       facts: corpus.facts.length,
       chains: chainMembers.size,
       chain_length: 4,
+      chain_stage_counts: chainStageCounts,
       guardrails: corpus.facts.filter((fact) => fact.is_guardrail).length,
       noise_records: noiseRecords,
       edges: allLinks.length,

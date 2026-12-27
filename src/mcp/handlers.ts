@@ -73,7 +73,10 @@ export function normaliseInput(raw: unknown): Record<string, unknown> {
 }
 
 const requires = (input: Record<string, unknown>, field: string): string => {
-  const value = String(input[field] ?? "").trim();
+  const raw = input[field];
+  if (raw === undefined || raw === null) throw new Error(`${field} is required`);
+  if (typeof raw !== "string") throw new Error(`${field} must be a string`);
+  const value = raw.trim();
   if (value.length === 0) throw new Error(`${field} is required`);
   return value;
 };
@@ -141,6 +144,8 @@ const vocabularies = new WeakMap<object, Set<string>>();
 export type SearchPayload = Awaited<ReturnType<typeof searchInProcess>>;
 
 export const search = async (input: Record<string, unknown>, context: HandlerContext): Promise<SearchPayload> => {
+  // Validate before allocating a search worker as well as on the direct path.
+  requires(input, "query");
   if (context.allowSearchWorker && process.env.CORTEXDB_SEARCH_WORKERS !== undefined && process.env.CORTEXDB_SEARCH_WORKERS !== "0") {
     const profile = context.service.searchWorkerProfile(input.mode);
     const job = profile && workerSearch({ profile, input, now: context.now }, context.signal, context.service.searchWorkerLifetime);
@@ -246,7 +251,30 @@ async function searchInProcess(input: Record<string, unknown>, { service, now, c
 
 // ---------------------------------------------------------------------------- memory_write
 
+function validateWriteInput(input: Record<string, unknown>): void {
+  // Both REST and MCP validate the outer arguments object only.
+  // Do not turn a malformed memory into a successful, different write.
+  if (input.content !== undefined && typeof input.content !== "string") throw new Error("content must be a string");
+  if (input.is_guardrail !== undefined && typeof input.is_guardrail !== "boolean") {
+    throw new Error("is_guardrail must be a boolean");
+  }
+  for (const key of ["request_id", "topic", "session_id", "memory_type"] as const) {
+    if (input[key] !== undefined && typeof input[key] !== "string") throw new Error(key + " must be a string");
+  }
+  if (input.replaces !== undefined &&
+      (!Array.isArray(input.replaces) || input.replaces.some(id => typeof id !== "string" || !id.trim()))) {
+    throw new Error("replaces must be an array of non-empty fact id strings");
+  }
+  if (input.links !== undefined && (!Array.isArray(input.links) || input.links.some(link => {
+    return !link || typeof link !== "object" || Array.isArray(link) ||
+      typeof link.to !== "string" || !link.to.trim() || !EDGE_KINDS.includes(link.kind);
+  }))) {
+    throw new Error("links must be an array of objects with a fact id 'to' and a valid edge 'kind'");
+  }
+}
+
 export const write: ToolHandler = async (input, { service }) => {
+  validateWriteInput(input);
   const content = requires(input, "content");
   // REFUSED RATHER THAN IGNORED. A new fact is always written open-ended: it becomes true at `valid_from` and
   // nothing has closed it yet. A caller who sends `valid_to` is describing a fact that was already historical
@@ -301,7 +329,11 @@ export const link: ToolHandler = async (input, { service }) => {
   const kind = requires(input, "kind") as EdgeKind;
   if (!EDGE_KINDS.includes(kind)) throw new Error(`kind must be one of ${EDGE_KINDS.join(", ")}`);
 
-  const result = service.recordCausal(from, to, kind, input.weight === undefined ? undefined : Number(input.weight));
+  const weight = input.weight;
+  if (weight !== undefined && (typeof weight !== "number" || !Number.isFinite(weight))) {
+    throw new Error("weight must be a finite number");
+  }
+  const result = service.recordCausal(from, to, kind, weight);
   return {
     ...result,
     interpretation: result.created

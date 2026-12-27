@@ -4,9 +4,9 @@
  * WHY THESE THREE AREAS. Coverage showed `handlers.ts` at ~79% branches, and the uncovered ones are not decoration --
  * each is a place where the handler chooses between two behaviours the caller can observe:
  *
- *   1. `links` on a write: an array is converted, anything else becomes `[]`. A handler that threw on a malformed
- *      `links` would reject an otherwise valid write; one that stored the raw value would put a non-array into the
- *      edge table.
+ *   1. `links` on a write: a valid array is converted and an absent field means no edges. A supplied malformed
+ *      field is rejected before any write, matching the tool schema; silently discarding it would acknowledge
+ *      a different fact/graph update than the caller requested.
  *   2. `page_tokens` on a paged omission: a real tokenizer when the host supplies one, an estimate otherwise. The
  *      number a caller uses to decide whether to fetch the next page must be right either way.
  *   3. `memory_history` filtering: no bounds returns everything; a `from`/`to` pair filters on VALID time. The
@@ -70,16 +70,15 @@ describe("links on a write", () => {
     assert.equal(service.store.allEdges().length, 0);
   });
 
-  it("treats a non-array links field as no links rather than throwing", async () => {
-    // A caller sending `links: "abc"` gets a write, not a crash. Throwing here would reject a write whose CONTENT was
-    // fine over a malformed optional field.
-    const written = await call("memory_write", {
+  it("rejects a supplied non-array links field without changing the store", async () => {
+    // Intentional input-contract change: absence remains valid; supplied invalid links must not silently disappear.
+    const before = service.stats();
+    await assert.rejects(() => call("memory_write", {
       content: "a fact with a malformed links field",
       topic: "test",
       links: "not-an-array",
-    });
-    assert.ok(written.id, "a malformed optional field must not reject the write");
-    assert.equal(service.store.allEdges().length, 0);
+    }), /links must be an array/);
+    assert.deepEqual(service.stats(), before, "nodes, edges, and commit counts must be unchanged");
   });
 });
 

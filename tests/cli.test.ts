@@ -13,8 +13,10 @@
 
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, chmodSync, statSync, symlinkSync, lstatSync } from "node:fs";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 
 import {
@@ -308,6 +310,59 @@ describe("TOML injection", () => {
     assert.equal(content.includes('command = "old"'), false);
   });
 
+  it("preserves user-owned Codex options, custom env and CRLF on update", () => {
+    const original = [
+      '[mcp_servers.cortexdb]',
+      'command = "old"',
+      'args = ["old"]',
+      'enabled = false',
+      'startup_timeout_sec = 45',
+      '# keep this comment',
+      '[mcp_servers.cortexdb.env]',
+      'MY_PRIVATE_SETTING = "keep"',
+      'CORTEXDB_PATH = "old"',
+      '# comment for next table',
+      '[profiles.default]',
+      'model = "o3"',
+      '',
+    ].join("\r\n");
+    const result = injectTomlServer(original, "cortexdb", ENTRY);
+    assert.match(result.content, /enabled = false/);
+    assert.match(result.content, /startup_timeout_sec = 45/);
+    assert.match(result.content, /MY_PRIVATE_SETTING = "keep"/);
+    assert.match(result.content, /# comment for next table/);
+    assert.match(result.content, /CORTEXDB_PATH = "\/abs\/path\/memory.db"/);
+    assert.equal(result.content.replace(/\r\n/g, "").includes("\n"), false);
+    assert.equal(injectTomlServer(result.content, "cortexdb", ENTRY).changed, false);
+  });
+
+  it("updates a quoted server header and a nonadjacent env table without duplicate tables", () => {
+    const original = [
+      '[mcp_servers."cortexdb"]',
+      'command = "old"',
+      'args = ["old"]',
+      '[profiles.default]',
+      'model = "o3"',
+      '[mcp_servers.cortexdb.env]',
+      'CUSTOM_FLAG = "preserve"',
+      'CORTEXDB_PATH = "old"',
+      '',
+    ].join("\n");
+    const result = injectTomlServer(original, "cortexdb", ENTRY);
+    assert.equal(result.content.split("[mcp_servers.cortexdb.env]").length - 1, 1);
+    assert.equal(result.content.includes("[mcp_servers.cortexdb]"), false);
+    assert.match(result.content, /CUSTOM_FLAG = "preserve"/);
+    assert.equal(result.content.includes('command = "old"'), false);
+    assert.equal(injectTomlServer(result.content, "cortexdb", ENTRY).changed, false);
+  });
+
+  it("refuses a dotted or inline env representation rather than adding a duplicate", () => {
+    for (const env of ['env = { CUSTOM = "keep" }', 'env.CUSTOM = "keep"']) {
+      const source = '[mcp_servers.cortexdb]\ncommand = "old"\nargs = ["old"]\n' + env + "\n";
+      assert.throws(() => injectTomlServer(source, "cortexdb", ENTRY), /manual review/);
+    }
+  });
+
   it("escapes backslashes in Windows paths", () => {
     // An unescaped backslash in a TOML basic string is an escape sequence, so a raw Windows
     // path produces either a parse error or a silently different path.
@@ -467,6 +522,35 @@ describe("writeAgentConfig", () => {
 // ------------------------------------------------------------------ atomic write
 
 describe("atomicWrite", () => {
+  it("keeps existing private config permissions on POSIX", { skip: process.platform === "win32" }, () => {
+    const path = write("private.json", '{"mcpServers":{}}');
+    chmodSync(path, 0o600);
+    const result = writeAgentConfig(path, "json", "cortexdb", ENTRY, { create: true });
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    assert.equal(statSync(result.backup!).mode & 0o777, 0o600);
+  });
+
+  it("creates new configs private despite a permissive umask", { skip: process.platform === "win32" }, () => {
+    const path = file("new-private.json");
+    const previous = process.umask(0o022);
+    try {
+      writeAgentConfig(path, "json", "cortexdb", ENTRY, { create: true });
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+    } finally {
+      process.umask(previous);
+    }
+  });
+
+  it("refuses a symlink without replacing the link or its target", { skip: process.platform === "win32" }, () => {
+    const target = write("actual.json", '{"mcpServers":{}}');
+    const path = file("linked.json");
+    symlinkSync(target, path);
+    assert.throws(() => writeAgentConfig(path, "json", "cortexdb", ENTRY, { create: true }), /symbolic link/);
+    assert.ok(lstatSync(path).isSymbolicLink());
+    assert.equal(readFileSync(target, "utf8"), '{"mcpServers":{}}');
+    assert.equal(readdirSync(dir).filter((name) => name.endsWith(".bak")).length, 0);
+  });
+
   it("leaves no temporary file behind", () => {
     const path = file("atomic.json");
     atomicWrite(path, '{"a":1}');
@@ -531,6 +615,43 @@ describe("rules generation", () => {
     assert.ok(content.includes("before"));
     assert.ok(content.includes("after this must survive"));
     assert.equal(content.includes("\nold\n"), false);
+  });
+
+  it("refuses half-present, repeated or reversed markers without deleting user prose", () => {
+    for (const content of [
+      `${RULES_START}\nMy manually edited rules must survive.\n`,
+      `${RULES_END}\nMy prose\n${RULES_START}\n`,
+      `${RULES_START}\nold\n${RULES_START}\nMy prose\n${RULES_END}\n`,
+      `${RULES_START}\na\n${RULES_END}\nMy prose\n${RULES_START}\nb\n${RULES_END}\n`,
+    ]) {
+      const path = write("ambiguous.md", content);
+      assert.throws(() => applyRulesBlock(path, renderRulesBlock()), /markers.*manual/i);
+      assert.equal(readFileSync(path, "utf8"), content);
+    }
+  });
+
+  it("keeps CRLF for a Windows-style workspace", () => {
+    const path = write("windows.md", "# User rules\r\n\r\nKeep this.\r\n");
+    applyRulesBlock(path, renderRulesBlock());
+    const content = readFileSync(path, "utf8");
+    assert.equal(content.replace(/\r\n/g, "").includes("\n"), false);
+    assert.equal(applyRulesBlock(path, renderRulesBlock()).action, "unchanged");
+  });
+
+  it("preserves private rules file permissions", { skip: process.platform === "win32" }, () => {
+    const path = write("private.md", "# User rules\n");
+    chmodSync(path, 0o600);
+    applyRulesBlock(path, renderRulesBlock());
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+  });
+
+  it("does not replace symlinked rules or modify their target", { skip: process.platform === "win32" }, () => {
+    const path = file("linked.md");
+    const target = write("actual.md", "# User rules\n");
+    symlinkSync(target, path);
+    assert.throws(() => applyRulesBlock(path, renderRulesBlock()), /symbolic link/i);
+    assert.equal(lstatSync(path).isSymbolicLink(), true);
+    assert.equal(readFileSync(target, "utf8"), "# User rules\n");
   });
 
   it("detects an existing block", () => {
@@ -824,5 +945,93 @@ describe("cortexdb ui options", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.port, 5000);
+  });
+});
+
+describe("CLI installer arguments fail closed", () => {
+  function runCli(args: string[]) {
+    const home = file("home");
+    const cwd = file("workspace");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+    return spawnSync(process.execPath, [
+      "--import", import.meta.resolve("tsx"), fileURLToPath(new URL("../src/cli-entry.ts", import.meta.url)), ...args,
+    ], {
+      cwd, encoding: "utf8",
+      env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData"),
+        XDG_CONFIG_HOME: join(home, ".config"), COPILOT_HOME: join(home, ".copilot"), NO_COLOR: "1" },
+    });
+  }
+
+  it("never writes on malformed previews, targets or misspelled options", () => {
+    const original = '{"mcpServers":{}}';
+    const cfg = write("home/.claude.json", original);
+    for (const args of [
+      ["install", "--target", "claude-code", "--dry-run=false"],
+      ["install", "--target", "--dry-run"],
+      ["install", "--target", "claude-code", "--dryrun"],
+      ["install", "--target", "claude-code", "--create=false"],
+      ["init-rules", "--file", "--dry-run"],
+      ["init-rules", "--dry-run=false"],
+    ]) {
+      const result = runCli(args);
+      assert.equal(result.status, 1, JSON.stringify(args) + result.stdout + result.stderr);
+      assert.match(result.stderr, /error:/);
+      assert.equal(readFileSync(cfg, "utf8"), original);
+      assert.equal(existsSync(file("workspace/AGENTS.md")), false);
+      assert.equal(readdirSync(file("home")).filter((name) => name.endsWith(".bak")).length, 0);
+    }
+  });
+
+  it("shows help without writing and leaves a valid preview untouched", () => {
+    const cfg = write("home/.claude.json", '{"mcpServers":{}}');
+    for (const args of [["install", "--help"], ["install", "--target", "claude-code", "--dry-run"]]) {
+      const result = runCli(args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(cfg, "utf8"), '{"mcpServers":{}}');
+    }
+  });
+
+  it("dry-run reports unchanged after actual installation and creates no backup or audit", () => {
+    const cfg = write("home/.claude.json", '{"mcpServers":{}}');
+    const installed = runCli(["install", "--target", "claude-code"]);
+    assert.equal(installed.status, 0, installed.stderr);
+    const before = readFileSync(cfg, "utf8");
+    const backups = readdirSync(file("home")).filter((name) => name.endsWith(".bak"));
+    const preview = runCli(["install", "--target", "claude-code", "--dry-run", "--audit-log", file("audit.jsonl")]);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /would leave unchanged/);
+    assert.equal(readFileSync(cfg, "utf8"), before);
+    assert.deepEqual(readdirSync(file("home")).filter((name) => name.endsWith(".bak")), backups);
+    assert.equal(existsSync(file("audit.jsonl")), false);
+  });
+
+  it("dry-run fails for malformed target or project configs without modifying either", () => {
+    const cfg = write("home/.claude.json", "{broken");
+    const project = write("workspace/.mcp.json", "{invalid");
+    const preview = runCli(["install", "--target", "claude-code", "--dry-run", "--project"]);
+    assert.equal(preview.status, 1, preview.stdout + preview.stderr);
+    assert.match(preview.stdout, /not valid JSON/);
+    assert.match(preview.stderr, /project config.*not valid JSON/);
+    assert.equal(readFileSync(cfg, "utf8"), "{broken");
+    assert.equal(readFileSync(project, "utf8"), "{invalid");
+  });
+
+  it("dry-run honors absent agent directory and force policy without creating it", () => {
+    const preview = runCli(["install", "--target", "codex", "--create", "--dry-run"]);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /would skip/);
+    assert.equal(existsSync(file("home/.codex")), false);
+    const force = runCli(["install", "--target", "codex", "--create", "--force", "--dry-run"]);
+    assert.equal(force.status, 0, force.stderr);
+    assert.match(force.stdout, /would create/);
+    assert.equal(existsSync(file("home/.codex")), false);
+  });
+
+  it("reports a failed rules write with nonzero exit", () => {
+    mkdirSync(file("workspace/AGENTS.md"), { recursive: true });
+    const result = runCli(["init-rules", "--file", "AGENTS.md"]);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /AGENTS.md not written/);
   });
 });

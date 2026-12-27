@@ -1974,14 +1974,18 @@ export class MemoryService {
     return this.store.db.transaction(() => {
       let inserted = 0;
       let skipped = 0;
-      const erased = readErasedIds(this.store.db);
+      const blocked = readErasedIds(this.store.db);
 
       for (const node of document.nodes) {
-        if (erased.has(node.id)) {
+        const existing = this.store.getNode(node.id);
+        // A rollback reserves the original ID just like the ordinary write and
+        // synchronization paths. Even explicit replace may not resurrect it.
+        if (blocked.has(node.id) || (!existing && this.store.hasAllocatedId(node.id))) {
+          blocked.add(node.id);
           skipped++;
           continue;
         }
-        if (this.store.getNode(node.id) !== undefined) {
+        if (existing !== undefined) {
           if (onCollision === "skip") {
             skipped++;
             continue;
@@ -2022,7 +2026,7 @@ export class MemoryService {
 
       let edges = 0;
       for (const edge of document.edges) {
-        if (erased.has(edge.from) || erased.has(edge.to)) continue;
+        if (blocked.has(edge.from) || blocked.has(edge.to)) continue;
         // Edges are keyed on (from, to, kind) by the store, so a re-import of the same document is idempotent
         // without a separate check here.
         this.store.upsertEdge({

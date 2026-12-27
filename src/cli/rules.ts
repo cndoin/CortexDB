@@ -15,7 +15,8 @@
  * obvious implementation and it is the one that quietly ruins a rules file after three runs.
  */
 
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
+import { atomicWrite } from "./config-writer.js";
 
 export const RULES_START = "<!-- cortexdb:protocol:start -->";
 export const RULES_END = "<!-- cortexdb:protocol:end -->";
@@ -99,6 +100,31 @@ export interface RulesResult {
   after: number;
 }
 
+/** Refuse non-regular rule files before reading, including dangling symlinks. */
+function readRulesSource(filePath: string): string | null {
+  const info = lstatSync(filePath, { throwIfNoEntry: false });
+  if (!info) return null;
+  if (info.isSymbolicLink()) throw new Error("refusing to replace a symbolic link; configure its target explicitly");
+  if (!info.isFile()) throw new Error("refusing to replace a non-regular rules file");
+  return readFileSync(filePath, "utf8");
+}
+
+/** Only a single, ordered pair of standalone marker lines owns any user content. */
+function rulesRange(source: string): { start: number; end: number } | null {
+  const start = source.indexOf(RULES_START);
+  const end = source.indexOf(RULES_END);
+  if (start === -1 && end === -1) return null;
+  const standalone = (index: number, marker: string): boolean =>
+    (index === 0 || source[index - 1] === "\n") &&
+    /^(?:\r?\n|$)/.test(source.slice(index + marker.length));
+  if (start < 0 || end < start || source.indexOf(RULES_START, start + RULES_START.length) !== -1 ||
+      source.indexOf(RULES_END, end + RULES_END.length) !== -1 ||
+      !standalone(start, RULES_START) || !standalone(end, RULES_END)) {
+    throw new Error("Ambiguous CortexDB protocol markers require manual review; refusing to modify rules");
+  }
+  return { start, end: end + RULES_END.length };
+}
+
 /**
  * Insert or replace the block in one file.
  *
@@ -111,60 +137,44 @@ export function applyRulesBlock(
   filePath: string,
   block: string
 ): RulesResult {
-  const existed = existsSync(filePath);
-  const original = existed ? readFileSync(filePath, "utf8") : "";
+  const source = readRulesSource(filePath);
+  const existed = source !== null;
+  const original = source ?? "";
+  const newline = original.includes("\r\n") ? "\r\n" : "\n";
+  const rendered = block.replace(/\r?\n/g, newline);
   const before = Buffer.byteLength(original, "utf8");
 
   if (!existed || original.trim().length === 0) {
-    writeAtomic(filePath, `${block}\n`);
-    return { path: filePath, action: "created", before, after: Buffer.byteLength(`${block}\n`, "utf8") };
+    atomicWrite(filePath, `${rendered}${newline}`);
+    return { path: filePath, action: "created", before, after: Buffer.byteLength(`${rendered}${newline}`, "utf8") };
   }
 
-  const startIndex = original.indexOf(RULES_START);
-  const endIndex = original.indexOf(RULES_END);
+  const range = rulesRange(original);
 
-  if (startIndex !== -1 && endIndex !== -1 && endIndex > startIndex) {
-    const head = original.slice(0, startIndex);
-    const tail = original.slice(endIndex + RULES_END.length);
-    const next = `${head}${block}${tail}`;
+  if (range) {
+    const head = original.slice(0, range.start);
+    const tail = original.slice(range.end);
+    const next = `${head}${rendered}${tail}`;
 
     if (next === original) {
       return { path: filePath, action: "unchanged", before, after: before };
     }
 
-    writeAtomic(filePath, next);
+    atomicWrite(filePath, next);
     return { path: filePath, action: "replaced", before, after: Buffer.byteLength(next, "utf8") };
   }
 
-  // Markers are half-present: the file was hand-edited. Repair by appending a full block
-  // rather than trying to guess which half is authoritative.
-  const separator = original.endsWith("\n") ? "\n" : "\n\n";
-  const next = `${original}${separator}${block}\n`;
-  writeAtomic(filePath, next);
+  // No markers exist. Ambiguous ranges were rejected above: appending after a stray
+  // start marker would let a later install delete the user's intervening prose.
+  const separator = original.endsWith("\n") ? newline : newline + newline;
+  const next = `${original}${separator}${rendered}${newline}`;
+  atomicWrite(filePath, next);
 
   return { path: filePath, action: "appended", before, after: Buffer.byteLength(next, "utf8") };
 }
 
-function writeAtomic(filePath: string, content: string): void {
-  const temporary = `${filePath}.cortexdb-tmp-${process.pid}`;
-  try {
-    writeFileSync(temporary, content, { encoding: "utf8" });
-    renameSync(temporary, filePath);
-  } catch (error) {
-    if (existsSync(temporary)) {
-      try {
-        unlinkSync(temporary);
-      } catch {
-        // The original error is the informative one.
-      }
-    }
-    throw error;
-  }
-}
-
 /** True when the file already contains a protocol block. */
 export function hasRulesBlock(filePath: string): boolean {
-  if (!existsSync(filePath)) return false;
-  const content = readFileSync(filePath, "utf8");
-  return content.includes(RULES_START);
+  const content = readRulesSource(filePath);
+  return content !== null && rulesRange(content) !== null;
 }

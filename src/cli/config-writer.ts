@@ -24,8 +24,13 @@
  */
 
 import {
+  chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  lstatSync,
+  openSync,
   readFileSync,
   renameSync,
   statSync,
@@ -33,6 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 
 export interface ServerEntry {
   /** Command the agent should run. */
@@ -77,7 +83,7 @@ export function backupPathFor(filePath: string): string {
 /** Copy to a timestamped backup. Returns the backup path. */
 export function backupFile(filePath: string): string {
   const backup = backupPathFor(filePath);
-  copyFileSync(filePath, backup);
+  copyFileSync(filePath, backup, constants.COPYFILE_EXCL);
   return backup;
 }
 
@@ -88,17 +94,41 @@ export function backupFile(filePath: string): string {
  * least able to diagnose it. `rename` is atomic on the same filesystem, so the file is either
  * the old content or the new one.
  */
-export function atomicWrite(filePath: string, content: string): void {
-  const temporary = `${filePath}.cortexdb-tmp-${process.pid}`;
+/** Reject non-regular files rather than silently replacing a symlink or directory. */
+function existingConfigMode(filePath: string): number | undefined {
   try {
-    writeFileSync(temporary, content, { encoding: "utf8" });
+    const info = lstatSync(filePath);
+    if (info.isSymbolicLink()) throw new Error("refusing to replace a symbolic link; configure its target explicitly");
+    if (!info.isFile()) throw new Error("refusing to replace a non-regular configuration file");
+    return info.mode & 0o777;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+export function atomicWrite(filePath: string, content: string): void {
+  const mode = existingConfigMode(filePath);
+  const temporary = `${filePath}.cortexdb-tmp-${randomUUID()}`;
+  let created = false;
+  try {
+    // Start private even with a permissive umask, and retain the existing POSIX mode
+    // before publishing. Windows ACLs are not representable by POSIX mode bits.
+    const fd = openSync(temporary, "wx", 0o600);
+    created = true;
+    try {
+      writeFileSync(fd, content, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+    if (mode !== undefined && process.platform !== "win32") chmodSync(temporary, mode);
     renameSync(temporary, filePath);
   } catch (error) {
-    if (existsSync(temporary)) {
+    if (created) {
       try {
         unlinkSync(temporary);
       } catch {
-        // Best effort: the rename failure is the interesting one.
+        // Best effort: the original failure is the useful one.
       }
     }
     throw error;
@@ -327,37 +357,121 @@ export function injectTomlServer(
 ): { content: string; changed: boolean; notes: string[] } {
   const notes: string[] = [];
   const source = original ?? "";
-  const tablePath = `mcp_servers.${serverName}`;
-  const block = renderTomlBlock(serverName, entry);
+  // This is intentionally a bounded textual editor, not a TOML parser. Never reinterpret
+  // multiline strings as table headers, or split an inline/dotted definition into a table.
+  // Unsupported layouts fail before the original bytes are backed up or written.
+  if (/"""|'''/.test(source)) {
+    throw new Error("TOML multiline strings require manual review before installing");
+  }
+  const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  const lines = source.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  const parentPath = `mcp_servers.${serverName}`;
+  const envPath = `${parentPath}.env`;
 
-  const existing = findTomlTable(source, tablePath);
-
-  if (existing !== null) {
-    const lines = source.split(/\r?\n/);
-    const current = lines.slice(existing.start, existing.end).join("\n");
-
-    if (current.trim() === block.trim()) {
-      return { content: source, changed: false, notes };
+  // Accept simple quoted keys as well as bare keys, but not escaped/dotted quoted names.
+  // An unfamiliar key may refer to our table, so refuse instead of appending a duplicate.
+  const keyPattern = /^(?:[A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')$/;
+  function normalisePath(path: string): string | null {
+    const keys = path.split(".").map((key) => key.trim());
+    return keys.every((key) => keyPattern.test(key))
+      ? keys.map((key) => key.replace(/^["']|["']$/g, "")).join(".")
+      : null;
+  }
+  function tables() {
+    const result: { name: string; start: number; end: number }[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const match = /^\s*(\[\[?)\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(lines[i]);
+      if (!match) continue;
+      const name = normalisePath(match[2]);
+      if (name === null && match[2].includes("mcp_servers")) {
+        throw new Error("TOML MCP table naming requires manual review before installing");
+      }
+      if (result.length) result[result.length - 1].end = i;
+      if (match[1] === "[[" && (name === parentPath || name === envPath)) {
+        throw new Error("TOML arrays of MCP tables require manual review before installing");
+      }
+      result.push({ name: name ?? "", start: i, end: lines.length });
     }
-
-    const before = lines.slice(0, existing.start);
-    const after = lines.slice(existing.end);
-    const joined = [...before, ...block.split("\n"), ...after].join("\n");
-
-    return { content: ensureTrailingNewline(joined), changed: true, notes };
+    return result;
+  }
+  const sections = tables();
+  for (const name of [parentPath, envPath]) {
+    if (sections.filter((section) => section.name === name).length > 1) {
+      throw new Error("Duplicate TOML MCP tables require manual review before installing");
+    }
   }
 
-  // No existing table: append. A blank line before it keeps the file readable and, more
-  // importantly, keeps our header from being glued onto the last line of a preceding table.
-  const trimmed = source.replace(/\s+$/, "");
-  const separator = trimmed.length === 0 ? "" : "\n\n";
-  const content = `${trimmed}${separator}${block}\n`;
+  // A dotted assignment or inline table could define our table without a header.
+  // Bare command/args in the parent and single-key env assignments are the supported form.
+  let section = "";
+  for (let i = 0; i < lines.length; i++) {
+    const header = sections.find((item) => item.start === i);
+    if (header) { section = header.name; continue; }
+    const assignment = /^\s*([^=]+?)\s*=/.exec(lines[i]);
+    if (!assignment || lines[i].trimStart().startsWith("#")) continue;
+    const name = normalisePath(assignment[1]);
+    const full = section ? `${section}.${name}` : name;
+    if ((section === "" || section === "mcp_servers") &&
+        (full === parentPath || full?.startsWith(`${parentPath}.`) || full === "mcp_servers")) {
+      throw new Error("TOML inline or dotted MCP settings require manual review before installing");
+    }
+    if (section === parentPath && (name === "env" || name?.startsWith("env.") || name?.startsWith("command.") || name?.startsWith("args."))) {
+      throw new Error("TOML inline or dotted MCP settings require manual review before installing");
+    }
+  }
 
-  return { content, changed: true, notes };
-}
+  const quoted = (value: string) => JSON.stringify(value).replace(/\u007f/g, "\\u007F");
+  function updateSection(name: string, desired: Record<string, string>) {
+    const matches = tables().filter((table) => table.name === name);
+    if (!matches.length) {
+      if (lines.length && lines.at(-1) !== "") lines.push("");
+      lines.push(`[${name}]`, ...Object.entries(desired).map(([key, value]) => `${key} = ${value}`));
+      return;
+    }
+    const { start, end } = matches[0];
+    const remaining = new Map(Object.entries(desired));
+    const seen = new Set<string>();
+    // Preserve comments after our assignments, including a hash inside quoted strings.
+    const commentOffset = (line: string): number => {
+      let quote = "";
+      for (let i = 0; i < line.length; i++) {
+        const char = line[i];
+        if (quote === '"' && char === "\\") { i++; continue; }
+        if (quote && char === quote) quote = "";
+        else if (!quote && (char === '"' || char === "'")) quote = char;
+        else if (!quote && char === "#") return i;
+      }
+      return line.length;
+    };
+    for (let i = start + 1; i < end; i++) {
+      const match = /^(\s*)([A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')\s*=/.exec(lines[i]);
+      const key = match ? normalisePath(match[2]) : null;
+      if (!match || !key || !Object.hasOwn(desired, key)) continue;
+      if (seen.has(key)) throw new Error("Duplicate TOML MCP settings require manual review before installing");
+      seen.add(key);
+      const offset = commentOffset(lines[i]);
+      const suffix = lines[i].slice(offset);
+      const replacement = `${match[1]}${key} = ${desired[key]}${suffix ? " " + suffix : ""}`;
+      lines[i] = replacement;
+      remaining.delete(key);
+    }
+    // New keys precede trailing comments/blanks that commonly introduce the next table.
+    let insertion = end;
+    while (insertion > start + 1 &&
+      (lines[insertion - 1].trim() === "" || lines[insertion - 1].trimStart().startsWith("#"))) insertion--;
+    lines.splice(insertion, 0, ...Array.from(remaining, ([key, value]) => `${key} = ${value}`));
+  }
 
-function ensureTrailingNewline(text: string): string {
-  return text.endsWith("\n") ? text : `${text}\n`;
+  updateSection(parentPath, {
+    command: quoted(entry.command),
+    args: `[${entry.args.map(quoted).join(", ")}]`,
+  });
+  if (entry.env && Object.keys(entry.env).length > 0) {
+    updateSection(envPath, Object.fromEntries(Object.entries(entry.env).map(([key, value]) => [key, quoted(value)])));
+  }
+  const content = lines.join(newline) + newline;
+  return { content, changed: content !== source, notes };
 }
 
 /**
@@ -408,6 +522,8 @@ export interface WriteOptions {
   create?: boolean;
   /** Skip the backup (used by tests that assert on backup behaviour explicitly). */
   noBackup?: boolean;
+  /** Compute and validate the same result without creating files or backups. */
+  preview?: boolean;
 }
 
 /** Write one agent's config, backing up first when the file exists. */
@@ -419,7 +535,7 @@ export function writeAgentConfig(
   options: WriteOptions = {}
 ): WriteResult {
   const notes: string[] = [];
-  const existed = existsSync(filePath);
+  const existed = existingConfigMode(filePath) !== undefined;
 
   if (!existed && options.create !== true) {
     return {
@@ -458,6 +574,10 @@ export function writeAgentConfig(
     return { path: filePath, changed: false, backup: null, action: "unchanged", notes };
   }
 
+  if (options.preview) {
+    return { path: filePath, changed: true, backup: null, action: existed ? "updated" : "created", notes };
+  }
+
   let backup: string | null = null;
   if (existed && options.noBackup !== true) {
     backup = backupFile(filePath);
@@ -481,12 +601,7 @@ export function wouldChange(
   serverName: string,
   entry: ServerEntry
 ): boolean {
-  const original = existsSync(filePath) ? readFileSync(filePath, "utf8") : null;
-  const injected =
-    format === "toml"
-      ? injectTomlServer(original, serverName, entry)
-      : injectJsonServer(original, serverName, entry);
-  return injected.changed;
+  return writeAgentConfig(filePath, format, serverName, entry, { create: true, preview: true }).changed;
 }
 
 /** File size, for the summary table. Returns 0 when the file is absent. */

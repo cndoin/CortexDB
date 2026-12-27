@@ -17,6 +17,8 @@ cortexdb mcp         # 启动 MCP 服务器（stdio）
 
 ---
 
+**真实体验：** [本地记忆修正与重启演示](examples/README.md)。执行 `npm run build:cli` 后运行 `python examples/temporal-recovery.py`，用独立临时数据库验证当前与历史检索、重启和幂等重试，不访问个人记忆，也不调用模型。
+
 ## 为什么不用一个向量库
 
 向量检索回答「哪段文本和问题像」。Agent 需要回答的是另外几个问题，而这些问题向量距离答不上：

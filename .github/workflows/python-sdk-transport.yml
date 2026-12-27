@@ -7,6 +7,7 @@ on:
     branches: [next/cortexdb-v2]
     paths:
       - 'sdk/python/**'
+      - 'examples/temporal-recovery.py'
       - 'src/mcp/rest.ts'
       - 'src/storage/service.ts'
       - 'package.json'
@@ -61,3 +62,5 @@ jobs:
       - name: Live SQLite service and keyed restart regressions
         working-directory: sdk/python
         run: python -B -m unittest -v test_client test_rate_limit.TestRetryingAgainstARealServer
+      - name: Run the user-facing temporal recovery demo
+        run: python -B examples/temporal-recovery.py --json

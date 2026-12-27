@@ -7,6 +7,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { verifyBenchmarkReadme } from "../src/benchmark/readme-verification.js";
 
 const root = process.cwd();
 const report = JSON.parse(readFileSync("BENCHMARK_RESULTS.json", "utf8"));
@@ -18,264 +19,29 @@ function must(condition: boolean, message: string) {
   if (!condition) problems.push(message);
 }
 
-// --- corpus figures -----------------------------------------------------------
-const corpusClaims: [string, string][] = [
-  [`${report.corpus.facts.toLocaleString("en-US")} facts`, `${report.corpus.facts} facts`],
-  [`${report.corpus.chains} four-stage chains`, "chains"],
-  [`${report.corpus.queries} queries`, "queries"],
-  [`${report.corpus.noise_records.toLocaleString("en-US")} distractors`, "distractors"],
-  [`${report.corpus.edges.toLocaleString("en-US")} edges`, "edges"],
-];
+// --- benchmark evidence -------------------------------------------------------
+problems.push(...verifyBenchmarkReadme(readme, report));
 
-must(readme.includes(corpusClaims[0][0]), `README does not mention "${corpusClaims[0][0]}"`);
-must(
-  readme.includes(`${report.corpus.queries} queries`),
-  `README does not state ${report.corpus.queries} queries`
-);
-must(
-  readme.includes(String(report.corpus.queries)),
-  `README query count disagrees: JSON says ${report.corpus.queries}`
-);
-
-// Per-kind counts.
-const byKind = report.corpus.by_kind as Record<string, number>;
-must(byKind.update === 100, `update count is ${byKind.update}, expected 100`);
-must(byKind.multihop === 200, `multihop count is ${byKind.multihop}, expected 200`);
-must(byKind.guardrail === 60, `guardrail count is ${byKind.guardrail}, expected 60`);
-must(byKind.migration === 100, `migration count is ${byKind.migration}, expected 100`);
-must(
-  byKind["deep-migration"] === 50,
-  `deep-migration count is ${byKind["deep-migration"]}, expected 50`
-);
-
-// The embedding path must be declared, and it must be the neural one when the report says so.
-must(
-  readme.includes("Xenova/all-MiniLM-L6-v2") || readme.includes("MiniLM"),
-  "README does not name the embedding model"
-);
-must(
-  report.embedding_model !== null,
-  "the report was generated without a neural embedder, so README's neural claims are false"
-);
-if (report.embedding_model !== null) {
-  must(
-    report.embedded_vectors > 0,
-    "embedding_model is set but no vectors were produced"
-  );
-}
-
-// --- per-system headline rows -------------------------------------------------
-type System = {
-  name: string;
-  tier: string;
-  recall_at_5: number;
-  recall_at_10: number;
-  ndcg_at_10: number;
-  mrr: number;
-  stale_leakage_pct: number;
-  guardrail_hijack_rate_pct: number;
-  mean_ms: number;
-  p50_ms: number;
-  p95_ms: number;
-  p99_ms: number;
-  by_kind: Record<string, { recall_at_10: number; count: number }>;
-};
-
-const systems = report.systems as System[];
-
-for (const system of systems) {
-  // The row must exist in the README at all.
-  must(readme.includes(system.name), `README does not mention system "${system.name}"`);
-
-  // The four headline figures must appear verbatim with two decimals.
-  const figures = [
-    system.recall_at_5.toFixed(2),
-    system.recall_at_10.toFixed(2),
-    system.ndcg_at_10.toFixed(2),
-    system.stale_leakage_pct.toFixed(2),
-  ];
-
-  for (const figure of figures) {
-    must(
-      readme.includes(figure),
-      `README is missing ${system.name} figure ${figure}`
-    );
-  }
-}
-
-// --- tier separation ----------------------------------------------------------
-const ours = systems.find((s) => s.name === "TC-SynPPR")!;
+const systems = report.systems as import("../src/benchmark/run-benchmark.js").SystemSummary[];
+const ours = systems.find((s) => s.name === "TC-SynPPR");
 const fair = systems.filter((s) => s.tier === "fair");
 const unfiltered = systems.filter((s) => s.tier === "unfiltered");
-
-must(ours.tier === "ours", `TC-SynPPR tier is ${ours.tier}`);
-must(ours.stale_leakage_pct === 0, "TC-SynPPR stale leakage should be 0");
-for (const system of fair) {
-  must(
-    system.stale_leakage_pct === 0,
-    `fair baseline ${system.name} has stale leakage ${system.stale_leakage_pct}, expected 0`
-  );
+must(ours?.tier === "ours", "TC-SynPPR must be in Tier A");
+must(report.embedding_model === null || report.embedded_vectors > 0, "neural model recorded without vectors");
+for (const system of [...fair, ...(ours ? [ours] : [])]) {
+  must(system.stale_leakage_pct === 0, `${system.name}: unexpected labelled stale leakage`);
+  must(system.guardrail_hijack_rate_pct === 0, `${system.name}: unexpected rank-one guardrail hijack`);
+  must(system.any_invalidated_hit_pct === undefined || system.any_invalidated_hit_pct === 0,
+    `${system.name}: unexpected invalidated row in Tier A`);
 }
-must(unfiltered.length >= 2, `expected at least 2 unfiltered systems, got ${unfiltered.length}`);
+must(unfiltered.length >= 2, "expected at least two unfiltered systems");
 for (const system of unfiltered) {
-  must(
-    system.stale_leakage_pct > 0,
-    `unfiltered ${system.name} has 0 leakage, so the metric does not discriminate`
-  );
+  must(system.stale_leakage_pct > 0, `${system.name}: stale leakage does not discriminate`);
 }
-// --- the claims the README makes in words -------------------------------------
-//
-// These check that the README's QUALITATIVE claims still match the numbers, so a future run
-// that flips a win into a loss cannot leave optimistic prose behind.
-const bm25 = systems.find((s) => s.name === "BM25-Filtered")!;
-const staticPpr = systems.find((s) => s.name === "Static-Graph-PPR-Filtered")!;
-
-// The dense baseline is named after its representation, which is the point: it uses a neural
-// model now, so calling it "TFIDF-Cosine" would misdescribe the number it produced.
-const dense = systems.find((s) => s.tier === "fair" && s.name.includes("Dense-Neural"));
-must(
-  dense !== undefined,
-  "no fair baseline uses the neural embedder, so the README's neural claims are unsupported"
-);
-const oursGuard = ours.by_kind.guardrail.recall_at_10;
-const bm25Guard = bm25.by_kind.guardrail.recall_at_10;
-
-// Guardrail: this is the metric the README most easily mis-describes, because TC-SynPPR
-// does NOT win it and an earlier draft claimed a three-way tie that the numbers contradict
-// (TFIDF-Cosine scores 83.3%). The check therefore compares against the actual best fair
-// baseline rather than against BM25 alone.
-const fairGuard = fair
-  .map((system) => ({ name: system.name, value: system.by_kind.guardrail.recall_at_10 }))
-  .sort((a, b) => b.value - a.value);
-
-const bestFairGuard = fairGuard[0];
-const oursGuardRate = ours.by_kind.guardrail.recall_at_10;
-
-if (bestFairGuard.value > oursGuardRate + 1e-9) {
-  // TC loses. The README must name the system that beats it, not a different one.
-  must(
-    readme.includes("Guardrail recall loses to"),
-    `guardrail is a loss to ${bestFairGuard.name} (${bestFairGuard.value} vs ${oursGuardRate}) ` +
-      `but the README does not report a loss`
-  );
-  must(
-    readme.includes(bestFairGuard.name),
-    `the README does not name ${bestFairGuard.name}, the baseline that actually wins guardrail`
-  );
-  must(
-    readme.includes(`${(bestFairGuard.value * 100).toFixed(1)}%`),
-    `the README does not quote the winning guardrail figure ${(bestFairGuard.value * 100).toFixed(1)}%`
-  );
-  must(
-    !readme.includes("Guardrail recall is a TIE"),
-    "guardrail is a loss but the README calls it a tie"
-  );
-} else if (Math.abs(bestFairGuard.value - oursGuardRate) < 1e-9) {
-  must(
-    readme.includes("TIE"),
-    "guardrail is a tie but the README does not say so"
-  );
-  must(
-    !readme.includes("Guardrail recall loses to"),
-    "guardrail is a tie but the README says TC loses"
-  );
-} else {
-  must(
-    !readme.includes("Guardrail recall loses to"),
-    "guardrail is a win but the README says TC loses"
-  );
-}
-
-// Multi-hop: lexical systems must score 0, and the README must quote the measured value.
-const bm25Multi = bm25.by_kind.multihop.recall_at_10;
-must(bm25Multi === 0, `README claims lexical gets 0% multihop, measured ${bm25Multi}`);
-must(
-  readme.includes(`${(ours.by_kind.multihop.recall_at_10 * 100).toFixed(1)}%`),
-  `README does not state the measured multi-hop figure ${(ours.by_kind.multihop.recall_at_10 * 100).toFixed(1)}%`
-);
-
-// Five-hop: TC must beat Static-PPR, which is the entire point of the query kind.
-const oursDeep = ours.by_kind.deep_migration.recall_at_10;
-const staticDeep = staticPpr.by_kind.deep_migration.recall_at_10;
-must(
-  oursDeep > staticDeep,
-  `README claims five-hop separates TC from Static-PPR, but TC=${oursDeep} Static=${staticDeep}`
-);
-must(
-  readme.includes(`${(oursDeep * 100).toFixed(1)}%`),
-  `README does not state the five-hop figure ${(oursDeep * 100).toFixed(1)}%`
-);
-
-// Two-hop migration: report whatever it actually is.
-const oursMig = ours.by_kind.migration_old_vocab.recall_at_10;
-const staticMig = staticPpr.by_kind.migration_old_vocab.recall_at_10;
-if (Math.abs(oursMig - staticMig) < 1e-9) {
-  must(readme.includes("TIE"), "two-hop migration is a tie but the README does not say so");
-} else if (staticMig > oursMig) {
-  must(
-    readme.includes("LOSS") && readme.includes("migration"),
-    `two-hop migration is a loss (${oursMig} vs ${staticMig}) that the README does not report`
-  );
-}
-
-// The verdict must not call a tie a win.
 const ties = (report.verdict as { outcome: string; beats_all_baselines: boolean }[]).filter(
   (entry) => entry.outcome === "tie"
 );
-for (const tie of ties) {
-  must(!tie.beats_all_baselines, "a tie is marked beats_all_baselines: true");
-}
-
-// Hijack must be zero everywhere: a non-zero value would mean the guardrail fusion pollutes
-// ordinary answers, and the README claims it does not.
-for (const system of [...fair, ours]) {
-  must(
-    system.guardrail_hijack_rate_pct === 0,
-    `${system.name} has a non-zero guardrail hijack rate (${system.guardrail_hijack_rate_pct}%)`
-  );
-}
-
-// --- latency prose -------------------------------------------------------------
-//
-// The README quotes p50/p99 in prose as well as in the table, and prose is where stale
-// numbers survive. Two lines carried p99 figures of 41.4 ms and 19.2 ms long after the
-// measured values had moved to 24.4 ms and 23.66 ms -- found while writing launch copy that
-// quoted the README. A table is regenerated; a sentence is not.
-//
-// This deliberately does NOT try to parse which percentile a number belongs to. An earlier
-// attempt used /p50[^.]*?(\d+\.\d+)/ and matched across sentence fragments, attributing the
-// p99 figure to p50 and vice versa -- a verifier that reports the wrong problem is worse than
-// none. Instead: every latency-looking figure the prose quotes must equal SOME measured
-// value, and the specific stale figures that caused this are named so they cannot return.
-{
-  const measured = new Set<string>();
-  for (const system of [...fair, ours, ...unfiltered]) {
-    for (const value of [system.p50_ms, system.p99_ms, system.mean_ms]) {
-      measured.add(value.toFixed(2));
-      measured.add(value.toFixed(1));
-    }
-  }
-
-  // Named because they are the exact figures that went stale, and because a generic check
-  // would accept them if some other system happened to land on the same value.
-  const forbidden = ["41.4 ms", "18.1 ms", "19.2 ms", "7.50 ms", "9.04 ms"];
-  for (const text of forbidden) {
-    must(
-      !readme.includes(text),
-      `README still quotes the stale latency figure "${text}", which no longer matches any ` +
-        `measured value`
-    );
-  }
-
-  // Every "p50"/"p99" clause that ends in "N.NN ms" must resolve to a real measurement.
-  for (const match of readme.matchAll(/\bp(?:50|99)\b[^\n]*?(\d+\.\d+)\s*ms/g)) {
-    must(
-      measured.has(match[1]),
-      `README prose quotes ${match[1]} ms near a percentile label, which is not any ` +
-        `measured p50/p99/mean value`
-    );
-  }
-}
+for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_all_baselines: true");
 
 // --- installer claims ---------------------------------------------------------
 //

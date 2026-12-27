@@ -74,6 +74,9 @@ async function evaluateQuestion(
   question: Question, k: number, embedder: Embedder | undefined, sessions: ReturnType<typeof sessionEmbeddings> | undefined,
 ) {
   const now = instant(question.question_date);
+  if (new Set(question.haystack_session_ids).size !== question.haystack_session_ids.length) {
+    throw new Error(`Duplicate haystack session ID for ${question.question_id}.`);
+  }
   const rows = question.haystack_sessions.flatMap((turns, index) => {
     const time = instant(question.haystack_dates[index]);
     if (time > now) return [];
@@ -90,6 +93,11 @@ async function evaluateQuestion(
   const answerable = !question.question_id.endsWith("_abs");
   const expected = new Set(answerable ? question.answer_session_ids : []);
   if (answerable && !expected.size) throw new Error(`No evidence session IDs for ${question.question_id}.`);
+  const eligibleSessions = new Set(rows.map((row) => row.session_id));
+  const unavailable = [...expected].filter((id) => !eligibleSessions.has(id));
+  if (unavailable.length > 0) {
+    throw new Error(`Evidence sessions unavailable at question time for ${question.question_id}: ${unavailable.join(", ")}`);
+  }
   const service = new MemoryService({ dbPath: ":memory:", config: { trace: false } });
   try {
     const start = performance.now();

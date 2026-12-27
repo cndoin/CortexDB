@@ -279,18 +279,40 @@ interface InstallOutcome {
   error?: string;
 }
 
+/** Installer flags are fail-closed: a malformed preview must never become a write. */
+function validateInstallerFlags(args: ParsedArgs, booleans: string[], values: string[]): void {
+  for (const name of args.flags.keys()) {
+    if (!booleans.includes(name) && !values.includes(name)) fail(`unknown option --${name}`);
+  }
+  for (const name of booleans) {
+    if (args.flags.has(name) && args.flags.get(name) !== true) {
+      fail(`--${name} does not take a value`);
+    }
+  }
+  for (const name of values) {
+    if (args.flags.has(name) && !flagString(args.flags, name)?.trim()) {
+      fail(`--${name} requires a value`);
+    }
+  }
+}
+
 function installCommand(args: ParsedArgs): void {
+  validateInstallerFlags(args, ["dry-run", "create", "force", "project", "core-tools"], ["target", "db", "audit-log"]);
+  if (args.positionals.length > 1 || (args.flags.has("target") && args.positionals.length > 0)) {
+    fail("provide exactly one install target, either positionally or with --target");
+  }
   const targetSpec = flagString(args.flags, "target") ?? args.positionals[0] ?? "all";
   const create = args.flags.get("create") === true;
   const force = args.flags.get("force") === true;
   const dryRun = args.flags.get("dry-run") === true;
   const auditPath = flagString(args.flags, "audit-log");
   if (args.flags.has("audit-log") && !auditPath?.trim()) fail("--audit-log requires a JSON Lines file path");
-  const audit = !dryRun && auditPath ? createInstallAudit(auditPath, () => {
+  // Constructing the audit writer only validates its path; it does not create the log.
+  const audit = auditPath ? createInstallAudit(auditPath, () => {
     warn("Could not finish a configuration audit event. Inspect the configuration and audit log before retrying.");
     process.exitCode = 1;
   }) : undefined;
-  const audited = (target: string, path: string, write: () => WriteResult) => audit ? audit(target, path, write) : write();
+  const audited = (target: string, path: string, write: () => WriteResult) => !dryRun && audit ? audit(target, path, write) : write();
 
   const normalised = normaliseAgentId(targetSpec);
   if (normalised === null) {
@@ -322,11 +344,6 @@ function installCommand(args: ParsedArgs): void {
 
   for (const agent of selected) {
     try {
-      if (dryRun) {
-        outcomes.push({ agent, result: null });
-        continue;
-      }
-
       // `--create` means "write the config even though I have not launched the agent yet".
       //
       // It does NOT mean "create a whole installation tree for an agent the user does not
@@ -360,7 +377,7 @@ function installCommand(args: ParsedArgs): void {
           continue;
         }
 
-        ensureParentDirectory(agent.configPath);
+        if (!dryRun) ensureParentDirectory(agent.configPath);
       }
 
       const result = audited(agent.definition.id, agent.configPath, () => writeAgentConfig(
@@ -369,7 +386,7 @@ function installCommand(args: ParsedArgs): void {
           ...entry,
           nativeCopilot: agent.definition.nativeCopilot,
           nativeCline: agent.definition.id === "cline" && agent.matchedIndex <= 0,
-        }, { create },
+        }, { create, preview: dryRun },
       ));
 
       outcomes.push({ agent, result });
@@ -388,17 +405,14 @@ function installCommand(args: ParsedArgs): void {
   // only option that can be committed alongside the code.
   if (args.flags.get("project") === true) {
     const projectPath = projectMcpJsonPath();
-    if (dryRun) {
-      line(dim(`  project config: ${projectPath}`));
-    } else {
-      try {
-        const projectEntry = { ...entry, nativeCopilot: normalised === "copilot" };
-        const result = audited("project", projectPath, () => writeAgentConfig(projectPath, "json", SERVER_NAME, projectEntry, { create: true }));
-        line(`  ${result.changed ? green("✓") : dim("·")} .mcp.json ${result.action} ${dim(projectPath)}`);
-      } catch (error) {
-        warn(`.mcp.json not written: ${error instanceof Error ? error.message : String(error)}`);
-        process.exitCode = 1;
-      }
+    try {
+      const projectEntry = { ...entry, nativeCopilot: normalised === "copilot" };
+      const result = audited("project", projectPath, () => writeAgentConfig(projectPath, "json", SERVER_NAME, projectEntry, { create: true, preview: dryRun }));
+      const status = dryRun ? previewAction(result.action) : result.action;
+      line(`  ${dryRun ? dim("·") : result.changed ? green("✓") : dim("·")} .mcp.json ${status} ${dim(projectPath)}`);
+    } catch (error) {
+      warn(`${dryRun ? "project config preview failed" : ".mcp.json not written"}: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
     }
     line();
   }
@@ -426,6 +440,8 @@ function installCommand(args: ParsedArgs): void {
     process.exitCode = 1;
   }
 
+  if (dryRun) return;
+
   if (configured === 0 && unchanged === 0 && skipped > 0) {
     line(yellow("No agent was configured."));
     if (!create) line(dim("  Use --target <agent> --create to add a missing config in an existing directory."));
@@ -451,6 +467,11 @@ function installCommand(args: ParsedArgs): void {
   }
 }
 
+function previewAction(action: WriteResult["action"]): string {
+  return action === "created" ? "would create" : action === "updated" ? "would update" :
+    action === "unchanged" ? "would leave unchanged" : "would skip";
+}
+
 function printInstallTable(
   outcomes: InstallOutcome[],
   context: { create: boolean; dryRun: boolean; selected: AgentId | "all" }
@@ -465,10 +486,9 @@ function printInstallTable(
       continue;
     }
 
-    if (result === null) {
-      // Dry run.
-      const state = agent.existed ? "would update" : context.create ? "would create" : "would skip";
-      rows.push({ agent: label, status: dim(state), path: agent.configPath, note: "" });
+    if (result === null) continue;
+    if (context.dryRun) {
+      rows.push({ agent: label, status: dim(previewAction(result.action)), path: result.path, note: result.notes[0] ?? "" });
       continue;
     }
 
@@ -524,6 +544,8 @@ function stripAnsi(text: string): string {
 // ---------------------------------------------------------------------------- init-rules
 
 function initRulesCommand(args: ParsedArgs): void {
+  validateInstallerFlags(args, ["dry-run"], ["file"]);
+  if (args.positionals.length > 0) fail("unexpected positional arguments for init-rules");
   const dryRun = args.flags.get("dry-run") === true;
   const only = flagString(args.flags, "file");
   const cwd = process.cwd();
@@ -557,6 +579,7 @@ function initRulesCommand(args: ParsedArgs): void {
       results.push({ label: file.path, result });
     } catch (error) {
       warn(`${file.path} not written: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
     }
   }
 
@@ -1283,7 +1306,7 @@ async function syncSnapshotCommand(args: ParsedArgs): Promise<void> {
 }
 
 async function databaseCommand(args: ParsedArgs): Promise<void> {
-  const { inspectDatabase, checkpointDatabase, copyDatabase, importCollisions } = await import("../storage/maintenance.js");
+  const { inspectDatabase, checkpointDatabase, copyDatabase, importCollisionDetails } = await import("../storage/maintenance.js");
   const override = flagString(args.flags, "db");
   if (args.flags.has("db") && !override?.trim()) fail("--db requires a path");
   const database = resolvedDbPath(args.flags);
@@ -1517,8 +1540,12 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
     }
 
     if (args.flags.has("dry-run")) {
-      const plan = planImport(document, importCollisions(database, document));
-      line(JSON.stringify({ ...plan, ...conversion, dry_run: true }, null, 2));
+      const { collisions, blocked } = importCollisionDetails(database, document);
+      const plan = planImport(document, collisions);
+      // Keep `edges` as the input total for compatibility. Separately show
+      // edges that can actually be imported and IDs that even --replace cannot restore.
+      const importableEdges = document.edges.filter(({ from, to }) => !blocked.has(from) && !blocked.has(to)).length;
+      line(JSON.stringify({ ...plan, importableEdges, unreplaceable: [...blocked], ...conversion, dry_run: true }, null, 2));
       return;
     }
 
@@ -1530,7 +1557,7 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
         return;
       }
       line(
-        `imported ${report.inserted} facts (${report.skipped} skipped as existing) and ${report.edges} edges`,
+        `imported ${report.inserted} facts (${report.skipped} skipped as existing or reserved) and ${report.edges} edges`,
       );
     } finally {
       service.close();
@@ -1672,6 +1699,11 @@ function helpCommand(): void {
 
 export async function run(argv: string[]): Promise<void> {
   const args = parseArgs(argv);
+  if (["install", "init-rules", "init"].includes(args.command) &&
+      (args.flags.get("help") === true || args.flags.get("h") === true)) {
+    helpCommand();
+    return;
+  }
 
   switch (args.command) {
     case "install":

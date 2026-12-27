@@ -29,7 +29,7 @@ import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { lexicalTokens } from "../engine/text.js";
 
-function ftsContent(content: string): string {
+export function ftsContent(content: string): string {
   // Preserve English FTS length and stemming. Separate Han characters before unicode61
   // sees them, so it can match the same units used by lexicalTokens.
   return content.normalize("NFKC").replace(/\p{Script=Han}/gu, (char) => ` ${char} `);

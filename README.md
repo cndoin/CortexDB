@@ -269,79 +269,51 @@ flowchart TB
 
 ## Benchmark
 
-Six systems, one corpus, one grader, **two fairness tiers**. Run with `npm run benchmark`.
+Six systems share a fixed-seed synthetic corpus, query set and grader, separated into two fairness tiers. The tables below are transcribed from the **same historical** [BENCHMARK_RESULTS.json](BENCHMARK_RESULTS.json) run at `2026-12-09T22:05:13.869Z` (not a new run on this revision); see the [rendered report](BENCHMARK_RESULTS.md) and its per-query evidence. That historical JSON did not capture machine/commit/model-file hashes. New runs record provenance.
 
-**Corpus:** 6,820 facts · 250 four-stage chains · 250 five-hop evolution chains · 1,950 edges · 5,000 distractors · **510 queries** (100 update, 200 multi-hop, 60 guardrail, 100 two-hop migration, 50 five-hop migration), deterministic under seed `0x5eed1234`.
+**Corpus:** 6,820 facts, 300 overwrite/evolution chains (mixed lengths), 1,950 edges, 5,000 distractors and 510 queries under seed `0x5eed1234`. Query counts are fixed, and the generator validates grading references and lexical separation.
 
-**Embeddings:** real neural vectors, not TF-IDF. `Xenova/all-MiniLM-L6-v2` runs locally through ONNX (quantized, 384 dimensions, ~22 MB, no API key, no network after first download). Vectors are cached in SQLite as Float32 blobs keyed by a content hash, so a re-run reuses them. The benchmark prints which embedder produced its numbers, and a run without the model says `SPARSE TF-IDF` rather than quietly presenting sparse numbers as neural.
+**Embedding mode of this run:** `Xenova/all-MiniLM-L6-v2@q8` (real neural vectors, not TF-IDF). Use `npm run benchmark -- --local-neural --output-dir data/benchmarks` to require an available local model without remote download or fallback. For an offline sparse-only test, use `npm run benchmark -- --no-neural --output-dir data/benchmarks`. Do not compare their results as if they were one run.
 
-The 20 guardrail rules are stated early and buried under **5,000 later turns spanning 83 hours** of corpus time — a checked property of the timeline, not of the source order. An earlier version emitted the rules first and then the distractors, so nothing followed them and the decay term never had to work; the rule text was fine and the test was empty.
+### Tier A — shared invalidation knowledge
 
-Query counts are fixed, not incidental. An earlier version had **6** multi-hop queries, where one unlucky case moves the mean by 17 points. That is not a measurement. The corpus now validates its own invariants at generation time — unique answer per query, genuine zero lexical overlap on multi-hop chains, guarded burial, unique generated terms, and a minimum sample size per kind — and **throws** rather than producing a corpus whose grader is wrong.
+All systems have invalidation filtering; the comparison probes graph traversal and temporal redirects on this corpus. It does not establish superiority on external tasks.
 
-### Tier A — the fair comparison
+| System | R@5 | R@10 | NDCG@10 | MRR | Labelled stale leak | Labelled stale share | Hijack | p50 ms | p99 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | 0.00% | 0.00% | 10.78 | 13.81 |
+| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | 0.00% | 0.00% | 6.21 | 8.72 |
+| Static-Graph-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | 0.00% | 0.00% | 16.88 | 20.83 |
+| TC-SynPPR | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | 0.00% | 0.00% | 3.76 | 5.56 |
 
-Every system here knows about `invalidated_at` and refuses to return a superseded fact. The question: *given that everyone filters dead rows, does the graph traversal and the `REPLACED_BY` redirect add anything?* Denying the baselines that filter would manufacture a win rather than demonstrate one.
+### Tier B — unfiltered measurement (not a fair contest)
 
-| System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Hijack | p50 | p99 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 10.78 | 13.81 |
-| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 10.78 | 13.81 |
-| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.21 | 8.72 |
-| Static-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 15.09 | 20.98 |
-| **TC-SynPPR** | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | **0.00%** | **4.71** | 6.79 |
-**Why Recall@10 reads 95.69% here and 96.67% in earlier releases.** Fixed in this build: a query whose
-text matched nothing returned EVERY fact in the corpus, because a personalised PageRank with an empty seed spreads its mass
-uniformly. Six of the 510 benchmark queries (1.18%) have no lexical seed — all of them open-ended judgement questions such as
-"Is an unfiltered update on prod acceptable here?" — and they were "answered" by dumping all 6,820 facts and letting the
-guardrail boost float the rule into the top ten. That is a full-table dump, not retrieval, and removing it costs 0.98 points
-of recall. The guardrail still reaches the agent, because it is injected into the compiled context rather than into the
-ranking; `tests/abstention.test.ts` asserts both halves — that a no-match query abstains, and that the rule is nonetheless
-present in the context.
+These systems have no invalidation filtering. Their rows are a measurement of the effect of missing temporal state, not a competitive win.
 
-`Static-Graph-PPR-Filtered` deliberately keeps **identical** text representation and damping — only the temporal layer and the redirect are absent. Degrading it would make the comparison meaningless.
+| System | R@5 | R@10 | NDCG@10 | MRR | Labelled stale leak | Labelled stale share | Hijack | p50 ms | p99 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | 8.06% | 0.00% | 3.29 | 4.42 |
+| Standard-Dense-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | 7.98% | 0.00% | 6.50 | 9.19 |
 
-**`Hijack` is the metric that stops "raise guardrail recall" from being free.** It counts how often a guardrail rule takes the **top rank** on a query that was not about rules. Zero is the only acceptable value, and it is measured rather than asserted.
-
-### Tier B — the real-world default (not a fair fight)
-
-No bi-temporal state at all: rows are appended and nothing knows the old version died. This tier exists to **quantify** what staleness costs, because with Tier A alone every system leaks 0% and the metric is decorative.
-
-| System | R@5 | R@10 | NDCG@10 | MRR | Stale leak | Stale share | p50 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | **0.00%** | 3.29 | 4.42 |
-| Standard-Dense-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | **0.00%** | 6.50 | 9.19 |
-
-**An unfiltered store returns a superseded fact for one query in three.** Its NDCG collapses to ~26–29% because dead rows occupy the top slots and the live answer gets pushed down. Reported as a *measurement, not a victory* — beating a system that cannot see invalidation proves nothing about the algorithm.
+Labelled stale leak is the mean fraction of each query's known stale answer set returned; queries with no stale labels count as zero. Labelled stale share is the mean fraction of the returned window matching those labels. Neither is the share of queries with *any* invalidated row in the corpus. New reports separately record that latter metric; it was not captured by the historical report.
 
 ### By query kind (Recall@10)
 
-| System | update<br/>n=100 | multihop<br/>n=200 | migration<br/>old vocab<br/>n=50 | migration<br/>control<br/>n=50 | **5-hop<br/>n=50** | guardrail<br/>n=60 |
+| System | Update (100) | Multi-hop (200) | Old vocab (50) | New vocab (50) | Deep migration (50) | Guardrail (60) |
 |---|---:|---:|---:|---:|---:|---:|
-| BM25-Filtered | 43.53% | 46.08% | 40.96% | 0.394 | 0.00% | **0.00%** | 10.78 | 13.81 |
-| Dense-Neural-Filtered | 39.41% | 42.75% | 36.96% | 0.351 | 0.00% | **0.00%** | 6.21 | 8.72 |
-| Static-Graph-PPR-Filtered | 83.73% | 86.27% | 65.17% | 0.583 | 0.00% | **0.00%** | 16.88 | 20.83 |
-| **TC-SynPPR** | 95.10% | 95.69% | 70.09% | 0.616 | 0.00% | **0.00%** | **4.71** | 6.79 |
-| BM25-Unfiltered | 40.39% | 43.73% | 28.74% | 0.240 | 32.40% | **0.00%** | 3.29 | 4.42 |
-| Standard-Dense-RAG-Unfiltered | 35.69% | 40.00% | 25.89% | 0.213 | 28.92% | **0.00%** | 6.50 | 9.19 |
+| BM25-Filtered | 100.00% | 0.00% | 0.00% | 100.00% | 80.00% | 75.00% |
+| Dense-Neural-Filtered | 100.00% | 0.00% | 4.00% | 98.00% | 34.00% | 83.33% |
+| Static-Graph-PPR-Filtered | 100.00% | 75.00% | 100.00% | 100.00% | 98.00% | 68.33% |
+| TC-SynPPR | 100.00% | 99.50% | 98.00% | 100.00% | 100.00% | 66.67% |
+| BM25-Unfiltered | 100.00% | 0.00% | 0.00% | 100.00% | 58.00% | 73.33% |
+| Standard-Dense-RAG-Unfiltered | 99.00% | 0.00% | 0.00% | 94.00% | 18.00% | 81.67% |
 
-**The five-hop column is the one the two-hop migration could not produce.** A two-hop rename is handled correctly by a plain "blank the dead row" transition matrix, so both graph systems scored 100% and the redirect proved nothing. A five-hop chain changes that: the mass has to survive four intermediate invalidations, and each deprecated node also links to a plausible but abandoned branch, so a walker that follows *any* outbound edge from a dead node lands on the wrong terminus. Static-PPR gets 98% (it loses one chain to the branch); TC-SynPPR gets 100%. **That is the clean separation, and it is reported as its own query kind so a regression shows up by name instead of being averaged away.**
+### Where CortexDB loses and what the benchmark does not establish
 
-The **two-hop migration split** is still reported because it separates the graph systems from the lexical ones:
-
-- **old vocab** names *only retired words*. The live answer contains none of them, so it is lexically unreachable — BM25 gets 18%, the dense baseline 6%, both unfiltered stores 0%. Only a system that follows `REPLACED_BY` from the dead vocabulary reaches it.
-- **control** asks the same question in the *new* words. Everyone scores 100%. Reporting a single combined "migration" number would let that control success hide the real failure.
-
-### Where CortexDB loses
-
-Stated plainly, because a benchmark that only reports wins is marketing:
-
-- **Latency: this is now the fastest filtered system at p50.** Measured: 3.76 ms at p50 versus 10.78 ms for BM25 and 6.21 ms for the dense baseline; at p99 it is 5.56 ms versus 13.92 ms and 9.35 ms. The dense baseline still wins the tail, because a sparse cosine is one lookup while a PageRank walk is 20 sparse matrix-vector products plus a neural encode. Inherent: a sparse cosine is one lookup, a PageRank walk is 20 sparse matrix-vector products plus a neural encode. This would matter for a high-QPS autocomplete; an agent's memory is called a handful of times per task. After the profiling work below it is no longer the 3× gap it was, but it is not gone.
-- **Guardrail recall loses to Dense-Neural-Filtered**, 75.0% vs **83.3%** over 60 queries. It ties BM25 at 75.0%. RRF fusion genuinely recovers 5 of 60 queries the graph ranking misses (63.3% → 71.7% with fusion on versus off) and the hijack rate stays at 0.00%, but that is still 8.3 points behind a sparse cosine that matches rule vocabulary directly. Guardrail queries are paraphrases of short imperative rules, which is the case where exact-token matching is simply the right tool and a graph walk is not.
-- **The unfiltered dense baseline also beats TC-SynPPR on guardrails** (81.7% vs 75.0%), which is the same effect from the other direction: rule text is lexically distinctive, so any similarity model over raw text does well. This is reported as the loss it is.
-- **Two-hop migration old-vocab is a LOSS against Static-Graph-PPR**, 98.0% vs 100.0%. The blank-transition-row baseline already routes correctly on the two-hop case, so this corpus does not separate the two graph systems there — and TC-SynPPR gives up two points rather than tying. It is the five-hop chains that separate them, and on those TC-SynPPR wins 100% to 98%.
-- **NDCG@10 of 70.09% is only 5.3 points above Static-PPR** despite 9.4 points of recall advantage: the walk finds the right fact, but intermediates on the chain carry real mass too, so it often sits at position 2 or 3. Reported, not smoothed.
-- **The neural encoder does not help multi-hop, and the diagnostics say why.** The correct root-cause fact ranks ~1,504th of 1,820 by neural similarity to the symptom question — it is semantically unlike the symptom by construction, because "no shared vocabulary" also means "no shared meaning" to a sentence encoder. Multi-hop is reached by *walking edges*, not by embedding similarity. The encoder earns its place on migration and guardrail wording, not here.
+- On guardrails, TC-SynPPR reaches 66.67%, behind Dense-Neural-Filtered (83.33%) and BM25-Filtered (75.00%).
+- On two-stage migration using old vocabulary, TC-SynPPR reaches 98%, behind Static-Graph-PPR-Filtered (100%). On five-stage chains it reaches 100% versus 98% for Static-Graph-PPR-Filtered.
+- NDCG@10 is 70.09% versus 65.17% for Static-Graph-PPR-Filtered, a 4.92-point difference. Finding an answer within ten hits does not imply it ranks first.
+- The recorded latency values are specific to the historical run, not a future latency guarantee. No external-task, production-scale or hardware-independent performance claim follows from this synthetic experiment.
 
 ## Quick start from source
 
@@ -361,6 +333,8 @@ to write MCP configuration for the detected agents.
 
 For an installed npm package, `cortexdb init-rules` adds the memory instructions
 to the current project. From the source checkout, use `node dist/cli.js init-rules`.
+
+**Try the core memory behavior first:** [run the disposable temporal recovery demo](examples/README.md). It verifies correction, restart, idempotent retry, and both current and historical results through the compiled CLI and Python SDK, without touching your memory database.
 
 For the engine itself:
 
