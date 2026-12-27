@@ -95,6 +95,38 @@ class TestResponseIntegrity(unittest.TestCase):
             with self.subTest(body=body):
                 self.assert_unknown_write(body, reason="non-json")
 
+    def test_overflowed_json_number_is_not_a_write_receipt(self):
+        # parse_constant only rejects literal NaN/Infinity; a valid JSON
+        # exponent outside the finite float range also becomes infinity.
+        for number in (b"1e309", b"-1e309"):
+            with self.subTest(number=number):
+                self.assert_unknown_write(
+                    b'{"result":{"id":"synthetic","value":' + number + b'}}',
+                    reason="non-finite")
+        with response_server(b'{"result":{"value":1.25e-3}}') as (client, received):
+            self.assertEqual(client.write("synthetic"), {"value": 0.00125})
+            self.assertEqual(len(received), 1)
+
+    def test_excessive_json_nesting_is_typed_and_preserves_known_http_status(self):
+        # A bounded 20 KiB synthetic document is enough to hit CPython's
+        # parser nesting guard. A runtime that can parse it need not reject it.
+        depth = 10000
+        nested = b"[" * depth + b"0" + b"]" * depth
+        try:
+            json.loads(nested)
+        except RecursionError:
+            pass
+        else:
+            self.skipTest("this runtime accepts the bounded nested document")
+        self.assert_unknown_write(b'{"result":' + nested + b'}', reason="json")
+        with response_server(b'{"nested":' + nested + b'}', status=400) as (client, received):
+            with self.assertRaises(CortexDBError) as caught:
+                client.search("synthetic")
+            self.assertEqual(caught.exception.status, 400)
+            self.assertEqual(len(received), 1)
+        self.assert_rate_limit(b'{"nested":' + nested + b'}',
+                               {"Retry-After":"2", "X-RateLimit-Limit":"3"}, 2000, 3)
+
     def test_non_object_success_response_has_typed_error(self):
         for body in (b"null", b"[]", b"true", b'"unexpected"'):
             with self.subTest(body=body):

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import re
 import urllib.error
 import urllib.request
@@ -71,6 +72,16 @@ def _reject_json_constant(token: str) -> None:
     # Python accepts these non-standard values by default, unlike JSON.parse
     # on the CortexDB REST server.
     raise ValueError("non-JSON numeric constant")
+
+
+def _finite_json_float(token: str) -> float:
+    # parse_constant rejects literal NaN/Infinity, but the ordinary JSON
+    # token 1e309 also decodes as infinity in Python. The REST server's
+    # JSON.stringify writer cannot emit such a non-finite number.
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
 
 
 # The REST server uses JavaScript numbers. Values beyond its exact integer
@@ -167,9 +178,9 @@ class Client:
                 raw = "could not read the HTTP error response"
             try:
                 parsed = json.loads(raw)
-            except ValueError:
-                # Includes oversized decimal integers rejected by Python's
-                # JSON parser as well as malformed JSON.
+            except (ValueError, RecursionError):
+                # Includes oversized integers and excessively nested JSON.
+                # A response parser failure must not hide the HTTP status.
                 parsed = None
             message = parsed.get("error", raw) if isinstance(parsed, dict) else raw
 
@@ -212,10 +223,13 @@ class Client:
         except UnicodeDecodeError:
             raise _unknown_outcome("server returned invalid UTF-8") from None
         try:
-            parsed = json.loads(raw, parse_constant=_reject_json_constant)
+            parsed = json.loads(raw, parse_constant=_reject_json_constant,
+                                parse_float=_finite_json_float)
+        except RecursionError:
+            raise _unknown_outcome("server JSON response exceeded parser nesting limit") from None
         except ValueError:
             # Avoid echoing a broken response that could contain memory content.
-            raise _unknown_outcome("server returned non-JSON") from None
+            raise _unknown_outcome("server returned non-JSON or a non-finite number") from None
         # REST uses 200 + {result: ...} and /health uses {ok: true, ...}.
         # A wrapped result (even null) or an older unwrapped object keeps its
         # existing behavior; a bare null, array or scalar is not a receipt.

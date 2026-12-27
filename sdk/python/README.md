@@ -114,7 +114,10 @@ A status 0 does not prove the request was never executed: a write may already
 have landed when its response is lost. The SDK does not retry automatically.
 Retry reads when appropriate; check the server state or use an explicitly
 idempotent operation before resending a mutation. Malformed HTTP success
-responses are reported as errors, not successful writes.
+responses are reported as errors, not successful writes. JSON numbers that
+decode to non-finite floats (including overflowing exponents) and responses
+that exceed the JSON parser's nesting limit are also unusable. A known HTTP
+error status is retained even if the error response cannot be parsed.
 
 ## Tests
 
