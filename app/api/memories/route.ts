@@ -9,7 +9,11 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const service = getService();
 
-  const nodes = service.timeline();
+  // Archive state is a storage/UI concern, distinct from bi-temporal validity. Keep
+  // timeline() and the SDK contract unchanged; fetch archive flags in one query.
+  const archived = new Map((service.store.db.prepare("SELECT id, archived_at FROM memory_nodes WHERE archived_at IS NOT NULL").all() as
+    { id: string; archived_at: string }[]).map(row => [row.id, row.archived_at]));
+  const nodes = service.timeline().map(node => ({ ...node, archived_at: archived.get(node.id) ?? null }));
   const edges = service.store.allEdges();
 
   return NextResponse.json({

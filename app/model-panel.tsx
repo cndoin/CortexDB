@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Locale } from "./i18n";
 
 interface ModelChoice {
@@ -19,28 +19,48 @@ interface ModelStatus {
   cached: Record<string, number>;
 }
 
+function validStatus(value: unknown): value is ModelStatus {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Partial<ModelStatus>;
+  return Array.isArray(data.models) && data.models.every(choice => choice &&
+    [choice.model, choice.dtype, choice.device, choice.key].every(field => typeof field === "string") &&
+    Number.isSafeInteger(choice.dimensions) && choice.dimensions > 0 && typeof choice.available === "boolean") &&
+    (data.activeModel === null || typeof data.activeModel === "string") && typeof data.busy === "boolean" &&
+    !!data.cached && typeof data.cached === "object" && !Array.isArray(data.cached) &&
+    Object.values(data.cached).every(n => Number.isSafeInteger(n) && n >= 0);
+}
+
 export default function ModelPanel({ locale }: { locale: Locale }) {
   const zh = locale === "zh";
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const sequence = useRef(0);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    const attempt = ++sequence.current;
+    setLoading(true);
+    setStatus(null);
+    setError(null);
     try {
       const response = await fetch("/api/models", { cache: "no-store", signal });
       if (!response.ok) throw new Error(zh ? "无法读取模型状态。" : "Could not read model status.");
-      setStatus(await response.json());
-      setError(null);
+      const data: unknown = await response.json();
+      if (!validStatus(data)) throw new Error(zh ? "模型状态格式无效。" : "Invalid model status response.");
+      if (!signal?.aborted && sequence.current === attempt) setStatus(data);
     } catch (failure) {
-      if (!signal?.aborted) setError(failure instanceof Error ? failure.message : String(failure));
+      if (!signal?.aborted && sequence.current === attempt) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (!signal?.aborted && sequence.current === attempt) setLoading(false);
     }
   }, [zh]);
 
   useEffect(() => {
     const controller = new AbortController();
     void refresh(controller.signal);
-    return () => controller.abort();
+    return () => { controller.abort(); sequence.current++; };
   }, [refresh]);
 
   const selected = status?.models.find(({ key }) => key === selection)
@@ -48,6 +68,7 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
     ?? status?.models[0];
 
   async function change(action: "enable" | "disable") {
+    if (busy || loading || !status || status.busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -57,10 +78,13 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
         body: JSON.stringify({ action, model: selected?.model, dtype: selected?.dtype }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error);
-      setStatus(result as ModelStatus);
+      if (!response.ok) throw new Error(typeof result?.error === "string" ? result.error : "Model change failed.");
+      if (!validStatus(result)) throw new Error("Invalid model status response.");
+      setStatus(result);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setStatus(null);
+      const message = failure instanceof Error ? failure.message : String(failure);
+      setError(message + (zh ? " 当前模型状态未知，请刷新确认后再操作。" : " Current model state is unknown; refresh before retrying."));
     } finally {
       setBusy(false);
     }
@@ -69,10 +93,15 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
   const button = "rounded border border-line px-3 py-2 text-sm disabled:opacity-50";
   return (
     <section data-testid="model-panel" className="rounded-lg border border-line bg-panel p-5 space-y-3">
-      <h2 className="font-semibold">{zh ? "本地向量模型" : "Local embedding model"}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">{zh ? "本地向量模型" : "Local embedding model"}</h2>
+        <button type="button" className={button} disabled={busy || loading} onClick={() => void refresh()}>{zh ? "刷新状态" : "Refresh status"}</button>
+      </div>
       <p className="text-sm text-muted">{zh
         ? "启用后，本次 Inspector 进程使用本地模型执行检索。首次启用会生成缓存，服务器重启后需重新启用。"
         : "Enabling uses the local model for Inspector retrieval in this server process. The first run builds the cache. Enable again after restarting the server."}</p>
+      {loading && <p role="status" className="text-sm text-muted">{zh ? "正在读取模型状态…" : "Loading model status…"}</p>}
+      {status && !selected && <p className="text-sm text-muted">{zh ? "没有可选的本地模型。" : "No local model choices reported."}</p>}
       {status && selected && <>
         <label className="grid gap-1 text-sm">
           {zh ? "选择本地模型" : "Select local model"}
@@ -102,7 +131,6 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
           {status.activeModel && <button className={button} disabled={busy || status.busy} onClick={() => void change("disable")}>
             {zh ? "停用神经模型" : "Disable neural model"}
           </button>}
-          <button className={button} disabled={busy} onClick={() => void refresh()}>{zh ? "刷新状态" : "Refresh status"}</button>
         </div>
       </>}
       {error && <p role="alert" className="text-sm text-red-500">{error}</p>}

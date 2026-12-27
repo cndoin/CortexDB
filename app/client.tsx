@@ -19,6 +19,9 @@ import {
   Play,
   GitCompareArrows,
   Settings,
+  LayoutDashboard,
+  Menu,
+  ChevronDown,
 } from "lucide-react";
 
 import { localeOf, otherLocale, stringsFor, type Locale } from "./i18n.js";
@@ -31,6 +34,9 @@ import DatabaseStatusPanel from "./database-status-panel";
 import TokenUsagePanel from "./token-usage-panel";
 import CandidateReviewPanel from "./candidate-review-panel";
 import GraphExplorer from "./graph-explorer";
+import { comparisonBounds, validComparison, validConflictReport, validDirectory, validRules, validVerification, verifyDraftError } from "./lib/inspection-result";
+import OverviewPanel from "./overview-panel";
+import BenchmarkPanel from "./benchmark-panel";
 
 /** Short local time for a timeline label: date plus minute, no seconds. */
 function shortTime(iso: string): string {
@@ -44,7 +50,7 @@ function shortTime(iso: string): string {
   });
 }
 
-type Tab = "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff" | "comparison" | "management";
+type Tab = "overview" | "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff" | "comparison" | "management";
 type ManagementTab = "portability" | "policies" | "models" | "tokens" | "database" | "candidates";
 
 interface RollbackPreview {
@@ -58,7 +64,12 @@ interface MemoryNode {
   id: string;
   content: string;
   valid_from: string;
+  valid_to: string | null;
+  recorded_at: string;
   invalidated_at: string | null;
+  archived_at: string | null;
+  current: boolean;
+  future: boolean;
   topic: string;
   is_guardrail: boolean;
   activity: number;
@@ -129,52 +140,6 @@ interface CompileResult {
   deduplicated: string[];
 }
 
-interface BenchKindEntry {
-  recall_at_5: number;
-  recall_at_10: number;
-  ndcg_at_10: number;
-  mrr: number;
-  stale_leakage_pct: number;
-  count: number;
-}
-
-interface BenchSystem {
-  name: string;
-  description: string;
-  tier: "fair" | "unfiltered" | "ours";
-  recall_at_5: number;
-  recall_at_10: number;
-  ndcg_at_10: number;
-  mrr: number;
-  stale_leakage_pct: number;
-  stale_share_of_window_pct: number;
-  /** A rule taking the top rank on a non-guardrail query. Zero is the only acceptable value. */
-  guardrail_hijack_rate_pct: number;
-  mean_ms: number;
-  p50_ms: number;
-  p95_ms: number;
-  p99_ms: number;
-  by_kind: Record<string, BenchKindEntry>;
-}
-
-interface VerdictEntry {
-  tier: "fair" | "unfiltered" | "all";
-  metric: string;
-  winner: string;
-  margin_vs_next: number;
-  outcome: "win" | "tie" | "loss";
-  beats_all_baselines: boolean;
-}
-
-interface BenchPayload {
-  available: boolean;
-  message?: string;
-  corpus?: Record<string, unknown>;
-  cutoffs?: { shallow: number; primary: number };
-  systems?: BenchSystem[];
-  verdict?: VerdictEntry[];
-}
-
 const EDGE_COLOR: Record<string, string> = {
   CAUSED_BY: "text-blue-400",
   SUPPORTS: "text-emerald-400",
@@ -211,6 +176,10 @@ export default function Inspector() {
     }[]
   >([]);
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const verifyRequest = useRef(0);
+  const verifyLibraryRequest = useRef(0);
+  const [verifyLibraryState, setVerifyLibraryState] = useState<"loading" | "ready" | "error">("loading");
+  const clearVerification = () => { verifyRequest.current++; setVerifyResult(null); setVerifyBusy(false); };
 
   // Version diff state (module 19). Both bounds start empty so the route applies its own defaults; a hardcoded
   // range here would silently disagree with the server about what "last week" means.
@@ -241,38 +210,39 @@ export default function Inspector() {
   const [diffBefore, setDiffBefore] = useState("");
   const [diffAfter, setDiffAfter] = useState("");
   const [diffBusy, setDiffBusy] = useState(false);
+  const diffRequest = useRef(0);
+  const clearComparison = () => { diffRequest.current++; setDiffResult(null); setDiffBusy(false); };
   const [diffResult, setDiffResult] = useState<DiffResult | null>(null);
 
   const runDiff = useCallback(async () => {
     if (diffBusy) return;
+    const request = ++diffRequest.current;
     setDiffBusy(true);
     setDiffResult(null);
     setError(null);
     try {
-      const params = new URLSearchParams();
-      // A datetime-local input yields "2026-06-01T12:00" with no zone. `new Date()` parses that as LOCAL time,
-      // which is what the user picked, so converting through Date is the correct reading rather than an accident.
-      if (diffBefore !== "") params.set("before", new Date(diffBefore).toISOString());
-      if (diffAfter !== "") params.set("after", new Date(diffAfter).toISOString());
+      const params = comparisonBounds(diffBefore, diffAfter);
       const response = await fetch(`/api/diff?${params.toString()}`, { cache: "no-store" });
-      const body = (await response.json()) as DiffResult & { error?: string };
-      if (!response.ok || body.error) {
-        setError(body.error ?? "Version comparison failed. Try again.");
-      } else {
-        setDiffResult(body);
-      }
+      const body = await response.json();
+      if (request !== diffRequest.current) return;
+      if (!response.ok || body?.error) throw new Error(body?.error ?? "Version comparison failed. Try again.");
+      if (!validComparison(body, params)) throw new Error("Invalid comparison response. No current result.");
+      setDiffResult(body);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (request === diffRequest.current) setError(cause instanceof Error ? cause.message : "Version comparison failed. Try again.");
     } finally {
-      setDiffBusy(false);
+      if (request === diffRequest.current) setDiffBusy(false);
     }
   }, [diffBefore, diffAfter, diffBusy]);
 
   const runVerify = useCallback(async () => {
-    if (verifyBusy || !verifyAction_.trim()) return;
-    setVerifyBusy(true);
+    if (verifyBusy) return;
+    const request = ++verifyRequest.current;
     setVerifyResult(null);
     setError(null);
+    const invalid = verifyDraftError(verifyAction_, verifyScope);
+    if (invalid) { setError(invalid); return; }
+    setVerifyBusy(true);
     try {
       const response = await fetch("/api/verify", {
         method: "POST",
@@ -283,18 +253,36 @@ export default function Inspector() {
         }),
       });
       const data = await response.json();
-      if (response.ok) {
-        setVerifyResult(data);
-        if (Array.isArray(data.rules)) setVerifyRules(data.rules);
-      } else {
-        setError(data.error ?? "Verification failed. Try again.");
-      }
+      if (request !== verifyRequest.current) return;
+      if (!response.ok) { setError(data?.error ?? "Verification failed. No current verdict. Try again."); return; }
+      if (!validVerification(data, verifyAction_)) throw new Error("Invalid verification response");
+      setVerifyResult(data);
+      verifyLibraryRequest.current++;
+      setVerifyRules(data.rules);
+      setVerifyLibraryState("ready");
     } catch {
-      setError("Verification failed. No current verdict. Try again.");
+      if (request === verifyRequest.current) setError("Verification failed. No current verdict. Try again.");
     } finally {
-      setVerifyBusy(false);
+      if (request === verifyRequest.current) setVerifyBusy(false);
     }
   }, [verifyAction_, verifyScope, verifyBusy]);
+
+  const loadVerifyRules = useCallback(async () => {
+    const request = ++verifyLibraryRequest.current;
+    setVerifyLibraryState("loading");
+    try {
+      const response = await fetch("/api/verify", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok || !validRules(data?.rules)) throw new Error("Rule library unavailable");
+      if (request !== verifyLibraryRequest.current) return;
+      setVerifyRules(data.rules);
+      setVerifyLibraryState("ready");
+    } catch {
+      if (request !== verifyLibraryRequest.current) return;
+      setVerifyRules([]);
+      setVerifyLibraryState("error");
+    }
+  }, []);
 
   const [conflicts, setConflicts] = useState<{
     conflicts: {
@@ -319,13 +307,22 @@ export default function Inspector() {
   const [aliasRows, setAliasRows] = useState("");
   const [scanError, setScanError] = useState("");
   const [directoryRevision, setDirectoryRevision] = useState<number | null>(null);
-  // The editor mounts one render before its initial fetch starts. Keep the
-  // draft locked until a persisted revision has actually been loaded.
-  const aliasesLocked = conflictsBusy || directoryRevision === null || (conflicts === null && !scanError);
+  const [savedAliasRows, setSavedAliasRows] = useState("");
+  const [conflictScanKind, setConflictScanKind] = useState<"saved" | "preview" | null>(null);
+  const conflictRequest = useRef(0);
+  const conflictRequestMode = useRef<"reload" | "preview" | "save" | null>(null);
+  const aliasesDirty = aliasRows !== savedAliasRows;
+  const aliasesLocked = conflictsBusy || directoryRevision === null;
+  const clearConflictScan = () => { conflictRequest.current++; conflictRequestMode.current = null; setConflicts(null); setConflictScanKind(null); setConflictsBusy(false); };
   const loadConflicts = useCallback(async (mode: "reload" | "preview" | "save" = "reload") => {
+    const request = ++conflictRequest.current;
+    conflictRequestMode.current = mode;
+    let saveMayHaveApplied = mode === "save";
     setConflictsBusy(true);
+    setConflicts(null);
+    setConflictScanKind(null);
+    setScanError("");
     try {
-      setScanError("");
       const entities = aliasRows.split(/\r?\n/).filter(row => row.trim()).map(row => {
         const [id, ...aliases] = row.split(/[,，]/).map(name => name.trim());
         return { id, aliases };
@@ -333,30 +330,69 @@ export default function Inspector() {
       const response = await fetch("/api/conflicts", mode !== "reload" ? {
         method: mode === "save" ? "PUT" : "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(mode === "save" ? { entities, revision: directoryRevision } : entities),
-      } : undefined);
+      } : { cache: "no-store" });
+      // A rejected 4xx is distinct from a dropped acknowledgement or 5xx:
+      // the PUT can commit the directory before generating the scan response.
+      if (response.status >= 400 && response.status < 500) saveMayHaveApplied = false;
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Scan failed");
-      if (data.directory) {
-        setDirectoryRevision(data.directory.revision);
-        setAliasRows(data.directory.entities.map((item: { id: string; aliases: string[] }) =>
-          [item.id, ...item.aliases].join(", ")).join("\n"));
+      if (request !== conflictRequest.current) return;
+      if (!response.ok) throw new Error(data?.error || "Scan failed");
+      if (!validConflictReport(data) || (mode !== "preview" && !validDirectory(data.directory))) {
+        throw new Error(mode === "save" ? "Save outcome unknown. Reload saved aliases before trying again." : "Invalid scan response. No current result.");
       }
+      if (mode === "save" && (data.directory.revision < (directoryRevision ?? 0) ||
+          JSON.stringify(data.directory.entities) !== JSON.stringify(entities))) {
+        throw new Error("Save outcome unknown. Reload saved aliases before trying again.");
+      }
+      if (mode !== "preview") {
+        const rows = data.directory.entities.map((item: { id: string; aliases: string[] }) =>
+          [item.id, ...item.aliases].join(", ")).join("\n");
+        setDirectoryRevision(data.directory.revision);
+        setSavedAliasRows(rows);
+        setAliasRows(rows);
+      }
+      setConflictScanKind(mode === "preview" ? "preview" : "saved");
       setConflicts(data);
     } catch (error) {
-      setScanError(error instanceof Error ? error.message : "Scan failed");
-      setConflicts(null);
+      if (request === conflictRequest.current) setScanError(saveMayHaveApplied
+        ? "Save outcome unknown. Reload saved aliases before trying again."
+        : (error instanceof Error ? error.message : "Scan failed"));
     } finally {
-      setConflictsBusy(false);
+      if (request === conflictRequest.current) {
+        conflictRequestMode.current = null;
+        setConflictsBusy(false);
+      }
     }
   }, [aliasRows, directoryRevision]);
+  // Called whenever a successful memory/policy mutation invalidates these read-only views.
+  function invalidateAnalyses() {
+    const interruptedSave = conflictRequestMode.current === "save";
+    clearVerification();
+    clearComparison();
+    clearConflictScan();
+    verifyLibraryRequest.current++;
+    setVerifyRules([]);
+    setVerifyLibraryState("loading");
+    setScanError(interruptedSave ? "Save outcome unknown. Reload saved aliases before trying again." : "");
+  }
   const [tab, setTab] = useState<Tab>("graph");
-  // The locale starts from the browser's own value rather than defaulting to English: a Chinese user opening this page
-  // should not have to find a toggle first. It is read once on mount because a client component cannot read
-  // `navigator` during the server render, and re-reading it on every render would fight the user's choice.
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileNavToggle = useRef<HTMLButtonElement>(null);
+  // The server and first client render agree, then read the user's explicit
+  // preference (or their browser locale) once. Persist only after hydration.
   const [locale, setLocale] = useState<Locale>("en");
+  const [localeReady, setLocaleReady] = useState(false);
   useEffect(() => {
-    setLocale(localeOf(typeof navigator === "undefined" ? undefined : navigator.language));
+    let stored: string | null = null;
+    try { stored = localStorage.getItem("cortexdb.locale"); } catch { /* storage may be disabled */ }
+    setLocale(stored === "en" || stored === "zh" ? stored : localeOf(navigator.language));
+    setLocaleReady(true);
   }, []);
+  useEffect(() => {
+    if (!localeReady) return;
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+    try { localStorage.setItem("cortexdb.locale", locale); } catch { /* preference does not persist */ }
+  }, [locale, localeReady]);
   const t = stringsFor(locale);
 
   // Match the server render during hydration. Browser preferences can change
@@ -397,10 +433,23 @@ export default function Inspector() {
 
   const [query, setQuery] = useState("Where do compliance records get written?");
   const [result, setResult] = useState<RetrieveResult | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pendingQuery, setPendingQuery] = useState<"retrieve" | "compile" | null>(null);
+  const queryRequest = useRef<"retrieve" | "compile" | null>(null);
+  const [retrieveFailed, setRetrieveFailed] = useState(false);
+  const [retrieveInvalidated, setRetrieveInvalidated] = useState(false);
+  const memoryRevision = useRef(0);
 
   const [context, setContext] = useState<CompileResult | null>(null);
-  const [budget, setBudget] = useState(300);
+  const [compiledQuery, setCompiledQuery] = useState("");
+  const [compileFailed, setCompileFailed] = useState(false);
+  const [compileInvalidated, setCompileInvalidated] = useState(false);
+  const copyRequest = useRef(0);
+  const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(null);
+  const [budget, setBudget] = useState("300");
+  const budgetValue = Number(budget);
+  const budgetValid = budget.trim() !== "" && Number.isSafeInteger(budgetValue) && budgetValue > 0;
+  const queryValid = query.trim().length > 0;
+  const contextDraftChanged = context !== null && (query.trim() !== compiledQuery || budgetValue !== context.max_tokens);
   const [managementTab, setManagementTab] = useState<ManagementTab>("portability");
 
   const [commitsState, setCommitsState] = useState<"loading" | "ready" | "error">("loading");
@@ -409,12 +458,12 @@ export default function Inspector() {
   const [rollbackMessage, setRollbackMessage] = useState<string | null>(null);
   const [rollbackPreview, setRollbackPreview] = useState<RollbackPreview | null>(null);
   const [rollbackBusy, setRollbackBusy] = useState(false);
+  const rollbackRequest = useRef(false);
+  const correctionRequest = useRef(false);
   const [correction, setCorrection] = useState<MemoryNode | null>(null);
   const [correctedText, setCorrectedText] = useState("");
   const [correcting, setCorrecting] = useState(false);
   const [corrected, setCorrected] = useState(false);
-
-  const [bench, setBench] = useState<BenchPayload | null>(null);
 
   const loadMemories = useCallback(async () => {
     const request = ++inventoryRequest.current;
@@ -423,7 +472,17 @@ export default function Inspector() {
       const response = await fetch("/api/memories", { cache: "no-store" });
       if (!response.ok) throw new Error("Memory inventory unavailable");
       const data = await response.json();
-      if (!Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.stats ||
+      if (!Array.isArray(data.nodes) || !data.nodes.every((node: MemoryNode) => node && typeof node.id === "string" &&
+          typeof node.content === "string" && typeof node.valid_from === "string" &&
+          (node.valid_to === null || typeof node.valid_to === "string") &&
+          (node.invalidated_at === null || typeof node.invalidated_at === "string") &&
+          typeof node.current === "boolean" && typeof node.future === "boolean" &&
+          typeof node.is_guardrail === "boolean" && Number.isFinite(node.activity) &&
+          (node.archived_at === null || typeof node.archived_at === "string")) ||
+          !Array.isArray(data.edges) || !data.edges.every((edge: Edge) => edge &&
+            Number.isSafeInteger(edge.id) && typeof edge.from === "string" &&
+            typeof edge.to === "string" && typeof edge.kind === "string" && Number.isFinite(edge.weight)) ||
+          !data.stats ||
           !["nodes", "live", "invalidated", "edges", "commits"].every(key =>
             Number.isSafeInteger(data.stats[key]) && data.stats[key] >= 0)) {
         throw new Error("Invalid memory inventory");
@@ -448,7 +507,10 @@ export default function Inspector() {
       const response = await fetch("/api/commits?limit=40", { cache: "no-store" });
       if (!response.ok) throw new Error("Commit history unavailable");
       const data = await response.json();
-      if (!Array.isArray(data.commits)) throw new Error("Invalid commit history");
+      if (!Array.isArray(data.commits) || !data.commits.every((commit: Commit) => commit &&
+          Number.isSafeInteger(commit.id) && typeof commit.hash === "string" &&
+          typeof commit.message === "string" && typeof commit.created_at === "string" &&
+          Number.isSafeInteger(commit.op_count))) throw new Error("Invalid commit history");
       if (request !== commitsRequest.current) return;
       setCommits(data.commits);
       setCommitsState("ready");
@@ -463,99 +525,174 @@ export default function Inspector() {
   useEffect(() => {
     // Loaded on first open rather than on mount: the detector parses every live node, and a
     // visitor who never opens this panel should not pay for it.
-    if (tab === "conflicts" && conflicts === null && !conflictsBusy && !scanError) loadConflicts();
-  }, [tab, conflicts, conflictsBusy, loadConflicts, scanError]);
+    if (tab === "conflicts" && conflicts === null && !conflictsBusy && !scanError && !aliasesDirty) loadConflicts();
+  }, [tab, conflicts, conflictsBusy, loadConflicts, scanError, aliasesDirty]);
+
+  useEffect(() => {
+    if (tab === "verify") void loadVerifyRules();
+  }, [tab, loadVerifyRules]);
 
   useEffect(() => {
     loadMemories();
     loadCommits();
-    fetch("/api/verify", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data.rules)) setVerifyRules(data.rules);
-      })
-      .catch(() => undefined);
-    fetch("/api/benchmark", { cache: "no-store" })
-      .then((r) => r.json())
-      .then(setBench)
-      .catch(() => undefined);
   }, [loadMemories, loadCommits]);
 
   async function runRetrieve() {
-    if (busy) return;
-    setBusy(true);
+    if (queryRequest.current || !queryValid) return;
+    const question = query.trim();
+    const revision = memoryRevision.current;
+    queryRequest.current = "retrieve";
+    setPendingQuery("retrieve");
     setResult(null);
+    setRetrieveFailed(false);
+    setRetrieveInvalidated(false);
     setError(null);
     try {
       const response = await fetch("/api/retrieve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, topK: 10 }),
+        body: JSON.stringify({ query: question, topK: 10 }),
       });
       const data = await response.json();
+      if (revision !== memoryRevision.current) return;
       if (!response.ok) {
-        setError(data.error ?? "retrieval failed");
+        setRetrieveFailed(true);
+        setError(typeof data.error === "string" ? data.error : "Retrieval failed. Try again.");
         return;
       }
-      setResult(data);
+      if (!data || !Number.isFinite(data.residual) || !Number.isFinite(data.iterations) ||
+          !Number.isFinite(data.took_ms) || typeof data.converged !== "boolean" ||
+          !Array.isArray(data.ranked) || !data.ranked.every((entry: Ranked) => entry &&
+            typeof entry.id === "string" && typeof entry.content === "string" &&
+            typeof entry.via === "string" && Number.isFinite(entry.position) &&
+            Number.isFinite(entry.score) && Number.isFinite(entry.rawScore)) ||
+          !Array.isArray(data.frames) || !data.frames.every((frame: Frame) => frame &&
+            Number.isFinite(frame.iteration) && Number.isFinite(frame.residual)) ||
+          !Array.isArray(data.redirects) || !data.redirects.every((item: RetrieveResult["redirects"][number]) => item &&
+            typeof item.from === "string" && typeof item.to === "string" &&
+            typeof item.from_content === "string" && typeof item.to_content === "string" &&
+            Number.isFinite(item.energy)) ||
+          !Array.isArray(data.seeds) || !data.seeds.every((item: RetrieveResult["seeds"][number]) => item &&
+            typeof item.id === "string" && typeof item.content === "string" && Number.isFinite(item.seedScore))) {
+        throw new Error("Invalid retrieval response");
+      }
+      setResult({ ...data, query: question });
     } catch {
+      if (revision !== memoryRevision.current) return;
+      setRetrieveFailed(true);
       setError(isChinese ? "检索失败，请重试。" : "Retrieval failed. Try again.");
     } finally {
-      setBusy(false);
+      queryRequest.current = null;
+      setPendingQuery(null);
     }
   }
 
   async function runCompile() {
-    if (busy) return;
-    setBusy(true);
+    if (queryRequest.current || !queryValid || !budgetValid) return;
+    const question = query.trim();
+    const maxTokens = budgetValue;
+    const revision = memoryRevision.current;
+    queryRequest.current = "compile";
+    setPendingQuery("compile");
     setContext(null);
+    setCompiledQuery("");
+    setCompileFailed(false);
+    setCompileInvalidated(false);
+    copyRequest.current++;
+    setCopyStatus(null);
     setError(null);
     try {
       const response = await fetch("/api/compile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, max_tokens: budget }),
+        body: JSON.stringify({ query: question, max_tokens: maxTokens }),
       });
       const data = await response.json();
+      if (revision !== memoryRevision.current) return;
       if (!response.ok) {
-        setError(data.error ?? "compilation failed");
+        setCompileFailed(true);
+        setError(typeof data.error === "string" ? data.error : "Context compilation failed. Try again.");
         return;
       }
+      if (!data || typeof data.text !== "string" || !Number.isFinite(data.tokens) ||
+          !Number.isFinite(data.max_tokens) || !["estimated", "tokenizer"].includes(data.count_mode) ||
+          !Array.isArray(data.blocks) || !data.blocks.every((block: CompiledBlock) => block &&
+            typeof block.kind === "string" && Number.isFinite(block.tokens) && Array.isArray(block.items) &&
+            block.items.every(item => item && typeof item.id === "string" && typeof item.content === "string")) ||
+          !Array.isArray(data.omitted) || !data.omitted.every((item: CompileResult["omitted"][number]) => item &&
+            typeof item.id === "string" && typeof item.content === "string" &&
+            typeof item.reason === "string") || !Array.isArray(data.deduplicated)) {
+        throw new Error("Invalid compilation response");
+      }
+      setCompiledQuery(question);
       setContext(data);
     } catch {
+      if (revision !== memoryRevision.current) return;
+      setCompileFailed(true);
       setError(isChinese ? "编译上下文失败，请重试。" : "Context compilation failed. Try again.");
     } finally {
-      setBusy(false);
+      queryRequest.current = null;
+      setPendingQuery(null);
+    }
+  }
+
+  async function copyContext() {
+    if (!context?.text || contextDraftChanged) return;
+    const request = ++copyRequest.current;
+    setCopyStatus(null);
+    try {
+      await navigator.clipboard.writeText(context.text);
+      if (request === copyRequest.current) setCopyStatus("copied");
+    } catch {
+      if (request === copyRequest.current) setCopyStatus("failed");
     }
   }
 
   async function doRollback(commitId: number, receipt?: string) {
+    if (rollbackRequest.current) return;
+    rollbackRequest.current = true;
     setRollbackMessage(null);
     setRollbackPreview(null);
     setError(null);
     setRollbackBusy(true);
+    let acceptedMutation = Boolean(receipt);
     try {
       const response = await fetch("/api/commits", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: receipt ? "rollback" : "rollback-preview", commit_id: commitId, receipt }),
       });
+      if (response.status >= 400 && response.status < 500) acceptedMutation = false;
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       if (receipt) {
+        if (!data || !Number.isSafeInteger(data.undone) || data.undone < 0 ||
+            !Number.isSafeInteger(data.ops) || data.ops < 0 || data.rolled_back_to !== commitId) throw new Error("Invalid rollback response");
         setRollbackMessage(isChinese ? `已回滚 ${data.undone} 个提交，逆序执行 ${data.ops} 项操作。` : `Reverted ${data.undone} commit(s), replaying ${data.ops} operation(s) in reverse.`);
         refreshManagementData();
       } else {
+        if (!data || data.commitId !== commitId || typeof data.receipt !== "string" || !/^[a-f0-9]{64}$/i.test(data.receipt) ||
+            !Array.isArray(data.commits) || !data.commits.every((item: RollbackPreview["commits"][number]) => item && Number.isSafeInteger(item.id) && typeof item.message === "string") ||
+            !Array.isArray(data.changes) || !data.changes.every((item: RollbackPreview["changes"][number]) => item && typeof item.target === "string" && typeof item.summary === "string")) {
+          throw new Error(isChinese ? "回滚预览无法读取，请重试。" : "Invalid rollback preview. Try again.");
+        }
         setRollbackPreview(data);
       }
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      if (acceptedMutation) {
+        refreshManagementData();
+        setError(isChinese ? "回滚结果无法核实，正在刷新历史。请确认数据状态后再操作。" : "Rollback outcome unknown. History is refreshing; verify before trying again.");
+      } else {
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
     } finally {
+      rollbackRequest.current = false;
       setRollbackBusy(false);
     }
   }
 
   function beginCorrection(node: MemoryNode) {
+    if (correctionRequest.current || !node.current || node.archived_at !== null || node.is_guardrail) return;
     setError(null);
     setCorrected(false);
     setCorrection(node);
@@ -564,29 +701,59 @@ export default function Inspector() {
   }
 
   async function applyCorrection() {
-    if (!correction) return;
+    if (!correction || correctionRequest.current) return;
+    if (!nodes.some(node => node.id === correction.id && node.current && node.archived_at === null && !node.is_guardrail)) {
+      setCorrection(null);
+      setError(isChinese ? "此记忆已不再是当前记录，请刷新时间线。" : "This memory is no longer current. Refresh the timeline.");
+      return;
+    }
+    correctionRequest.current = true;
     setError(null);
     setCorrecting(true);
+    let acceptedMutation = true;
     try {
       const response = await fetch("/api/memories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "correct", id: correction.id, original: correction.content, content: correctedText }),
       });
+      if (response.status >= 400 && response.status < 500) acceptedMutation = false;
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
+      if (!result || typeof result.id !== "string" || !result.id.trim() || !Array.isArray(result.superseded) ||
+          !result.superseded.includes(correction.id)) throw new Error("Invalid correction response");
       setCorrection(null);
       setCorrected(true);
       refreshManagementData();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      if (acceptedMutation) {
+        setCorrection(null);
+        setCorrected(false);
+        refreshManagementData();
+        setError(isChinese ? "修正结果无法核实，正在刷新时间线。请确认数据状态后再操作。" : "Correction outcome unknown. Timeline is refreshing; verify before trying again.");
+      } else {
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
     } finally {
+      correctionRequest.current = false;
       setCorrecting(false);
     }
   }
 
   const refreshManagementData = () => {
-    setConflicts(null);
+    // Mutation callbacks from correction, rollback, imports and management panels
+    // invalidate both the materialized output and responses already in flight.
+    memoryRevision.current++;
+    copyRequest.current++;
+    setResult(null);
+    setContext(null);
+    setCompiledQuery("");
+    setCopyStatus(null);
+    setRetrieveInvalidated(true);
+    setCompileInvalidated(true);
+    setRetrieveFailed(false);
+    setCompileFailed(false);
+    invalidateAnalyses();
     void loadMemories();
     void loadCommits();
   };
@@ -600,19 +767,66 @@ export default function Inspector() {
     ["database", isChinese ? "数据库状态" : "Database status"],
   ] as const;
 
-  const liveNodes = nodes.filter((node) => node.invalidated_at === null);
-  const deadNodes = nodes.filter((node) => node.invalidated_at !== null);
+  const navigation = [
+    { label: isChinese ? "工作台" : "Workspace", items: [
+      ["overview", isChinese ? "概览" : "Overview", LayoutDashboard],
+      ["graph", t.tabGraph, Network],
+      ["context", t.tabContext, Package],
+      ["comparison", t.tabComparison, Search],
+    ] },
+    { label: isChinese ? "记忆历史" : "Memory history", items: [
+      ["timeline", t.tabTimeline, CircleDot],
+      ["commits", t.tabCommits, GitCommitVertical],
+      ["diff", t.tabDiff, GitCompareArrows],
+      ["conflicts", t.tabConflicts, AlertTriangle],
+    ] },
+    { label: isChinese ? "工具与管理" : "Tools & management", items: [
+      ["verify", t.tabVerify, ShieldCheck],
+      ["benchmark", t.tabBenchmark, BarChart3],
+      ["management", isChinese ? "管理" : "Management", Settings],
+    ] },
+  ] as { label: string; items: [Tab, string, typeof Network][] }[];
+  const pageDescriptions: Record<Tab, [string, string]> = {
+    overview: ["A clear starting point for working with your selected database.", "从当前所选数据库出发，快速找到常用操作。"],
+    graph: ["Explore relationships, retrieve memories and understand their ranking.", "浏览关系、检索记忆，查看排名原因。"],
+    context: ["Compile relevant memories within a token budget.", "在 token 预算内编译相关记忆。"],
+    comparison: ["Run two retrieval strategies against the same query.", "对同一查询比较两种检索策略。"],
+    timeline: ["Inspect memory versions and corrections.", "检查记忆版本与修正记录。"],
+    commits: ["Review recorded changes and preview rollbacks.", "查看已记录的变更与回滚预览。"],
+    diff: ["Compare two moments in memory history.", "对比记忆历史中的两个时间点。"],
+    conflicts: ["Find incompatible facts and review suggested resolutions.", "发现不兼容的事实，审阅处理建议。"],
+    verify: ["Check a proposed action against configured rules; a pass is not a safety proof.", "根据配置规则检查拟执行操作；通过并非安全证明。"],
+    benchmark: ["Review available benchmark measurements and their actual scope.", "查看已有实测基准及其适用范围。"],
+    management: ["Manage imports, policies, models and database status.", "管理导入、策略、模型与数据库状态。"],
+  };
+  const activeGroup = navigation.find(group => group.items.some(([key]) => key === tab))!;
+  const activeLabel = activeGroup.items.find(([key]) => key === tab)![1];
+  const closeMobileNavigation = () => {
+    setMobileNavOpen(false);
+    const toggle = mobileNavToggle.current;
+    if (toggle && toggle.offsetParent !== null) toggle.focus();
+  };
+  const navigate = (destination: Tab) => {
+    setTab(destination);
+    if (mobileNavOpen) closeMobileNavigation();
+  };
+
+  const liveNodes = nodes.filter((node) => node.current && node.archived_at === null);
+  const deadNodes = nodes.filter((node) => node.archived_at === null && node.invalidated_at !== null);
+  const futureNodes = nodes.filter((node) => node.archived_at === null && node.invalidated_at === null && !node.current && node.future);
+  const expiredNodes = nodes.filter((node) => node.archived_at === null && node.invalidated_at === null && !node.current && !node.future);
+  const archivedNodes = nodes.filter((node) => node.archived_at !== null);
 
   return (
-    <div className="flex h-screen w-full flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 sm:gap-3">
-        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-blue-500/30 bg-blue-500/15 text-blue-400 shadow-sm">
-          <Network size={13} />
-        </span>
-        <span className="text-xs font-bold uppercase tracking-[0.12em] text-text" title={t.appSubtitle}>
-          CortexDB
-        </span>
-        <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium tracking-wide text-blue-400">
+    <div className="flex h-dvh w-full flex-col overflow-hidden">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2.5 sm:gap-3 sm:px-5">
+        <button type="button" data-testid="workspace-brand" onClick={() => navigate("overview")} title={t.appSubtitle}
+          aria-label={isChinese ? "打开工作台概览" : "Open workspace overview"}
+          className="flex shrink-0 items-center gap-2 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-accent/30 bg-accent/15 text-accent shadow-sm"><Network size={18} aria-hidden="true" /></span>
+          <span className="text-sm font-bold tracking-tight text-text">CortexDB</span>
+        </button>
+        <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium tracking-wide text-accent">
           TC-SynPPR · 2.0 Beta
         </span>
         {/*
@@ -623,6 +837,7 @@ export default function Inspector() {
         <button
           data-testid="locale-toggle"
           lang={otherLocale(locale)}
+          disabled={!localeReady}
           onClick={() => setLocale(otherLocale(locale))}
           title={t.localeLabel}
           className="rounded-md border border-line/60 bg-panel/60 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted hover:border-accent hover:text-text"
@@ -641,13 +856,15 @@ export default function Inspector() {
           {mode === "dark" ? t.themeLight : t.themeDark}
         </button>
 
-        <span data-testid="stats" className="flex basis-full flex-wrap items-center gap-2 text-[11px] font-mono text-muted sm:ml-auto sm:basis-auto">
+        <span data-testid="stats" className="flex basis-full flex-wrap items-center gap-2 text-xs font-mono text-muted sm:ml-auto sm:basis-auto">
           {inventoryState === "ready" ? <>
-          <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-emerald-400">
-            <CircleDot size={9} />
-            {stats.live} {t.statLive.toLowerCase()}
+          <span title={isChinese ? "未失效是记录标记，不保证当前时刻有效。" : "Not invalidated is a record flag, not proof of current validity."}
+            className="flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-text">
+            <CircleDot size={9} aria-hidden="true" />
+            {stats.live} {isChinese ? "未失效" : "not invalidated"}
+            <span className="sr-only">{isChinese ? "不保证当前时刻有效。" : "This does not establish current validity."}</span>
           </span>
-          <span className="flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/10 px-2.5 py-0.5 text-rose-400">
+          <span className="flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/10 px-2.5 py-0.5 text-text">
             <CircleSlash size={9} />
             {stats.invalidated} {t.statInvalidated.toLowerCase()}
           </span>
@@ -668,52 +885,71 @@ export default function Inspector() {
         </span>
       </header>
 
-      <nav className="flex shrink-0 gap-1 overflow-x-auto whitespace-nowrap border-b border-line bg-panel px-4 py-1.5">
-        {(
-          [
-            ["graph", t.tabGraph, Network],
-            ["context", t.tabContext, Package],
-            ["timeline", t.tabTimeline, CircleDot],
-            ["commits", t.tabCommits, GitCommitVertical],
-            ["conflicts", t.tabConflicts, AlertTriangle],
-            ["benchmark", t.tabBenchmark, BarChart3],
-            ["comparison", t.tabComparison, Search],
-            ["management", isChinese ? "管理" : "Management", Settings],
-            ["verify", t.tabVerify, ShieldCheck],
-            ["diff", t.tabDiff, GitCompareArrows],
-          ] as [Tab, string, typeof Network][]
-        ).map(([key, label, Icon]) => (
-          <button
-            key={key}
-            data-testid={`tab-${key}`}
-            onClick={() => setTab(key)}
-            aria-pressed={tab === key}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium ${
-              tab === key
-                ? "bg-accent/15 text-accent shadow-xs ring-1 ring-accent/35"
-                : "text-muted hover:bg-panel hover:text-text"
-            }`}
-          >
-            <Icon size={11} />
-            {label}
-          </button>
-        ))}
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <nav aria-label={isChinese ? "工作台导航" : "Workspace navigation"}
+        onKeyDown={event => {
+          if (event.key === "Escape" && mobileNavOpen) {
+            event.preventDefault();
+            closeMobileNavigation();
+          }
+        }}
+        className="shrink-0 border-b border-line bg-panel lg:w-52 lg:border-b-0 lg:border-r lg:overflow-y-auto">
+        <button type="button" ref={mobileNavToggle} data-testid="workspace-nav-toggle" aria-expanded={mobileNavOpen} aria-controls="workspace-nav-groups"
+          onClick={() => setMobileNavOpen(open => !open)}
+          className="flex w-full min-h-11 items-center gap-2 px-4 py-2 text-sm font-semibold text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:hidden">
+          <Menu size={18} aria-hidden="true" className="text-accent" />
+          <span>{isChinese ? "导航" : "Navigate"}</span><span className="min-w-0 flex-1 truncate text-right text-muted">{activeLabel}</span>
+          <ChevronDown size={17} className={mobileNavOpen ? "rotate-180" : ""} aria-hidden="true" />
+        </button>
+        <div id="workspace-nav-groups" className={`${mobileNavOpen ? "block" : "hidden"} max-h-[45dvh] space-y-3 overflow-y-auto px-3 pb-3 lg:block lg:max-h-none lg:space-y-5 lg:overflow-visible lg:px-3 lg:py-5`}>
+          {navigation.map(group => (
+            <div key={group.label}>
+              <span className="block px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">{group.label}</span>
+              <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-1">
+              {group.items.map(([key, label, Icon]) => <button
+                key={key}
+                type="button"
+                data-testid={`tab-${key}`}
+                onClick={() => navigate(key)}
+                aria-pressed={tab === key}
+                aria-current={tab === key ? "page" : undefined}
+                className={`flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${tab === key
+                  ? "bg-accent/15 text-accent ring-1 ring-accent/35 font-semibold"
+                  : "text-muted hover:bg-ink hover:text-text"}`}
+              >
+                <Icon size={16} className="shrink-0" aria-hidden="true" />
+                <span className="min-w-0 truncate">{label}</span>
+              </button>)}
+              </div>
+            </div>
+          ))}
+        </div>
       </nav>
 
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="hidden shrink-0 items-center gap-3 border-b border-line/50 px-5 py-3 lg:flex">
+        <span className="text-xs font-medium text-muted">{activeGroup.label}</span><span aria-hidden="true" className="text-muted">/</span>
+        <span data-testid="workspace-current" className="font-semibold text-text">{activeLabel}</span>
+        <span className="ml-2 min-w-0 flex-1 truncate text-xs text-muted">{pageDescriptions[tab][isChinese ? 1 : 0]}</span>
+      </div>
       {error ? (
-        <div
+        <div role="alert" aria-live="assertive"
           data-testid="error-banner"
-          className="flex shrink-0 items-center gap-2 border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-xs text-red-700"
+          className="flex shrink-0 items-center gap-2 border-b border-l-4 border-red-600 px-3 py-2 text-xs text-text"
+          style={{ backgroundColor: "color-mix(in srgb, var(--panel) 92%, #dc2626 8%)" }}
         >
           <span className="font-semibold uppercase">{t.error}</span>
-          <AlertTriangle size={11} /> {error}
+          <AlertTriangle size={13} className="shrink-0 text-red-600" aria-hidden="true" /> {error}
           <button className="ml-auto underline" onClick={() => setError(null)}>
-            dismiss
+            {isChinese ? "关闭" : "Dismiss"}
           </button>
         </div>
       ) : null}
 
-      <main className="min-h-0 flex-1 overflow-y-auto p-3">
+      <main className="inspector-workspace-content min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6">
+        {tab === "overview" && <OverviewPanel locale={locale} inventoryState={inventoryState} commitsState={commitsState} stats={stats} commits={commits}
+          onNavigate={navigate} onImport={() => { setManagementTab("portability"); navigate("management"); }}
+          onRetryInventory={() => void loadMemories()} onRetryCommits={() => void loadCommits()} />}
         {tab === "comparison" ? <RetrievalComparison locale={locale} /> : null}
         {tab === "management" && <div className="space-y-4">
           <nav aria-label={isChinese ? "管理面板" : "Management panels"} className="flex flex-wrap gap-2">
@@ -733,44 +969,58 @@ export default function Inspector() {
         {tab === "graph" ? (
           <div className="mx-auto max-w-6xl">
             <GraphExplorer locale={locale} mode={mode} />
-            <div className="mb-3 flex gap-2">
-              <input
-                data-testid="query-input"
-                disabled={busy}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") runRetrieve();
-                }}
-                placeholder="Ask the memory a question"
-                className="min-w-0 flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-text placeholder:text-faint outline-none focus:border-blue-600"
-              />
-              <button
-                data-testid="run-retrieve"
-                onClick={runRetrieve}
-                disabled={busy}
-                className="flex items-center gap-1.5 rounded bg-blue-600 px-4 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
-              >
-                <Search size={11} /> {busy ? "walking" : "Retrieve"}
-              </button>
-            </div>
+            <form className="mb-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void runRetrieve(); }}>
+              <label htmlFor="retrieve-query" className="block text-sm font-medium text-text">{isChinese ? "检索记忆" : "Search memories"}</label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="retrieve-query"
+                  data-testid="query-input"
+                  disabled={pendingQuery !== null}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={isChinese ? "输入要检索的问题" : "Ask the memory a question"}
+                  aria-describedby="retrieve-help"
+                  className="min-w-0 flex-1 rounded border border-line bg-panel px-3 py-2 text-sm text-text placeholder:text-faint outline-none focus:border-blue-600"
+                />
+                <button
+                  data-testid="run-retrieve"
+                  type="submit"
+                  disabled={pendingQuery !== null || !queryValid}
+                  className="flex items-center gap-1.5 rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                >
+                  <Search size={14} /> {pendingQuery === "retrieve" ? (isChinese ? "检索中…" : "Retrieving…") : (isChinese ? "检索" : "Retrieve")}
+                </button>
+              </div>
+              <p id="retrieve-help" className="text-xs text-muted">
+                {pendingQuery === "compile" ? (isChinese ? "请等待当前上下文编译完成。" : "Wait for the context compilation to finish.") :
+                  (isChinese ? "输入问题，查看排名、种子以及检索路径。按回车提交。" : "Enter a question to inspect ranked memories, seeds and retrieval paths. Press Enter to submit.")}
+              </p>
+            </form>
 
-            {!result ? (
-              <div className="mt-16 text-center text-faint">
+            {pendingQuery === "retrieve" ? (
+              <p data-testid="retrieve-pending" role="status" className="rounded border border-line bg-panel p-4 text-sm text-muted">{isChinese ? "正在检索并计算排名…" : "Retrieving memories and calculating rankings…"}</p>
+            ) : !result ? (
+              <div className="mt-10 text-center text-muted">
                 <Network size={30} className="mx-auto mb-2 opacity-30" />
-                <p className="text-xs">
-                  Run a query to see the graph walk, the seeds it landed on, and why each
-                  memory ranked where it did.
-                </p>
+                <p className="text-sm">{retrieveInvalidated ? (isChinese ? "记忆已更新。重新检索以获取当前结果。" : "Memory changed. Retrieve again for current results.") :
+                  retrieveFailed ? (isChinese ? "未获得检索结果，请修改问题或重试。" : "No current result. Edit the question or retry.") :
+                  (isChinese ? "运行检索，查看记忆的排名及来源。" : "Run a query to see where the graph walk landed and why each memory ranked where it did.")}</p>
               </div>
             ) : (
+              <>
+              <div data-testid="retrieve-result-summary" className="mb-3 rounded border border-line bg-panel p-3 text-sm">
+                <p className="break-words font-medium">{isChinese ? "结果问题：" : "Results for: "}{result.query}</p>
+                <p className="text-xs text-muted">{result.ranked.length} {isChinese ? "条排名记忆" : "ranked memories"} · {result.took_ms} ms</p>
+                {query.trim() !== result.query && <p data-testid="retrieve-draft-changed" role="status" className="mt-1 text-xs text-amber-600">{isChinese ? "问题已修改。重新检索以更新结果。" : "Question edited. Retrieve again to update these results."}</p>}
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="space-y-3 sm:col-span-2">
                   <section className="rounded border border-line bg-panel p-3">
                     <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
-                      Ranked memories
+                      {isChinese ? "记忆排名" : "Ranked memories"}
                     </h3>
-                    <ul data-testid="ranked-list" className="space-y-1">
+                    <ul data-testid="ranked-list" className="space-y-2">
+                      {result.ranked.length === 0 && <li data-testid="ranked-empty" className="rounded bg-ink p-3 text-sm text-muted">{isChinese ? "未找到匹配的当前记忆。尝试另一种说法。" : "No ranked memories returned. Try a more specific question."}</li>}
                       {result.ranked.map((entry) => (
                         <li
                           key={entry.id}
@@ -781,15 +1031,15 @@ export default function Inspector() {
                             {entry.position}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block text-[11px] leading-4 text-text">
+                            <span className="block break-words text-sm leading-5 text-text">
                               {entry.content}
                             </span>
-                            <span className="mt-0.5 flex items-center gap-2 text-[9px] text-faint">
-                              <span className="font-mono">{entry.id}</span>
-                              <span className="text-blue-500">via {entry.via}</span>
+                            <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-faint">
+                              <span className="min-w-0 break-all font-mono">{entry.id}</span>
+                              <span className="text-blue-500">{isChinese ? "来源" : "via"} {entry.via}</span>
                               {entry.is_guardrail ? (
                                 <span className="flex items-center gap-0.5 text-amber-500">
-                                  <ShieldAlert size={7} /> guardrail
+                                  <ShieldAlert size={7} /> {isChinese ? "约束规则" : "guardrail"}
                                 </span>
                               ) : null}
                             </span>
@@ -799,7 +1049,7 @@ export default function Inspector() {
                               {entry.score.toFixed(5)}
                             </span>
                             <span className="block text-[8px] text-faint">
-                              raw {entry.rawScore.toFixed(5)}
+                              {isChinese ? "原始分" : "raw"} {entry.rawScore.toFixed(5)}
                             </span>
                           </span>
                         </li>
@@ -809,11 +1059,11 @@ export default function Inspector() {
 
                   <section className="rounded border border-line bg-panel p-3">
                     <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted">
-                      <ArrowRight size={8} /> REPLACED_BY redirects that fired
+                      <ArrowRight size={8} /> {isChinese ? "已触发的版本重定向（REPLACED_BY）" : "REPLACED_BY redirects that fired"}
                     </h3>
                     {result.redirects.length === 0 ? (
                       <p className="text-[10px] text-faint">
-                        None. No invalidated node received mass from this query.
+                        {isChinese ? "无重定向：本次查询未向已失效节点分配权重。" : "None. No invalidated node received mass from this query."}
                       </p>
                     ) : (
                       <ul data-testid="redirect-list" className="space-y-1">
@@ -822,12 +1072,12 @@ export default function Inspector() {
                             key={`${redirect.from}-${redirect.to}`}
                             className="rounded border border-rose-900/40 bg-rose-950/20 px-2 py-1"
                           >
-                            <div className="flex items-center gap-1.5 text-[10px]">
-                              <span className="font-mono text-rose-400">{redirect.from}</span>
+                            <div className="flex flex-wrap items-center gap-1.5 break-all text-xs">
+                              <span className="min-w-0 font-mono text-rose-400">{redirect.from}</span>
                               <ArrowRight size={8} className="text-faint" />
                               <span className="font-mono text-emerald-400">{redirect.to}</span>
                               <span className="ml-auto font-mono text-muted">
-                                energy {redirect.energy.toFixed(6)}
+                                {isChinese ? "权重" : "energy"} {redirect.energy.toFixed(6)}
                               </span>
                             </div>
                             <p className="mt-0.5 text-[9px] leading-3 text-faint">
@@ -843,31 +1093,31 @@ export default function Inspector() {
                 <div className="space-y-3">
                   <section className="rounded border border-line bg-panel p-3">
                     <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
-                      Power iteration
+                      {isChinese ? "迭代收敛" : "Power iteration"}
                     </h3>
                     <dl className="mb-2 space-y-0.5 text-[10px]">
                       <div className="flex justify-between">
-                        <dt className="text-muted">iterations</dt>
+                        <dt className="text-muted">{isChinese ? "迭代次数" : "iterations"}</dt>
                         <dd data-testid="iterations" className="font-mono text-text">
                           {result.iterations}
                         </dd>
                       </div>
                       <div className="flex justify-between">
-                        <dt className="text-muted">converged</dt>
+                        <dt className="text-muted">{isChinese ? "是否收敛" : "converged"}</dt>
                         <dd
                           className={result.converged ? "text-emerald-400" : "text-amber-400"}
                         >
-                          {result.converged ? "yes" : "no (max iterations)"}
+                          {result.converged ? (isChinese ? "是" : "yes") : (isChinese ? "否（达到最大次数）" : "no (max iterations)")}
                         </dd>
                       </div>
                       <div className="flex justify-between">
-                        <dt className="text-muted">residual</dt>
+                        <dt className="text-muted">{isChinese ? "残差" : "residual"}</dt>
                         <dd className="font-mono text-text">
                           {result.residual.toExponential(2)}
                         </dd>
                       </div>
                       <div className="flex justify-between">
-                        <dt className="text-muted">took</dt>
+                        <dt className="text-muted">{isChinese ? "耗时" : "took"}</dt>
                         <dd className="font-mono text-text">{result.took_ms} ms</dd>
                       </div>
                     </dl>
@@ -898,13 +1148,14 @@ export default function Inspector() {
 
                   <section className="rounded border border-line bg-panel p-3">
                     <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
-                      Seed vector
+                      {isChinese ? "种子向量" : "Seed vector"}
                     </h3>
                     <ul data-testid="seed-list" className="space-y-1">
+                      {result.seeds.length === 0 && <li className="text-xs text-muted">{isChinese ? "没有匹配的检索种子。" : "No retrieval seeds."}</li>}
                       {result.seeds.map((seed) => (
                         <li key={seed.id} className="text-[9px]">
-                          <div className="flex items-center gap-1">
-                            <span className="font-mono text-blue-400">{seed.id}</span>
+                          <div className="flex flex-wrap items-center gap-1 break-all">
+                            <span className="min-w-0 font-mono text-blue-400">{seed.id}</span>
                             <span className="ml-auto font-mono text-muted">
                               {seed.seedScore.toFixed(5)}
                             </span>
@@ -914,60 +1165,63 @@ export default function Inspector() {
                       ))}
                     </ul>
                     <p className="mt-2 text-[9px] leading-3 text-faint">
-                      Invalidated nodes CAN seed a query, so stale vocabulary lands on the
-                      dead fact and its mass is redirected to current truth. They are never
-                      returned.
+                      {isChinese ? "已失效节点可以作为检索种子，使旧词汇引导到旧版本，再将权重转移到当前版本；已失效节点不会被返回。" : "Invalidated nodes CAN seed a query, so stale vocabulary lands on the dead fact and its mass is redirected to current truth. They are never returned."}
                     </p>
                   </section>
                 </div>
               </div>
+              </>
             )}
           </div>
         ) : null}
 
         {tab === "context" ? (
           <div className="mx-auto max-w-5xl">
-            <div className="mb-3 flex gap-2">
-              <input
-                data-testid="compile-query"
-                disabled={busy}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="min-w-0 flex-1 rounded border border-line bg-panel px-3 py-1.5 text-[12px] text-text outline-none focus:border-blue-600"
-              />
-              <div className="flex items-center gap-1 rounded border border-line bg-panel px-2">
-                <span className="text-[9px] text-muted">max tokens</span>
-                <input
-                  data-testid="budget-input"
-                  disabled={busy}
-                  type="number"
-                  value={budget}
-                  onChange={(e) => setBudget(Number(e.target.value))}
-                  className="w-16 bg-transparent text-[11px] text-text outline-none"
-                />
+            <form className="mb-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void runCompile(); }}>
+              <label htmlFor="compile-question" className="block text-sm font-medium text-text">{isChinese ? "编译上下文" : "Compile context"}</label>
+              <div className="flex flex-wrap items-end gap-2">
+                <input id="compile-question" data-testid="compile-query" aria-label={isChinese ? "编译问题" : "Context question"}
+                  disabled={pendingQuery !== null} value={query} onChange={(e) => setQuery(e.target.value)}
+                  placeholder={isChinese ? "输入要编译的问题" : "Question to compile"} aria-describedby="compile-help"
+                  className="min-w-0 flex-1 rounded border border-line bg-panel px-3 py-2 text-sm text-text outline-none focus:border-blue-600" />
+                <label className="flex flex-col gap-1 text-xs text-muted">
+                  {isChinese ? "最大 Token 数" : "Max tokens"}
+                  <input data-testid="budget-input" disabled={pendingQuery !== null} type="number" min={1} step={1} required value={budget}
+                    aria-invalid={!budgetValid} aria-describedby="compile-help" onChange={(e) => setBudget(e.target.value)}
+                    className="w-28 rounded border border-line bg-panel px-2 py-2 text-sm text-text outline-none focus:border-blue-600" />
+                </label>
+                <button data-testid="run-compile" type="submit" disabled={pendingQuery !== null || !queryValid || !budgetValid}
+                  className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                  {pendingQuery === "compile" ? (isChinese ? "编译中…" : "Compiling…") : (isChinese ? "编译" : "Compile")}
+                </button>
               </div>
-              <button
-                data-testid="run-compile"
-                onClick={runCompile}
-                disabled={busy}
-                className="rounded bg-blue-600 px-4 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
-              >
-                {busy ? "compiling" : "Compile"}
-              </button>
-            </div>
+              <p id="compile-help" className="text-xs text-muted">
+                {!budgetValid ? (isChinese ? "Token 预算必须是正整数。" : "Token budget must be a positive whole number.") :
+                  pendingQuery === "retrieve" ? (isChinese ? "请等待当前检索完成。" : "Wait for retrieval to finish.") :
+                  (isChinese ? "Token 预算限制生成的上下文大小。按回车提交。" : "The token budget limits the size of the compiled context. Press Enter to submit.")}
+              </p>
+            </form>
 
-            {!context ? (
-              <div className="mt-16 text-center text-faint">
+            {pendingQuery === "compile" ? (
+              <p data-testid="compile-pending" role="status" className="rounded border border-line bg-panel p-4 text-sm text-muted">{isChinese ? "正在选择记忆并编译上下文…" : "Selecting memories and compiling context…"}</p>
+            ) : !context ? (
+              <div className="mt-10 text-center text-muted">
                 <Package size={30} className="mx-auto mb-2 opacity-30" />
-                <p className="text-xs">
-                  Compile a query into a token-bounded context fragment.
-                </p>
+                <p className="text-sm">{compileInvalidated ? (isChinese ? "记忆已更新。重新编译以获取当前输出。" : "Memory changed. Compile again for current output.") :
+                  compileFailed ? (isChinese ? "未获得编译结果，请修改问题或重试。" : "No current output. Edit the question or retry.") :
+                  (isChinese ? "将问题编译为 Token 预算内的上下文。" : "Compile a query into a token-bounded context fragment.")}</p>
               </div>
             ) : (
+              <>
+              <div data-testid="context-result-summary" className="mb-3 rounded border border-line bg-panel p-3 text-sm">
+                <p className="break-words font-medium">{isChinese ? "编译问题：" : "Compiled for: "}{compiledQuery}</p>
+                {context.deduplicated.length > 0 && <p className="text-xs text-muted">{context.deduplicated.length} {isChinese ? "条已去重" : "deduplicated items"}</p>}
+                {contextDraftChanged && <p data-testid="compile-draft-changed" role="status" className="mt-1 text-xs text-amber-600">{isChinese ? "问题或预算已修改。重新编译以更新输出。" : "Question or budget edited. Compile again to update this output."}</p>}
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <section className="min-w-0 rounded border border-line bg-panel p-3">
                   <h3 className="mb-2 flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted">
-                    Compiled output
+                    {isChinese ? "编译输出" : "Compiled output"}
                     <span
                       data-testid="token-count"
                       className={`ml-auto rounded px-1.5 py-0.5 text-[9px] ${
@@ -978,22 +1232,28 @@ export default function Inspector() {
                     >
                       {context.tokens} / {context.max_tokens} {context.count_mode === "estimated"
                         ? (isChinese ? "估算 Token" : "estimated tokens")
-                        : "tokens"}
+                        : (isChinese ? "Token" : "tokens")}
                     </span>
                   </h3>
-                  <pre
-                    data-testid="compiled-text"
-                    className="max-h-[520px] overflow-auto whitespace-pre-wrap rounded bg-ink p-2 font-mono text-[9px] leading-4 text-muted"
-                  >
-                    {context.text}
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <button data-testid="copy-context" type="button" disabled={!context.text || contextDraftChanged} onClick={() => void copyContext()}
+                      className="rounded border border-line px-2.5 py-1 text-xs text-text hover:bg-ink disabled:opacity-50">{isChinese ? "复制上下文" : "Copy context"}</button>
+                    {copyStatus && !contextDraftChanged && <span data-testid="copy-context-feedback" role="status" className="text-xs text-muted">
+                      {copyStatus === "copied" ? (isChinese ? "已复制。" : "Copied.") : (isChinese ? "无法自动复制，请手动选择文本。" : "Clipboard unavailable. Select the text to copy manually.")}
+                    </span>}
+                  </div>
+                  <pre data-testid="compiled-text" tabIndex={0} aria-label={isChinese ? "编译输出" : "Compiled output"}
+                    className="max-h-[520px] overflow-auto whitespace-pre-wrap break-words rounded bg-ink p-3 font-mono text-xs leading-5 text-text">
+                    {context.text || (isChinese ? "没有可编译的上下文。" : "No text was emitted for this query.")}
                   </pre>
                 </section>
 
                 <div className="space-y-3">
                   <section className="rounded border border-line bg-panel p-3">
                     <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
-                      Blocks
+                      {isChinese ? "上下文分块" : "Blocks"}
                     </h3>
+                    {context.blocks.length === 0 && <p className="text-xs text-muted">{isChinese ? "没有纳入的上下文分块。" : "No included context blocks."}</p>}
                     {context.blocks.map((block) => (
                       <div key={block.kind} className="mb-2">
                         <div className="mb-1 flex items-center gap-1">
@@ -1001,12 +1261,12 @@ export default function Inspector() {
                             {block.kind}
                           </span>
                           <span className="text-[8px] text-faint">
-                            {block.tokens} tokens · {block.items.length} items
+                            {block.tokens} {isChinese ? "Token" : "tokens"} · {block.items.length} {isChinese ? "条" : "items"}
                           </span>
                         </div>
                         <ul className="space-y-0.5">
                           {block.items.map((item) => (
-                            <li key={item.id} className="truncate text-[9px] text-faint">
+                            <li key={item.id} className="break-words text-xs text-muted">
                               · {item.content}
                             </li>
                           ))}
@@ -1021,30 +1281,31 @@ export default function Inspector() {
                       className="rounded border border-amber-900/50 bg-amber-950/20 p-3"
                     >
                       <h3 className="mb-1 flex items-center gap-1 text-[10px] uppercase tracking-wider text-amber-500">
-                        <AlertTriangle size={8} /> {context.omitted.length} omitted
+                        <AlertTriangle size={8} /> {context.omitted.length} {isChinese ? "条省略" : "omitted"}
                       </h3>
                       <p className="mb-1 text-[9px] leading-3 text-amber-600/80">
-                        These were relevant but did not fit. The model is told so in the
-                        output; a silent truncation would look complete.
+                        {isChinese ? "这些记忆相关，但没有纳入预算。输出会说明省略情况，避免静默截断被误认为完整。" : "These were relevant but did not fit. The model is told so in the output; a silent truncation would look complete."}
                       </p>
                       <ul className="space-y-0.5">
                         {context.omitted.slice(0, 6).map((entry) => (
-                          <li key={entry.id} className="truncate text-[9px] text-muted">
-                            · {entry.content}
+                          <li key={entry.id} className="break-words text-xs text-muted">
+                            · {entry.content}{entry.reason && <span className="block text-faint">{entry.reason}</span>}
                           </li>
                         ))}
                       </ul>
+                      {context.omitted.length > 6 && <p className="mt-1 text-xs text-muted">{isChinese ? `另有 ${context.omitted.length - 6} 条未列出。` : `${context.omitted.length - 6} more omitted items not shown.`}</p>}
                     </section>
                   ) : (
                     <section
                       data-testid="omitted-panel"
                       className="rounded border border-emerald-900/40 bg-emerald-950/20 p-2 text-[9px] text-emerald-600"
                     >
-                      Nothing omitted: everything relevant fit in the budget.
+                      {isChinese ? "没有省略：相关内容均纳入预算。" : "Nothing omitted: everything relevant fit in the budget."}
                     </section>
                   )}
                 </div>
               </div>
+              </>
             )}
           </div>
         ) : null}
@@ -1060,30 +1321,31 @@ export default function Inspector() {
           <div className="mx-auto max-w-5xl">
             {corrected && <p role="status" className="mb-3 text-sm">{isChinese ? "已保存新版本。" : "Corrected memory saved."}</p>}
             {correction && <form className="mb-3 space-y-3 rounded border border-line bg-panel p-3" data-testid="correction-form"
-              onSubmit={(event) => { event.preventDefault(); void applyCorrection(); }}>
+              onSubmit={(event) => { event.preventDefault(); void applyCorrection(); }}
+              onKeyDown={(event) => { if (event.key === "Escape" && !correcting) { event.preventDefault(); setCorrection(null); } }}>
               <label className="grid gap-2 text-sm">{isChinese ? "修正后的记忆" : "Corrected memory"}
                 <textarea aria-label={isChinese ? "修正后的记忆" : "Corrected memory"} value={correctedText} onChange={(event) => setCorrectedText(event.target.value)}
                   disabled={correcting} rows={3} required maxLength={64_000} className="rounded border border-line bg-ink p-2" />
               </label>
               <p className="text-sm text-muted">{isChinese ? "原始版本" : "Original version"} · {correction.content}</p>
               <div className="flex gap-3 text-sm">
-                <button disabled={correcting || correctedText.trim() === correction.content || !correctedText.trim()} type="submit" className="rounded border border-line px-3 py-1 disabled:opacity-50">{isChinese ? "保存修正" : "Save correction"}</button>
+                <button disabled={correcting || correctedText.trim() === correction.content || !correctedText.trim()} type="submit" className="rounded border border-line px-3 py-1 disabled:opacity-50">{correcting ? (isChinese ? "保存中…" : "Saving…") : (isChinese ? "保存修正" : "Save correction")}</button>
                 <button disabled={correcting} type="button" onClick={() => setCorrection(null)} className="rounded border border-line px-3 py-1">{isChinese ? "取消" : "Cancel"}</button>
               </div>
             </form>}
             <p className="mb-3 text-[10px] leading-4 text-muted">
-              A correction never overwrites a row. The superseded fact keeps an{" "}
-              <span className="text-rose-400">invalidated_at</span> and stays queryable for
-              &quot;what did we believe then&quot;. Activity is the instantaneous decay
-              weight <span className="font-mono text-faint">w_i</span>.
+              {isChinese ? "修正不会覆盖原记录。被替代的事实保留 " : "A correction never overwrites a row. The superseded fact keeps an "}
+              <span className="text-rose-400">invalidated_at</span>{isChinese ? "，仍可查询当时的认知。活动度是当前衰减权重 " : ' and stays queryable for "what did we believe then". Activity is the instantaneous decay weight '}
+              <span className="font-mono text-faint">w_i</span>.
             </p>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <section className="rounded border border-line bg-panel p-3">
                 <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-emerald-600">
-                  <CircleDot size={8} /> Live ({liveNodes.length})
+                  <CircleDot size={8} /> {isChinese ? "当前有效" : "Current"} ({liveNodes.length})
                 </h3>
-                <ul data-testid="live-list" className="space-y-[3px]">
+                <ul data-testid="live-list" className="space-y-1">
+                  {liveNodes.length === 0 && <li className="text-sm text-muted">{isChinese ? "没有当前记忆。" : "No live memories yet."}</li>}
                   {liveNodes.map((node) => (
                     <li
                       key={node.id}
@@ -1095,13 +1357,15 @@ export default function Inspector() {
                       ) : (
                         <CircleDot size={8} className="mt-0.5 shrink-0 text-emerald-600" />
                       )}
-                      <span className="min-w-0 flex-1 text-[10px] leading-3.5 text-text">
+                      <span className="min-w-0 flex-1 break-words text-sm leading-5 text-text">
                         {node.content}
+                        <span className="mt-1 block text-xs text-muted">{isChinese ? "有效起始：" : "Valid from: "}<time dateTime={node.valid_from}>{node.valid_from.slice(0, 19).replace("T", " ")}</time></span>
+                        {node.valid_to && <span className="block text-xs text-muted">{isChinese ? "有效截止：" : "Valid until: "}<time dateTime={node.valid_to}>{node.valid_to.slice(0, 19).replace("T", " ")}</time></span>}
                       </span>
                       <span className="shrink-0 font-mono text-[9px] text-faint">
                         {node.activity.toFixed(3)}
                       </span>
-                      {!node.is_guardrail && <button onClick={() => beginCorrection(node)} className="shrink-0 rounded border border-line px-1 text-[10px] text-muted hover:text-text">
+                      {!node.is_guardrail && <button disabled={correcting} onClick={() => beginCorrection(node)} className="shrink-0 rounded border border-line px-2 py-1 text-xs text-muted hover:text-text disabled:opacity-50">
                         {isChinese ? "修正" : "Correct"}
                       </button>}
                     </li>
@@ -1111,7 +1375,7 @@ export default function Inspector() {
 
               <section className="rounded border border-line bg-panel p-3">
                 <h3 className="mb-2 flex items-center gap-1 text-[10px] uppercase tracking-wider text-rose-600">
-                  <CircleSlash size={8} /> Superseded ({deadNodes.length})
+                  <CircleSlash size={8} /> {isChinese ? "已替代／失效" : "Superseded"} ({deadNodes.length})
                 </h3>
                 <ul data-testid="dead-list" className="space-y-[3px]">
                   {deadNodes.map((node) => (
@@ -1120,28 +1384,59 @@ export default function Inspector() {
                       data-testid={`dead-${node.id}`}
                       className="rounded bg-ink px-1.5 py-1"
                     >
-                      <span className="block text-[10px] leading-3.5 text-muted line-through decoration-rose-800/60">
+                      <span className="block break-words text-sm leading-5 text-muted line-through decoration-rose-800/60">
                         {node.content}
                       </span>
                       <span className="text-[8px] text-faint">
-                        invalidated {node.invalidated_at?.slice(0, 19).replace("T", " ")}
+                        {isChinese ? "失效于" : "invalidated"} <time dateTime={node.invalidated_at ?? undefined}>{node.invalidated_at?.slice(0, 19).replace("T", " ")}</time>
                       </span>
                     </li>
                   ))}
                   {deadNodes.length === 0 ? (
-                    <li className="text-[10px] text-faint">Nothing superseded yet.</li>
+                    <li className="text-sm text-faint">{isChinese ? "尚无被替代的记忆。" : "Nothing superseded yet."}</li>
                   ) : null}
                 </ul>
               </section>
             </div>
 
+            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+              {([
+                { key: "future", title: isChinese ? "待生效" : "Scheduled", nodes: futureNodes, empty: isChinese ? "没有待生效记忆。" : "No scheduled memories.", useEnd: false },
+                { key: "expired", title: isChinese ? "已过期" : "Expired", nodes: expiredNodes, empty: isChinese ? "没有已过期记忆。" : "No expired memories.", useEnd: true },
+              ]).map(group => <section key={group.key} className="min-w-0 rounded border border-line bg-panel p-3">
+                <h3 className="mb-2 text-xs font-medium text-muted">{group.title} ({group.nodes.length})</h3>
+                <ul data-testid={`${group.key}-list`} className="space-y-1">
+                  {group.nodes.length === 0 && <li className="text-sm text-muted">{group.empty}</li>}
+                  {group.nodes.map(node => <li key={node.id} data-testid={`${group.key}-${node.id}`} className="rounded bg-ink p-2">
+                    <p className="break-words text-sm text-text">{node.content}</p>
+                    <p className="mt-1 text-xs text-muted">{group.useEnd ? (isChinese ? "有效截止：" : "Valid until: ") : (isChinese ? "有效起始：" : "Valid from: ")}
+                      <time dateTime={group.useEnd ? node.valid_to ?? undefined : node.valid_from}>{(group.useEnd ? node.valid_to : node.valid_from)?.slice(0, 19).replace("T", " ") ?? "—"}</time>
+                    </p>
+                  </li>)}
+                </ul>
+              </section>)}
+            </div>
+
+            <section className="mt-3 min-w-0 rounded border border-line bg-panel p-3">
+              <h3 className="mb-1 text-xs font-medium text-muted">{isChinese ? "已归档" : "Archived"} ({archivedNodes.length})</h3>
+              <p className="mb-2 text-xs text-muted">{isChinese ? "归档记录保留用于回顾，不参与当前检索，也不能直接修正。" : "Archived records remain available for review, but are excluded from retrieval and direct correction."}</p>
+              <ul data-testid="archived-list" className="space-y-1">
+                {archivedNodes.length === 0 && <li className="text-sm text-muted">{isChinese ? "尚无归档记忆。" : "No archived memories."}</li>}
+                {archivedNodes.map(node => <li key={node.id} data-testid={`archived-${node.id}`} className="rounded bg-ink p-2">
+                  <p className="break-words text-sm text-text">{node.content}</p>
+                  <p className="mt-1 text-xs text-muted">{isChinese ? "归档于：" : "Archived at: "}<time dateTime={node.archived_at ?? undefined}>{node.archived_at?.slice(0, 19).replace("T", " ")}</time></p>
+                </li>)}
+              </ul>
+            </section>
+
             <section className="mt-3 rounded border border-line bg-panel p-3">
               <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
-                Causal edges ({edges.length})
+                {isChinese ? "因果关系" : "Causal edges"} ({edges.length})
               </h3>
-              <ul data-testid="edge-list" className="grid grid-cols-2 gap-1">
+              <ul data-testid="edge-list" className="grid grid-cols-1 gap-1 md:grid-cols-2">
+                {edges.length === 0 && <li className="text-sm text-muted">{isChinese ? "尚无因果关系。" : "No causal relationships yet."}</li>}
                 {edges.map((edge) => (
-                  <li key={edge.id} className="flex items-center gap-1 text-[9px]">
+                  <li key={edge.id} className="flex flex-wrap items-center gap-1 break-all text-xs">
                     <span className="font-mono text-muted">{edge.from}</span>
                     <span className={EDGE_COLOR[edge.kind] ?? "text-muted"}>
                       {edge.kind}
@@ -1176,14 +1471,13 @@ export default function Inspector() {
             ) : null}
 
             <p className="mb-3 text-[10px] leading-4 text-muted">
-              Every mutation records an append-only commit with its operations. Rollback
-              replays them in reverse, which makes the restore exact rather than
-              approximate.
+              {isChinese ? "每次修改都会追加一条提交及其操作。回滚按逆序重放操作；请先确认预览。" : "Every mutation records an append-only commit with its operations. Rollback replays them in reverse, which makes the restore exact rather than approximate."}
             </p>
 
+            {rollbackBusy && <p data-testid="rollback-pending" role="status" className="mb-3 rounded border border-line bg-panel p-3 text-sm text-muted">{isChinese ? "正在处理回滚请求…" : "Processing rollback request…"}</p>}
             {rollbackPreview && <section data-testid="rollback-preview" className="mb-3 space-y-2 rounded border border-line bg-panel p-3 text-sm">
               <h3 className="font-semibold">{isChinese ? "回滚预览" : "Rollback preview"}</h3>
-              <p className="text-muted">{isChinese ? `将回滚 ${rollbackPreview.commits.length} 个提交（含选中的提交）。` : `${rollbackPreview.commits.length} commit(s) will be reverted, including the selected commit.`}</p>
+              <p className="text-muted">{isChinese ? `将回滚 ${rollbackPreview.commits.length} 个提交（自选定提交起，不含已回滚项）。` : `${rollbackPreview.commits.length} commit(s) will be reverted, from the selected commit onward, excluding already-reverted commits.`}</p>
               <ul className="max-h-44 overflow-auto text-sm">{rollbackPreview.commits.map((commit) => <li key={commit.id}>#{commit.id} · {commit.message}</li>)}</ul>
               {rollbackPreview.changes.length > 0 && <details>
                 <summary>{isChinese ? "所选提交的操作" : "Operations in the selected commit"}</summary>
@@ -1202,15 +1496,15 @@ export default function Inspector() {
                 <li
                   key={commit.id}
                   data-testid={`commit-${commit.id}`}
-                  className="flex items-center gap-2 rounded border border-line bg-panel px-2 py-1.5"
+                  className="flex flex-wrap items-center gap-2 rounded border border-line bg-panel px-3 py-2"
                 >
-                  <GitCommitVertical size={10} className="shrink-0 text-faint" />
+                  <GitCommitVertical size={12} className="shrink-0 text-faint" />
                   <span className="font-mono text-[9px] text-blue-400">{commit.hash}</span>
-                  <span className="min-w-0 flex-1 truncate text-[10px] text-text">
+                  <span className="min-w-0 flex-1 basis-48 break-words text-sm text-text">
                     {commit.message}
                   </span>
                   <span className="shrink-0 text-[8px] text-faint">
-                    {commit.op_count} ops
+                    {commit.op_count} {isChinese ? "项操作" : "ops"}
                   </span>
                   <span className="shrink-0 text-[8px] text-faint">
                     {commit.created_at.slice(0, 19).replace("T", " ")}
@@ -1229,231 +1523,7 @@ export default function Inspector() {
           </div>
         ) : null}
 
-        {tab === "benchmark" ? (
-          <div className="mx-auto max-w-5xl">
-            {!bench ? (
-              <p className="text-faint">loading…</p>
-            ) : !bench.available ? (
-              <div
-                data-testid="benchmark-missing"
-                className="rounded border border-amber-900/50 bg-amber-950/20 p-3 text-[11px] text-amber-400"
-              >
-                {bench.message}
-              </div>
-            ) : (
-              <>
-                <div data-testid="benchmark-table" className="space-y-4">
-                  {(["fair", "ours", "unfiltered"] as const).map((tier) => {
-                    const group = (bench.systems ?? []).filter((s) => s.tier === tier);
-                    if (group.length === 0) return null;
-
-                    return (
-                      <div key={tier}>
-                        <h3 className="mb-1 flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted">
-                          {tier === "fair" ? (
-                            <>
-                              <Check size={8} className="text-emerald-600" /> Tier A — fair
-                              comparison
-                            </>
-                          ) : tier === "ours" ? (
-                            <>
-                              <Check size={8} className="text-blue-400" /> Tier A — ours
-                            </>
-                          ) : (
-                            <>
-                              <AlertTriangle size={8} className="text-amber-500" /> Tier B —
-                              unfiltered (not a fair fight)
-                            </>
-                          )}
-                        </h3>
-                        <table className="w-full border-collapse text-[11px]">
-                          <thead>
-                            <tr className="border-b border-line text-left text-[9px] uppercase tracking-wider text-muted">
-                              <th className="py-1.5 pr-3">System</th>
-                              <th className="py-1.5 pr-3 text-right">R@5</th>
-                              <th className="py-1.5 pr-3 text-right">R@10</th>
-                              <th className="py-1.5 pr-3 text-right">NDCG@10</th>
-                              <th className="py-1.5 pr-3 text-right">MRR</th>
-                              <th className="py-1.5 pr-3 text-right">Stale leak</th>
-                              <th className="py-1.5 pr-3 text-right">Hijack</th>
-                              <th className="py-1.5 pr-3 text-right">p50 ms</th>
-                              <th className="py-1.5 text-right">p99 ms</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {group.map((system) => {
-                              const ours = system.tier === "ours";
-                              return (
-                                <tr
-                                  key={system.name}
-                                  className={`border-b border-line/50 ${
-                                    ours ? "bg-blue-950/20 text-white" : "text-muted"
-                                  }`}
-                                >
-                                  <td className="py-1.5 pr-3">
-                                    <span
-                                      className={ours ? "font-medium text-blue-300" : ""}
-                                      title={system.description}
-                                    >
-                                      {system.name}
-                                    </span>
-                                  </td>
-                                  <td className="py-1.5 pr-3 text-right font-mono">
-                                    {system.recall_at_5.toFixed(2)}
-                                  </td>
-                                  <td className="py-1.5 pr-3 text-right font-mono">
-                                    {system.recall_at_10.toFixed(2)}
-                                  </td>
-                                  <td className="py-1.5 pr-3 text-right font-mono">
-                                    {system.ndcg_at_10.toFixed(2)}
-                                  </td>
-                                  <td className="py-1.5 pr-3 text-right font-mono">
-                                    {system.mrr.toFixed(3)}
-                                  </td>
-                                  <td
-                                    className={`py-1.5 pr-3 text-right font-mono ${
-                                      system.stale_leakage_pct > 0 ? "text-amber-400" : ""
-                                    }`}
-                                  >
-                                    {system.stale_leakage_pct.toFixed(2)}
-                                  </td>
-                                  <td
-                                    className={`py-1.5 pr-3 text-right font-mono ${
-                                      system.guardrail_hijack_rate_pct > 0 ? "text-rose-400" : ""
-                                    }`}
-                                    title="a guardrail rule taking the top rank on a non-guardrail query"
-                                  >
-                                    {system.guardrail_hijack_rate_pct.toFixed(2)}
-                                  </td>
-                                  <td className="py-1.5 pr-3 text-right font-mono">
-                                    {system.p50_ms.toFixed(2)}
-                                  </td>
-                                  <td className="py-1.5 text-right font-mono">
-                                    {system.p99_ms.toFixed(2)}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <section className="mt-4 rounded border border-line bg-panel p-3">
-                  <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
-                    By query kind — Recall@10
-                  </h3>
-                  <p className="mb-2 text-[9px] leading-3 text-faint">
-                    An average hides where a system actually fails.{" "}
-                    <span className="text-muted">Migration (old vocab)</span> names only
-                    retired words, so the live answer is lexically unreachable;{" "}
-                    <span className="text-muted">Migration (control)</span> is the same
-                    question in the new words, which IS reachable.
-                  </p>
-                  <table className="w-full text-[10px]">
-                    <thead>
-                      <tr className="text-left text-[9px] uppercase text-faint">
-                        <th className="py-1">System</th>
-                        <th className="py-1 text-right">update</th>
-                        <th className="py-1 text-right">multihop</th>
-                        <th className="py-1 text-right">mig old</th>
-                        <th className="py-1 text-right">mig ctl</th>
-                        <th className="py-1 text-right">5-hop</th>
-                        <th className="py-1 text-right">guardrail</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(bench.systems ?? []).map((system) => {
-                        const cols: [string, string][] = [
-                          ["update", "update"],
-                          ["multihop", "multihop"],
-                          ["migration_old_vocab", "migration_old_vocab"],
-                          ["migration_new_vocab", "migration_new_vocab"],
-                          ["deep_migration", "deep_migration"],
-                          ["guardrail", "guardrail"],
-                        ];
-                        return (
-                          <tr key={system.name} className="border-t border-line/40">
-                            <td
-                              className={`py-1 ${
-                                system.tier === "ours" ? "text-blue-300" : "text-muted"
-                              }`}
-                            >
-                              {system.name}
-                            </td>
-                            {cols.map(([key]) => {
-                              const entry = system.by_kind[key];
-                              return (
-                                <td
-                                  key={key}
-                                  className="py-1 text-right font-mono text-muted"
-                                  title={entry ? `n=${entry.count}` : "no samples"}
-                                >
-                                  {entry ? (entry.recall_at_10 * 100).toFixed(1) : "—"}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </section>
-
-                <section className="mt-3 rounded border border-line bg-panel p-3">
-                  <h3 className="mb-2 text-[10px] uppercase tracking-wider text-muted">
-                    Verdict (computed by the runner)
-                  </h3>
-                  <p className="mb-2 text-[9px] leading-3 text-faint">
-                    A zero margin is a tie, not a win. Tier B is a measurement of what
-                    staleness costs, not a competition.
-                  </p>
-                  <ul data-testid="verdict-list" className="space-y-1">
-                    {(bench.verdict ?? []).map((entry) => (
-                      <li
-                        key={`${entry.tier}-${entry.metric}`}
-                        className="flex items-center gap-2 text-[10px]"
-                      >
-                        {entry.tier === "unfiltered" ? (
-                          <AlertTriangle size={9} className="text-amber-500" />
-                        ) : entry.outcome === "win" ? (
-                          <Check size={9} className="text-emerald-600" />
-                        ) : entry.outcome === "tie" ? (
-                          <CircleDot size={9} className="text-muted" />
-                        ) : (
-                          <AlertTriangle size={9} className="text-rose-600" />
-                        )}
-                        <span className="rounded bg-ink px-1 text-[8px] uppercase text-faint">
-                          {entry.tier}
-                        </span>
-                        <span className="text-muted">{entry.metric}</span>
-                        <span
-                          className={
-                            entry.tier === "unfiltered"
-                              ? "text-amber-400"
-                              : entry.outcome === "win"
-                                ? "text-emerald-400"
-                                : entry.outcome === "tie"
-                                  ? "text-muted"
-                                  : "text-rose-400"
-                          }
-                        >
-                          {entry.winner}
-                        </span>
-                        <span className="ml-auto font-mono text-faint">
-                          {entry.margin_vs_next > 0 ? "+" : ""}
-                          {entry.margin_vs_next.toFixed(2)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              </>
-            )}
-          </div>
-        ) : null}
+        {tab === "benchmark" && <BenchmarkPanel locale={locale} />}
         {tab === "conflicts" ? (
           <div className="mx-auto max-w-4xl space-y-3">
             <section className="rounded border border-line bg-panel/60 p-3">
@@ -1466,46 +1536,50 @@ export default function Inspector() {
                   data-testid="conflicts-refresh"
                   onClick={() => loadConflicts("preview")}
                   disabled={aliasesLocked}
-                  className="ml-auto rounded border border-line px-2 py-0.5 text-[10px] text-text hover:bg-line/40 disabled:opacity-50"
+                  className="ml-auto min-h-10 rounded border border-line px-3 py-2 text-xs text-text hover:bg-line/40 disabled:opacity-50"
                 >
-                  {conflictsBusy ? (isChinese ? "扫描中…" : "scanning…") : (isChinese ? "重新扫描" : "Rescan")}
+                  {conflictsBusy ? (isChinese ? "扫描中…" : "scanning…") : (isChinese ? "预览扫描" : "Preview scan")}
                 </button>
               </div>
               <label className="block text-xs text-muted">
                 {isChinese ? "本次扫描的实体别名 · 每行一个标识及别名，用逗号分隔。编辑后重新扫描。" :
                   "Aliases for this scan · One ID and its aliases per line, comma separated. Rescan after editing."}
                 <textarea data-testid="conflict-aliases" rows={2} maxLength={32768} disabled={aliasesLocked} value={aliasRows}
-                  onChange={event => setAliasRows(event.target.value)} placeholder="edge-1, gateway, 网关"
+                  onChange={event => { setAliasRows(event.target.value); clearConflictScan(); setScanError(""); }} placeholder="edge-1, gateway, 网关"
                   className="my-2 block w-full rounded border border-line bg-transparent p-2 text-text" />
               </label>
               <div className="mb-2 flex items-center gap-3 text-xs">
-                <button disabled={aliasesLocked} data-testid="aliases-save"
+                <button disabled={aliasesLocked} data-testid="aliases-save" className="min-h-10 rounded border border-line px-3 text-sm disabled:opacity-40"
                   onClick={() => {
                     if (window.confirm(isChinese ? "替换此项目的别名表？留空将清空。" : "Replace this project's aliases? Empty input clears the directory.")) void loadConflicts("save");
                   }}>{isChinese ? "保存到项目" : "Save to project"}</button>
-                <button disabled={conflictsBusy} onClick={() => loadConflicts("reload")}>
+                <button className="min-h-10 rounded border border-line px-3 text-sm disabled:opacity-40" disabled={conflictsBusy} onClick={() => { if (!aliasesDirty || window.confirm(isChinese ? "放弃未保存的别名修改？" : "Discard unsaved alias changes?")) void loadConflicts("reload"); }}>
                   {isChinese ? "重新加载" : "Reload saved"} · v{directoryRevision ?? "–"}
                 </button>
               </div>
-              {scanError && <p role="alert" className="text-xs text-red-400">{scanError}</p>}
+              <p data-testid="conflict-scan-status" role="status" className="mb-2 text-xs text-muted">
+                {aliasesDirty ? (isChinese ? "别名修改未保存。" : "Alias changes are not saved.") : (isChinese ? "已保存的别名表。" : "Saved alias directory.")}{" "}
+                {conflictScanKind === "preview" ? (isChinese ? "预览结果，不写入项目。" : "Preview result only; nothing saved.") :
+                  conflictScanKind === "saved" ? (isChinese ? "已扫描保存的版本。" : "Saved revision scanned.") :
+                    (isChinese ? "尚无当前扫描结果。" : "No current scan result.")}
+              </p>
+              {scanError && <p role="alert" className="text-xs text-red-400">{isChinese && scanError === "Save outcome unknown. Reload saved aliases before trying again." ? "保存结果未知，请重新加载已保存的别名后再试。" : scanError}</p>}
               <p className="text-[11px] leading-relaxed text-muted">
-                Two facts conflict when they assert <em>incompatible values</em> for the same
-                subject and attribute while both are live. Temporal overlap alone is not a
-                conflict — a fact and its exception can both hold — and a supersession is a
-                replacement, not a conflict. Every suggestion below is a proposal; none is applied.
+                {isChinese ? "仅当同时有效的两条事实对相同对象和属性给出不兼容的值时，才报告冲突。时间重叠不等同于冲突，修正也不等同于冲突。以下建议仅供人工核查，不会自动执行。" :
+                  <>Two facts conflict when they assert <em>incompatible values</em> for the same subject and attribute while both are live. Temporal overlap alone is not a conflict, and a supersession is a replacement, not a conflict. Every suggestion below is a proposal; none is applied.</>}
               </p>
             </section>
 
             {conflicts === null ? (
               <p className="px-3 text-[11px] text-muted">
-                {conflictsBusy ? "Scanning every live fact…" : "Not scanned yet."}
+                {conflictsBusy ? (isChinese ? "正在扫描事实…" : "Scanning every live fact…") : (isChinese ? "尚未扫描。" : "Not scanned yet.")}
               </p>
             ) : conflicts.conflicts.length === 0 ? (
               <p data-testid="conflicts-empty" className="px-3 text-[11px] text-muted">
-                No conflicts across {conflicts.examined} examined fact
-                {conflicts.examined === 1 ? "" : "s"}.{" "}
+                {isChinese ? `已检查 ${conflicts.examined} 条事实，未发现冲突。` :
+                  `No conflicts across ${conflicts.examined} examined fact${conflicts.examined === 1 ? "" : "s"}.`}{" "}
                 {conflicts.unparsed.length > 0
-                  ? `${conflicts.unparsed.length} yielded no parsable assertion, so this is not a clean bill of health for those.`
+                  ? (isChinese ? `其中 ${conflicts.unparsed.length} 条未能解析出断言，不能据此认定它们无冲突。` : `${conflicts.unparsed.length} yielded no parsable assertion, so this is not a clean bill of health for those.`)
                   : ""}
               </p>
             ) : (
@@ -1552,7 +1626,7 @@ export default function Inspector() {
                           <div className="text-[10px] text-muted">{side.authority}</div>
                           {(() => {
                             const memory = liveNodes.find((node) => node.id === side.nodeId && !node.is_guardrail);
-                            return memory && <button className="mt-1 rounded border border-line px-1 text-[10px]" onClick={() => beginCorrection(memory)}>
+                            return memory && <button className="mt-1 rounded border border-line px-2 py-1 text-xs disabled:opacity-50" disabled={correcting} onClick={() => beginCorrection(memory)}>
                               {isChinese ? "查看原文并修正" : "Review evidence and correct"}
                             </button>;
                           })()}
@@ -1601,34 +1675,32 @@ export default function Inspector() {
               <div className="mb-2 flex items-center gap-2">
                 <GitCompareArrows size={12} className="text-blue-400" />
                 <h2 className="text-[11px] font-medium uppercase tracking-wide text-muted">
-                  Two points in time
+                  {isChinese ? "两个时间点对比" : "Two points in time"}
                 </h2>
               </div>
               <p className="mb-2 text-[11px] leading-relaxed text-muted">
-                What was true then, what is true now, and which single fact replaced which. A
-                supersession shows up as one removal and one addition — pairing them requires the
-                recorded <code className="text-muted">REPLACED_BY</code> edge, not a guess that
-                two sentences look alike.
+                {isChinese ? "只读：比较两个日期的有效状态，并非重建当时已记录或已知的事实。修正会表现为一项移除与一项新增，只有已记录的 REPLACED_BY 关系才能将它们配对，不依赖文字相似度。" :
+                  <>Read-only comparison of effective validity at two dates, not a reconstruction of what was recorded or known at the time. A supersession shows up as one removal and one addition; pairing them requires the recorded <code className="text-muted">REPLACED_BY</code> edge, not textual similarity.</>}
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
-                <label className="text-[10px] uppercase tracking-wide text-faint">before</label>
+                <label htmlFor="diff-before" className="text-xs font-medium text-muted">{isChinese ? "起点（本地时间）" : "Before (local time)"}</label>
                 <input
-                  data-testid="diff-before"
+                  data-testid="diff-before" id="diff-before"
                   type="datetime-local"
                   disabled={diffBusy}
                   value={diffBefore}
-                  onChange={(event) => { setDiffBefore(event.target.value); setDiffResult(null); }}
-                  className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-text outline-none focus:border-blue-600"
+                  onChange={(event) => { setDiffBefore(event.target.value); clearComparison(); setError(null); }}
+                  className="min-h-10 rounded border border-line bg-ink px-3 py-2 font-mono text-xs text-text outline-none focus:border-blue-600"
                 />
-                <label className="text-[10px] uppercase tracking-wide text-faint">after</label>
+                <label htmlFor="diff-after" className="text-xs font-medium text-muted">{isChinese ? "终点（本地时间）" : "After (local time)"}</label>
                 <input
-                  data-testid="diff-after"
+                  data-testid="diff-after" id="diff-after"
                   type="datetime-local"
                   disabled={diffBusy}
                   value={diffAfter}
-                  onChange={(event) => { setDiffAfter(event.target.value); setDiffResult(null); }}
-                  className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-text outline-none focus:border-blue-600"
+                  onChange={(event) => { setDiffAfter(event.target.value); clearComparison(); setError(null); }}
+                  className="min-h-10 rounded border border-line bg-ink px-3 py-2 font-mono text-xs text-text outline-none focus:border-blue-600"
                 />
                 <button
                   data-testid="diff-run"
@@ -1637,31 +1709,32 @@ export default function Inspector() {
                   className="flex items-center gap-1.5 rounded border border-blue-800 bg-blue-950/40 px-3 py-1.5 text-[11px] text-blue-300 hover:bg-blue-950/70 disabled:opacity-40"
                 >
                   <Play size={10} />
-                  {diffBusy ? "comparing" : "Compare"}
+                  {diffBusy ? (isChinese ? "对比中…" : "comparing") : (isChinese ? "对比" : "Compare")}
                 </button>
               </div>
 
               {diffResult ? (
                 <div className="mt-3 space-y-3" data-testid="diff-result">
+                  <p className="text-xs text-muted" data-testid="diff-effective-bounds">{isChinese ? "有效时间对比：" : "Effective comparison: "}{shortTime(diffResult.before)} → {shortTime(diffResult.after)}</p>
                   <div className="flex flex-wrap gap-1.5 text-[10px]">
                     <span className="rounded bg-emerald-950/40 px-1.5 py-0.5 text-emerald-400">
-                      +{diffResult.counts.added} added
+                      +{diffResult.counts.added} {isChinese ? "新增" : "added"}
                     </span>
                     <span className="rounded bg-rose-950/40 px-1.5 py-0.5 text-rose-400">
-                      −{diffResult.counts.removed} removed
+                      −{diffResult.counts.removed} {isChinese ? "移除" : "removed"}
                     </span>
                     <span className="rounded bg-amber-950/40 px-1.5 py-0.5 text-amber-400">
-                      ~{diffResult.counts.changed} changed
+                      ~{diffResult.counts.changed} {isChinese ? "替换" : "changed"}
                     </span>
                     <span className="rounded bg-panel px-1.5 py-0.5 text-muted">
-                      {diffResult.counts.unchanged} unchanged
+                      {diffResult.counts.unchanged} {isChinese ? "不变" : "unchanged"}
                     </span>
                   </div>
 
                   {diffResult.changed.length > 0 ? (
                     <div>
                       <div className="mb-1 text-[10px] uppercase tracking-wide text-faint">
-                        Replaced
+                        {isChinese ? "替换的事实" : "Replaced"}
                       </div>
                       <div className="space-y-1.5">
                         {diffResult.changed.map((pair) => (
@@ -1686,7 +1759,7 @@ export default function Inspector() {
                   {diffResult.added.length > 0 ? (
                     <div>
                       <div className="mb-1 text-[10px] uppercase tracking-wide text-faint">
-                        Newly true
+                        {isChinese ? "新生效事实" : "Newly true"}
                       </div>
                       <ul className="space-y-0.5 font-mono text-[10.5px] text-emerald-400/90">
                         {diffResult.added.map((node) => (
@@ -1699,7 +1772,7 @@ export default function Inspector() {
                   {diffResult.removed.length > 0 ? (
                     <div>
                       <div className="mb-1 text-[10px] uppercase tracking-wide text-faint">
-                        No longer true
+                        {isChinese ? "不再有效的事实" : "No longer true"}
                       </div>
                       <ul className="space-y-0.5 font-mono text-[10.5px] text-rose-400/80">
                         {diffResult.removed.map((node) => (
@@ -1719,28 +1792,26 @@ export default function Inspector() {
               <div className="mb-2 flex items-center gap-2">
                 <ShieldCheck size={12} className="text-blue-400" />
                 <h2 className="text-[11px] font-medium uppercase tracking-wide text-muted">
-                  Executable guardrail verifier
+                  {isChinese ? "安全规则校验" : "Guardrail verifier"}
                 </h2>
               </div>
               <p className="mb-2 text-[11px] leading-relaxed text-muted">
-                Checks a proposed command against every rule <em>before</em> it runs.
-                Deterministic regex, not a model: a guardrail that can be argued with is not a
-                guardrail. Read <code className="text-muted">enforced</code> before treating
-                a pass as approval.
+                {isChinese ? "只读：依据适用规则检查拟执行的命令，不会执行任何命令。使用确定性正则表达式而非模型；只有实际执行了规则检查才有参考价值，PASS 并不代表批准或保证安全。" :
+                  <>Read-only check of a proposed command against applicable rules. No command is executed here. Deterministic pattern checks, not a model; <code className="text-muted">enforced</code> indicates whether a rule was checked. A pass is not approval or a safety guarantee.</>}
               </p>
 
               <div className="flex gap-2">
                 <input
                   data-testid="verify-input"
                   disabled={verifyBusy}
-                  value={verifyAction_}
-                  onChange={(event) => { setVerifyAction_(event.target.value); setVerifyResult(null); }}
+                  value={verifyAction_} maxLength={8192} aria-label={isChinese ? "拟执行命令" : "Proposed action"}
+                  onChange={(event) => { setVerifyAction_(event.target.value); clearVerification(); setError(null); }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") void runVerify();
                   }}
                   placeholder="git push --force origin main"
                   spellCheck={false}
-                  className="flex-1 rounded border border-line bg-ink px-2 py-1.5 font-mono text-[11px] text-text outline-none placeholder:text-faint focus:border-blue-600"
+                  className="min-h-10 flex-1 rounded border border-line bg-ink px-3 py-2 font-mono text-xs text-text outline-none placeholder:text-faint focus:border-blue-600"
                 />
                 <button
                   data-testid="verify-run"
@@ -1749,12 +1820,12 @@ export default function Inspector() {
                   className="flex items-center gap-1.5 rounded border border-blue-800 bg-blue-950/40 px-3 py-1.5 text-[11px] text-blue-300 hover:bg-blue-950/70 disabled:opacity-40"
                 >
                   <Play size={10} />
-                  {verifyBusy ? "checking…" : "Verify"}
+                  {verifyBusy ? (isChinese ? "校验中…" : "checking…") : (isChinese ? "校验" : "Verify")}
                 </button>
               </div>
 
-              <details className="mt-2">
-                <summary className="cursor-pointer text-xs text-muted">{isChinese ? "校验范围" : "Verification scope"}</summary>
+              <div className="mt-2">
+                <p className="py-2 text-sm text-muted">{isChinese ? "校验范围" : "Verification scope"}</p>
                 <div className="mt-2 grid gap-2 sm:grid-cols-3">
                   {([
                     ["project", isChinese ? "项目" : "Project"],
@@ -1762,12 +1833,12 @@ export default function Inspector() {
                     ["principal", isChinese ? "操作者" : "Principal"],
                   ] as const).map(([key, label]) => <label key={key} className="grid gap-1 text-xs text-muted">
                     {label}
-                    <input className="rounded border border-line bg-ink px-2 py-1.5 text-text"
+                    <input className="min-h-10 rounded border border-line bg-ink px-3 py-2 text-sm text-text"
                       value={verifyScope[key]} maxLength={80} disabled={verifyBusy}
-                      onChange={(event) => { setVerifyScope({ ...verifyScope, [key]: event.target.value }); setVerifyResult(null); }} />
+                      onChange={(event) => { setVerifyScope({ ...verifyScope, [key]: event.target.value }); clearVerification(); setError(null); }} />
                   </label>)}
                 </div>
-              </details>
+              </div>
               <div className="mt-2 flex flex-wrap gap-1">
                 {[
                   "git push --force origin main",
@@ -1781,7 +1852,7 @@ export default function Inspector() {
                   <button
                     key={sample}
                     disabled={verifyBusy}
-                    onClick={() => { setVerifyAction_(sample); setVerifyResult(null); }}
+                    onClick={() => { setVerifyAction_(sample); clearVerification(); setError(null); }}
                     className="rounded border border-line/60 px-1.5 py-0.5 font-mono text-[10px] text-muted hover:border-line hover:text-text"
                   >
                     {sample}
@@ -1796,7 +1867,7 @@ export default function Inspector() {
                 className={`rounded border p-3 ${
                   verifyResult.verdict === "BLOCKED"
                     ? "border-rose-900 bg-rose-950/20"
-                    : verifyResult.verdict !== "PASS"
+                    : (verifyResult.verdict !== "PASS" || !verifyResult.enforced)
                       ? "border-amber-900 bg-amber-950/20"
                       : "border-emerald-900 bg-emerald-950/20"
                 }`}
@@ -1805,7 +1876,7 @@ export default function Inspector() {
                   ? `有 ${verifyResult.skippedScopedRules} 条策略不适用于本次校验范围。`
                   : `${verifyResult.skippedScopedRules} scoped policies did not apply to this verification.`}</p>}
                 <div className="flex items-center gap-2">
-                  {verifyResult.verdict === "PASS" ? (
+                  {verifyResult.verdict === "PASS" && verifyResult.enforced ? (
                     <ShieldCheck size={12} className="text-emerald-400" />
                   ) : (
                     <ShieldX size={12} className="text-rose-400" />
@@ -1815,7 +1886,7 @@ export default function Inspector() {
                     className={`font-mono text-[12px] font-medium ${
                       verifyResult.verdict === "BLOCKED"
                         ? "text-rose-700"
-                        : verifyResult.verdict !== "PASS"
+                        : (verifyResult.verdict !== "PASS" || !verifyResult.enforced)
                           ? "text-amber-300"
                           : "text-emerald-300"
                     }`}
@@ -1831,6 +1902,7 @@ export default function Inspector() {
                   </span>
                 </div>
 
+                {!verifyResult.enforced && <p role="status" className="mt-2 text-sm text-amber-300">{isChinese ? "没有执行可自动检查的规则。这不代表获准执行。" : "No mechanically enforceable rule was checked. This is not approval."}</p>}
                 <p className="mt-1.5 text-[11px] text-muted">{verifyResult.interpretation}</p>
 
                 {verifyResult.violations.length > 0 ? (
@@ -1889,13 +1961,13 @@ export default function Inspector() {
             <section className="rounded border border-line bg-panel/60 p-3">
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-[11px] font-medium uppercase tracking-wide text-muted">
-                  Rule library
+                  {isChinese ? "规则库" : "Rule library"}
                 </h3>
                 <span className="font-mono text-[10px] text-faint">
-                  {verifyRules.filter((rule) => rule.enforceable).length}/
-                  {verifyRules.length} enforceable
+                  {verifyLibraryState === "ready" ? `${verifyRules.filter((rule) => rule.enforceable).length}/${verifyRules.length} enforceable` : verifyLibraryState === "loading" ? (isChinese ? "加载中…" : "Loading…") : (isChinese ? "不可用" : "Unavailable")}
                 </span>
               </div>
+              {verifyLibraryState === "error" && <p role="alert" className="text-sm text-amber-300">{isChinese ? "规则库不可用。" : "Rule library unavailable."} <button type="button" onClick={() => void loadVerifyRules()}>{isChinese ? "重试" : "Retry"}</button></p>}
               <ul className="space-y-1">
                 {verifyRules.map((rule) => (
                   <li key={rule.id} className="flex items-baseline gap-2 text-[11px]">
@@ -1923,6 +1995,8 @@ export default function Inspector() {
           </div>
         ) : null}
       </main>
+      </div>
+      </div>
     </div>
   );
 }

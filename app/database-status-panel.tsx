@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Locale } from "./i18n";
 import type { ResourceSample } from "./lib/resource-history";
 
@@ -23,23 +23,51 @@ interface DatabaseStatus {
   };
 }
 
+function validStatus(value: unknown): value is DatabaseStatus {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Partial<DatabaseStatus>;
+  const count = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  return typeof data.journal === "string" &&
+    [data.schema, data.logicalBytes, data.reusableBytes, data.walBytes, data.rssBytes,
+      data.heapUsedBytes, data.uptimeSeconds, data.archived, data.embeddingCacheRows,
+      data.counts?.nodes, data.counts?.edges, data.counts?.commits].every(count) &&
+    Array.isArray(data.resourceHistory) && data.resourceHistory.every(sample =>
+      sample && [sample.at, sample.rss, sample.heap, sample.wal].every(count)) &&
+    !!data.projectActivity && ["ready", "unavailable", "unconfigured"].includes(data.projectActivity.status) &&
+    (data.projectActivity.status !== "ready" || Array.isArray(data.projectActivity.events)) &&
+    (data.projectActivity.events === undefined || (Array.isArray(data.projectActivity.events) &&
+      data.projectActivity.events.every(event => event && typeof event.at === "string" &&
+        typeof event.transport === "string" && typeof event.operation === "string" &&
+        typeof event.role === "string" && typeof event.stage === "string" && typeof event.actor === "string")));
+}
+
 export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
   const zh = locale === "zh";
   const [status, setStatus] = useState<DatabaseStatus | null>(null);
   const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  const sequence = useRef(0);
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    const attempt = ++sequence.current;
+    setLoading(true);
+    setError(false);
+    setStatus(null);
     try {
       const response = await fetch("/api/database-status", {
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", signal,
       });
       if (!response.ok) throw new Error();
-      const data = await response.json();
-      if (!signal?.aborted) {
+      const data: unknown = await response.json();
+      if (!validStatus(data)) throw new Error("Invalid status");
+      if (!signal?.aborted && sequence.current === attempt) {
         setStatus(data);
-        setError(false);
+        setCheckedAt(Date.now());
       }
     } catch {
-      if (!signal?.aborted) setError(true);
+      if (!signal?.aborted && sequence.current === attempt) setError(true);
+    } finally {
+      if (!signal?.aborted && sequence.current === attempt) setLoading(false);
     }
   }, []);
   useEffect(() => {
@@ -48,7 +76,7 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
     const timer = setInterval(() => {
       if (!document.hidden) void refresh(controller.signal);
     }, 60_000);
-    return () => { clearInterval(timer); controller.abort(); };
+    return () => { clearInterval(timer); controller.abort(); sequence.current++; };
   }, [refresh]);
 
   const integer = new Intl.NumberFormat(locale);
@@ -70,8 +98,11 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
   return <section data-testid="database-status-panel" className="space-y-3 rounded-lg border border-line bg-panel p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="font-semibold">{zh ? "数据库与进程状态" : "Database and process status"}</h2>
-      <button onClick={() => void refresh()} className="rounded border border-line px-3 py-2 text-sm">{zh ? "刷新" : "Refresh"}</button>
+      <button type="button" disabled={loading} onClick={() => void refresh()} className="rounded border border-line px-3 py-2 text-sm disabled:opacity-50">{zh ? "刷新" : "Refresh"}</button>
     </div>
+    <p className="text-xs text-muted">{zh ? "当前 Inspector 进程与选定数据库；不是整台主机的资源用量。" : "Selected database and this Inspector process, not whole-machine resource usage."}</p>
+    {loading && <p role="status" className="text-sm text-muted">{zh ? "正在读取数据库状态…" : "Loading database status…"}</p>}
+    {status && checkedAt !== null && <p className="text-xs text-muted">{zh ? "检查时间" : "Checked at"} · {new Date(checkedAt).toLocaleString(locale)}</p>}
     {status && <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {rows.map(([label, value]) => <div key={label} className="rounded border border-line p-3">
         <dt className="text-sm text-muted">{label}</dt>
@@ -88,12 +119,14 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
       <p className="text-xs text-muted">{zh ? "仅在此面板打开时采样，每五分钟保留最近一次数据。" : "Samples are collected while this panel is open. The latest sample in each five-minute interval is retained."}</p>
       <details className="text-sm">
         <summary>{zh ? "最近采样明细" : "Recent samples"}</summary>
-        <table className="mt-1 w-full text-left text-xs">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={zh ? "资源采样明细" : "Resource sample table"}>
+        <table className="mt-1 min-w-[420px] w-full text-left text-xs">
           <thead><tr><th>{zh ? "采样时间" : "Sample time"}</th><th>RSS</th><th>{zh ? "堆" : "Heap"}</th><th>WAL</th></tr></thead>
           <tbody>{history.slice(-10).reverse().map((sample) => <tr key={sample.at}>
             <td>{new Date(sample.at).toLocaleString(locale)}</td><td>{size(sample.rss)}</td><td>{size(sample.heap)}</td><td>{size(sample.wal)}</td>
           </tr>)}</tbody>
         </table>
+        </div>
       </details>
     </section>}
     {status && <div className="space-y-2 border-t border-line pt-3" data-testid="project-activity">
@@ -110,6 +143,6 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
         {event.commit && <span className="font-mono">#{event.commit.id} · {event.commit.hash}</span>}
       </li>)}</ul>
     </div>}
-    {error && <p role="alert" className="text-sm text-red-500">{zh ? "无法读取数据库状态。" : "Could not read database status."}</p>}
+    {error && <p role="alert" className="text-sm text-red-500">{zh ? "无法读取数据库状态。" : "Could not read database status. Refresh to retry; no current readings are available."}</p>}
   </section>;
 }

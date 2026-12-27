@@ -10,7 +10,7 @@ test("unavailable memory and commit reads are not mistaken for empty data, and e
   await page.goto("/");
   const stats = page.getByTestId("stats");
   await expect(stats).toContainText("Memory inventory unavailable");
-  await expect(stats).not.toContainText("0 live");
+  await expect(stats).not.toContainText("0 not invalidated");
   await page.getByTestId("tab-timeline").click();
   await expect(page.getByTestId("timeline-retry")).toBeVisible();
   await expect(page.getByText("Nothing superseded yet.")).toHaveCount(0);
@@ -18,7 +18,7 @@ test("unavailable memory and commit reads are not mistaken for empty data, and e
   await page.getByTestId("timeline-retry").click();
   await expect(page.getByTestId("live-list")).toContainText("ninety seconds");
   await expect(page.getByTestId("dead-list")).toContainText("thirty seconds");
-  await expect(stats).toContainText(/\d+ live/);
+  await expect(stats).toContainText(/\d+ not invalidated/);
   await page.getByTestId("tab-commits").click();
   await expect(page.getByTestId("commits-retry")).toBeVisible();
   await expect(page.getByTestId("commit-list")).toHaveCount(0);
@@ -38,7 +38,7 @@ test("a successful empty response can accurately display empty inventories", asy
     status: 200, contentType: "application/json", body: '{"commits":[]}',
   }), { times: 1 });
   await page.goto("/");
-  await expect(page.getByTestId("stats")).toContainText("0 live");
+  await expect(page.getByTestId("stats")).toContainText("0 not invalidated");
   await expect(page.getByTestId("inventory-retry")).toHaveCount(0);
   await page.getByTestId("tab-timeline").click();
   await expect(page.getByText("Nothing superseded yet.")).toBeVisible();

@@ -33,7 +33,7 @@ test("the graph browser reads the actual demo memory inventory and directed rela
   await expect(graph.getByRole("heading", { name: /ninety seconds/ })).toBeVisible();
   await expect(graph.locator("canvas")).toBeVisible();
   await expect(graph.getByText("← REPLACED_BY")).toBeVisible();
-  await expect(graph.getByText("Invalidated")).toBeVisible();
+  await expect(graph.getByText("Invalidated", { exact: true })).toBeVisible();
   await graph.getByRole("button", { name: /two hundred/ }).last().click();
   await expect(graph.getByRole("heading", { name: /two hundred/ })).toBeVisible();
 });
@@ -97,7 +97,7 @@ test("mobile header and keyboard graph navigation work without a theme hydration
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   const stats = page.getByTestId("stats");
-  await expect(stats).toContainText(/\d+ live/);
+  await expect(stats).toContainText(/\d+ not invalidated/);
   const withinViewport = await stats.evaluate(element =>
     [...element.children].every(child => child.getBoundingClientRect().right <= window.innerWidth));
   expect(withinViewport).toBe(true);
@@ -112,12 +112,92 @@ test("mobile header and keyboard graph navigation work without a theme hydration
   await lookup.fill("mem_timeout_4");
   await lookup.press("Enter");
   await expect(panel.getByRole("heading", { name: /ninety seconds/ })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: /ninety seconds/ })).toBeFocused();
+  expect(await panel.evaluate(element => {
+    const detail = element.querySelector('[data-testid="graph-detail"]')!;
+    const inventory = element.querySelector('[data-testid="graph-inventory"]')!;
+    return detail.getBoundingClientRect().top < inventory.getBoundingClientRect().top;
+  })).toBe(true);
+
   await expect(panel.locator("canvas")).toBeVisible();
   expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   expect(await panel.locator("canvas").evaluate(element => element.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+  await panel.getByRole("button", { name: "Zoom in" }).click();
+  await expect(panel.getByText("150%", { exact: true })).toBeVisible();
+  expect(await panel.getByTestId("graph-map-viewport").evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await panel.getByRole("button", { name: "Reset zoom" }).click();
+
   await page.getByTestId("theme-toggle").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   expect(errors).toEqual([]);
+});
+
+test("graph inventory filter, explicit clear, bounded zoom and map selection use real records", async ({ page, request }) => {
+  await page.goto("/");
+  const panel = page.getByTestId("graph-explorer");
+  await panel.getByRole("button", { name: "Browse memory relationships" }).click();
+  const filter = panel.getByRole("textbox", { name: "Filter current page" });
+  await expect(panel.getByText(/Showing \d+ of \d+ on this page/)).toBeVisible();
+  await filter.fill("ninety seconds");
+  await expect(panel.getByRole("button", { name: /ninety seconds/ })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /two hundred/ })).toHaveCount(0);
+  await panel.getByRole("button", { name: /ninety seconds/ }).click();
+  await expect(panel.getByRole("heading", { name: /ninety seconds/ })).toBeVisible();
+  await panel.getByRole("button", { name: "Clear selection" }).click();
+  await expect(panel.getByRole("textbox", { name: "Memory ID" })).toBeFocused();
+  await expect(panel.getByText("Select a memory to see its relationships.")).toBeVisible();
+  await expect(panel.locator("canvas")).toHaveCount(0);
+  await filter.fill("no matching record zz");
+  await expect(panel.getByText("No matches on this page. Clear the filter or browse another page.")).toBeVisible();
+  await panel.getByRole("button", { name: "Clear filter" }).click();
+  await expect(panel.getByRole("button", { name: /two hundred/ })).toBeVisible();
+
+  const response = await request.get("/api/graph?focus=mem_timeout_4");
+  expect(response.ok()).toBe(true);
+  const data = await response.json();
+  expect(data.neighbours.length).toBeGreaterThan(0);
+  expect(data.neighbours.length).toBeLessThanOrEqual(18);
+  await panel.getByRole("textbox", { name: "Memory ID" }).fill("mem_timeout_4");
+  await panel.getByRole("button", { name: "Find" }).click();
+  await expect(panel.locator("canvas")).toBeVisible();
+  const viewport = panel.getByTestId("graph-map-viewport");
+  await panel.getByRole("button", { name: "Zoom in" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(panel.getByText("150%", { exact: true })).toBeVisible();
+  await expect.poll(() => viewport.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  await panel.getByRole("button", { name: "Zoom in" }).click();
+  await expect(panel.getByText("200%", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Zoom in" })).toBeDisabled();
+  await panel.getByRole("button", { name: "Reset zoom" }).click();
+  await expect(panel.getByText("100%", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Zoom out" })).toBeDisabled();
+
+  // The first outer-ring node is directly above the center (logical 360,38).
+  // Its content comes from the API, not a hard-coded invented result.
+  const canvas = panel.locator("canvas");
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+  await canvas.click({ position: { x: box!.width / 2, y: box!.height * 38 / 360 } });
+  await expect(panel.getByRole("heading", { name: data.neighbours[0].content })).toBeVisible();
+  await expect(panel.getByRole("textbox", { name: "Memory ID" })).toHaveValue(data.neighbours[0].id);
+});
+
+test("graph offers direct recovery controls without hiding earlier errors", async ({ page }) => {
+  await page.goto("/");
+  const panel = page.getByTestId("graph-explorer");
+  await page.route("**/api/graph?after=*", route => route.abort(), { times: 1 });
+  await panel.getByRole("button", { name: "Browse memory relationships" }).click();
+  await expect(panel.getByRole("alert")).toHaveText("Could not load memories.");
+  await panel.getByRole("button", { name: "Retry inventory" }).click();
+  await expect(panel.getByRole("button", { name: /ninety seconds/ })).toBeVisible();
+  await page.route("**/api/graph?focus=*", route => route.abort(), { times: 1 });
+  await panel.getByRole("textbox", { name: "Memory ID" }).fill("mem_timeout_4");
+  await panel.getByRole("button", { name: "Find" }).click();
+  await expect(panel.getByRole("alert")).toHaveText("Could not load relationships for this memory.");
+  await panel.getByRole("button", { name: "Retry relationships" }).click();
+  await expect(panel.getByRole("heading", { name: /ninety seconds/ })).toBeVisible();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
 });

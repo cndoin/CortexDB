@@ -1,0 +1,12 @@
+/* Keep the workspace content shell roomy while leaving page-specific layout and controls intact. */
+.inspector-workspace-content > .mx-auto {
+  max-inline-size: min(100%, 1240px);
+}
+
+/* Visible, consistent keyboard focus on the shell's navigation and overview. */
+.inspector-workspace-content > [data-testid="overview-panel"] button:focus-visible,
+nav[aria-label="Workspace navigation"] button:focus-visible,
+nav[aria-label="工作台导航"] button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

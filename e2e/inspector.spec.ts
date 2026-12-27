@@ -36,7 +36,7 @@ test.describe("inspector", () => {
     await expect(page.getByTestId("stats")).toBeVisible();
     // With CORTEXDB_DEMO=1 the demo corpus is seeded on first run; the exact count may change as the seed grows,
     // so this asserts the shape rather than a number that will rot.
-    await expect(page.getByTestId("stats")).toContainText(/\d+ live/);
+    await expect(page.getByTestId("stats")).toContainText(/\d+ not invalidated/);
     await expect(page.getByTestId("stats")).toContainText(/\d+ invalidated/);
   });
 
@@ -132,7 +132,7 @@ test.describe("inspector", () => {
 
     // Tab, stat and title: three regions, one switch.
     await expect(page.getByTestId("tab-graph")).toContainText("图谱");
-    await expect(page.getByTestId("stats")).toContainText(/有效/);
+    await expect(page.getByTestId("stats")).toContainText(/未失效/);
     await expect(page.getByTestId("locale-toggle")).toContainText("EN");
 
     // And back, so the toggle is a toggle rather than a one-way door.
