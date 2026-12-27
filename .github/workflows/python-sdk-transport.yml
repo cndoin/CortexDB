@@ -1,0 +1,32 @@
+# Fast, dependency-free Python HTTP regression tests for the v2 integration
+# branch. The complete live-server, Node and platform suite stays in CI.
+name: Python SDK transport
+
+on:
+  pull_request:
+    branches: [next/cortexdb-v2]
+    paths:
+      - 'sdk/python/**'
+      - '.github/workflows/python-sdk-transport.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Loopback HTTP transport and mocked rate-limit tests
+        run: python -B -m unittest -v test_transport test_rate_limit.TestRateLimited

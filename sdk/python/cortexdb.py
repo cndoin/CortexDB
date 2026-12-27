@@ -49,9 +49,10 @@ class RateLimited(CortexDBError):
     means "change the request", and a 429 means "the request was fine, wait". A caller that cannot tell them apart will
     retry a bad field forever, or give up on a request that would have succeeded.
 
-    The attributes are the ones a caller needs to back off correctly: `retry_after_ms` rather than a bare refusal,
-    `limit` so the client knows what it exceeded, and the guarantee (stated in the message) that the request was not
-    executed -- a refused write is not a maybe.
+    The attributes help a caller back off: `retry_after_ms` and `limit`. Zero
+    means no positive usable value was supplied; apply a bounded backoff policy
+    instead of immediately retrying. CortexDB's own limiter refuses before
+    execution, but a generic 429 alone cannot prove a write never ran.
     """
 
     def __init__(self, status: int, message: str, retry_after_ms: int = 0, limit: int = 0) -> None:
@@ -70,6 +71,36 @@ def _reject_json_constant(token: str) -> None:
     # Python accepts these non-standard values by default, unlike JSON.parse
     # on the CortexDB REST server.
     raise ValueError("non-JSON numeric constant")
+
+
+# The REST server uses JavaScript numbers. Values beyond its exact integer
+# range cannot be trusted as precise rate-limit metadata.
+_MAX_RATE_INTEGER = (1 << 53) - 1
+
+
+def _positive_rate_integer(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if not 0 < value <= _MAX_RATE_INTEGER or value % 1 != 0:
+        return 0
+    return int(value)
+
+
+def _rate_header_integer(value: Optional[str], multiplier: int = 1) -> int:
+    # RFC 9110 section 10.2.3 defines delay-seconds as decimal digits.
+    # CortexDB sends whole seconds; HTTP-date (also legal HTTP) is not
+    # currently interpreted by this SDK.
+    if not isinstance(value, str):
+        return 0
+    digits = value.strip()
+    if not re.fullmatch(r"[0-9]+", digits):
+        return 0
+    # Strip leading zeros before int conversion and bound allocation, even
+    # on Python versions that lack a decimal integer conversion limit.
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > len(str(_MAX_RATE_INTEGER)):
+        return 0
+    return _positive_rate_integer(int(digits) * multiplier)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -136,7 +167,9 @@ class Client:
                 raw = "could not read the HTTP error response"
             try:
                 parsed = json.loads(raw)
-            except json.JSONDecodeError:
+            except ValueError:
+                # Includes oversized decimal integers rejected by Python's
+                # JSON parser as well as malformed JSON.
                 parsed = None
             message = parsed.get("error", raw) if isinstance(parsed, dict) else raw
 
@@ -145,33 +178,23 @@ class Client:
                 # that reads bodies; the header carries `Retry-After` in whole seconds for one that does not. Taking
                 # whichever is present means a proxy that strips headers, or a body a caller does not parse, still
                 # leaves the client able to back off.
-                retry_after_ms = 0
-                limit = 0
+                retry_after_ms = limit = 0
                 if isinstance(parsed, dict):
-                    candidate = parsed.get("retry_after_ms")
-                    if isinstance(candidate, (int, float)) and candidate > 0:
-                        retry_after_ms = int(candidate)
-                    limit_value = parsed.get("limit")
-                    if isinstance(limit_value, (int, float)) and limit_value > 0:
-                        limit = int(limit_value)
+                    retry_after_ms = _positive_rate_integer(parsed.get("retry_after_ms"))
+                    limit = _positive_rate_integer(parsed.get("limit"))
                 if retry_after_ms == 0:
                     header = error.headers.get("retry-after") if error.headers is not None else None
-                    if header is not None:
-                        try:
-                            retry_after_ms = int(float(header) * 1000)
-                        except (TypeError, ValueError):
-                            retry_after_ms = 0
+                    retry_after_ms = _rate_header_integer(header, multiplier=1000)
                 if limit == 0:
                     header_limit = error.headers.get("x-ratelimit-limit") if error.headers is not None else None
-                    if header_limit is not None:
-                        try:
-                            limit = int(header_limit)
-                        except (TypeError, ValueError):
-                            limit = 0
+                    limit = _rate_header_integer(header_limit)
 
-                # The "not executed" statement is added here rather than relying only on the server's wording, because
-                # a refused WRITE must not be ambiguous: the caller has to know it can safely retry.
-                detail = f"{message}. The request was not executed; retry after {retry_after_ms} ms."
+                # The server's own limiter runs before the route; a proxy can
+                # also return 429, so do not make an unconditional statement
+                # about execution from status alone.
+                wait = (f"retry after {retry_after_ms} ms" if retry_after_ms else
+                        "retry interval unknown; apply bounded backoff, not an immediate retry")
+                detail = f"{message}. If returned by CortexDB's own limiter, the request was not executed; {wait}."
                 raise RateLimited(error.code, detail, retry_after_ms=retry_after_ms, limit=limit) from None
 
             raise CortexDBError(error.code, str(message)) from None

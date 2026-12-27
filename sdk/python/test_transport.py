@@ -119,6 +119,59 @@ class TestResponseIntegrity(unittest.TestCase):
             self.assertIn("not executed", caught.exception.message)
             self.assertEqual(len(received), 1)
 
+    def assert_rate_limit(self, body, headers, retry_after_ms, limit, *, unknown=False):
+        with response_server(body, status=429, headers=headers) as (client, received):
+            with self.assertRaises(RateLimited) as caught:
+                client.write("synthetic")
+            self.assertEqual(caught.exception.status, 429)
+            self.assertEqual(caught.exception.retry_after_ms, retry_after_ms)
+            self.assertEqual(caught.exception.limit, limit)
+            if unknown:
+                self.assertIn("unknown", caught.exception.message.lower())
+                self.assertNotIn("retry after 0 ms", caught.exception.message.lower())
+            self.assertEqual(len(received), 1)
+
+    def test_invalid_rate_limit_body_numbers_fall_back_independently(self):
+        for value in (b"NaN", b"Infinity", b"1e309", b"-1", b"true",
+                      b"0.5", b"9007199254740992", b'"3"', b"null"):
+            with self.subTest(value=value):
+                self.assert_rate_limit(
+                    b'{"error":"limited","retry_after_ms":' + value + b',"limit":' + value + b'}',
+                    {"Retry-After": "2", "X-RateLimit-Limit": "5"}, 2000, 5)
+
+    def test_invalid_rate_limit_headers_keep_typed_unknown_interval(self):
+        for value in ("NaN", "Infinity", "-3", "0", "1.25", "1e9", "+3", "1_000",
+                      "9" * 5000, "9007199254741", "not a number"):
+            with self.subTest(value=value):
+                self.assert_rate_limit(b'{"error":"limited"}',
+                                       {"Retry-After": value, "X-RateLimit-Limit": "-5"},
+                                       0, 0, unknown=True)
+
+    def test_rate_limit_body_precedence_and_independent_header_fallback(self):
+        self.assert_rate_limit(b'{"retry_after_ms":1500,"limit":2}',
+                               {"Retry-After":"3","X-RateLimit-Limit":"8"}, 1500, 2)
+        self.assert_rate_limit(b'{"retry_after_ms":1500.0,"limit":false}',
+                               {"Retry-After":"3","X-RateLimit-Limit":"8"}, 1500, 8)
+        self.assert_rate_limit(b'{"retry_after_ms":false,"limit":2}',
+                               {"Retry-After":"003","X-RateLimit-Limit":"8"}, 3000, 2)
+
+    def test_invalid_limit_header_does_not_discard_valid_retry(self):
+        for value in ("NaN", "Infinity", "-3", "1.5", "+3", "1_000",
+                      "9007199254740992", "9" * 5000):
+            with self.subTest(value=value):
+                self.assert_rate_limit(b'{"error":"limited"}',
+                                       {"Retry-After":"2","X-RateLimit-Limit":value},
+                                       2000, 0)
+
+    def test_excessive_json_integer_does_not_obscure_http_status(self):
+        self.assert_rate_limit(b'{"retry_after_ms":' + b"9" * 5000 + b'}',
+                               {"Retry-After":"2","X-RateLimit-Limit":"3"}, 2000, 3)
+
+    def test_http_date_is_not_interpreted_as_zero_wait(self):
+        self.assert_rate_limit(b'{"error":"limited"}',
+                               {"Retry-After":"Fri, 31 Dec 2099 23:59:59 GMT"},
+                               0, 0, unknown=True)
+
     def test_valid_json_response_and_existing_unwrapped_object_compatible(self):
         with response_server(b'{"result":{"id":"syn-1","created":true}}') as (client, received):
             self.assertEqual(client.write("synthetic"), {"id": "syn-1", "created": True})

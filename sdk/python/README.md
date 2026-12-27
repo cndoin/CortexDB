@@ -70,10 +70,11 @@ with Client(token=os.environ["CORTEXDB_TOKEN"]) as memory:
             memory.write("the staging database is on db-3", topic="ops")
             break
         except RateLimited as limited:
-            # The request was NOT executed, so retrying is safe. The interval is the server's own number.
+            # For a trusted CortexDB limiter only: no write was executed.
+            # Do not retry indefinitely or sleep for an unchecked interval.
+            if attempt == 4 or not 0 < limited.retry_after_ms <= 60_000:
+                raise
             time.sleep(limited.retry_after_ms / 1000)
-        else:
-            raise
 ```
 
 **`RateLimited` is a subclass of `CortexDBError`**, so an existing `except CortexDBError` keeps working. It is a
@@ -81,9 +82,16 @@ distinct type because the correct response is different: every other status mean
 means *the request was fine — wait*. A caller that cannot tell them apart will retry a bad field forever, or abandon a
 request that would have succeeded.
 
-`retry_after_ms` is read from the JSON body's `retry_after_ms` **or** the `Retry-After` header, whichever is present,
-so a proxy that strips headers or a caller that only reads one still backs off correctly. The message states that the
-request was not executed — a refused write must not be a maybe.
+A positive integral JSON `retry_after_ms` takes precedence; otherwise the SDK uses whole seconds from
+`Retry-After`. The `limit` field uses the same positive-integer validation and falls back to
+`X-RateLimit-Limit` independently. Booleans, non-finite, fractional, negative and out-of-range values are
+ignored. Numbers must be within JavaScript's safe-integer range (milliseconds for the retry interval).
+Zero means no positive usable value is available: use a bounded caller policy or stop, not an immediate retry.
+The SDK does not automatically retry. HTTP-date is also legal under [RFC 9110 §10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3),
+but CortexDB sends delay-seconds and this SDK does not parse HTTP-date.
+
+CortexDB's own limiter runs before dispatch, so a refusal from that limiter has not been executed. A 429
+from an intermediary is not sufficient evidence that a write never ran; verify an ambiguous write before retrying.
 
 **This gap was found by testing, not by review.** The rate limiter shipped a round before the SDK learned about it, and
 the SDK tests only exercised a server with no limit configured, so nothing caught it. `test_rate_limit.py` now starts a
@@ -98,7 +106,7 @@ real `cortexdb serve` with `CORTEXDB_HTTP_RATE_LIMIT=2` and asserts the client s
 | 401 | A token is required and was missing or wrong | Set `token=` |
 | 404 / 405 | No such route / wrong method for an existing route | Fix the path |
 | 413 | Body over the 1 MB ceiling | Send less |
-| 429 | Over the server's request allowance | Catch `RateLimited`, wait `retry_after_ms`, retry |
+| 429 | Over the server's request allowance | Catch `RateLimited`; use a bounded backoff policy and verify ambiguous writes |
 | 503 | The per-request deadline expired | Retry, or raise `timeout=` |
 | 0 | Transport or response-integrity error (e.g. unreachable server, timeout while reading, empty or malformed response) | Check the connection and verify any attempted write before retrying |
 
