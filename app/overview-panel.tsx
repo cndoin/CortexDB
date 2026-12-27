@@ -46,7 +46,7 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
             <span className="rounded-full border border-line px-2.5 py-1">
               {ready ? (zh ? "数据已读取" : "Inventory loaded") : inventoryState === "loading" ? (zh ? "正在读取数据…" : "Loading inventory…") : (zh ? "数据库暂不可用" : "Inventory unavailable")}
             </span>
-            {inventoryState === "error" && <button type="button" className="rounded border border-line px-2 py-1 text-accent" onClick={onRetryInventory}>{zh ? "重试" : "Retry"}</button>}
+            {inventoryState === "error" && <button type="button" className="min-h-10 rounded border border-line px-2 py-1 text-accent" onClick={onRetryInventory}>{zh ? "重试" : "Retry"}</button>}
           </div>
         </div>
         <h1 className="mt-5 text-2xl font-semibold tracking-tight text-text sm:text-3xl">{zh ? "记忆工作台" : "Memory workspace"}</h1>
@@ -54,11 +54,11 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
           {zh ? "从查询、关系到历史版本，在同一个工作台了解记忆如何被存储、使用和更新。" : "Follow your memories from retrieval and relationships to their history, all in one workspace."}
         </p>
         <div className="mt-5 flex flex-wrap gap-2">
-          <button type="button" data-testid="overview-primary" onClick={empty ? onImport : () => onNavigate("graph")} className="flex min-h-10 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          <button type="button" data-testid="overview-primary" onClick={empty ? onImport : () => onNavigate("graph")} className="flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             {empty ? (zh ? "导入第一批记忆" : "Import your first memories") : (zh ? "开始查询" : "Start a retrieval")}
             <ArrowRight size={15} aria-hidden="true" />
           </button>
-          <button type="button" onClick={() => onNavigate("management")} className="flex min-h-10 items-center gap-2 rounded-lg border border-line px-4 py-2 text-sm font-medium text-text hover:bg-ink">
+          <button type="button" onClick={() => onNavigate("management")} className="flex min-h-11 items-center gap-2 rounded-lg border border-line px-4 py-2 text-sm font-medium text-text hover:bg-ink">
             <Settings size={15} aria-hidden="true" />{zh ? "管理数据库" : "Manage database"}
           </button>
         </div>
@@ -66,7 +66,7 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
       </section>
 
       <section aria-label={zh ? "数据库概况" : "Database summary"}>
-        <div className="mb-3 flex items-center justify-between"><h2 className="text-base font-semibold text-text">{zh ? "数据库概况" : "Database summary"}</h2>
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-1"><h2 className="text-base font-semibold text-text">{zh ? "数据库概况" : "Database summary"}</h2>
         <span className="text-xs text-muted">{zh ? "当前数据库计数 · 未失效不代表现时有效" : "Database counts · not invalidated does not imply current validity"}</span></div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {metrics.map(({ key, icon: Icon, label, value, destination }) => (
@@ -95,13 +95,13 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
       <section className="rounded-xl border border-line bg-panel p-4 sm:p-5" aria-label={zh ? "最近提交" : "Recent commits"}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-text">{zh ? "最近提交" : "Recent commits"}</h2>
-          <button type="button" onClick={() => onNavigate("commits")} className="flex items-center gap-1 text-sm font-medium text-accent hover:underline">{zh ? "查看完整历史" : "View all history"}<ArrowRight size={14} aria-hidden="true" /></button>
+          <button type="button" onClick={() => onNavigate("commits")} className="flex min-h-11 items-center gap-1 text-sm font-medium text-accent hover:underline">{zh ? "查看完整历史" : "View all history"}<ArrowRight size={14} aria-hidden="true" /></button>
         </div>
         {commitsState === "loading" ? <p role="status" className="mt-3 text-sm text-muted">{zh ? "正在加载提交…" : "Loading commits…"}</p>
-          : commitsState === "error" ? <p role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted">{zh ? "无法读取提交历史。" : "Commit history unavailable."}<button type="button" onClick={onRetryCommits} className="rounded border border-line px-2 py-1 text-accent">{zh ? "重试" : "Retry"}</button></p>
+          : commitsState === "error" ? <p role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted">{zh ? "无法读取提交历史。" : "Commit history unavailable."}<button type="button" onClick={onRetryCommits} className="min-h-10 rounded border border-line px-2 py-1 text-accent">{zh ? "重试" : "Retry"}</button></p>
           : commits.length === 0 ? <p className="mt-3 text-sm text-muted">{zh ? "尚无提交。" : "No commits yet."}</p>
           : <ul data-testid="overview-recent-commits" className="mt-3 divide-y divide-line">
-            {commits.slice(0, 3).map(commit => <li key={commit.id} className="flex flex-wrap items-center gap-2 py-3 text-sm"><GitCommitVertical size={16} className="shrink-0 text-accent" aria-hidden="true" /><span className="min-w-0 flex-1 break-words text-text">{commit.message}</span><span className="font-mono text-xs text-muted">#{commit.id} · {commit.op_count} {zh ? "项操作" : "ops"}</span></li>)}
+            {commits.slice(0, 3).map(commit => <li key={commit.id} className="flex flex-wrap items-center gap-2 py-3 text-sm"><GitCommitVertical size={16} className="shrink-0 text-accent" aria-hidden="true" /><span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-text">{commit.message}</span><span className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted"><span className="font-mono">#{commit.id} · {commit.op_count} {zh ? "项操作" : "ops"}</span>{!Number.isNaN(Date.parse(commit.created_at)) && <time dateTime={commit.created_at}>{new Date(commit.created_at).toLocaleString(zh ? "zh-CN" : "en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>}</span></li>)}
           </ul>}
       </section>
     </div>

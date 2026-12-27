@@ -86,12 +86,72 @@ textarea {
   transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 100ms ease;
 }
 
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-button:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+/* A fully opaque outline follows the same tested accent palette as links, unlike the
+   old 40%-opacity shadow. Native links, disclosures and focusable scroll regions
+   receive the same visible keyboard indication, without shifting the layout. */
+:where(button, input, select, textarea, a[href], summary, [tabindex], [contenteditable="true"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  scroll-margin-block: 6px;
+}
+
+@media (forced-colors: active) {
+  :where(button, input, select, textarea, a[href], summary, [tabindex], [contenteditable="true"]):focus-visible {
+    outline: 2px solid Highlight !important;
+  }
+}
+
+/* Keep prose readable without widening tables or changing the app's compact rem
+   scale. Break long unspaced values rather than truncating stored memory text. */
+main :where(p, dd, li) {
+  overflow-wrap: anywhere;
+}
+
+main :where(p, dd) {
+  line-height: 1.6;
+}
+
+/* Baseline targets remain compact on precise-pointer desktops. Keep controls
+   above the practical minimum without enlarging inline text links. */
+@layer base {
+  :where(button, a[download]) {
+    min-inline-size: 24px;
+    min-block-size: 24px;
+  }
+
+  :where(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea, summary) {
+    min-block-size: 24px;
+  }
+}
+
+a[download] {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Touch targets are enlarged on small coarse-pointer screens only. A dense
+   desktop inspector should not be forced into a phone-sized control layout. */
+@media (max-width: 767px) and (pointer: coarse) {
+  :where(button, a[download]) {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+
+  :where(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea, summary) {
+    min-block-size: 44px;
+  }
+
+}
+
+/* Preserve information and operating-system accessibility preferences. A busy
+   status still uses text even if decorative motion is removed. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 table tbody tr {
@@ -119,3 +179,10 @@ table tbody tr:hover {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--line);
 }
+
+/* Benchmark outcomes have explicit text labels and numeric values. In the light
+   palette, the original 400-level foregrounds were too pale on white. Scope
+   the stronger inks to this report rather than changing unrelated tinted badges. */
+[data-theme="light"] [data-testid="benchmark-panel"] .text-amber-400 { color: #92400e; }
+[data-theme="light"] [data-testid="benchmark-panel"] .text-emerald-400 { color: #047857; }
+[data-theme="light"] [data-testid="benchmark-panel"] .text-rose-400 { color: #be123c; }

@@ -10,3 +10,63 @@ nav[aria-label="工作台导航"] button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Keyboard-first shell: a visible skip link avoids traversing 11 navigation buttons. */
+.workspace-skip-link {
+  position: fixed;
+  z-index: 20;
+  inset: 0 auto auto 1rem;
+  transform: translateY(-120%);
+  padding: .75rem 1rem;
+  border: 2px solid var(--accent);
+  border-radius: .5rem;
+  background: var(--panel);
+  color: var(--text);
+}
+.workspace-skip-link:focus { transform: translateY(.5rem); }
+#workspace-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+
+.workspace-navigation button[aria-current="page"] {
+  color: var(--text);
+  border-inline-start: 3px solid var(--accent);
+  padding-inline-start: calc(.75rem - 3px);
+}
+.workspace-jump-trigger:focus-visible,
+.workspace-jump-dialog :is(button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.workspace-jump-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(94vw, 38rem);
+  max-width: calc(100vw - 1rem);
+  max-height: min(85dvh, 42rem);
+  border-radius: 1rem;
+  border: 1px solid var(--line);
+  color: var(--text);
+  background-color: var(--panel);
+  box-shadow: 0 20px 80px rgba(0,0,0,.45);
+}
+.workspace-jump-dialog::backdrop { background-color: rgba(0,0,0,.62); }
+.workspace-jump-inner { padding: 1rem; }
+.workspace-jump-list {
+  max-height: min(46dvh, 24rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .25rem;
+}
+.workspace-jump-result[aria-current="page"] { background-color: var(--ink); }
+@media (pointer: coarse) {
+  header .workspace-jump-trigger,
+  header [data-testid="locale-toggle"],
+  header [data-testid="theme-toggle"] { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

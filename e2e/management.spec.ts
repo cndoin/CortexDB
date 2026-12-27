@@ -245,6 +245,7 @@ test("reports persistent tokens and budget from two actual context compilations"
   await expect(usage.getByText("Successful compilations", { exact: true }).locator("..")).toContainText("2");
   await expect(usage.getByText("Context tokens", { exact: true }).locator("..")).toContainText(String(tokens));
   await expect(usage.getByText("Total token budget", { exact: true }).locator("..")).toContainText(String(budget));
-  await usage.getByRole("button", { name: "Reset usage" }).click();
+  await usage.getByRole("button", { name: "Reset usage", exact: true }).click();
+  await usage.getByRole("button", { name: "Confirm reset usage" }).click();
   await expect(usage.getByText("Successful compilations", { exact: true }).locator("..")).toContainText("0");
 });

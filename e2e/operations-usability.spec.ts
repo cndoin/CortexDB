@@ -36,6 +36,13 @@ test("benchmark distinguishes unavailable and malformed evidence, then reloads t
   }
   await region.focus();
   await expect(region).toBeFocused();
+  // Keep the system identity visible while comparing far-right metrics.
+  const firstRowHeader = region.getByRole("rowheader").first();
+  const startX = await firstRowHeader.evaluate(element => element.getBoundingClientRect().x);
+  await region.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  expect(await region.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  expect(Math.abs(await firstRowHeader.evaluate(element => element.getBoundingClientRect().x) - startX)).toBeLessThanOrEqual(2);
+  await expect(panel.getByRole("region", { name: "Recall by query kind" })).toContainText(/n=\d+/);
 });
 
 test("database, model and token panels distinguish failed reads from current or empty data and retry real endpoints", async ({ page }) => {
@@ -105,11 +112,102 @@ test("failed model change and token reset leave the outcome unknown until refres
     : route.fulfill({ json: { compilations: 1, tokens: 22, budget: 100, omitted: 0, byBlock: {} } }));
   await page.getByTestId("management-tokens").click();
   const tokens = page.getByTestId("token-usage-panel");
-  await tokens.getByRole("button", { name: "Reset usage" }).click();
+  await tokens.getByRole("button", { name: "Reset usage", exact: true }).click();
+  await tokens.getByRole("button", { name: "Confirm reset usage" }).click();
   await expect(tokens.getByRole("alert")).toContainText("Current counts are unknown");
   await expect(tokens.getByText("Successful compilations", { exact: true })).toHaveCount(0);
   await expect(tokens.getByRole("button", { name: "Reset usage" })).toBeDisabled();
   await page.unroute("**/api/token-usage");
   await tokens.getByRole("button", { name: "Refresh usage" }).click();
   await expect(tokens.getByText("Successful compilations", { exact: true })).toBeVisible();
+});
+
+
+test("token usage reset requires explicit confirmation and supports cancel and Escape without a write", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-management").click();
+  let posts = 0;
+  await page.route("**/api/token-usage", route => {
+    if (route.request().method() === "POST") {
+      posts++;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: { compilations: posts ? 0 : 1, tokens: posts ? 0 : 22, budget: posts ? 0 : 100, omitted: 0, byBlock: {} } });
+  });
+  await page.getByTestId("management-tokens").click();
+  const tokens = page.getByTestId("token-usage-panel");
+  const reset = tokens.getByRole("button", { name: "Reset usage", exact: true });
+  await reset.click();
+  await expect(tokens.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await expect(tokens).toContainText("memories and relationships will not be deleted");
+  await page.keyboard.press("Escape");
+  await expect(reset).toBeFocused();
+  expect(posts).toBe(0);
+  await reset.click();
+  await tokens.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(reset).toBeFocused();
+  expect(posts).toBe(0);
+  await reset.click();
+  await tokens.getByRole("button", { name: "Confirm reset usage" }).click();
+  await expect(reset).toBeDisabled();
+  await expect.poll(() => posts).toBe(1);
+});
+
+test("selected local model stays distinguishable from active model and long identifiers wrap on mobile", async ({ page }) => {
+  const long = "owner/" + "long-model-name".repeat(18);
+  const active = "synthetic/active@q8";
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/");
+  await page.getByTestId("workspace-nav-toggle").click();
+  await page.getByTestId("tab-management").click();
+  await page.route("**/api/models", route => route.fulfill({ json: {
+    models: [
+      { model: "synthetic/active", dimensions: 384, dtype: "q8", device: "cpu", key: active, available: true },
+      { model: long, dimensions: 768, dtype: "fp32", device: "cpu", key: long, available: false }
+    ], activeModel: active, busy: false, cached: { [long]: 5 }
+  } }));
+  await page.getByTestId("management-models").click();
+  const models = page.getByTestId("model-panel");
+  await expect(models).toContainText("Selected model (active)");
+  await models.getByRole("combobox").selectOption(long);
+  await expect(models).toContainText("Selected model (not active)");
+  await expect(models).toContainText("Not installed");
+  await expect(models).toContainText("Active · " + active);
+  await expect(models.getByRole("button", {name:"Switch model"})).toBeDisabled();
+  expect(await models.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  expect(await page.locator("main").evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+});
+
+test("archived benchmark outcome labels retain readable contrast in both themes", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-benchmark").click();
+  const panel = page.getByTestId("benchmark-panel");
+  await expect(panel.getByTestId("benchmark-table")).toBeVisible();
+  for (const mode of ["light", "dark"] as const) {
+    if (await page.locator("html").getAttribute("data-theme") !== mode) await page.getByTestId("theme-toggle").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
+    const ratios = await panel.locator(".text-amber-400, .text-emerald-400, .text-rose-400").evaluateAll(elements => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext("2d")!;
+      const luminance = (color: string) => {
+        ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
+        const rgb = Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)).map(v => {
+          const c = v / 255;
+          return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+        });
+        return .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+      };
+      return elements.map(el => {
+        const style = getComputedStyle(el);
+        const ink = luminance(style.color);
+        return Math.min(...["--ink", "--panel"].map(token => {
+          const bg = luminance(style.getPropertyValue(token).trim());
+          return (Math.max(ink, bg) + .05) / (Math.min(ink, bg) + .05);
+        }));
+      });
+    });
+    expect(ratios.length).toBeGreaterThan(0);
+    expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
+  }
 });

@@ -23,6 +23,7 @@ nav:
   - Plugin development: plugins.md
   - MCP compatibility: mcp-compatibility.md
   - Local operations: local-operations.md
+  - Inspector UX principles: inspector-ux-principles.md
   - Evaluation:
       - Routed retrieval: benchmarks/routed-retrieval-2026-12-10.md
       - Chinese and mixed-language retrieval: benchmarks/retrieval-2026-12-10.md

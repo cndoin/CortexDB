@@ -90,7 +90,7 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
     }
   }
 
-  const button = "rounded border border-line px-3 py-2 text-sm disabled:opacity-50";
+  const button = "min-h-11 rounded border border-line px-3 py-2 text-sm disabled:opacity-50";
   return (
     <section data-testid="model-panel" className="rounded-lg border border-line bg-panel p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -103,27 +103,31 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
       {loading && <p role="status" className="text-sm text-muted">{zh ? "正在读取模型状态…" : "Loading model status…"}</p>}
       {status && !selected && <p className="text-sm text-muted">{zh ? "没有可选的本地模型。" : "No local model choices reported."}</p>}
       {status && selected && <>
-        <label className="grid gap-1 text-sm">
+        <label className="grid min-w-0 gap-1 text-sm">
           {zh ? "选择本地模型" : "Select local model"}
-          <select className="rounded border border-line bg-panel px-3 py-2" value={selected.key}
+          <select className="min-h-11 min-w-0 w-full rounded border border-line bg-panel px-3 py-2" value={selected.key}
             disabled={busy || status.busy} onChange={(event) => setSelection(event.target.value)}>
             {status.models.map(({ model, dtype, available, key }) => <option key={key} value={key}>
               {model} · {dtype}{available ? "" : (zh ? "（未安装）" : " (not installed)")}
             </option>)}
           </select>
         </label>
-        <p className="font-mono text-sm">{selected.device.toUpperCase()} · {selected.dimensions}{zh ? " 维" : " dimensions"}</p>
-        {status.activeModel && <p className="break-words text-sm">{zh ? "运行中" : "Active"} · {status.activeModel}</p>}
+        <div className="space-y-1 rounded border border-line bg-ink p-3 text-sm">
+          <p className="text-xs font-semibold text-muted">{selected.key === status.activeModel ? (zh ? "所选模型（运行中）" : "Selected model (active)") : (zh ? "所选模型（尚未启用）" : "Selected model (not active)")}</p>
+          <p className="break-all font-medium text-text">{selected.model} · {selected.dtype}</p>
+          <p className="break-words text-muted">{selected.device.toUpperCase()} · {selected.dimensions}{zh ? " 维" : " dimensions"} · {selected.available ? (zh ? "已安装" : "Installed") : (zh ? "未安装" : "Not installed")}</p>
+        </div>
+        {status.activeModel && <p className="break-all text-sm">{zh ? "运行中" : "Active"} · {status.activeModel}</p>}
         <p role="status" data-testid="model-status" className="text-sm">{busy || status.busy
           ? (zh ? "正在切换模型…" : "Changing model…")
           : status.activeModel ? (zh ? "已启用神经模型" : "Neural model enabled")
           : selected.available ? (zh ? "已安装，未启用" : "Installed, disabled") : (zh ? "找不到本地模型文件" : "Local model files unavailable")}</p>
         <dl className="text-sm text-muted">
           <dt>{zh ? "SQLite 中的向量缓存" : "Cached vectors in SQLite"}</dt>
-          {Object.entries(status.cached).map(([name, count]) => <dd key={name} className="break-words font-mono">{name} · {count}</dd>)}
+          {Object.entries(status.cached).map(([name, count]) => <dd key={name} className="break-all font-mono">{name} · {count}</dd>)}
           {Object.keys(status.cached).length === 0 && <dd>0</dd>}
         </dl>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {selected.key !== status.activeModel && <button className={button}
             disabled={busy || status.busy || !selected.available} onClick={() => void change("enable")}>
             {status.activeModel ? (zh ? "切换模型" : "Switch model") : (zh ? "启用神经模型" : "Enable neural model")}

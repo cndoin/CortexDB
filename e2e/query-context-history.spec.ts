@@ -215,3 +215,82 @@ test("a correction HTTP 200 without a valid receipt is an unknown outcome, never
   await expect(page.getByTestId("correction-form")).toHaveCount(0);
   await expect(page.getByTestId("live-list")).toBeVisible();
 });
+
+test("mobile retrieval keeps long content readable and diagnostics keyboard-expandable", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const id = "synthetic-" + "x".repeat(128);
+  const content = "Line one of a memory.\nLine two: " + "long".repeat(65);
+  await page.route("**/api/retrieve", route => route.fulfill({ json: {
+    iterations: 2, residual: 0.01, took_ms: 1, converged: false,
+    ranked: [{ id, content, position: 1, via: "seed", score: 0.5, rawScore: 0.6, is_guardrail: false }],
+    seeds: [{ id, content, seedScore: 0.5 }],
+    frames: [{ iteration: 1, residual: 0.01 }], redirects: [],
+  } }), { times: 1 });
+  await page.goto("/");
+  const retrieve = page.getByTestId("run-retrieve");
+  expect((await retrieve.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await retrieve.click();
+  await expect(page.getByTestId("retrieve-result-summary")).toContainText("Retrieval did not converge");
+  const result = page.getByTestId(`ranked-${id}`);
+  await expect(result).toContainText(id);
+  await expect(result).toContainText("Rank score");
+  await expect(result).toContainText("Raw score");
+  await expect(page.getByText("Ranking scores compare items within this retrieval")).toBeVisible();
+  await expect(page.getByTestId("seed-list")).toContainText(content.replace("\n", " "));
+  const toggle = page.getByTestId("iteration-toggle");
+  await toggle.focus();
+  await toggle.press("Space");
+  await expect(page.getByTestId("residual-curve")).toBeHidden();
+  await toggle.press("Enter");
+  await expect(page.getByTestId("residual-curve")).toBeVisible();
+  expect(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+});
+
+test("context reports estimated budget use and all omitted evidence without a horizontal overflow", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const omitted = Array.from({ length: 9 }, (_, index) => ({
+    id: `omitted-${index}`, content: `Synthetic omitted item ${index + 1}`, reason: "budget",
+  }));
+  await page.route("**/api/compile", route => route.fulfill({ json: {
+    text: "<OMITTED>9</OMITTED>", tokens: 30, max_tokens: 100, count_mode: "estimated",
+    blocks: [], omitted, deduplicated: ["synthetic-duplicate"],
+  } }), { times: 1 });
+  await page.goto("/");
+  await page.getByTestId("workspace-nav-toggle").click();
+  await page.getByTestId("tab-context").click();
+  await page.getByTestId("budget-input").fill("100");
+  await page.getByTestId("run-compile").click();
+  await expect(page.getByTestId("context-result-summary")).toContainText("9 omitted");
+  await expect(page.getByTestId("context-result-summary")).toContainText("1 deduplicated items");
+  await expect(page.getByTestId("token-utilization")).toHaveAttribute("value", "30");
+  await expect(page.getByText("70 estimated tokens remaining")).toBeVisible();
+  const toggle = page.getByTestId("omitted-expand");
+  await expect(toggle).toContainText("3 more omitted items");
+  await expect(page.getByTestId("omitted-rest")).toBeHidden();
+  await toggle.focus();
+  await toggle.press("Enter");
+  await expect(page.getByTestId("omitted-rest")).toBeVisible();
+  await expect(page.getByTestId("omitted-rest")).toContainText("Synthetic omitted item 9");
+  expect((await page.getByTestId("copy-context").boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  expect(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+});
+
+test("memory history correction and rollback preview move focus and restore it on cancellation", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("tab-timeline").click();
+  const correct = page.getByTestId("live-list").getByRole("button", { name: "Correct" }).last();
+  expect((await correct.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await correct.click();
+  await expect(page.getByRole("textbox", { name: "Corrected memory" })).toBeFocused();
+  await page.getByRole("textbox", { name: "Corrected memory" }).press("Escape");
+  await expect(page.getByTestId("correction-form")).toHaveCount(0);
+  await expect(correct).toBeFocused();
+  await page.getByTestId("tab-commits").click();
+  const preview = page.getByRole("button", { name: "Preview rollback" }).first();
+  expect((await preview.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await preview.click();
+  await expect(page.getByRole("heading", { name: "Rollback preview" })).toBeFocused();
+  await page.getByTestId("rollback-preview").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByTestId("rollback-preview")).toHaveCount(0);
+  await expect(preview).toBeFocused();
+});
