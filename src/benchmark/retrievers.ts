@@ -4,15 +4,14 @@
  * TIER A -- FAIR (bi-temporal-aware). Every system here knows about `invalidated_at` and
  * refuses to return a superseded fact. The question this tier answers is: "given that
  * everyone filters dead rows, does the graph traversal and the REPLACED_BY redirect add
- * anything?" That is the only claim TC-SynPPR's machinery can be credited for, and denying
- * the baselines the filter would manufacture a win rather than demonstrate one.
+ * anything?" These are system-level comparisons: the representations and scoring policies
+ * differ, so the results do not isolate a single temporal mechanism.
  *
  *   1a. BM25-Filtered          -- SQLite FTS5 BM25, post-filtered for liveness.
- *   1b. TFIDF-Cosine-Filtered  -- cosine over the same text representation, live rows only.
+ *   1b. Cosine-Filtered  -- sparse or dense cosine, live rows only.
  *   1c. Static-Graph-PPR-Filtered -- the same causal graph, damping and iteration, with NO
  *       bi-temporal invalidation, NO activity decay and NO REPLACED_BY redirect, and the
- *       filter applied only at the end. This is the baseline that isolates exactly what the
- *       temporal machinery contributes.
+ *       filter applied only at the end. It uses sparse lexical seeds even in neural runs.
  *
  * TIER B -- REAL-WORLD DEFAULT (bi-temporal-unaware). These model how an off-the-shelf
  * vector store or lexical index behaves when nobody tracks validity: rows are upserted and
@@ -24,7 +23,7 @@
  * Without Tier B, "stale-fact leakage" is 0.00% for every system and the metric is
  * decorative. With it, the number measures the thing it names.
  *
- * All five share one corpus, one text representation and one clock.
+ * All six share one corpus and one clock, not necessarily the same representation.
  */
 
 import { Store } from "../storage/store.js";
@@ -66,6 +65,8 @@ export type RetrieverTier = "fair" | "unfiltered" | "ours";
 export interface RetrieverInterface {
   name: string;
   description: string;
+  /** Actual representation / seed policy used by this benchmark system. */
+  representation: string;
   /**
    * Which fairness tier this system belongs to. Reported in the results so a reader can see
    * immediately that Tier B is not a fair fight -- it is a measurement of the cost of not
@@ -102,33 +103,37 @@ function toNode(row: Record<string, unknown>): MemoryNode {
  * Tier A: SQLite FTS5 BM25 with the bi-temporal filter.
  *
  * The FTS index contains every node, including invalidated ones, because that is what a
- * real system built on an FTS index would do -- the index does not know about temporal
- * validity unless you teach it. Filtering happens after ranking, which is exactly the
- * failure mode TC-SynPPR is meant to fix: an invalidated node can occupy a top-k slot and
- * then be dropped, leaving fewer than k results.
+ * real system built on an FTS index would do. Grow the candidate window until top-k live
+ * results are found or the search is exhausted; a fixed over-fetch limit would unfairly
+ * penalize this baseline on chains with many superseded facts.
  */
 export class BM25Retriever implements RetrieverInterface {
   name = "BM25-Filtered";
   tier: RetrieverTier = "fair";
-  description = "SQLite FTS5 BM25 over node content; post-filters invalidated rows.";
+  description = "SQLite FTS5 BM25 over node content; fills top-k with eligible results.";
+  representation = "BM25 lexical";
 
   constructor(private store: Store) {}
 
   search(query: string, limit: number): RankedHit[] {
-    // Over-fetch, because post-filtering for liveness removes rows.
-    const raw = this.store.ftsSearch(query, limit * 4);
-
+    if (limit <= 0) return [];
     const live = new Set(
-      (this.store.allNodes(false) as Record<string, unknown>[]).map((row) => String(row.id))
+      // Match the other benchmark baselines' current-snapshot convention: a
+      // record whose valid-time interval ended is not current even if its
+      // transaction-time interval remains open.
+      (this.store.allNodes(false) as Record<string, unknown>[])
+        .filter((row) => row.valid_to == null)
+        .map((row) => String(row.id))
     );
-
-    const hits: RankedHit[] = [];
-    for (const entry of raw) {
-      if (!live.has(entry.id)) continue;
-      hits.push({ id: entry.id, score: entry.bm25 });
-      if (hits.length >= limit) break;
+    if (live.size === 0) return [];
+    let fetch = limit * 4;
+    while (true) {
+      const raw = this.store.ftsSearch(query, fetch);
+      const hits = raw.filter((entry) => live.has(entry.id))
+        .slice(0, limit).map((entry) => ({ id: entry.id, score: entry.bm25 }));
+      if (hits.length >= Math.min(limit, live.size) || raw.length < fetch) return hits;
+      fetch *= 2;
     }
-    return hits;
   }
 }
 
@@ -141,6 +146,7 @@ export class BM25Retriever implements RetrieverInterface {
  */
 export class BM25Unfiltered implements RetrieverInterface {
   name = "BM25-Unfiltered";
+  representation = "BM25 lexical";
   tier: RetrieverTier = "unfiltered";
   description =
     "The same FTS5 index with no bi-temporal filter: returns dead rows when they rank high.";
@@ -156,10 +162,8 @@ export class BM25Unfiltered implements RetrieverInterface {
 /**
  * Tier A: TF-IDF cosine over live rows only.
  *
- * Same vector construction the TC-SynPPR seed vector uses, so the ONLY difference between
- * this and the seed stage is the graph walk and the temporal weighting. That keeps the
- * comparison clean: if TC-SynPPR wins, it wins because of the temporal and causal layers,
- * not because its text representation is better.
+ * This is a cosine system-level baseline. In a neural run it is dense-only, unlike the
+ * lexical/neural combination used by TC-SynPPR. It is not a single-variable ablation.
  */
 export class VectorRetriever implements RetrieverInterface {
   /**
@@ -173,6 +177,7 @@ export class VectorRetriever implements RetrieverInterface {
   name: string;
   tier: RetrieverTier = "fair";
   description: string;
+  representation: string;
 
   protected idf: IdfTable;
   protected vectors = new Map<string, ReturnType<typeof weigh>>();
@@ -204,14 +209,16 @@ export class VectorRetriever implements RetrieverInterface {
       // The name tracks the representation, so the report cannot call a neural system TF-IDF.
       const shortModel = (embeddingModel ?? "neural").split("/").pop() ?? "neural";
       this.name = `Dense-Neural-Filtered`;
+      this.representation = `Dense cosine (${embeddingModel ?? "neural"})`;
       this.description =
-        `Cosine over live rows using ${shortModel} (384-d quantized ONNX). ` +
+        `Cosine over live rows using ${shortModel}. ` +
         `Retrieval by meaning, with the same invalidated_at filter every fair baseline gets.`;
     } else {
       this.name = "TFIDF-Cosine-Filtered";
+      this.representation = "Sparse TF-IDF cosine";
       this.description =
         "Sparse TF-IDF cosine over word/bigram/char-3gram vectors, live rows only. " +
-        "Fallback path: the neural model was unavailable for this run.";
+        "Sparse mode: neural embeddings were disabled or unavailable.";
     }
   }
 
@@ -285,8 +292,9 @@ export class VectorUnfiltered extends VectorRetriever {
 /**
  * Baseline 3: Static Personalized PageRank.
  *
- * The graph, the damping factor, the iteration count and the text representation are all
- * identical to TC-SynPPR. What is missing is:
+ * The graph and configured damping/iteration limit are shared with TC-SynPPR. The seed
+ * function is pure sparse cosine, not the TC lexical/neural blend; this is not a
+ * single-variable ablation. Other differences include:
  *
  *   - no replacement weighting: every edge kind is treated as weight 1.0
  *   - no REPLACED_BY redirect
@@ -298,13 +306,16 @@ export class VectorUnfiltered extends VectorRetriever {
  */
 export class StaticGraphPPR implements RetrieverInterface {
   name = "Static-Graph-PPR-Filtered";
+  representation = "Sparse TF-IDF cosine seeds";
   tier: RetrieverTier = "fair";
   description =
-    "Personalized PageRank over the same causal graph, uniform edge weights, no bi-temporal invalidation, no decay, no redirect; live rows only.";
+    "Sparse-seeded personalized PageRank over the same causal graph, uniform edge weights, no temporal transition handling, no decay, no redirect; filters final hits for liveness.";
 
   private corpus: IndexedCorpus;
   private live: Set<string>;
   private config: SynPPRConfig;
+  private nodeIds: string[];
+  private plan: import("../engine/tc-synppr.js").TransitionPlan;
 
   constructor(nodes: MemoryNode[], edges: MemoryEdgeLike[], config: SynPPRConfig = DEFAULT_CONFIG) {
     this.config = config;
@@ -324,31 +335,12 @@ export class StaticGraphPPR implements RetrieverInterface {
     this.live = new Set(
       nodes.filter((node) => node.invalidated_at === null).map((node) => node.id)
     );
-  }
-
-  search(query: string, limit: number): RankedHit[] {
-    const nodeIds = [...this.corpus.nodes.keys()];
-
-    // Seed: pure text similarity, no activity weighting. Every node is eligible.
-    const queryVector = weigh(buildTermCounts(query), this.corpus.idf);
-    const raw = new Map<string, number>();
-    let total = 0;
-
-    for (const node of this.corpus.nodes.values()) {
-      const vector = this.corpus.vectors.get(node.id);
-      const similarity = vector ? cosine(queryVector, vector) : 0;
-      if (similarity <= 0) continue;
-      raw.set(node.id, similarity);
-      total += similarity;
-    }
-
-    if (total > 0) for (const [id, value] of raw) raw.set(id, value / total);
-
+    this.nodeIds = [...this.corpus.nodes.keys()];
     // Uniform transitions: ignore edge kind, ignore validity.
     const transitions = new Map<string, [string, number][]>();
     const dangling = new Set<string>();
 
-    for (const id of nodeIds) {
+    for (const id of this.nodeIds) {
       const outgoing = this.corpus.outEdges.get(id) ?? [];
       if (outgoing.length === 0) {
         dangling.add(id);
@@ -362,12 +354,26 @@ export class StaticGraphPPR implements RetrieverInterface {
       );
     }
 
-    const { ranks } = solve(
-      { transitions, redirects: new Map(), dangling },
-      raw,
-      nodeIds,
-      this.config
-    );
+    this.plan = { transitions, redirects: new Map(), dangling };
+  }
+
+  search(query: string, limit: number): RankedHit[] {
+    // Seed: pure text similarity, no activity weighting. Every node is eligible.
+    const queryVector = weigh(buildTermCounts(query), this.corpus.idf);
+    const raw = new Map<string, number>();
+    let total = 0;
+    for (const node of this.corpus.nodes.values()) {
+      const vector = this.corpus.vectors.get(node.id);
+      const similarity = vector ? cosine(queryVector, vector) : 0;
+      if (similarity <= 0) continue;
+      raw.set(node.id, similarity);
+      total += similarity;
+    }
+    // solve() has a legitimate uniform fallback for ordinary PageRank, but a
+    // personalized retrieval baseline with no evidence must abstain.
+    if (total === 0) return [];
+    for (const [id, value] of raw) raw.set(id, value / total);
+    const { ranks } = solve(this.plan, raw, this.nodeIds, this.config);
 
     const hits: RankedHit[] = [];
     for (const [id, score] of ranks) {
@@ -401,6 +407,7 @@ export class TCSynPPRRetriever implements RetrieverInterface {
   tier: RetrieverTier = "ours";
   description =
     "Bi-temporal decay, causal edge weights, REPLACED_BY energy redirect, damped power iteration.";
+  representation: string;
 
   private corpus: IndexedCorpus;
   private config: SynPPRConfig;
@@ -418,6 +425,9 @@ export class TCSynPPRRetriever implements RetrieverInterface {
   ) {
     this.config = config;
     this.usesNeuralSeeds = embeddings !== undefined;
+    this.representation = this.usesNeuralSeeds
+      ? `${config.seedMode === "hybrid" ? "Hybrid rank fusion" : "Blended seeds"} (sparse TF-IDF + ${embeddingModel ?? "neural"})`
+      : "Sparse TF-IDF seeds";
 
     this.corpus = indexCorpus(
       nodes,
@@ -466,15 +476,14 @@ export class TCSynPPRRetriever implements RetrieverInterface {
   }
 }
 
-/** Build all systems from a store, sharing one clock and one text representation. */
+/** Build all systems from a store, sharing one clock and corpus. */
 /**
  * Build the six systems under test.
  *
  * `embeddings` is optional so the unit tests can build the suite without a 22MB ONNX model,
- * but the benchmark ALWAYS supplies it. When it is present, both the dense vector baseline
- * and TC-SynPPR's seed vector use real 384-dimensional neural vectors instead of sparse
- * TF-IDF -- and the report states which representation produced the numbers, so a run
- * without the model cannot be mistaken for a neural run.
+ * and sparse-only benchmarks may omit it. When present, the dense vector baseline uses
+ * neural vectors and TC-SynPPR combines them with lexical evidence; Static-PPR remains
+ * sparse. Report these distinct policies rather than implying a controlled ablation.
  */
 export function buildRetrievers(
   store: Store,

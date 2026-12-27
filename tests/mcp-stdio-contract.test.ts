@@ -1,6 +1,7 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,4 +120,128 @@ it("stdio rejects non-text queries/actions and malformed edge input before dispa
     assert.deepEqual((await call(client, "memory_stats", {})).body, before);
     assert.equal((await call(client, "memory_link", { from, to, kind: "SUPPORTS", weight: 0.8 })).error, false);
   } finally { await client.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("stdio rejects malformed maintenance directions and commit ids without changing the synthetic store", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cortex-mcp-maintenance-"));
+  const { client, ready } = connect(dir, false);
+  try {
+    await ready;
+    const ordinary = (await call(client, "memory_write", { content: "synthetic ordinary fixture" })).body;
+    const old = (await call(client, "memory_write", { content: "synthetic predecessor" })).body;
+    const successor = (await call(client, "memory_write", { content: "synthetic successor", replaces: [old.id] })).body;
+    const last = (await call(client, "memory_write", { content: "synthetic rollback target" })).body;
+    const before = (await call(client, "memory_stats", {})).body;
+    const cases = [
+      ["memory_rollback_preview", { commit_id: String(last.commit.id) }, "commit_id"],
+      ["memory_rollback", { commit_id: [last.commit.id] }, "commit_id"],
+      ["memory_manage", { op: "archive", ids: [ordinary.id], archived: "false" }, "archived"],
+      ["memory_manage", { op: "archive", ids: ordinary.id, id: ordinary.id }, "ids"],
+      ["memory_manage", { op: "erase", ids: [successor.id], include_chain: "false", confirm: true }, "include_chain"],
+    ] as const;
+    const observed = [];
+    for (const [name, args, field] of cases) {
+      const r = await call(client, name, args);
+      observed.push({ field, error: r.error, message: r.body.error });
+    }
+    assert.deepEqual(observed.map(x => x.error), cases.map(() => true), JSON.stringify(observed));
+    for (const x of observed) assert.match(String(x.message), new RegExp(x.field));
+    assert.deepEqual((await call(client, "memory_stats", {})).body, before);
+    const archive = await call(client, "memory_manage", { op: "archive", ids: [ordinary.id], archived: true });
+    assert.equal(archive.error, false);
+    assert.equal(archive.body.archived, 1);
+    const restore = await call(client, "memory_manage", { op: "archive", ids: [ordinary.id], archived: false });
+    assert.equal(restore.error, false);
+    assert.equal(restore.body.restored, 1);
+    assert.equal((await call(client, "memory_rollback_preview", { commit_id: last.commit.id })).error, false);
+  } finally { await client.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("stdio rejects invalid query controls rather than changing budgets or routing silently", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cortex-mcp-query-controls-"));
+  const { client, ready } = connect(dir, false);
+  try {
+    await ready;
+    await call(client, "memory_write", { content: "synthetic ordinary fact for query control tests" });
+    const cases = [
+      ["memory_search", { query: "synthetic", top_k: "2" }, "top_k"],
+      ["memory_search", { query: "synthetic", latency_budget_ms: [] }, "latency_budget_ms"],
+      ["memory_context", { query: "synthetic", max_tokens: "invalid" }, "max_tokens"],
+      ["memory_context", { query: "synthetic", route: "false" }, "route"],
+      ["memory_context", { query: "synthetic", omitted_offset: 0.5 }, "omitted_offset"],
+      ["memory_context", { query: "synthetic", omitted_limit: 1.5 }, "omitted_limit"],
+      ["memory_compile_context", { query: "synthetic", max_tokens: null }, "max_tokens"],
+    ] as const;
+    const observed = [];
+    for (const [name, args, field] of cases) {
+      const r = await call(client, name, args);
+      observed.push({ field, error: r.error, message: r.body.error });
+    }
+    assert.deepEqual(observed.map(x => x.error), cases.map(() => true), JSON.stringify(observed));
+    for (const x of observed) assert.match(String(x.message), new RegExp(x.field));
+    const valid = await call(client, "memory_context", {
+      query: "synthetic", top_k: 2, route: false, max_tokens: 30, omitted_offset: 0, omitted_limit: 1,
+    });
+    assert.equal(valid.error, false);
+    assert.equal(valid.body.max_tokens, 30);
+    assert.equal(valid.body.route, undefined);
+    assert.ok(Number.isInteger(valid.body.omitted_page.offset));
+  } finally { await client.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("read-only stdio uses the existing reader management policy without storing or reading host files", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cortex-mcp-read-policy-"));
+  const writer = connect(dir, false);
+  let reader: ReturnType<typeof connect> | undefined;
+  const allowed = [
+    { op: "entity_list" },
+    { op: "task_history", task_id: "00000000-0000-4000-8000-000000000001" },
+    { op: "retention" },
+    { op: "capture", text: "The synthetic cache timeout is ninety seconds." },
+  ];
+  function diskImage() {
+    // SQLite can create a zero-length WAL sidecar even on a read-only open.
+    // Treat absent and empty sidecars alike, but compare every database/WAL byte.
+    const files = ["fixture.db", "fixture.db-wal"];
+    return files.map(name => ({
+      name, digest: createHash("sha256").update(existsSync(join(dir, name)) ? readFileSync(join(dir, name)) : Buffer.alloc(0)).digest("hex"),
+    }));
+  }
+  try {
+    await writer.ready;
+    const seed = (await call(writer.client, "memory_write", { content: "synthetic fixture" })).body;
+    const before = (await call(writer.client, "memory_stats", {})).body;
+    // Confirm each existing operation is a pure read/preview even with write access.
+    for (const args of allowed) assert.equal((await call(writer.client, "memory_manage", args)).error, false, args.op);
+    assert.deepEqual((await call(writer.client, "memory_stats", {})).body, before);
+    await writer.client.close();
+    const image = diskImage();
+    reader = connect(dir, true);
+    await reader.ready;
+    const observed = [];
+    for (const args of allowed) {
+      const r = await call(reader.client, "memory_manage", args);
+      observed.push({ op: args.op, error: r.error, body: r.body });
+    }
+    assert.deepEqual(observed.map(r => r.error), allowed.map(() => false), JSON.stringify(observed));
+    assert.equal(observed.find(r => r.op === "retention")!.body.applied, false);
+    const fixture = join(dir, "host-fixture.txt");
+    writeFileSync(fixture, "synthetic host file must not be read by this connection");
+    const denied = [
+      { op: "import-docs", paths: [fixture] },
+      { op: "import-git", cwd: dir },
+      { op: "candidate_list" },
+      { op: "entity_save", revision: 0, entities: [] },
+      { op: "archive", ids: [seed.id] },
+      { op: "rollback", commit_id: seed.commit.id },
+    ];
+    for (const args of denied) assert.equal((await call(reader.client, "memory_manage", args)).error, true, args.op);
+    assert.deepEqual((await call(reader.client, "memory_stats", {})).body, before);
+    await reader.client.close();
+    assert.deepEqual(diskImage(), image, "queries must not change the durable database or WAL bytes");
+  } finally {
+    await reader?.client.close();
+    await writer.client.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -244,7 +244,10 @@ export default function Inspector() {
   const [diffResult, setDiffResult] = useState<DiffResult | null>(null);
 
   const runDiff = useCallback(async () => {
+    if (diffBusy) return;
     setDiffBusy(true);
+    setDiffResult(null);
+    setError(null);
     try {
       const params = new URLSearchParams();
       // A datetime-local input yields "2026-06-01T12:00" with no zone. `new Date()` parses that as LOCAL time,
@@ -253,9 +256,8 @@ export default function Inspector() {
       if (diffAfter !== "") params.set("after", new Date(diffAfter).toISOString());
       const response = await fetch(`/api/diff?${params.toString()}`, { cache: "no-store" });
       const body = (await response.json()) as DiffResult & { error?: string };
-      if (body.error) {
-        setError(body.error);
-        setDiffResult(null);
+      if (!response.ok || body.error) {
+        setError(body.error ?? "Version comparison failed. Try again.");
       } else {
         setDiffResult(body);
       }
@@ -264,10 +266,13 @@ export default function Inspector() {
     } finally {
       setDiffBusy(false);
     }
-  }, [diffBefore, diffAfter]);
+  }, [diffBefore, diffAfter, diffBusy]);
 
   const runVerify = useCallback(async () => {
+    if (verifyBusy || !verifyAction_.trim()) return;
     setVerifyBusy(true);
+    setVerifyResult(null);
+    setError(null);
     try {
       const response = await fetch("/api/verify", {
         method: "POST",
@@ -282,13 +287,14 @@ export default function Inspector() {
         setVerifyResult(data);
         if (Array.isArray(data.rules)) setVerifyRules(data.rules);
       } else {
-        setVerifyResult(null);
-        setError(data.error);
+        setError(data.error ?? "Verification failed. Try again.");
       }
+    } catch {
+      setError("Verification failed. No current verdict. Try again.");
     } finally {
       setVerifyBusy(false);
     }
-  }, [verifyAction_, verifyScope]);
+  }, [verifyAction_, verifyScope, verifyBusy]);
 
   const [conflicts, setConflicts] = useState<{
     conflicts: {
@@ -1554,16 +1560,18 @@ export default function Inspector() {
                 <input
                   data-testid="diff-before"
                   type="datetime-local"
+                  disabled={diffBusy}
                   value={diffBefore}
-                  onChange={(event) => setDiffBefore(event.target.value)}
+                  onChange={(event) => { setDiffBefore(event.target.value); setDiffResult(null); }}
                   className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-text outline-none focus:border-blue-600"
                 />
                 <label className="text-[10px] uppercase tracking-wide text-faint">after</label>
                 <input
                   data-testid="diff-after"
                   type="datetime-local"
+                  disabled={diffBusy}
                   value={diffAfter}
-                  onChange={(event) => setDiffAfter(event.target.value)}
+                  onChange={(event) => { setDiffAfter(event.target.value); setDiffResult(null); }}
                   className="rounded border border-line bg-ink px-2 py-1 font-mono text-[11px] text-text outline-none focus:border-blue-600"
                 />
                 <button
@@ -1668,8 +1676,9 @@ export default function Inspector() {
               <div className="flex gap-2">
                 <input
                   data-testid="verify-input"
+                  disabled={verifyBusy}
                   value={verifyAction_}
-                  onChange={(event) => setVerifyAction_(event.target.value)}
+                  onChange={(event) => { setVerifyAction_(event.target.value); setVerifyResult(null); }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") void runVerify();
                   }}
@@ -1698,8 +1707,8 @@ export default function Inspector() {
                   ] as const).map(([key, label]) => <label key={key} className="grid gap-1 text-xs text-muted">
                     {label}
                     <input className="rounded border border-line bg-ink px-2 py-1.5 text-text"
-                      value={verifyScope[key]} maxLength={80}
-                      onChange={(event) => setVerifyScope({ ...verifyScope, [key]: event.target.value })} />
+                      value={verifyScope[key]} maxLength={80} disabled={verifyBusy}
+                      onChange={(event) => { setVerifyScope({ ...verifyScope, [key]: event.target.value }); setVerifyResult(null); }} />
                   </label>)}
                 </div>
               </details>
@@ -1715,7 +1724,8 @@ export default function Inspector() {
                 ].map((sample) => (
                   <button
                     key={sample}
-                    onClick={() => setVerifyAction_(sample)}
+                    disabled={verifyBusy}
+                    onClick={() => { setVerifyAction_(sample); setVerifyResult(null); }}
                     className="rounded border border-line/60 px-1.5 py-0.5 font-mono text-[10px] text-muted hover:border-line hover:text-text"
                   >
                     {sample}

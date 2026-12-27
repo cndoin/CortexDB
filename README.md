@@ -277,7 +277,7 @@ Six systems share a fixed-seed synthetic corpus, query set and grader, separated
 
 ### Tier A — shared invalidation knowledge
 
-All systems have invalidation filtering; the comparison probes graph traversal and temporal redirects on this corpus. It does not establish superiority on external tasks.
+All systems have invalidation filtering, but this is a system-level comparison, not a single-variable ablation. The current Static-Graph-PPR uses sparse TF-IDF seeds even in neural runs; TC-SynPPR can blend lexical and neural evidence, while Dense-Neural-Filtered uses dense cosine alone. The historical report lacks commit-level representation provenance, so it cannot establish that the seed representations were identical. These results do not isolate the temporal or redirect mechanism and do not establish superiority on external tasks.
 
 | System | R@5 | R@10 | NDCG@10 | MRR | Labelled stale leak | Labelled stale share | Hijack | p50 ms | p99 ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|

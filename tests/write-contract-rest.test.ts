@@ -80,6 +80,51 @@ it("REST rejects malformed write, text and edge fields without storing or commit
     for (const r of toolResponses) assert.match(String(r.error), new RegExp(r.field));
     assert.deepEqual(await post("/v1/manage", { op: "stats" }), beforeEdge);
     assert.equal((await post("/v1/link", { from: seedId, to, kind: "SUPPORTS", weight: 0.8 })).status, 200);
+    const old = (await post("/v1/write", { content: "synthetic predecessor" })).payload.result;
+    const successor = (await post("/v1/write", { content: "synthetic successor", replaces: [old.id] })).payload.result;
+    const last = (await post("/v1/write", { content: "synthetic rollback target" })).payload.result;
+    const beforeManage = await post("/v1/manage", { op: "stats" });
+    const manageCases = [
+      [{ op: "rollback_preview", commit_id: String(last.commit.id) }, "commit_id"],
+      [{ op: "rollback", commit_id: [last.commit.id] }, "commit_id"],
+      [{ op: "archive", ids: [seedId], archived: "false" }, "archived"],
+      [{ op: "archive", ids: seedId, id: seedId }, "ids"],
+      [{ op: "erase", ids: [successor.id], include_chain: "false", confirm: true }, "include_chain"],
+    ] as const;
+    const manageResponses = [];
+    for (const [body, field] of manageCases) {
+      const r = await post("/v1/manage", body);
+      manageResponses.push({ field, status: r.status, error: r.payload.error });
+    }
+    assert.deepEqual(manageResponses.map(r => r.status), manageCases.map(() => 400), JSON.stringify(manageResponses));
+    for (const r of manageResponses) assert.match(String(r.error), new RegExp(r.field));
+    assert.deepEqual(await post("/v1/manage", { op: "stats" }), beforeManage);
+    assert.equal((await post("/v1/manage", { op: "archive", ids: [seedId], archived: true })).payload.result.archived, 1);
+    assert.equal((await post("/v1/manage", { op: "archive", ids: [seedId], archived: false })).payload.result.restored, 1);
+    assert.equal((await post("/v1/manage", { op: "rollback_preview", commit_id: last.commit.id })).status, 200);
+    const controls = [
+      ["/v1/search", { query: "synthetic", top_k: "2" }, "top_k"],
+      ["/v1/search", { query: "synthetic", latency_budget_ms: [] }, "latency_budget_ms"],
+      ["/v1/context", { query: "synthetic", max_tokens: "invalid" }, "max_tokens"],
+      ["/v1/context", { query: "synthetic", route: "false" }, "route"],
+      ["/v1/context", { query: "synthetic", omitted_offset: 0.5 }, "omitted_offset"],
+      ["/v1/context", { query: "synthetic", omitted_limit: 1.5 }, "omitted_limit"],
+      ["/v1/context", { query: "synthetic", max_tokens: null }, "max_tokens"],
+    ] as const;
+    const controlResponses = [];
+    for (const [path, body, field] of controls) {
+      const r = await post(path, body);
+      controlResponses.push({ field, status: r.status, error: r.payload.error });
+    }
+    assert.deepEqual(controlResponses.map(r => r.status), controls.map(() => 400), JSON.stringify(controlResponses));
+    for (const r of controlResponses) assert.match(String(r.error), new RegExp(r.field));
+    const validContext = await post("/v1/context", {
+      query: "synthetic", top_k: 2, route: false, max_tokens: 30, omitted_offset: 0, omitted_limit: 1,
+    });
+    assert.equal(validContext.status, 200);
+    assert.equal(validContext.payload.result.max_tokens, 30);
+    assert.equal(validContext.payload.result.route, undefined);
+    assert.ok(Number.isInteger(validContext.payload.result.omitted_page.offset));
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
     await exited;

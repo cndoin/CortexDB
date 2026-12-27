@@ -35,6 +35,18 @@ export function ftsContent(content: string): string {
   return content.normalize("NFKC").replace(/\p{Script=Han}/gu, (char) => ` ${char} `);
 }
 
+/** The durable idempotency receipt has this shape since its first schema. */
+export function validWriteReceipt(value: string): boolean {
+  try {
+    const receipt = JSON.parse(value) as { superseded?: unknown; edges?: unknown } | null;
+    return receipt !== null && typeof receipt === "object" && !Array.isArray(receipt)
+      && Array.isArray(receipt.superseded) && receipt.superseded.every((id) => typeof id === "string")
+      && typeof receipt.edges === "number" && Number.isSafeInteger(receipt.edges) && receipt.edges >= 0;
+  } catch {
+    return false;
+  }
+}
+
 export interface StorageOptions {
   /** Path to the SQLite file, or ":memory:" for tests and benchmarks. */
   path: string;
@@ -492,14 +504,19 @@ export class Store {
   writeRequest(requestId: string): {
     fingerprint: string; commit_id: number; hash: string; reverted: number; result_json: string;
   } | undefined {
-    return this.db.prepare(`
+    const row = this.db.prepare(`
       SELECT r.fingerprint, r.commit_id, c.hash, c.reverted, r.result_json
       FROM memory_write_requests r JOIN memory_commits c ON c.id = r.commit_id
       WHERE r.request_id = ?
     `).get(requestId) as ReturnType<Store["writeRequest"]>;
+    if (row && !validWriteReceipt(row.result_json)) {
+      throw new Error("Stored idempotent write receipt is invalid; check the database integrity");
+    }
+    return row;
   }
 
   saveWriteRequest(requestId: string, fingerprint: string, commitId: number, resultJson: string): void {
+    if (!validWriteReceipt(resultJson)) throw new Error("Invalid idempotent write receipt");
     this.db.prepare(`
       INSERT INTO memory_write_requests (request_id, fingerprint, commit_id, result_json)
       VALUES (?, ?, ?, ?)

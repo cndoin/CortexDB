@@ -59,6 +59,18 @@ describe("README benchmark table verification", () => {
   it("accepts the exact historical data rendered in the README", () => {
     assert.deepEqual(verifyBenchmarkReadme(readme, historical), []);
   });
+  it("accepts the same valid tables with CRLF checkout bytes", () => {
+    const crlf = readme.replace(/\r?\n/g, "\r\n");
+    assert.deepEqual(verifyBenchmarkReadme(crlf, historical), []);
+  });
+  it("still diagnoses an actual missing column in a CRLF row", () => {
+    const lf = readme.replace(/\r\n/g, "\n");
+    const row = lf.split("\n").find((line) => line.startsWith("| BM25-Filtered | 43.53%"))!;
+    const malformed = lf.replace(row, row.replace(" | 13.81", "")).replace(/\n/g, "\r\n");
+    const problems = verifyBenchmarkReadme(malformed, historical);
+    assert.ok(problems.some((p) => p.includes("BM25-Filtered has 9 columns, expected 10")));
+    assert.ok(problems.some((p) => p.includes("BM25-Filtered / p99 ms")));
+  });
   it("rejects duplicate rows", () => {
     const problems = verifyBenchmarkReadme(readme.replace(bm25, bm25 + "\n" + bm25), historical);
     assert.ok(problems.some((p) => p.includes("duplicate row BM25-Filtered")));

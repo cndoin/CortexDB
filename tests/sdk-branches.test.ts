@@ -159,7 +159,10 @@ describe("feedback argument shaping", () => {
 
 it("forwards retrieval routing and the scope of a policy check", async () => {
   const sent: Sent[] = [];
-  const client = new CortexClient({ transport: stubTransport({ "tools/call": toolResult({}) }, sent) });
+  const client = new CortexClient({ transport: stubTransport({ "tools/call": toolResult({
+    id: "fixture", content: "Backups need review.", valid_from: "2026-06-01T00:00:00Z",
+    memory_type: "SEMANTIC", superseded: [], source: "USER_STATED", commit: { id: 1, hash: "fixture" },
+  }) }, sent) });
   const at = "2026-06-01T00:00:00Z";
   await client.search("backup schedule", {
     mode: "routed", topK: 5, topic: "infra", sessionId: "backup", at, vectorIndex: "ivf-pq", useFeedback: false,

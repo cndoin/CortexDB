@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs";
 import type { ProjectGrant } from "./tenancy.js";
 
 const changes = new Set(["memory_write", "memory_link", "memory_feedback"]);
@@ -31,6 +31,42 @@ export function projectActor(credential: string): string {
   return createHash("sha256").update("cortexdb-project-audit:").update(credential).digest("hex");
 }
 
+/** A configured audit sink is a dedicated file, never an alias of another file.
+ * Resolve and open each event independently so ordinary operator rotation stays supported.
+ * Descriptor checks protect the write itself; the directory remains a trusted local boundary.
+ */
+function appendAudit(path: string, line: string): void {
+  const flags = constants.O_APPEND | constants.O_WRONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (entry && (!entry.isFile() || entry.nlink !== 1n)) throw new Error("Invalid project audit file");
+    let fd: number;
+    try {
+      fd = openSync(path, flags | (entry ? 0 : constants.O_CREAT | constants.O_EXCL), 0o600);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      // Another REST/MCP process may create the log first, or an operator
+      // may move it away between lstat and open. Recheck rather than follow
+      // a newly installed alias or discard an otherwise valid rotation.
+      if ((!entry && code === "EEXIST") || (entry && code === "ENOENT")) continue;
+      throw error;
+    }
+    try {
+      const opened = fstatSync(fd, { bigint: true });
+      const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (!opened.isFile() || opened.nlink !== 1n || !current?.isFile() ||
+          current.nlink !== 1n || current.dev !== opened.dev || current.ino !== opened.ino) {
+        throw new Error("Invalid project audit file");
+      }
+      appendFileSync(fd, line, "utf8");
+      return;
+    } finally {
+      closeSync(fd);
+    }
+  }
+  throw new Error("Project audit file changed during rotation");
+}
+
 export class ProjectAudit {
   constructor(private readonly file: string) {}
 
@@ -52,10 +88,7 @@ export class ProjectAudit {
       operation,
     };
     const record = (stage: "denied" | "started" | "returned" | "failed", commit?: ReturnType<typeof auditCommit>) => {
-      appendFileSync(this.file, JSON.stringify({ ...event, commit, at: new Date().toISOString(), stage }) + "\n", {
-        encoding: "utf8",
-        mode: 0o600,
-      });
+      appendAudit(this.file, JSON.stringify({ ...event, commit, at: new Date().toISOString(), stage }) + "\n");
     };
     if (!allowed) {
       this.finish(() => record("denied"));

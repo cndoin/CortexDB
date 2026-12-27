@@ -37,6 +37,25 @@ It does not inherit arbitrary service credentials. Cancellation uses `signal` fr
 an AbortController. Create a new client after aborting. Always close the old one.
 A timeout or cancellation may occur after a write was committed.
 
+For a writable local or HTTP client, generate and persist a unique `requestId`
+before submitting a fact. Reuse the same key only for the exact same write to
+the same database or project if its acknowledgement was lost:
+
+```ts
+const input = {
+  content: "Synthetic project uses a copper fixture.",
+  topic: "project",
+  requestId: savedRequestId, // stored by the caller before submission
+};
+const receipt = await client.write(input);
+```
+
+The SDK forwards this key as `request_id` (the wire-name alias remains accepted),
+does not retry automatically, and rejects malformed write receipts with a
+`ProtocolError`. Neither a protocol failure nor a transport failure establishes
+that the write was never committed; use the saved key for an exact replay.
+A conflicting operation with that key is rejected.
+
 ## Share a project across processes
 
 ```js

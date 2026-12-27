@@ -16,6 +16,9 @@ const cell = (value: string) => value.trim().replace(/^\*\*(.*)\*\*$/, "$1");
 
 export function verifyBenchmarkReadme(readme: string, report: BenchmarkReport): string[] {
   const problems: string[] = [];
+  // Git for Windows may check Markdown out with CRLF. Normalize line endings
+  // before parsing a trailing pipe, or the carriage return becomes an extra cell.
+  readme = readme.replace(/\r\n/g, "\n");
   const headings = [...readme.matchAll(/^## Benchmark\s*$/gm)];
   if (headings.length !== 1) return ["README must have exactly one Benchmark section"];
   const remaining = readme.slice(headings[0].index! + headings[0][0].length);

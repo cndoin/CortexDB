@@ -1028,6 +1028,25 @@ describe("CLI installer arguments fail closed", () => {
     assert.equal(existsSync(file("home/.codex")), false);
   });
 
+  it("doctor rejects impossible database paths, but a creatable first-use path is not a failure", () => {
+    const parent = write("workspace/file-parent", "not a directory");
+    const invalid = runCli(["doctor", "--db", join(parent, "memory.db")]);
+    assert.equal(invalid.status, 1, invalid.stdout + invalid.stderr);
+    assert.match(invalid.stdout, /not a directory/);
+
+    const directory = file("workspace/not-a-db");
+    mkdirSync(directory);
+    const badDb = runCli(["doctor", "--db", directory]);
+    assert.equal(badDb.status, 1, badDb.stdout + badDb.stderr);
+    assert.match(badDb.stdout, /not a regular file/);
+
+    const newDb = file("workspace/new/child/memory.db");
+    const first = runCli(["doctor", "--db", newDb]);
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    assert.match(first.stdout, /created on first use/);
+    assert.equal(existsSync(file("workspace/new")), false);
+  });
+
   it("reports a failed rules write with nonzero exit", () => {
     mkdirSync(file("workspace/AGENTS.md"), { recursive: true });
     const result = runCli(["init-rules", "--file", "AGENTS.md"]);

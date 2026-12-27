@@ -15,7 +15,7 @@
  * worse than one that fails loudly: the user believes they are set up.
  */
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -629,6 +629,35 @@ function initRulesCommand(args: ParsedArgs): void {
  * file, the server path is wrong, the database directory is not writable, or the agent was
  * never restarted. Printing all four takes a second and saves a round trip.
  */
+/** Inspect the ordinary writable DB path without creating files or opening a database. */
+function databaseDirectoryCheck(dbPath: string): { ok: boolean; blocked: boolean; detail: string } {
+  const directory = dirname(dbPath);
+  try {
+    const file = statSync(dbPath, { throwIfNoEntry: false });
+    if (file && !file.isFile()) {
+      return { ok: false, blocked: true, detail: `${dbPath} (not a regular file)` };
+    }
+    let ancestor = directory;
+    while (true) {
+      const found = statSync(ancestor, { throwIfNoEntry: false });
+      if (found) {
+        if (!found.isDirectory()) return { ok: false, blocked: true, detail: `${ancestor} (not a directory)` };
+        accessSync(ancestor, constants.W_OK | constants.X_OK);
+        return ancestor === directory
+          ? { ok: true, blocked: false, detail: directory }
+          : { ok: false, blocked: false, detail: `${directory} (created on first use; existing parent is accessible)` };
+      }
+      const parent = dirname(ancestor);
+      if (parent === ancestor) return { ok: false, blocked: true, detail: `${directory} (no accessible parent directory)` };
+      ancestor = parent;
+    }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const detail = code === "ENOTDIR" ? "parent is not a directory" : "could not access directory";
+    return { ok: false, blocked: true, detail: `${directory} (${detail}${code ? `: ${code}` : ""})` };
+  }
+}
+
 function doctorCommand(args: ParsedArgs): void {
   const server = resolveMcpServerPath();
   const dbPath = resolvedDbPath(args.flags);
@@ -649,18 +678,18 @@ function doctorCommand(args: ParsedArgs): void {
     checks.push({ name: "server note", ok: false, detail: server.note });
   }
 
-  const dbDir = dirname(dbPath);
-  checks.push({
-    name: "db directory",
-    ok: existsSync(dbDir),
-    detail: existsSync(dbDir) ? dbDir : `${dbDir} (created on first use)`,
-  });
+  const dbCheck = databaseDirectoryCheck(dbPath);
+  checks.push({ name: "db directory", ok: dbCheck.ok, detail: dbCheck.detail });
 
+  // Keep this floor aligned with package.json engines.node and the install guide.
+  const supportedNode = Number(process.versions.node.split(".")[0]) >= 22;
   checks.push({
     name: "node version",
-    ok: Number(process.versions.node.split(".")[0]) >= 20,
-    detail: process.version,
+    ok: supportedNode,
+    detail: supportedNode ? process.version : `${process.version} (requires Node.js 22 or later)`,
   });
+
+  if (!existsSync(server.path) || dbCheck.blocked || !supportedNode) process.exitCode = 1;
 
   for (const agent of resolveAllAgents()) {
     checks.push({

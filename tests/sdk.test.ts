@@ -38,6 +38,63 @@ it("interrupts an in-flight handshake on caller cancellation", { timeout: 5000 }
   }
 });
 
+describe("HTTP JSON-RPC and write receipt integrity", () => {
+  const receipt = {
+    id: "synthetic-id", content: "synthetic fact", valid_from: "2026-01-01T00:00:00Z",
+    memory_type: "SEMANTIC", superseded: [], source: "USER_STATED", commit: { id: 1, hash: "fixture" },
+  };
+  const responses: [string, (id: number) => string, typeof CortexError | null][] = [
+    ["missing id", () => JSON.stringify({ jsonrpc: "2.0", result: { structuredContent: receipt } }), ProtocolError],
+    ["wrong error id", id => JSON.stringify({ jsonrpc: "2.0", id: id + 1, error: { code: -32602, message: "unrelated" } }), ProtocolError],
+    ["missing result", id => JSON.stringify({ jsonrpc: "2.0", id }), ProtocolError],
+    ["wrong version", id => JSON.stringify({ jsonrpc: "1.0", id, result: { structuredContent: receipt } }), ProtocolError],
+    ["result and error", id => JSON.stringify({ jsonrpc: "2.0", id, result: {}, error: { code: -32602, message: "refused" } }), ProtocolError],
+    ["malformed error", id => JSON.stringify({ jsonrpc: "2.0", id, error: {} }), ProtocolError],
+    ["invalid JSON", () => "{", ProtocolError],
+    ["empty receipt", id => JSON.stringify({ jsonrpc: "2.0", id, result: { structuredContent: {} } }), ProtocolError],
+    ["non-array tool content", id => JSON.stringify({ jsonrpc: "2.0", id, result: { content: "invalid" } }), ProtocolError],
+    ["null tool content item", id => JSON.stringify({ jsonrpc: "2.0", id, result: { content: [null] } }), ProtocolError],
+    ["non-boolean tool error flag", id => JSON.stringify({ jsonrpc: "2.0", id, result: { isError: "false", structuredContent: {} } }), ProtocolError],
+    ["prose receipt", id => JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "not a receipt" }] } }), ProtocolError],
+    ["overflow receipt", id => JSON.stringify({ jsonrpc: "2.0", id, result: { structuredContent: receipt } }).replace('"id":1,"hash"', '"id":1e400,"hash"'), ProtocolError],
+    ["correlated error", id => JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message: "refused" } }), ToolError],
+    ["valid receipt", id => JSON.stringify({ jsonrpc: "2.0", id, result: { structuredContent: receipt } }), null],
+  ];
+  for (const [label, answer, expectedError] of responses) {
+    it(label, { timeout: 5000 }, async () => {
+      const { createServer } = await import("node:http");
+      let writes = 0;
+      const server = createServer(async (req, res) => {
+        const body: Buffer[] = [];
+        for await (const chunk of req) body.push(Buffer.from(chunk));
+        const request = JSON.parse(Buffer.concat(body).toString("utf8"));
+        if (request.method === "notifications/initialized") { res.writeHead(202); res.end(); return; }
+        res.setHeader("content-type", "application/json");
+        if (request.method === "initialize") {
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: request.id,
+            result: { serverInfo: { name: "fixture", version: "1" } } }));
+          return;
+        }
+        writes++;
+        res.end(answer(request.id));
+      });
+      await listenHttp(server, "127.0.0.1", 0);
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const client = new CortexClient({ url: `http://127.0.0.1:${address.port}/mcp` });
+      try {
+        if (expectedError) await assert.rejects(client.write({ content: receipt.content }), expectedError);
+        else assert.deepEqual(await client.write({ content: receipt.content }), receipt);
+        assert.equal(writes, 1, "the SDK must not automatically retry an ambiguous write");
+      } finally {
+        await client.close();
+        server.close();
+        server.closeAllConnections();
+      }
+    });
+  }
+});
+
 describe("the SDK against a real server", () => {
   let dir: string;
   let running: RunningHttpTransport;
@@ -123,6 +180,19 @@ describe("the SDK against a real server", () => {
     assert.equal(written.content, "the billing timeout is ninety seconds");
     // The server assigns the validity clock; the client must not invent it.
     assert.ok(written.valid_from);
+  });
+
+  it("maps requestId to a durable wire key and keeps the existing alias", async () => {
+    const payload = { content: "synthetic keyed SDK fact", topic: "keyed-sdk-fixture", requestId: "sdk-key-once" };
+    const first = await client.write(payload);
+    const initial = await client.manage("stats");
+    assert.deepEqual(await client.write(payload), first);
+    const { requestId, ...fields } = payload;
+    assert.deepEqual(await client.write({ ...fields, request_id: requestId }), first);
+    await assert.rejects(client.write({ ...payload, request_id: "other" }), ProtocolError);
+    await assert.rejects(client.write({ ...payload, content: "different content" }), ToolError);
+    assert.deepEqual(await client.manage("stats"), initial);
+    assert.deepEqual((await client.search("synthetic keyed SDK fact", { topic: payload.topic })).ranked.map(row => row.id), [first.id]);
   });
 
   it("finds what it wrote", async () => {

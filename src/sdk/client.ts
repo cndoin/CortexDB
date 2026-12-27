@@ -276,7 +276,14 @@ export class HttpTransport implements Transport {
         throw new TransportError(`HTTP ${response.status} ${response.statusText}`);
       }
 
-      return this.unwrap((await response.json()) as JsonRpcResponse, id);
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch (error) {
+        if (error instanceof SyntaxError) throw new ProtocolError("invalid JSON-RPC response JSON", error);
+        throw error;
+      }
+      return this.unwrap(body, id);
     } catch (error) {
       if (error instanceof CortexError) throw error;
       if (this.signal?.aborted) throw new TransportError("request cancelled", error);
@@ -296,20 +303,34 @@ export class HttpTransport implements Transport {
    * and a PROTOCOL failure otherwise. The distinction is the code: `-32601` means the method does
    * not exist, which is a version mismatch rather than a refused operation.
    */
-  private unwrap(body: JsonRpcResponse, expectedId: number): unknown {
-    if (body.error) {
-      const message = body.error.message ?? "unknown error";
+  private unwrap(body: unknown, expectedId: number): unknown {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      throw new ProtocolError("expected a JSON-RPC response object");
+    }
+    const response = body as JsonRpcResponse;
+    if (response.jsonrpc !== "2.0") throw new ProtocolError("expected JSON-RPC version 2.0");
+    // Correlate before classifying either result or error; a different
+    // operation's refusal is not evidence that this request failed.
+    if (response.id !== expectedId) {
+      throw new ProtocolError(`response id ${String(response.id)} does not match request ${expectedId}`);
+    }
+    const hasResult = Object.hasOwn(response, "result");
+    const hasError = Object.hasOwn(response, "error");
+    if (hasResult === hasError) throw new ProtocolError("expected exactly one JSON-RPC result or error");
+    if (hasError) {
+      const error = response.error;
+      if (!error || typeof error !== "object" || !Number.isInteger(error.code) || typeof error.message !== "string") {
+        throw new ProtocolError("invalid JSON-RPC error object");
+      }
+      const message = error.message;
       // Method-not-found and invalid-request are protocol problems: retrying the same call on the
       // same server will fail identically, and the fix is a version or a client bug.
-      if (body.error.code === -32601 || body.error.code === -32600) {
-        throw new ProtocolError(message, body.error);
+      if (error.code === -32601 || error.code === -32600) {
+        throw new ProtocolError(message, error);
       }
-      throw new ToolError(message, body.error);
+      throw new ToolError(message, error);
     }
-    if (body.id !== undefined && body.id !== expectedId) {
-      throw new ProtocolError(`response id ${String(body.id)} does not match request ${expectedId}`);
-    }
-    return body.result;
+    return response.result;
   }
 
   /**
@@ -466,13 +487,23 @@ export class CortexClient {
   private async call(name: string, args: Record<string, unknown>): Promise<unknown> {
     await this.initialize();
 
-    const result = (await this.transport.request("tools/call", { name, arguments: args })) as {
+    const wire = await this.transport.request("tools/call", { name, arguments: args });
+    if (!wire || typeof wire !== "object" || Array.isArray(wire)) {
+      throw new ProtocolError(`malformed tool response for ${name}`);
+    }
+    const result = wire as {
       content?: { type: string; text?: string }[];
       structuredContent?: unknown;
       isError?: boolean;
     };
+    if ((result.isError !== undefined && typeof result.isError !== "boolean")
+      || (result.content !== undefined && (!Array.isArray(result.content)
+        || result.content.some((item) => !item || typeof item !== "object" || typeof item.type !== "string"
+          || (item.type === "text" && typeof item.text !== "string"))))) {
+      throw new ProtocolError(`malformed tool response for ${name}`);
+    }
 
-    const text = result?.content?.find((item) => item.type === "text")?.text;
+    const text = result.content?.find((item) => item.type === "text")?.text;
     const payload = result?.structuredContent ?? (text === undefined ? undefined : safeParse(text));
 
     if (result?.isError) {
@@ -543,10 +574,18 @@ export class CortexClient {
     })) as ContextResult;
   }
 
-  /** Write a fact. `replaces` closes the predecessor's validity rather than deleting it. */
+  /**
+   * Write a fact. `replaces` closes the predecessor's validity rather than deleting it.
+   * Persist requestId before submitting; reuse it only for the exact same
+   * write to the same store after an ambiguous acknowledgement. No automatic retry.
+   */
   async write(
     input: {
       content: string;
+      /** Stable user-generated idempotency key, sent as request_id on the wire. */
+      requestId?: string;
+      /** Wire-name alias retained for existing JavaScript integrations. */
+      request_id?: string;
       id?: string;
       topic?: string;
       session_id?: string;
@@ -557,11 +596,20 @@ export class CortexClient {
       replaces?: string[];
     },
   ): Promise<WriteResult> {
-    const { guardrail, ...args } = input;
-    return (await this.call("memory_write", {
+    const { guardrail, requestId, request_id, ...args } = input;
+    if (requestId !== undefined && request_id !== undefined && requestId !== request_id) {
+      throw new ProtocolError("requestId and request_id must agree");
+    }
+    const key = requestId ?? request_id;
+    const result = await this.call("memory_write", {
       ...args,
+      ...(key === undefined ? {} : { request_id: key }),
       ...(guardrail === undefined ? {} : { is_guardrail: guardrail }),
-    })) as WriteResult;
+    });
+    // A write may have committed despite a damaged response. Do not present
+    // missing or malformed receipts as success (or as a definite rejection).
+    if (!isWriteResult(result)) throw new ProtocolError("malformed write receipt; write outcome is unknown");
+    return result;
   }
 
   /** Link two facts. `weight` reaches the transition matrix; it is not decorative. */
@@ -689,6 +737,19 @@ export class CortexClient {
     this.serverInfo = null;
     await this.transport.close();
   }
+}
+
+function isWriteResult(value: unknown): value is WriteResult {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const receipt = value as Partial<WriteResult>;
+  return typeof receipt.id === "string" && receipt.id.length > 0
+    && typeof receipt.content === "string"
+    && typeof receipt.valid_from === "string" && Number.isFinite(Date.parse(receipt.valid_from))
+    && typeof receipt.memory_type === "string" && receipt.memory_type.length > 0
+    && Array.isArray(receipt.superseded) && receipt.superseded.every((id) => typeof id === "string")
+    && (receipt.source === "USER_STATED" || receipt.source === "AI_INFERRED")
+    && !!receipt.commit && Number.isSafeInteger(receipt.commit.id) && receipt.commit.id > 0
+    && typeof receipt.commit.hash === "string" && receipt.commit.hash.length > 0;
 }
 
 function safeParse(text: string): unknown {

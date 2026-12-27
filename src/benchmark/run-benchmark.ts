@@ -21,7 +21,8 @@
  * leakage, which is 0% for everyone in Tier A by construction.
  *
  * If any of these were different between systems, the comparison would be meaningless --
- * and it would still produce a table that looked convincing.
+ * and it would still produce a table that looked convincing. Shared inputs do not make this
+ * a single-variable ablation: systems differ in representation and ranking policy.
  */
 
 import { MemoryService } from "../storage/service.js";
@@ -93,6 +94,8 @@ export interface KindSummary {
 export interface SystemSummary {
   name: string;
   description: string;
+  /** Explicit representation, absent in archived reports predating this field. */
+  representation?: string;
   /** "fair" and "ours" are directly comparable. "unfiltered" is a separate measurement. */
   tier: RetrieverTier;
   queries: number;
@@ -482,7 +485,7 @@ async function runWithService(
   if (options.compareRouted && embedder) await service.useEmbedder(embedder);
 
   type Trial = { hits: RankedHit[]; paths?: PathExecution[] };
-  const competitors = retrievers.map((retriever): Pick<RetrieverInterface, "name" | "description" | "tier"> & {
+  const competitors = retrievers.map((retriever): Pick<RetrieverInterface, "name" | "description" | "tier" | "representation"> & {
     run: (text: string) => Promise<Trial>;
   } => {
     const searchable = retriever as RetrieverInterface & {
@@ -492,6 +495,7 @@ async function runWithService(
       name: retriever.name,
       description: retriever.description,
       tier: retriever.tier,
+      representation: retriever.representation,
       async run(text) {
         if (options.compareRouted && retriever instanceof TCSynPPRRetriever) {
           const trace = await service.queryAsync(text, { now: clock, topK: K, seedMode: "blended" });
@@ -508,6 +512,7 @@ async function runWithService(
       name: "CortexRouter-RRF",
       description: "Production adaptive plan with distinct per-path candidates and weighted reciprocal rank fusion.",
       tier: "ours",
+      representation: embedder ? `Adaptive routing (sparse + ${embeddingModel})` : "Adaptive sparse routing",
       async run(text) {
         const result = await service.executeRoute(text, { now: clock, topK: K });
         return {
@@ -630,6 +635,7 @@ async function runWithService(
     return {
       name: retriever.name,
       description: retriever.description,
+      representation: retriever.representation,
       tier: retriever.tier,
       queries: rows.length,
       recall_at_5: round(
@@ -681,8 +687,7 @@ async function runWithService(
   // Computed from the table, in two tiers.
   //
   // Tier A verdicts compare TC-SynPPR against the systems that share its invalidation
-  // knowledge. Those are the only comparisons where a win means something about the
-  // algorithm.
+  // knowledge. These compare complete systems, not a causal estimate of one mechanism.
   //
   // Tier B is reported as a MEASUREMENT, not a competition: the question is "how much
   // staleness does an unfiltered store leak", not "did we beat it". A verdict line that

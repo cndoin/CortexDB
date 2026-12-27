@@ -263,9 +263,9 @@ const writeTools = new Set([
 ]);
 
 // The management tool contains both reads and destructive operations.
-// Discovery advertises read-only aliases for these four explicit reads.
-// Authorize the translated operation, never the alias's raw input.
-const readOnlyManageOps = new Set(["stats", "conflicts", "related", "rollback_preview"]);
+// Use the existing project-reader allowlist for local read-only connections
+// too. It forbids mutation, administration and host-file ingestion.
+
 
 
 
@@ -294,7 +294,7 @@ function remapLegacy(name: string, input: Record<string, unknown>): Record<strin
     case "memory_verify_action":
       return { ...input, action: input.proposed_code_or_command ?? input.action ?? "" };
     case "memory_compile_context":
-      return { ...input, query: input.query ?? "", max_tokens: input.max_tokens ?? 800 };
+      return { ...input, query: input.query ?? "", max_tokens: input.max_tokens === undefined ? 800 : input.max_tokens };
     case "memory_log":
       return { ...input, commits: true };
     default:
@@ -363,7 +363,7 @@ async function handleTool(
   try {
     const input = normaliseInput(payload);
     if (readOnly && writeTools.has(name) &&
-        !(name === "memory_manage" && typeof input.op === "string" && readOnlyManageOps.has(input.op))) {
+        !(name === "memory_manage" && permitsProjectTool("reader", name, input))) {
       return fail("This CortexDB connection is read-only");
     }
 

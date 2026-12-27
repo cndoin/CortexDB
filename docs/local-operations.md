@@ -267,6 +267,12 @@ For the other clients, run `cortexdb mcp-config --target <client> --db ./memory.
 
 Use `cortexdb install --target codex --audit-log ./config-changes.jsonl` to record the attempted target, outcome and backup path. The log excludes configuration contents. `--project` includes the project MCP file in the same audit. `--dry-run` leaves configuration and audit files untouched.
 
+Preview an install before changing an existing agent: the preview reports create, update, unchanged or skip, and checks config syntax and supported layouts. A successful preview does not prove that later filesystem writes will succeed. A malformed preview flag (such as `--dry-run=false`) is an error, never a real installation.
+
+An actual changed Agent config gets a timestamped sibling backup before replacement. If recovery is necessary, stop the Agent, inspect the backup and restore the desired file yourself; do not select a backup by filename alone. Re-running an unchanged install does not make another backup. On POSIX, existing file permission bits are preserved and new config files start private. Windows ACLs are governed separately by the host. Symlinked config or rules files are not replaced: review and edit the intended target explicitly.
+
+The Codex TOML installer updates the standard command, args and environment keys in ordinary table layouts, preserving unrelated server options and custom environment settings. It rejects ambiguous inline/dotted definitions or unsupported multiline layouts rather than guessing. If `init-rules` finds unmatched or repeated CortexDB protocol markers, correct the marker pair manually before retrying; it will not append another block or delete intervening prose.
+
 For changes made outside the installer, run `cortexdb config-watch ./project/.mcp.json ./project/.claude/settings.json` and retain its JSON Lines output in your local logging system. The first scan emits a baseline. Later records report content or file-status changes. They contain paths and timestamps, with no file contents or claims about who made the change. Notifications and periodic scans detect replacements while the watcher is running. Add `--once` to inspect the current file status and exit.
 
 ## Consolidate project memories

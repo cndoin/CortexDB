@@ -81,15 +81,16 @@ def run_demo() -> dict:
         root = Path(directory)
         db = root / "example.db"
         with server(root, db, "initial") as first:
-            old = first.write(before_text, topic=topic, source="USER_STATED", request_id="demo-old")
+            old = first.write(before_text, topic=topic, request_id="demo-old")
             before = first.stats()["commits"]
             require([row["id"] for row in first.search(query, topic=topic)["ranked"]] == [old["id"]],
                     "The original fact was not the only current result")
             time.sleep(0.02)  # Separate the two effective timestamps.
             def correction(client: Client) -> dict:
-                return client.write(after_text, topic=topic, source="USER_STATED",
+                return client.write(after_text, topic=topic,
                                     replaces=[old["id"]], request_id="demo-correction")
             new = correction(first)
+            require(old["source"] == new["source"] == "AI_INFERRED", "Remote writes must not self-elevate trust")
             committed = first.stats()
             require(committed["commits"] == before + 1, "Correction should add exactly one commit")
             require(new["superseded"] == [old["id"]], "Correction did not supersede precisely the original fact")
@@ -106,7 +107,7 @@ def run_demo() -> dict:
                 require([row["id"] for row in rows] == [expected["id"]], f"Unexpected result: {name}")
                 views.append({"view": name, "content": rows[0]["content"], "id": rows[0]["id"]})
             return {"synthetic": True, "embedding": "sparse (neural disabled)", "service_restart": True,
-                    "exact_receipt_replayed": True, "correction_commits_added": 1,
+                    "exact_receipt_replayed": True, "recorded_source": new["source"], "correction_commits_added": 1,
                     "retry_commits_added": 0, "views": views}
 
 

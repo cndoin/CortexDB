@@ -141,13 +141,20 @@ export function renderMarkdown(report: BenchmarkReport): string {
     }
   };
 
-  lines.push("## Tier A — fair comparison");
+  lines.push("## Representation policies", "");
+  lines.push("A shared invalidation filter does not make this a single-variable ablation. Static-Graph-PPR uses sparse TF-IDF seeds; TC-SynPPR may combine lexical and neural evidence; the dense-only cosine baseline uses a different scoring policy. Archived reports without recorded per-system policies cannot establish representation equivalence.", "");
+  lines.push("| System | Representation |", "|---|---|");
+  for (const system of report.systems) {
+    lines.push(`| ${system.name} | ${system.representation ?? "Not recorded in archived run"} |`);
+  }
+  lines.push("");
+  lines.push("## Tier A — shared invalidation comparison");
   lines.push("");
   lines.push(
     "Every system in this tier knows about `invalidated_at` and refuses to return a " +
-      "superseded fact. The question is: *given that everyone filters dead rows, does the " +
-      "graph traversal and the `REPLACED_BY` redirect add anything?* Denying the baselines " +
-      "the filter would manufacture a win rather than demonstrate one."
+      "superseded fact. The question is: *how do the complete systems differ " +
+      "under shared invalidation knowledge?* Denying the baselines " +
+      "the filter would manufacture a win; these results cannot isolate the redirect alone."
   );
   lines.push("");
   table([...fair, ours, ...(routed ? [routed] : [])]);
@@ -218,7 +225,7 @@ export function renderMarkdown(report: BenchmarkReport): string {
   lines.push("");
   lines.push(
     "Computed from the tables above by the runner, not asserted by the author. Tier A " +
-      "verdicts are the ones that say something about the algorithm."
+      "verdicts compare complete systems; they are not causal estimates of a single mechanism."
   );
   lines.push("");
   lines.push("| Tier | Metric | Outcome | Winner | Margin |");

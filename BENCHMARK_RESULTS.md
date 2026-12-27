@@ -23,9 +23,22 @@ Query counts are fixed, not incidental. At 6 multi-hop queries a single unlucky 
 
 Stale leak = mean per-query fraction of that query’s labelled stale facts returned (queries without stale labels contribute zero). Stale share = mean fraction of returned rows matching those labels. Any invalidated hit = percentage of queries returning at least one invalidated corpus row, whether labelled for that query or not; historical reports without that metric show N/A.
 
-## Tier A — fair comparison
+## Representation policies
 
-Every system in this tier knows about `invalidated_at` and refuses to return a superseded fact. The question is: *given that everyone filters dead rows, does the graph traversal and the `REPLACED_BY` redirect add anything?* Denying the baselines the filter would manufacture a win rather than demonstrate one.
+A shared invalidation filter does not make this a single-variable ablation. Static-Graph-PPR uses sparse TF-IDF seeds; TC-SynPPR may combine lexical and neural evidence; the dense-only cosine baseline uses a different scoring policy. Archived reports without recorded per-system policies cannot establish representation equivalence.
+
+| System | Representation |
+|---|---|
+| BM25-Filtered | Not recorded in archived run |
+| Dense-Neural-Filtered | Not recorded in archived run |
+| Static-Graph-PPR-Filtered | Not recorded in archived run |
+| TC-SynPPR | Not recorded in archived run |
+| BM25-Unfiltered | Not recorded in archived run |
+| Standard-Dense-RAG-Unfiltered | Not recorded in archived run |
+
+## Tier A — shared invalidation comparison
+
+Every system in this tier knows about `invalidated_at` and refuses to return a superseded fact. The question is: *how do the complete systems differ under shared invalidation knowledge?* Denying the baselines the filter would manufacture a win; these results cannot isolate the redirect alone.
 
 | System | Tier | Recall@5 | Recall@10 | NDCG@10 | MRR | Stale leak | Stale share | Any invalidated hit | Hijack | Mean ms | p50 ms | p95 ms | p99 ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -115,7 +128,7 @@ An average over all queries hides the thing that matters, so this is broken out.
 
 ## Verdict
 
-Computed from the tables above by the runner, not asserted by the author. Tier A verdicts are the ones that say something about the algorithm.
+Computed from the tables above by the runner, not asserted by the author. Tier A verdicts compare complete systems; they are not causal estimates of a single mechanism.
 
 | Tier | Metric | Outcome | Winner | Margin |
 |---|---|---|---|---:|

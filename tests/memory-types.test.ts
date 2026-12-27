@@ -65,6 +65,21 @@ describe("type resolution", () => {
   it("ignores an unknown stored type rather than trusting it", () => {
     assert.equal(typeOf(makeNode({ id: "a", memory_type: "NOT_A_TYPE" })), "SEMANTIC");
   });
+
+  it("treats inherited object keys in existing rows as unknown types", () => {
+    const fallback = makeNode({ id: "fallback", memory_type: "SEMANTIC" });
+    for (const key of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const node = makeNode({ id: key, memory_type: key });
+      assert.equal(typeOf(node), "SEMANTIC", key);
+      assert.equal(profileOf(node), TYPE_PROFILES.SEMANTIC, key);
+      assert.deepEqual(lifecycleOf(node), lifecycleOf(fallback), key);
+      assert.equal(decayFor(node, 3600), decayFor(fallback, 3600), key);
+      assert.equal(typedActivity(node, 3600), typedActivity(fallback, 3600), key);
+      assert.deepEqual(byType([node]).SEMANTIC, [node], key);
+      assert.deepEqual(canSupersede(node, fallback), canSupersede(fallback, fallback), key);
+      assert.equal(typeOf(makeNode({ id: key, memory_type: key, is_guardrail: true })), "CONSTRAINT", key);
+    }
+  });
 });
 
 describe("decay", () => {

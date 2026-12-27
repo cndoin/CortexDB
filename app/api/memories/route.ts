@@ -28,14 +28,16 @@ export async function GET() {
 
 /** Write a fact, supersede facts, or link facts, straight from the inspector. */
 export async function POST(req: Request) {
+  // Every write branch shares the Inspector's existing same-origin JSON gate.
+  // Guard before parsing or opening the database, including plain upserts and links.
+  if (!isLocalWrite(req, "application/json")) {
+    return NextResponse.json({ error: "Expected a same-origin JSON request." }, { status: 415 });
+  }
   try {
     const body = await req.json();
     const service = getService();
 
     if (body.action === "correct") {
-      if (!isLocalWrite(req, "application/json")) {
-        return NextResponse.json({ error: "Expected a same-origin JSON request." }, { status: 415 });
-      }
       const { id, original, content } = body;
       if (typeof id !== "string" || typeof original !== "string" || typeof content !== "string" ||
           !content.trim() || content.trim() === original || content.length > 64_000) {

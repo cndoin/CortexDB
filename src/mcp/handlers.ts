@@ -117,6 +117,21 @@ const edgeKinds = (input: Record<string, unknown>, field = "kinds"): EdgeKind[] 
   return kinds;
 };
 
+function optionalFiniteNumber(input: Record<string, unknown>, field: string): number | undefined {
+  const raw = input[field];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) throw new Error(field + " must be a finite number");
+  return raw;
+}
+
+function pageInteger(input: Record<string, unknown>, field: string, fallback: number, minimum: number): number {
+  const value = optionalFiniteNumber(input, field) ?? fallback;
+  if (!Number.isSafeInteger(value) || value < minimum) {
+    throw new Error(field + " must be an integer greater than or equal to " + minimum);
+  }
+  return value;
+}
+
 // ---------------------------------------------------------------------------- memory_search
 
 function retrievalMode(input: Record<string, unknown>): RetrievalMode {
@@ -146,6 +161,8 @@ export type SearchPayload = Awaited<ReturnType<typeof searchInProcess>>;
 export const search = async (input: Record<string, unknown>, context: HandlerContext): Promise<SearchPayload> => {
   // Validate before allocating a search worker as well as on the direct path.
   requires(input, "query");
+  optionalFiniteNumber(input, "top_k");
+  optionalFiniteNumber(input, "latency_budget_ms");
   if (context.allowSearchWorker && process.env.CORTEXDB_SEARCH_WORKERS !== undefined && process.env.CORTEXDB_SEARCH_WORKERS !== "0") {
     const profile = context.service.searchWorkerProfile(input.mode);
     const job = profile && workerSearch({ profile, input, now: context.now }, context.signal, context.service.searchWorkerLifetime);
@@ -180,11 +197,10 @@ function retrievalOptions(input: Record<string, unknown>) {
 
 async function searchInProcess(input: Record<string, unknown>, { service, now, countTokens, signal }: HandlerContext) {
   const query = requires(input, "query");
-  const topK = Math.max(1, Math.trunc(Number(input.top_k ?? 20)) || 20);
+  const topK = Math.max(1, Math.trunc(optionalFiniteNumber(input, "top_k") ?? 20) || 20);
   const asOf = optionalInstant(input, "as_of") ?? optionalInstant(input, "at");
   const { mode, usePaths, topic, sessionId, vectorIndex, useFeedback } = retrievalOptions(input);
-  const latencyBudgetMs =
-    input.latency_budget_ms === undefined ? undefined : Number(input.latency_budget_ms);
+  const latencyBudgetMs = optionalFiniteNumber(input, "latency_budget_ms");
 
   const started = performance.now();
   const routed = usePaths
@@ -453,15 +469,16 @@ export const context: ToolHandler = async (input, { service, now, countTokens, s
     }
     if (!countTokens) throw new Error("max_result_tokens requires a configured tokenizer");
   }
-  const maxTokens = Number(input.max_tokens ?? 800);
-  const topK = Number(input.top_k ?? 20);
+  const maxTokens = optionalFiniteNumber(input, "max_tokens") ?? 800;
+  const topK = optionalFiniteNumber(input, "top_k") ?? 20;
   const asOf = optionalInstant(input, "as_of") ?? optionalInstant(input, "at");
-  const useRouter = input.route === undefined ? true : Boolean(input.route);
+  if (input.route !== undefined && typeof input.route !== "boolean") throw new Error("route must be a boolean");
+  const useRouter = input.route ?? true;
   const { mode, usePaths, topic, sessionId, vectorIndex, useFeedback } = retrievalOptions(input);
   if (!useRouter && mode !== "auto") throw new Error("mode must be auto when route is false");
 
   const budget = {
-    maxTokens: Number.isFinite(maxTokens) ? Math.max(1, maxTokens) : 800,
+    maxTokens: Math.max(1, maxTokens),
     countTokens,
     tokenizerName: countTokens ? "model tokenizer" : undefined,
   };
@@ -469,9 +486,8 @@ export const context: ToolHandler = async (input, { service, now, countTokens, s
     ...budget,
     signal,
     now: asOf ?? now,
-    topK: Number.isFinite(topK) ? topK : 20,
-    latencyBudgetMs:
-      input.latency_budget_ms === undefined ? undefined : Number(input.latency_budget_ms),
+    topK,
+    latencyBudgetMs: optionalFiniteNumber(input, "latency_budget_ms"),
   };
 
   // Only the routed call carries a plan, so the two are computed separately and the plan is read from the
@@ -486,8 +502,8 @@ export const context: ToolHandler = async (input, { service, now, countTokens, s
   //
   // The page is returned as `omitted_page` with its own token count, so a caller can decide whether the next page
   // fits before asking for it.
-  const omittedOffset = Math.max(0, Number(input.omitted_offset ?? 0) || 0);
-  const omittedLimit = Math.max(1, Number(input.omitted_limit ?? 10) || 10);
+  const omittedOffset = pageInteger(input, "omitted_offset", 0, 0);
+  const omittedLimit = pageInteger(input, "omitted_limit", 10, 1);
 
   const resolved = useRouter && usePaths
     ? await service.compilePlanForResponse(query, { ...options, now, asOf, router: routeForce(mode), topic, sessionId, vectorIndex, useFeedback })
@@ -600,6 +616,27 @@ export const history: ToolHandler = async (input, { service, now }) => {
 };
 
 // ---------------------------------------------------------------------------- memory_manage
+
+function maintenanceIds(input: Record<string, unknown>, op: string): string[] {
+  if (input.ids !== undefined &&
+      (!Array.isArray(input.ids) || input.ids.some(id => typeof id !== "string" || !id.trim()))) {
+    throw new Error("ids must be an array of non-empty fact id strings");
+  }
+  if (input.id !== undefined && (typeof input.id !== "string" || !input.id.trim())) {
+    throw new Error("id must be a non-empty fact id string");
+  }
+  const ids = Array.isArray(input.ids) ? input.ids : input.id === undefined ? [] : [input.id as string];
+  if (ids.length === 0) throw new Error("ids is required for op=" + op);
+  return ids;
+}
+
+function maintenanceCommitId(input: Record<string, unknown>): number {
+  const id = input.commit_id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+    throw new Error("commit_id must be an integer greater than zero and within the safe numeric range");
+  }
+  return id;
+}
 
 export const manage: ToolHandler = async (input, { service, now }) => {
   const op = requires(input, "op");
@@ -840,12 +877,10 @@ export const manage: ToolHandler = async (input, { service, now }) => {
         //
         // `archived: false` restores. One op rather than two, because archiving and restoring are the same edit and separate
         // ops would drift.
-        const ids = Array.isArray(input.ids)
-          ? input.ids.map(String)
-          : input.id === undefined
-            ? []
-            : [String(input.id)];
-        if (ids.length === 0) throw new Error("ids is required for op=archive");
+        const ids = maintenanceIds(input, "archive");
+        if (input.archived !== undefined && typeof input.archived !== "boolean") {
+          throw new Error("archived must be a boolean");
+        }
         const result = service.archive(ids, {
           archived: input.archived === false ? false : true,
           at: now,
@@ -947,14 +982,12 @@ export const manage: ToolHandler = async (input, { service, now }) => {
     }
 
     case "rollback": {
-      const commitId = Number(input.commit_id);
-      if (!Number.isInteger(commitId)) throw new Error("commit_id must be an integer");
+      const commitId = maintenanceCommitId(input);
       return service.rollback(commitId) as unknown as Record<string, unknown>;
     }
 
     case "rollback_preview": {
-      const commitId = Number(input.commit_id);
-      if (!Number.isInteger(commitId)) throw new Error("commit_id must be an integer");
+      const commitId = maintenanceCommitId(input);
 
       const { affected, diff } = service.store.db.transaction(() => ({
         affected: service.store.rollbackCandidates(commitId),
@@ -973,12 +1006,13 @@ export const manage: ToolHandler = async (input, { service, now }) => {
       // ERASURE IS NOT INVALIDATION, and conflating them is the mistake this op exists to avoid. Invalidation
       // keeps history on purpose; erasure removes every copy in this database. The report names what remains
       // outside it, because a backup taken last week still holds the text and saying otherwise would be false.
-      const ids = Array.isArray(input.ids)
-        ? input.ids.map(String)
-        : input.id === undefined
-          ? []
-          : [String(input.id)];
-      if (ids.length === 0) throw new Error("ids is required for op=erase");
+      const ids = maintenanceIds(input, "erase");
+      if (input.include_chain !== undefined && typeof input.include_chain !== "boolean") {
+        throw new Error("include_chain must be a boolean");
+      }
+      if (input.reason !== undefined && typeof input.reason !== "string") {
+        throw new Error("reason must be a string");
+      }
       if (input.confirm !== true) {
         throw new Error(
           "op=erase requires confirm: true. It cannot be undone: unlike invalidation, there is no history to restore.",

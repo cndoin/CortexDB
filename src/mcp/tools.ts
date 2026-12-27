@@ -194,13 +194,13 @@ export const CORE_TOOLS: ToolDefinition[] = [
         },
         top_k: { type: "number", description: "Candidate pool size before packing. Defaults to 20." },
         omitted_offset: {
-          type: "number",
+          type: "integer", minimum: 0,
           description:
             "Start of the page of facts that did not fit the budget. Walk omitted_page.next_offset until it is null " +
             "to read everything under any ceiling. Defaults to 0.",
         },
         omitted_limit: {
-          type: "number",
+          type: "integer", minimum: 1,
           description: "How many omitted facts one page carries. Defaults to 10.",
         },
         as_of: {
@@ -405,7 +405,7 @@ export const CORE_TOOLS: ToolDefinition[] = [
         },
         as_of: { type: "string", description: "op=conflicts: ISO-8601 instant. Defaults to now." },
         commit_id: {
-          type: "number",
+          type: "integer", minimum: 1,
           description: "op=rollback or op=rollback_preview: the commit to revert from, inclusive.",
         },
         topics: {
@@ -433,6 +433,11 @@ export const CORE_TOOLS: ToolDefinition[] = [
             "or erase-old:<ms>/erase/<topic> for permanent deletion review. Omit the final /<topic> for all topics. " +
             "Returns a PLAN only; nothing is deleted. Guardrails and facts whose validity is still open are never planned for removal.",
         },
+        archived: {
+          type: "boolean",
+          description: "op=archive: true archives (default); false restores. Neither operation erases history.",
+        },
+        reason: { type: "string", description: "op=erase: optional reason for erasing the named facts." },
         include_chain: {
           type: "boolean",
           description:
@@ -584,7 +589,7 @@ export const LEGACY_TOOLS: (ToolDefinition & { forwardsTo: string })[] = [
     description: "[deprecated: use memory_manage with op=rollback] Revert a commit and those after it.",
     inputSchema: {
       type: "object",
-      properties: { commit_id: { type: "number" } },
+      properties: { commit_id: { type: "integer", minimum: 1 } },
       required: ["commit_id"],
     },
     writes: true,
@@ -595,7 +600,7 @@ export const LEGACY_TOOLS: (ToolDefinition & { forwardsTo: string })[] = [
     description: "[deprecated: use memory_manage with op=rollback_preview] Show what would be reverted.",
     inputSchema: {
       type: "object",
-      properties: { commit_id: { type: "number" } },
+      properties: { commit_id: { type: "integer", minimum: 1 } },
       required: ["commit_id"],
     },
     writes: false,

@@ -3,7 +3,7 @@ import { constants, copyFileSync, existsSync, lstatSync } from "node:fs";
 import { databaseFileKey, rekeyDatabaseCopy, openDatabase, requireEncryptedDatabase } from "./database-connection.js";
 import type { ExportDocument } from "./portability.js";
 import { readErasedIds } from "./erase.js";
-import { ftsContent, STORAGE_SCHEMA_VERSION } from "./store.js";
+import { ftsContent, STORAGE_SCHEMA_VERSION, validWriteReceipt } from "./store.js";
 import { isEncrypted } from "./encryption.js";
 import { chmod, link, lstat, mkdtemp, open, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -50,6 +50,16 @@ export function inspectDatabase(path: string, fileKey?: Buffer | null) {
             AND NOT EXISTS (SELECT 1 FROM memory_ids r WHERE r.id=o.target_id)
           LIMIT 1
         `).get()) issues.push("Memory ID reservation ledger is incomplete");
+        if (issues.length === 0) {
+          // The replay path spreads this JSON into the returned receipt. Valid
+          // JSON with the wrong types is as corrupt as malformed JSON, and
+          // must not be copied into a falsely healthy backup.
+          db.function("cortexdb_valid_write_receipt", { deterministic: true }, (value: string) =>
+            Number(validWriteReceipt(value)));
+          if (db.prepare(`
+            SELECT 1 FROM memory_write_requests WHERE cortexdb_valid_write_receipt(result_json)=0 LIMIT 1
+          `).get()) issues.push("Idempotent write receipt is invalid");
+        }
       }
       if (issues.length > 0) return { ok: false, schemaVersion, issues };
 

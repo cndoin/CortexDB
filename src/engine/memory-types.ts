@@ -118,7 +118,9 @@ export function typeOf(node: MemoryNode): MemoryType {
   if (node.is_guardrail) return "CONSTRAINT";
 
   const explicit = (node as MemoryNode & { memory_type?: string }).memory_type;
-  if (explicit && explicit in TYPE_PROFILES) return explicit as MemoryType;
+  // Only the six own profile keys are valid; historical row strings must
+  // not select inherited Object properties such as "constructor".
+  if (explicit && Object.hasOwn(TYPE_PROFILES, explicit)) return explicit as MemoryType;
   return "SEMANTIC";
 }
 

@@ -10,7 +10,7 @@ cortexdb serve --port 7399          # in one terminal
 from cortexdb import Client
 
 with Client("http://127.0.0.1:7399") as memory:
-    memory.write("the deploy pipeline requires a manual approval", topic="deploy", source="USER_STATED")
+    memory.write("the deploy pipeline requires a manual approval", topic="deploy")
 
     found = memory.search("deploy pipeline approval", top_k=5)
     for entry in found["ranked"]:
@@ -21,6 +21,9 @@ with Client("http://127.0.0.1:7399") as memory:
     if verdict["verdict"] == "DENY":
         print("blocked:", verdict["summary"])
 ```
+
+Remote writes are recorded as `AI_INFERRED`; a client-supplied `source` cannot assign itself `USER_STATED` trust.
+
 
 ## Why no `requests`
 
