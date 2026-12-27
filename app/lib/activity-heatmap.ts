@@ -2,6 +2,7 @@
  * Dates are UTC to avoid ambiguous hours during daylight-saving changes.
  */
 import type Database from "better-sqlite3";
+import { LEDGER_TIMESTAMP_JD } from "./activity-distribution";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -28,15 +29,16 @@ export function readActivityHeatmap(db: Database.Database, days: HeatmapDays, no
   // and never apply the recent-commit list's 40-row cap.
   return db.transaction(() => {
     const rows = db.prepare(`
-      SELECT strftime('%Y-%m-%dT%H:00:00.000Z', c.created_at) AS hour,
+      WITH classified AS MATERIALIZED (SELECT id, ${LEDGER_TIMESTAMP_JD} AS jd FROM memory_commits)
+      SELECT strftime('%Y-%m-%dT%H:00:00.000Z', c.jd) AS hour,
              COUNT(*) AS commits,
              SUM((SELECT COUNT(*) FROM commit_ops o WHERE o.commit_id = c.id)) AS operations
-      FROM memory_commits c
-      WHERE julianday(c.created_at) >= julianday(?) AND julianday(c.created_at) <= julianday(?)
+      FROM classified c
+      WHERE c.jd >= julianday(?) AND c.jd <= julianday(?)
       GROUP BY hour
     `).all(startIso, asOf) as (ActivityCell & { hour: string })[];
     const counts = new Map(rows.map(({hour, commits, operations}) => [hour, {commits, operations}]));
-    const unplaced = db.prepare("SELECT COUNT(*) FROM memory_commits WHERE julianday(created_at) IS NULL").pluck().get() as number;
+    const unplaced = db.prepare(`SELECT COUNT(*) FROM memory_commits WHERE (${LEDGER_TIMESTAMP_JD}) IS NULL`).pluck().get() as number;
     const cells = Array.from({length: days * 24}, (_, i) => {
       const at = start + i * HOUR;
       return at > now ? null : counts.get(new Date(at).toISOString()) ?? {commits: 0, operations: 0};
@@ -63,4 +65,38 @@ export function parseActivityHeatmap(value: unknown, days: HeatmapDays): Activit
 
 export function activityLevel(value: number): number {
   return value === 0 ? 0 : value === 1 ? 1 : value === 2 ? 2 : value <= 4 ? 3 : value <= 6 ? 4 : value <= 8 ? 5 : value === 9 ? 6 : 7;
+}
+
+/** Optional local peak scale. Fixed thresholds remain available for comparisons. */
+export function relativeActivityLevel(value:number, peak:number):number {
+  return value <= 0 || peak <= 0 ? 0 : Math.min(7, Math.ceil(7*value/peak));
+}
+
+/** Logarithmic peak scale preserves low-volume structure when a few bursts dominate. */
+export function logarithmicActivityLevel(value:number, peak:number):number {
+  return value <= 0 || peak <= 0 ? 0 : Math.max(1, Math.min(7, Math.ceil(7*Math.log1p(value)/Math.log1p(peak))));
+}
+export type HeatmapScale = "fixed" | "relative" | "log";
+export function heatmapLevel(value:number, peak:number, scale:HeatmapScale):number {
+  return scale === "fixed" ? activityLevel(value) : scale === "relative" ? relativeActivityLevel(value,peak) : logarithmicActivityLevel(value,peak);
+}
+/** Compute actual inclusive integer bands using the same classifier as the grid.
+ * Empty levels are null; binary search avoids rounding boundary drift and work
+ * proportional to the number of operations in a large ledger. */
+export function heatmapBands(peak:number, scale:HeatmapScale):Array<[number,number]|null> {
+  if (scale==='fixed') return [[0,0],[1,1],[2,2],[3,4],[5,6],[7,8],[9,9],[10,Infinity]];
+  const maximum = Math.max(0,Math.floor(peak));
+  const atLeast = (level:number):number=>{
+    let low=1, high=maximum+1;
+    while(low<high) {
+      const middle=low+Math.floor((high-low)/2);
+      if(heatmapLevel(middle,maximum,scale)>=level) high=middle;
+      else low=middle+1;
+    }
+    return low;
+  };
+  return [[0,0],...Array.from({length:7},(_,i):[number,number]|null=>{
+    const min=atLeast(i+1), max=i===6?maximum:atLeast(i+2)-1;
+    return min<=max?[min,max]:null;
+  })];
 }

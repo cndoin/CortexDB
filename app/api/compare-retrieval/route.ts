@@ -38,6 +38,7 @@ export async function POST(req: Request) {
   }
   const ids = new Set(first.ranked.map(({ id }) => id));
   return NextResponse.json({
+    query: query.trim(),
     asOf: new Date(now).toISOString(),
     shared: second.ranked.filter(({ id }) => ids.has(id)).length,
     runs: [first, second],

@@ -1,0 +1,31 @@
+{
+  "passed": true,
+  "groups": 79,
+  "contenders": 237,
+  "winners": 79,
+  "strict_tool_error_losers": 158,
+  "loser_key_retries_rejected": 158,
+  "loser_receipts_in_db": 0,
+  "durable_receipts": 158,
+  "exact_replays": 162,
+  "request_windows_overlapped_groups": 79,
+  "winner_counts_by_target": {
+    "codex": 27,
+    "claude-code": 24,
+    "gemini": 28
+  },
+  "reads": {
+    "latest": 83,
+    "historical": 79,
+    "chain": 83
+  },
+  "child_processes_closed": 7,
+  "restarts_by_target": {
+    "codex": 2,
+    "claude-code": 1,
+    "gemini": 1
+  },
+  "full_integrity_check": "ok",
+  "foreign_key_check": "ok",
+  "original_log_sha256": "ec0d6ed71c6dacc1b6cf3a65fab00afeb3f7ce38a963e5e5c1aabf4368a63d7a"
+}

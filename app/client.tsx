@@ -1799,7 +1799,7 @@ export default function Inspector() {
                   data-testid="diff-run"
                   onClick={() => void runDiff()}
                   disabled={diffBusy}
-                  className="flex items-center gap-1.5 rounded border border-blue-800 bg-blue-950/40 px-3 py-1.5 text-[11px] text-blue-300 hover:bg-blue-950/70 disabled:opacity-40"
+                  className="flex min-h-[44px] items-center gap-1.5 rounded border border-line bg-panel px-3 py-2 text-[14px] font-medium text-text hover:border-accent disabled:opacity-40"
                 >
                   <Play size={10} />
                   {diffBusy ? (isChinese ? "对比中…" : "comparing") : (isChinese ? "对比" : "Compare")}
@@ -1808,38 +1808,38 @@ export default function Inspector() {
 
               {diffResult ? (
                 <div className="mt-3 space-y-3" data-testid="diff-result">
-                  <p className="text-xs text-muted" data-testid="diff-effective-bounds">{isChinese ? "有效时间对比：" : "Effective comparison: "}{shortTime(diffResult.before)} → {shortTime(diffResult.after)}</p>
-                  <div className="flex flex-wrap gap-1.5 text-[10px]">
-                    <span className="rounded bg-emerald-950/40 px-1.5 py-0.5 text-emerald-400">
+                  <p className="text-[12px] text-muted" data-testid="diff-effective-bounds">{isChinese ? "有效时间对比：" : "Effective comparison: "}{shortTime(diffResult.before)} → {shortTime(diffResult.after)}</p>
+                  <div className="flex flex-wrap gap-2 text-[12px]">
+                    <span className="rounded border border-emerald-500/45 bg-emerald-500/10 px-2 py-1 text-text">
                       +{diffResult.counts.added} {isChinese ? "新增" : "added"}
                     </span>
-                    <span className="rounded bg-rose-950/40 px-1.5 py-0.5 text-rose-400">
+                    <span className="rounded border border-rose-500/45 bg-rose-500/10 px-2 py-1 text-text">
                       −{diffResult.counts.removed} {isChinese ? "移除" : "removed"}
                     </span>
-                    <span className="rounded bg-amber-950/40 px-1.5 py-0.5 text-amber-400">
+                    <span className="rounded border border-amber-500/45 bg-amber-500/10 px-2 py-1 text-text">
                       ~{diffResult.counts.changed} {isChinese ? "替换" : "changed"}
                     </span>
-                    <span className="rounded bg-panel px-1.5 py-0.5 text-muted">
+                    <span className="rounded border border-line bg-panel px-2 py-1 text-muted">
                       {diffResult.counts.unchanged} {isChinese ? "不变" : "unchanged"}
                     </span>
                   </div>
 
                   {diffResult.changed.length > 0 ? (
                     <div>
-                      <div className="mb-1 text-[10px] uppercase tracking-wide text-faint">
+                      <div className="mb-2 text-[12px] font-semibold text-muted">
                         {isChinese ? "替换的事实" : "Replaced"}
                       </div>
                       <div className="space-y-1.5">
                         {diffResult.changed.map((pair) => (
                           <div
                             key={pair.to.id}
-                            className="rounded border border-line bg-ink/60 p-2 font-mono text-[10.5px]"
+                            className="space-y-2 rounded border border-line bg-panel p-3 text-[14px]"
                           >
-                            <div className="text-rose-400/80 line-through decoration-rose-800">
-                              {pair.from.content}
+                            <div data-testid="diff-previous-fact" className="break-words rounded border-l-2 border-rose-500 bg-rose-500/10 px-2 py-1.5 text-text">
+                              <span className="mr-2 text-[12px] font-semibold">{isChinese ? "旧版本 −" : "Previous −"}</span>{pair.from.content}
                             </div>
-                            <div className="mt-0.5 text-emerald-400">{pair.to.content}</div>
-                            <div className="mt-1 text-[9.5px] text-faint">
+                            <div data-testid="diff-current-fact" className="break-words rounded border-l-2 border-emerald-500 bg-emerald-500/10 px-2 py-1.5 text-text"><span className="mr-2 text-[12px] font-semibold">{isChinese ? "新版本 +" : "Current +"}</span>{pair.to.content}</div>
+                            <div className="text-[12px] text-muted">
                               {pair.topic || "untopiced"} · from {shortTime(pair.from.valid_from)} to{" "}
                               {shortTime(pair.to.valid_from)}
                             </div>
@@ -1851,12 +1851,12 @@ export default function Inspector() {
 
                   {diffResult.added.length > 0 ? (
                     <div>
-                      <div className="mb-1 text-[10px] uppercase tracking-wide text-faint">
+                      <div className="mb-2 text-[12px] font-semibold text-muted">
                         {isChinese ? "新生效事实" : "Newly true"}
                       </div>
-                      <ul className="space-y-0.5 font-mono text-[10.5px] text-emerald-400/90">
+                      <ul className="space-y-1 text-[14px] text-text">
                         {diffResult.added.map((node) => (
-                          <li key={node.id}>+ {node.content}</li>
+                          <li className="break-words rounded border-l-2 border-emerald-500 bg-emerald-500/10 px-2 py-1.5" key={node.id}>+ {node.content}</li>
                         ))}
                       </ul>
                     </div>
@@ -1864,12 +1864,12 @@ export default function Inspector() {
 
                   {diffResult.removed.length > 0 ? (
                     <div>
-                      <div className="mb-1 text-[10px] uppercase tracking-wide text-faint">
+                      <div className="mb-2 text-[12px] font-semibold text-muted">
                         {isChinese ? "不再有效的事实" : "No longer true"}
                       </div>
-                      <ul className="space-y-0.5 font-mono text-[10.5px] text-rose-400/80">
+                      <ul className="space-y-1 text-[14px] text-text">
                         {diffResult.removed.map((node) => (
-                          <li key={node.id}>− {node.content}</li>
+                          <li className="break-words rounded border-l-2 border-rose-500 bg-rose-500/10 px-2 py-1.5" key={node.id}>− {node.content}</li>
                         ))}
                       </ul>
                     </div>

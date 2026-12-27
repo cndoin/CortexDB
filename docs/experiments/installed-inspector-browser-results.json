@@ -1,0 +1,179 @@
+{
+  "candidate": "e5e78b34a6a90082219843f7cf85aa105322e9a6",
+  "compiled_runtime": "c955c8bc7fa78eaaa5ebc8c06fa341e35537949e",
+  "package": {
+    "sha256": "cd115906c0490d9923bb9f2e74f118d1d033626a8d5ebebd4dc0e6d91b669d26",
+    "tarball_bytes": 17329207,
+    "files": 524,
+    "fresh_installed_packages": 218,
+    "apparent_bytes_before_build": 1124761326,
+    "npm_cache_only_install_seconds": [
+      39,
+      40
+    ],
+    "install_mode": "source-lock-derived consumer; npm ci --offline --ignore-scripts --omit=dev"
+  },
+  "environment": {
+    "platform": "Linux x86_64",
+    "node": "24.24.0",
+    "npm": "11.21.3",
+    "next": "16.5.0",
+    "chromium": "158.0.8127.0"
+  },
+  "cold_attempt_1": {
+    "webpack_seconds": 36.4,
+    "typescript_seconds": 33.0,
+    "next_ready_ms": 1762,
+    "root_and_ledger_api_pass": true,
+    "browser_not_verified_reason": "system chromium wrapper target executable missing (exit127)",
+    "first_http_elapsed_ms": null
+  },
+  "cold_attempt_2": {
+    "webpack_seconds": 29.8,
+    "typescript_seconds": 35.3,
+    "static_generation_ms": 411,
+    "next_ready_ms": 301,
+    "checkpoint": {
+      "coldFirstHttpMs": 99592,
+      "coldBuildInvoked": true,
+      "seed": {
+        "commits": 72,
+        "operations": 885
+      },
+      "ranges": {
+        "7": {
+          "commits": 16,
+          "operations": 247
+        },
+        "30": {
+          "commits": 72,
+          "operations": 885
+        }
+      },
+      "invalidRangeRejected": true
+    },
+    "browser_partial": "actual light/dark/30-day captures and exact counts passed; harness timed out choosing absent level-1 bucket on logarithmic scale"
+  },
+  "warm_attempt_1": {
+    "checkpoint": {
+      "firstHttpMs": 2918,
+      "startType": "warm",
+      "buildInvoked": false,
+      "seed": {
+        "commits": 72,
+        "operations": 885
+      },
+      "ranges": {
+        "7": {
+          "commits": 16,
+          "operations": 247
+        },
+        "30": {
+          "commits": 72,
+          "operations": 885
+        }
+      },
+      "invalidRangeRejected": true
+    },
+    "browser_partial": "actual captures passed; harness incorrectly expected shared nonzero spectral bucket color to differ between themes"
+  },
+  "warm_final": {
+    "packageVersion": "2.0.0-beta.1",
+    "synthetic": true,
+    "packageFilesChecked": 11,
+    "seed": {
+      "commits": 72,
+      "operations": 885
+    },
+    "mode": "warm-only",
+    "coldFirstHttpMs": null,
+    "coldFirstBrowserOverviewMs": null,
+    "warmFirstHttpMs": 1670,
+    "warmBrowserOverviewMs": 3224,
+    "warmSecondHttpMs": 1241,
+    "warmSecondBrowserOverviewMs": 2112,
+    "coldBuildInvoked": null,
+    "warmBuildInvoked": false,
+    "buildIdUnchanged": true,
+    "ranges": {
+      "7": {
+        "commits": 16,
+        "operations": 247
+      },
+      "30": {
+        "commits": 72,
+        "operations": 885
+      }
+    },
+    "heatmapCells": {
+      "7": 168,
+      "30": 720
+    },
+    "distributionCells": {
+      "7": 49,
+      "30": 210
+    },
+    "theme": {
+      "light": {
+        "background": "rgb(244, 245, 246)",
+        "foreground": "rgb(32, 38, 45)"
+      },
+      "dark": {
+        "background": "rgb(12, 13, 15)",
+        "foreground": "rgb(216, 220, 225)"
+      },
+      "bodyContrast": {
+        "light": 13.975741497860712,
+        "dark": 14.113799270402998
+      },
+      "lightTile": {
+        "background": "rgb(50, 107, 209)",
+        "foreground": "rgb(255, 255, 255)"
+      },
+      "darkTile": {
+        "background": "rgb(50, 107, 209)",
+        "foreground": "rgb(255, 255, 255)"
+      },
+      "lightZero": {
+        "background": "rgb(229, 231, 233)",
+        "foreground": "rgb(68, 72, 78)"
+      },
+      "darkZero": {
+        "background": "rgb(36, 38, 42)",
+        "foreground": "rgb(201, 203, 208)"
+      },
+      "cellContrast": {
+        "active": 5.048817450299033,
+        "lightZero": 7.420275592561278,
+        "darkZero": 9.335902871737522
+      },
+      "observedTile": "hour-cell-0-2",
+      "sharedActiveHue": true,
+      "emptyCellRepainted": true,
+      "exactValueUnchanged": true,
+      "persistedAfterReload": true
+    },
+    "invalidCliArgumentsRejected": true,
+    "invalidRangeRejected": true,
+    "syntheticHttp503Recovery": true,
+    "mobileContained": true,
+    "browserErrors": 0,
+    "remoteBrowserRequests": 0,
+    "dbIntegrity": true,
+    "modelCalls": 0
+  },
+  "capture_sha256": {
+    "installed-light-7d.png": "dff62a5eafb1495848a8aed8966c3f996f52ad875375da6c1b26378f68ac4795",
+    "installed-dark-7d.png": "25d8ed1985a766cf034c155def6ffe0d1df16e08638f7ca16f1bbf243db3d0ec",
+    "installed-dark-30d.png": "b71987ac092f2fc7784ea9ea742c44af6c3303a9132d16ba933ecbb769f5a9c2",
+    "installed-mobile-30d.png": "158a6f2bd0592c68406d9b6336851429a8829c46920d6298dc9056b93bc1d704"
+  },
+  "limits": [
+    "synthetic SQLite only",
+    "no personal profiles or models",
+    "no online unrestricted npm lifecycle install",
+    "no Windows/macOS/global read-only prefix execution",
+    "warm browser rerun reused successful cold build; no third cold rebuild",
+    "later UI revisions not verified by this probe"
+  ]
+}

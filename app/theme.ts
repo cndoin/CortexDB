@@ -6,7 +6,7 @@
  * #f8fafc and at 3.86:1 on #e2e8f0, which fails. Tailwind class names cannot be conditional on a palette without editing
  * 150 call sites, so the palette lives in CSS custom properties and the classes reference the properties.
  *
- * EVERY VALUE BELOW WAS MEASURED WITH `loupe_contrast`, not chosen by eye. The ratios are quoted beside each colour so
+ * EVERY VALUE BELOW WAS MEASURED WITH the WCAG relative-luminance formula, not chosen by eye. The ratios are quoted beside each colour so
  * that a future change to any of them can be checked against the number it has to beat, and the ratios are asserted in
  * `tests/theme.test.ts` -- so a colour edited without re-measuring fails the build rather than shipping.
  *
@@ -41,38 +41,28 @@ export interface Palette {
   readonly thumb: string;
 }
 
-/** Neutral charcoal monitoring-dashboard palette, with independently measured readable text and controls. */
+/** Neutral graphite monitoring palette: purposeful contrast for text, focus and controls. */
 export const DARK: Palette = {
-  ink: "#0e0f11",
-  panel: "#181a1d",
-  line: "#66686f", // 3.45:1 on ink, 3.13:1 on panel
-  text: "#d5d9e0", // 13.54:1 on ink, 12.31:1 on panel
-  muted: "#abb4c0", // 9.15:1 on ink, 8.32:1 on panel
-  faint: "#8f969f", // 6.42:1 on ink, 5.84:1 on panel
-  accent: "#58b9ee", // 8.76:1 on ink, 7.96:1 on panel
-  thumb: "#44484f",
+  ink: "#0c0d0f",
+  panel: "#161719",
+  line: "#6d7177", // 3.96:1 on ink, 3.65:1 on panel
+  text: "#d8dce1", // 14.11:1 on ink, 13.02:1 on panel
+  muted: "#adb3ba", // 9.20:1 on ink, 8.49:1 on panel
+  faint: "#a0a6ad", // 7.92:1 on ink, 7.31:1 on panel
+  accent: "#58b9ee", // 8.88:1 on ink, 8.19:1 on panel
+  thumb: "#777d86", // 4.69:1 on ink, 4.32:1 on panel
 };
 
-/**
- * Light. NOT the dark palette inverted, and not the same Tailwind classes: the measurements forced different choices.
- *
- *   faint is #475569 (slate-600) rather than slate-500, because slate-500 on the page surface measures 4.55:1 -- it
- *   passes by 0.05 and would fail on the slightly darker panel a caller might introduce. #475569 measures 7.24:1.
- *
- *   line is #7c8ba1, not slate-300 (#cbd5e1), because slate-300 measures 1.48:1 against white: a border nobody can see.
- *   #7c8ba1 is the lightest value that clears 3:1 against BOTH surfaces (3.46 and 3.31).
- *
- *   accent is #2563eb (blue-600) rather than blue-500, because blue-500 on white measures 3.68:1 and fails body text.
- */
+/** Neutral paper surface: avoid an overall blue cast while keeping chart colors distinct. */
 export const LIGHT: Palette = {
-  ink: "#f8fafc",
+  ink: "#f4f5f6",
   panel: "#ffffff",
-  line: "#7c8ba1", // 3.46:1 on panel, 3.31:1 on ink -- the lightest that clears 3:1 on both
-  text: "#1e293b", // slate-800: 13.98:1 on ink, 14.63:1 on panel
-  muted: "#475569", // slate-600: 7.24:1 on ink, 7.58:1 on panel
-  faint: "#475569", // the same in light: anything lighter stops clearing 4.5:1 on the panel
-  accent: "#2563eb", // blue-600: 5.17:1 on panel, 4.94:1 on ink
-  thumb: "#94a3b8",
+  line: "#7b8087", // 3.64:1 on ink, 3.98:1 on panel
+  text: "#20262d", // 13.98:1 on ink, 15.26:1 on panel
+  muted: "#50565e", // 6.79:1 on ink, 7.41:1 on panel
+  faint: "#60666d", // 5.32:1 on ink, 5.80:1 on panel
+  accent: "#225abd", // 5.89:1 on ink, 6.43:1 on panel
+  thumb: "#7b818a", // 3.60:1 on ink, 3.93:1 on panel
 };
 
 const PALETTES: Record<ThemeMode, Palette> = { dark: DARK, light: LIGHT };

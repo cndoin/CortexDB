@@ -1,0 +1,48 @@
+{
+  "commit": "eb8fe8e16f0137b44d2e58b19442747dc77a04a3",
+  "scope": "Three competing installed stdio launchers exported for Codex/Claude Code/Gemini on separate synthetic DB; no actual AI sessions/model/REST",
+  "targets": [
+    "codex",
+    "claude-code",
+    "gemini"
+  ],
+  "duration_requested_s": 300,
+  "elapsed_s": 302.209,
+  "metrics": {
+    "groups": 79,
+    "writes": 158,
+    "replays": 162,
+    "latestReads": 83,
+    "historicalReads": 79,
+    "chainReads": 83,
+    "raceContenders": 237,
+    "raceWinners": 79,
+    "raceStrictLosers": 158,
+    "loserKeyRetries": 158,
+    "restarts": 4,
+    "restartChecks": 4,
+    "wireCalls": 881
+  },
+  "winnerCounts": {
+    "codex": 27,
+    "claude-code": 24,
+    "gemini": 28
+  },
+  "integrity": {
+    "integrity_check": [
+      {
+        "integrity_check": "ok"
+      }
+    ],
+    "foreign_key_check": [],
+    "nodes": 158,
+    "live": 79,
+    "closed": 79,
+    "commits": 158,
+    "receipts": 158,
+    "replacement_edges": 79
+  },
+  "log_sha256": "ec0d6ed71c6dacc1b6cf3a65fab00afeb3f7ce38a963e5e5c1aabf4368a63d7a",
+  "passed": true,
+  "error": null
+}

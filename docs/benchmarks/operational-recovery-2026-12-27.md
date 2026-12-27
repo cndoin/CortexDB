@@ -234,3 +234,30 @@ Observed 1,184 rounds, 4,736 exact current/historical ID checks, 24 nodes/24 liv
 | 600.31 | 87,840 |
 
 The sampled RSS rose about 29.5 MiB despite a fixed fact count, with a smaller increment in the last two minutes. This shows that growing data volume is not the only possible explanation for warm-process RSS growth. RSS includes the V8 heap, native allocations and allocator retention, among other components; this probe does not isolate them, demonstrate a plateau or prove leak absence/presence. A controlled longer fixed-workload/idle follow-up with heap and GC measurements would be needed to attribute the increase. No VRAM, user Windows hardware or production workload was tested.
+
+## Instrumented memory attribution with matched idle control
+
+Diagnostic runtime exactly `54823d1b6794330111ea627ed19c7285e06a2241`; actual Beijing start 2026-12-27 21:43:57 +0800. This uses two independently started compiled CLI services, each with the same 24 synthetic facts and a distinct disposable database/home, with neural loading disabled. Both are explicitly instrumented for this diagnostic only via `node --expose-gc --require` and an ephemeral preloader. Six query stages of 90 seconds each use the same nominal 0.5-second pacing, four concurrent actual REST queries (two current, two explicit historical); the control receives no queries during the measured loop. At each boundary both processes are sampled before and after two forced GC calls separated by 100ms waits; after the last query stage both services stay idle for 120 seconds and are sampled again. No product code/default GC changes, no heap snapshot, no real data. Full aggregate V8 statistics are retained in the JSON evidence.
+
+```sh
+python examples/memory-attribution-probe.py --stages 6 --stage-seconds 90 --idle-seconds 120 --interval .5
+```
+
+Observed elapsed 667.463s, 1,044 query rounds, 4,176 exact ID reads, 120.397s final idle+sampling. Both stores remained exactly 24 facts and 24 commits throughout, with zero new fact-write commands; final quick_check ok and foreign_key_check empty.
+
+Post-forced-GC memory samples in MiB (RSS is process resident memory, not GPU VRAM):
+
+| Stage | Query RSS | Query heapUsed | Query heapTotal | Query external | Query arrayBuffers | Idle RSS | Idle heapUsed | Idle heapTotal | Idle external | Idle arrayBuffers |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| baseline | 57.316 | 10.849 | 20.328 | 4.301 | 0.328 | 57.367 | 10.839 | 20.578 | 4.301 | 0.328 |
+| query-1 | 81.664 | 12.181 | 15.578 | 4.364 | 0.390 | 52.902 | 10.890 | 13.328 | 4.301 | 0.328 |
+| query-2 | 72.367 | 12.101 | 15.078 | 4.364 | 0.390 | 52.902 | 10.893 | 13.328 | 4.301 | 0.328 |
+| query-3 | 73.367 | 12.109 | 14.828 | 4.364 | 0.390 | 53.277 | 10.911 | 13.328 | 4.301 | 0.328 |
+| query-4 | 73.742 | 12.122 | 15.078 | 4.364 | 0.390 | 53.277 | 10.922 | 13.328 | 4.301 | 0.328 |
+| query-5 | 73.617 | 12.134 | 15.078 | 4.364 | 0.390 | 53.277 | 10.924 | 13.328 | 4.301 | 0.328 |
+| query-6 | 73.730 | 12.137 | 15.078 | 4.364 | 0.390 | 53.277 | 10.925 | 13.328 | 4.301 | 0.328 |
+| final-idle | 69.027 | 12.134 | 14.328 | 4.364 | 0.390 | 53.277 | 10.922 | 13.328 | 4.301 | 0.328 |
+
+Observed query post-GC heapUsed: baseline 10.849 MiB; after first stage 12.181; remaining query stages range 12.101–12.137; final idle 12.134. Idle control baseline 10.839, final idle 10.922 MiB. Query old-space used 7.522 → 7.848 MiB, query V8 code+metadata 2.940 → 3.658 MiB. Query RSS baseline 57.316, peak sampled post-GC 81.664, final idle 69.027 MiB; idle control baseline 57.367, final 53.277 MiB.
+
+Interpretation: the measured fixed workload has an initial post-GC live-heap increase, followed by a narrow band rather than a continuing upward sequence of comparable magnitude; stage 2–6 post-GC heapUsed increased only about 0.036 MiB, below the first-stage value, and final idle retained about 12.134 MiB. Old-space used and external/array-buffer values were also nearly level after the first stage. RSS rose much more than the live JavaScript heap, dropped from 81.664 MiB to approximately 73.7 MiB while queries continued, and fell further to 69.027 MiB after the final idle. These samples do not support a clear sustained live-JS-heap retention trend after warmup under this exact fixed workload. The rise in V8 code+metadata is compatible with warmup/JIT activity but does not establish causation or account for the full RSS difference. Native allocations, OS/allocator retention and unmeasured components may contribute; this diagnostic does not attribute the remaining RSS to a specific mechanism or rule out slower leaks, other code paths, larger corpora or native memory retention. Forced GC alters runtime behavior, so results must not be used as production latency, throughput or memory-limit claims. The control is a matching service without query workload, not a statistical population. No raw heap snapshots were created or uploaded; JSON contains aggregate process and V8 metrics only.

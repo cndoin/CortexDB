@@ -68,10 +68,11 @@ cortexdb ui              # http://localhost:3333
 cortexdb ui --port 4000  # somewhere else
 ```
 
+[See dark/light, 30-day and mobile Inspector screenshots using a synthetic ledger.](docs/inspector-ux-principles.md#production-inspector-showcase-2026-12-27)
+
 The memories Claude Code, Codex and Cursor write live in `~/.cortexdb/memory.db`. `ui` points
 the inspector at exactly that database and prints the URL, so you can watch the graph rather
-than trusting that it works. On first run it builds the inspector (~1 minute); after that it
-starts in under a second. `--db <path>` inspects a different database.
+than trusting that it works. On first run it builds the Inspector locally; allow a few minutes depending on the machine. Later launches reuse the build. The installed-package smoke report records actual cold and warm timings rather than promising a fixed start time. `--db <path>` inspects a different database.
 
 ### First-run commands
 

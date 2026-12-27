@@ -74,11 +74,15 @@ cortexdb doctor --target codex --db "./memory.db" --json --probe
 
 启动前对每个目标分别预览和验证。多个进程共用本地 SQLite 不等于分布式数据库；跨项目、租户、角色或网络访问请使用 [project isolation](project-isolation.md)，不要公开暴露本地 Inspector 或绕过 Agent 的授权机制。
 
-## 六、现在实际验证到哪里
+## 六、打开 Inspector 界面
+
+入口为 `cortexdb ui --db "./memory.db"`。首次安装后的实际启动会在本机编译界面，应预留一两分钟以上并看终端进度；后续使用同一构建时无需再次编译，启动更快。实际耗时因硬件、依赖和安装缓存而变。独立 Linux 缓存安装后的已装包测试：首次到 HTTP 就绪约 99.6 秒；复用同一构建后两次分别 1.67 秒和 1.24 秒；完整浏览器验收见 [安装版界面实测](experiments/installed-inspector-browser-2026-12-27.md)。
+
+## 七、现在实际验证到哪里
 
 - 17 种配置导出形态都通过了真实 stdio 连接测试，并选择各自的独立 SQLite 数据库；这不是 17 个原生 AI 客户端实际会话。
 - 本次独立 Linux 验收的真实 Codex CLI 原生 App Server，协议握手后发现 8 个核心工具并完成 9 次真实工具调用，未调用外部模型。
-- 三种生成配置对应的真实 MCP stdio 服务共用同一个合成 SQLite 数据库，完成了独立 12 分钟读写、严格修正、重启及日志对账。[共享记忆实测](experiments/shared-memory-soak-eb8fe8e/README.md)；这仍不是三个登录 AI 会话。
+- 三种生成配置对应的真实 MCP stdio 服务共用同一个合成 SQLite 数据库，完成了独立 12 分钟读写、严格修正、重启及日志对账。[共享记忆实测](experiments/shared-memory-soak-eb8fe8e/README.md)。另有 79 组三服务同前驱并发竞争测试，每组只有一个成功，158 个失败请求没有留下回执。[并发修正实测](experiments/strict-correction-race-eb8fe8e/README.md)；这仍不是三个登录 AI 会话。
 - 当前完整包测试验证了本地只读诊断、重复注册、配置文件安全、有效权限及机器可读状态；其他客户端的新原生版本、真实 Windows 桌面交互、权限弹窗与云端模型行为仍需各自验收。
 - 如需逐条追溯版本和命令，请查阅 [安装包实测](installed-agent-smoke.md) 和 [MCP compatibility](mcp-compatibility.md)。
 

@@ -27,7 +27,9 @@ nav:
   - Installed agent smoke: installed-agent-smoke.md
   - Agent setup (中文): agent-quickstart.zh-CN.md
   - Agent-only experimental local package: experiments/agent-only-local-pack.md
+  - Installed Inspector browser: experiments/installed-inspector-browser-2026-12-27.md
   - Shared installed-agent soak: experiments/shared-memory-soak-eb8fe8e/README.md
+  - Concurrent agent correction race: experiments/strict-correction-race-eb8fe8e/README.md
   - Inspector UX principles: inspector-ux-principles.md
   - Evaluation:
       - Operational recovery: benchmarks/operational-recovery-2026-12-27.md

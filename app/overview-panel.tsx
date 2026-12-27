@@ -36,45 +36,49 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
   ] as const;
 
   return (
-    <div data-testid="overview-panel" className="cortex-dashboard mx-auto max-w-[96rem] space-y-4 pb-4">
+    <div data-testid="overview-panel" className="cortex-dashboard mx-auto max-w-[96rem] space-y-3 pb-4">
       <section className="dashboard-intro border-b border-line/60 pb-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="flex items-center gap-2 text-xs font-semibold tracking-wide text-muted">
-            <Database size={14} aria-hidden="true" />
-            {zh ? "当前所选数据库" : "Selected database"}
-          </span>
-          <div aria-live="polite" className="flex items-center gap-2 text-xs text-muted">
-            <span className="rounded-full border border-line px-2.5 py-1">
-              {ready ? (zh ? "数据已读取" : "Inventory loaded") : inventoryState === "loading" ? (zh ? "正在读取数据…" : "Loading inventory…") : (zh ? "数据库暂不可用" : "Inventory unavailable")}
-            </span>
-            {inventoryState === "error" && <button type="button" className="min-h-10 rounded border border-line px-2 py-1 text-accent" onClick={onRetryInventory}>{zh ? "重试" : "Retry"}</button>}
+        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+          <div className="min-w-0 flex-1 basis-64">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-muted">
+                <Database size={14} aria-hidden="true" />
+                {zh ? "当前所选数据库" : "Selected database"}
+              </span>
+              <div aria-live="polite" className="flex items-center gap-2 text-xs text-muted">
+                <span className="rounded border border-line px-2 py-0.5">
+                  {ready ? (zh ? "数据已读取" : "Inventory loaded") : inventoryState === "loading" ? (zh ? "正在读取数据…" : "Loading inventory…") : (zh ? "数据库暂不可用" : "Inventory unavailable")}
+                </span>
+                {inventoryState === "error" && <button type="button" className="min-h-10 rounded border border-line px-2 py-1 text-accent" onClick={onRetryInventory}>{zh ? "重试" : "Retry"}</button>}
+              </div>
+            </div>
+            <h1 className="mt-1 text-xl font-semibold tracking-tight text-text sm:text-2xl">{zh ? "记忆工作台" : "Memory workspace"}</h1>
+            <p className="mt-1 max-w-2xl text-sm leading-snug text-muted">
+              {zh ? "查询记忆、查看关联、追踪历史版本。" : "Retrieve memories, explore relationships and trace stored versions."}
+            </p>
           </div>
-        </div>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-text">{zh ? "记忆工作台" : "Memory workspace"}</h1>
-        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
-          {zh ? "从查询、关系到历史版本，在同一个工作台了解记忆如何被存储、使用和更新。" : "Follow your memories from retrieval and relationships to their history, all in one workspace."}
-        </p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <button type="button" data-testid="overview-primary" onClick={empty ? onImport : () => onNavigate("graph")} className="flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-            {empty ? (zh ? "导入第一批记忆" : "Import your first memories") : (zh ? "开始查询" : "Start a retrieval")}
-            <ArrowRight size={15} aria-hidden="true" />
-          </button>
-          <button type="button" onClick={() => onNavigate("management")} className="flex min-h-11 items-center gap-2 rounded-lg border border-line px-4 py-2 text-sm font-medium text-text hover:bg-ink">
-            <Settings size={15} aria-hidden="true" />{zh ? "管理数据库" : "Manage database"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" data-testid="overview-primary" onClick={empty ? onImport : () => onNavigate("graph")} className="flex min-h-11 items-center gap-2 rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              {empty ? (zh ? "导入第一批记忆" : "Import your first memories") : (zh ? "开始查询" : "Start a retrieval")}
+              <ArrowRight size={15} aria-hidden="true" />
+            </button>
+            <button type="button" onClick={() => onNavigate("management")} className="flex min-h-11 items-center gap-2 rounded-md border border-line px-3 py-2 text-sm font-medium text-text hover:bg-ink">
+              <Settings size={15} aria-hidden="true" />{zh ? "管理数据库" : "Manage database"}
+            </button>
+          </div>
         </div>
         {empty && <p role="status" className="mt-3 text-sm text-muted">{zh ? "当前数据库为空。请从管理面板导入受支持的文件，之后再检索。" : "This database is empty. Import a supported file from Management before searching."}</p>}
       </section>
 
       <section aria-label={zh ? "数据库概况" : "Database summary"}>
-        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-1"><h2 className="text-base font-semibold text-text">{zh ? "数据库概况" : "Database summary"}</h2>
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1"><h2 className="text-base font-semibold text-text">{zh ? "数据库概况" : "Database summary"}</h2>
         <span className="text-xs text-muted">{zh ? "当前数据库计数 · 未失效不代表现时有效" : "Database counts · not invalidated does not imply current validity"}</span></div>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {metrics.map(({ key, icon: Icon, label, value, destination }) => (
-            <button key={key} type="button" onClick={() => onNavigate(destination)} className="dashboard-tile min-w-0 border border-line p-3 text-center transition-colors hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-              <div className="flex items-center justify-center gap-2 text-xs font-medium text-muted"><Icon size={15} className="shrink-0 text-accent" aria-hidden="true" />{label}</div>
-              <div data-testid={`overview-count-${key}`} className="dashboard-metric mt-2 font-semibold tabular-nums" style={{color: ready ? ({live:"var(--metric-green)", invalidated:"var(--metric-red)", edges:"var(--metric-blue)", commits:"var(--metric-amber)"} as const)[key] : "var(--muted)"}}>{ready ? value.toLocaleString(locale === "zh" ? "zh-CN" : "en-US") : "—"}</div>
-              <div className="mt-1 flex items-center justify-center gap-1 text-xs text-muted">{zh ? "查看详情" : "View details"}<ArrowRight size={12} aria-hidden="true" /></div>
+            <button key={key} type="button" onClick={() => onNavigate(destination)} className="dashboard-tile group min-h-[86px] min-w-0 border border-line px-3 py-2 text-left transition-colors hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted"><Icon size={15} className="shrink-0 text-accent" aria-hidden="true" /><span className="min-w-0 flex-1">{label}</span><ArrowRight size={13} className="shrink-0 group-hover:text-accent" aria-hidden="true" /></div>
+              <div data-testid={`overview-count-${key}`} className="dashboard-metric my-1 font-semibold tabular-nums" style={{color: ready ? ({live:"var(--metric-green)", invalidated:"var(--metric-red)", edges:"var(--metric-blue)", commits:"var(--metric-amber)"} as const)[key] : "var(--muted)"}}>{ready ? value.toLocaleString(locale === "zh" ? "zh-CN" : "en-US") : "—"}</div>
+              <div className="text-xs text-muted">{zh ? "查看详情" : "View details"}</div>
             </button>
           ))}
         </div>
@@ -84,10 +88,10 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
 
       <section aria-label={zh ? "工作流程" : "Workflows"}>
         <h2 className="mb-3 text-base font-semibold text-text">{zh ? "常用工作流程" : "Common workflows"}</h2>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-2 sm:grid-cols-2">
           {actions.map(({ key, icon: Icon, title, description }) => (
-            <button type="button" key={key} onClick={() => onNavigate(key)} className="group flex min-w-0 items-start gap-3 rounded-xl border border-line bg-panel p-4 text-left hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-ink text-accent"><Icon size={18} aria-hidden="true" /></span>
+            <button type="button" key={key} onClick={() => onNavigate(key)} className="group flex min-w-0 items-start gap-2 rounded-md border border-line bg-panel p-3 text-left hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-ink text-accent"><Icon size={18} aria-hidden="true" /></span>
               <span className="min-w-0 flex-1"><span className="block font-semibold text-text">{title}</span><span className="mt-1 block text-sm leading-relaxed text-muted">{description}</span></span>
               <ArrowRight size={16} className="mt-1 shrink-0 text-muted group-hover:text-accent" aria-hidden="true" />
             </button>

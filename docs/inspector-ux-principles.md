@@ -37,3 +37,40 @@ These are primary project and standards sources reviewed for design patterns, ra
 ## Activity overview
 
 The heatmap uses the selected database's persisted commit timestamps and ledger operation counts. It shows seven or thirty UTC calendar days (including the present partial day), with one cell per hour. Empty elapsed cells and future hours have different marks; errors replace the grid instead of showing zero counts. This is not search volume, API traffic, or actual model usage, and it includes retained rollback history. Counts include the full in-range ledger, not just the recent list. The read-only endpoint transfers no commit text or memory content. The fixed purple–blue–cyan–green–yellow–orange–red spectrum uses numeric annotations as well as color; no quantile rescaling changes the meaning of a count. The mobile table scrolls inside its labeled focusable region. Daily commit trend and daily ledger operation charts use the very same snapshot; today is a partial UTC day. Neutral charcoal surfaces, minimal decoration and compact metric tiles are inspired by the Grafana dashboard reference, while the underlying DOM and controls remain original and keyboard-accessible.
+
+The hourly chart additionally supports a relative-to-window-peak scale (explicitly labeled) alongside fixed bins, and one keyboard tab stop with arrow navigation and exact selection details; the synthetic display does not convert zero or future hours into activity. The daily commit-size matrix groups actual operation counts per commit, uses a separate fixed legend, and explicitly reconciles invalid timestamps, future-dated entries and entries outside the window. Both snapshots carry their own sample timestamps and can differ if a write occurs between requests. Touch targets enlarge with a coarse pointer while chart scrolling is contained. Daily trends mark the present partial UTC date to avoid treating an unfinished day as a decline.
+
+### Activity color / precision
+
+Hourly cells default to a logarithmic, relative-to-window-peak scale so low activity remains legible beside rare bursts. Linear peak and fixed integer bands remain available. The legend displays the actual inclusive integer ranges, including unused levels; colors never substitute for a count. The optional value toggle hides cell text in both heatmaps without removing the accessible name, exact selection details, and future-hour hatch. The selected hour retains its UTC start as the primary timestamp and optionally shows the same instant in the viewer’s local time zone with its numeric UTC offset, including days that cross midnight or offsets that include minutes. Charts and daily totals remain grouped in UTC. Theme and metric changes update fill and contrast-safe text together. Commit-size distributions intentionally use a stable fixed count scale so the same counts retain the same colors across dates. These charts reflect persisted ledger events, not fabricated service calls or AI token usage.
+
+### Reproduce the showcase with synthetic data
+
+The activity screenshots use an intentionally simulated workload in a separate fileset, not real user memories, model requests, or production throughput. The script runs the genuine database bulk-write path with a controlled clock and verifies ledger totals and SQLite integrity.
+
+From a source checkout, create a disposable directory, then choose a **new** database path:
+
+```sh
+mkdir -p /tmp/cortexdb-showcase
+npx tsx scripts/create-inspector-activity-demo.ts /tmp/cortexdb-showcase/activity.db 30
+npm run build
+node dist/cli.js ui --db /tmp/cortexdb-showcase/activity.db
+```
+
+Use a different directory or filename for every run. This script refuses existing files (including dangling links and SQLite sidecars); it does not use your default memory database. A UTC anchor such as `2026-12-27T13:21:16Z` is optional, for comparing ledger events from repeated runs with the same time. The Inspector defaults to seven days and can switch to 30 days, log/linear/fixed scale, and numeric or pure-color cells. All displayed counts are derived from the simulated ledger rather than hardcoded chart values.
+
+### Production Inspector showcase, 2026-12-27
+
+The real local production build was exercised with the deterministic synthetic generator above (30-day ledger with 657 commits and 7,962 recorded operations at the chosen anchor); no user records or external model activity are represented. The images are browser captures of the implemented interface, not design mockups. Seven-day views show their own window totals; the top inventory covers the full database. The production capture context uses Asia/Shanghai to demonstrate the secondary local hour-start label while UTC dates and grouping stay unchanged. [Image checksums](images/inspector-showcase-2026-12-27/SHA256SUMS.txt).
+
+| Preview | Open |
+|---|---|
+| Graphite dark mode | [Dark, seven days](images/inspector-showcase-2026-12-27/dark.png) |
+| Neutral paper light mode | [Light, seven days](images/inspector-showcase-2026-12-27/light.png) |
+| Dense activity window | [Thirty days, with daily trends and distribution](images/inspector-showcase-2026-12-27/thirty-days.png) |
+| Color-only analytical view | [Numbers hidden, exact details remain accessible](images/inspector-showcase-2026-12-27/color-only.png) |
+| Narrow touch view | [390px mobile](images/inspector-showcase-2026-12-27/mobile.png) |
+
+![Dark Inspector, simulated ledger](images/inspector-showcase-2026-12-27/dark.png)
+
+Computed contrast (Chromium, controlled synthetic all-band fixture) for eight heat colors was at least **5.049:1** in both themes; the worst future hatch stripe was 7.328:1 in light and 8.162:1 in dark. The full accessible names preserve exact counts even if cell text is hidden; keyboard movement, touch-size targets and 320/390px containment were checked. Desktop 30-day horizontal scrolling keeps the first-column labels opaque. The combined production browser suite passed 100/100 at the final timezone-display runtime and corresponding source test snapshot; this does not imply conformance for every accessibility technology or a production load guarantee.

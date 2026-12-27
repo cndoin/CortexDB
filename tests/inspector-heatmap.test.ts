@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MemoryService } from "../src/storage/service.js";
-import { readActivityHeatmap, parseActivityHeatmap, activityLevel } from "../app/lib/activity-heatmap.js";
+import { readActivityHeatmap, parseActivityHeatmap, activityLevel, relativeActivityLevel, logarithmicActivityLevel, heatmapBands, heatmapLevel } from "../app/lib/activity-heatmap.js";
 
 test("heatmap reads the full ledger in UTC, separates operations from commits, marks future hours and leaves history intact", () => {
   const svc = new MemoryService({dbPath:":memory:"});
@@ -45,5 +45,25 @@ test("empty ledger and fixed intensity thresholds do not imply activity",()=>{
     const data=readActivityHeatmap(svc.store.db,7,Date.parse("2026-12-27T23:59:59Z"));
     assert.equal(data.cells.every(c=>c?.commits===0&&c?.operations===0),true);
     assert.deepEqual([0,1,2,3,4,5,6,7,8,9,10,999].map(activityLevel),[0,1,2,3,3,4,4,5,5,6,7,7]);
+    assert.deepEqual([0,1,10,20,30,40,50,60,70].map(n=>relativeActivityLevel(n,70)),[0,1,1,2,3,4,5,6,7]);
   } finally {svc.close();}
+});
+
+test("linear and logarithmic bands truthfully describe every integer color, including empty levels",()=>{
+  for (const peak of [0,1,5,7,12,112,999,4097]) {
+    for (const scale of ["relative","log"] as const) {
+      const bands=heatmapBands(peak,scale);
+      assert.deepEqual(bands[0],[0,0]);
+      for(let n=0;n<=peak;n++) {
+        const level=heatmapLevel(n,peak,scale);
+        assert.ok(bands[level] && n>=bands[level]![0] && n<=bands[level]![1], String({n,peak,scale,level}));
+        assert.equal(bands.filter(b=>b&&n>=b[0]&&n<=b[1]).length,1);
+      }
+    }
+  }
+  assert.ok(logarithmicActivityLevel(10,1000)>relativeActivityLevel(10,1000));
+  assert.equal(logarithmicActivityLevel(1000,1000),7);
+  assert.equal(logarithmicActivityLevel(0,1000),0);
+  const bands=heatmapBands(Number.MAX_SAFE_INTEGER,"log");
+  assert.equal(bands[7]?.[1],Number.MAX_SAFE_INTEGER);
 });

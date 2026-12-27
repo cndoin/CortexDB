@@ -22,8 +22,50 @@ interface Neighbourhood {
   next: number | null;
 }
 
-const button = "rounded border border-line px-3 py-2 text-xs text-text hover:bg-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40";
-const input = "min-w-0 w-full rounded border border-line bg-ink px-3 py-2 text-sm text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent";
+const button = "min-h-[44px] min-w-[44px] rounded border border-line px-3 py-2 text-xs text-text hover:bg-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40";
+const input = "min-h-[44px] min-w-0 w-full rounded border border-line bg-ink px-3 py-2 text-sm text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent";
+// An HTTP 200 is not evidence of a usable graph. Reject malformed pages
+// before they leave the retryable loading state or display incorrect links.
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function validMemory(value: unknown): value is Memory {
+  return record(value) && typeof value.id === "string" && !!value.id &&
+    typeof value.content === "string" && typeof value.topic === "string" &&
+    typeof value.archived === "boolean" && typeof value.invalidated === "boolean";
+}
+function validPage(value: unknown, after: string): value is Page {
+  if (!record(value) || !Array.isArray(value.nodes) || value.nodes.length > 50 ||
+      !value.nodes.every(validMemory)) return false;
+  const nodes = value.nodes;
+  return new Set(nodes.map(node => node.id)).size === nodes.length &&
+    !nodes.some(node => node.id === after) &&
+    (value.next === null || (typeof value.next === "string" && nodes.length === 50 &&
+      value.next !== after && nodes.at(-1)?.id === value.next));
+}
+function validNeighbourhood(value: unknown, focus: string, after: number): value is Neighbourhood {
+  if (!record(value) || !validMemory(value.center) || value.center.id !== focus ||
+      !Array.isArray(value.neighbours) || value.neighbours.length > 40 ||
+      !value.neighbours.every(validMemory) || !Array.isArray(value.edges) || value.edges.length > 40) return false;
+  const ids = new Set(value.neighbours.map(node => node.id));
+  if (ids.has(focus) || ids.size !== value.neighbours.length) return false;
+  ids.add(focus);
+  let previous = after;
+  const related = new Set<string>();
+  for (const edge of value.edges) {
+    if (!record(edge) || typeof edge.id !== "number" || !Number.isSafeInteger(edge.id) || edge.id <= previous ||
+        typeof edge.from_id !== "string" || typeof edge.to_id !== "string" ||
+        !ids.has(edge.from_id) || !ids.has(edge.to_id) ||
+        (edge.from_id !== focus && edge.to_id !== focus) ||
+        typeof edge.kind !== "string" || !edge.kind) return false;
+    related.add(edge.from_id === focus ? edge.to_id : edge.from_id);
+    previous = edge.id;
+  }
+  related.delete(focus);
+  return value.neighbours.every(node => related.has(node.id)) &&
+    (value.next === null || (value.edges.length === 40 && value.next === previous && previous > after));
+}
+
 const WIDTH = 720;
 const HEIGHT = 360;
 
@@ -99,7 +141,7 @@ function RelationMap({ graph, mode, zh, select }: { graph: Neighbourhood; mode: 
     const memories = new Map(graph.neighbours.map((node) => [node.id, node]));
     for (const [id, point] of positions) {
       const isCenter = id === graph.center.id;
-      const node = memories.get(id);
+      const node = isCenter ? graph.center : memories.get(id);
       ctx.beginPath();
       ctx.fillStyle = isCenter ? accent : ink;
       ctx.strokeStyle = isCenter ? accent : text;
@@ -136,7 +178,9 @@ function RelationMap({ graph, mode, zh, select }: { graph: Neighbourhood; mode: 
         <button className={button} type="button" disabled={zoom === 100} onClick={() => updateZoom(100)}>{zh ? "重置缩放" : "Reset zoom"}</button>
       </div>
     </div>
-    <div ref={mapViewport} data-testid="graph-map-viewport" className="max-h-[460px] min-w-0 overflow-auto rounded border border-line bg-ink">
+    <div ref={mapViewport} data-testid="graph-map-viewport" tabIndex={0} role="region"
+      aria-label={zh ? "可滚动关系图" : "Scrollable relation map"}
+      className="max-h-[460px] min-w-0 overflow-auto rounded border border-line bg-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
       <canvas ref={canvas} width={WIDTH * 2} height={HEIGHT * 2} aria-hidden="true"
         className="block h-auto max-w-none cursor-pointer"
         style={{ width: zoom + "%" }}
@@ -155,7 +199,7 @@ function RelationMap({ graph, mode, zh, select }: { graph: Neighbourhood; mode: 
         }} />
     </div>
     <p className="text-xs leading-relaxed text-muted">
-      {zh ? "中心圆点是当前记忆，编号圆点与下方关系对应；点击圆点或关系行可查看邻居。虚线表示已标记失效或归档记录。" : "The center dot is the selected memory. Numbered dots match the relationship list; select a dot or a row to explore a neighbour. Dashed outlines mark invalidated or archived records."}
+      {zh ? "中心圆点是当前记忆，编号圆点与下方关系对应；点击圆点或关系行可查看邻居。虚线表示已标记失效或归档记录。小屏幕可放大并滚动，或使用下方关系列表。" : "The center dot is the selected memory. Numbered dots match the relationship list; select a dot or a row to explore a neighbour. Dashed outlines mark invalidated or archived records. On small screens, zoom and scroll or use the relationship list below."}
     </p>
   </div>;
 }
@@ -194,7 +238,8 @@ export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: 
     void fetch("/api/graph?" + new URLSearchParams({ after }), { signal: abort.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Graph page unavailable");
-        const data = await response.json() as Page;
+        const data: unknown = await response.json();
+        if (!validPage(data, after)) throw new Error("Invalid graph inventory");
         if (!abort.signal.aborted) setPage(data);
       })
       .catch(() => { if (!abort.signal.aborted) setPageError(true); });
@@ -209,7 +254,8 @@ export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: 
     void fetch("/api/graph?" + new URLSearchParams({ focus, edge_after: String(edgeAfter) }), { signal: abort.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Relationships unavailable");
-        const data = await response.json() as Neighbourhood;
+        const data: unknown = await response.json();
+        if (!validNeighbourhood(data, focus, edgeAfter)) throw new Error("Invalid graph relationships");
         if (!abort.signal.aborted) setGraph(data);
       })
       .catch(() => { if (!abort.signal.aborted) setGraphError(true); });
@@ -299,7 +345,7 @@ export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: 
             : <ul className="max-h-[410px] space-y-2 overflow-auto">
               {filtered.map(node => <li key={node.id}>
                 <button onClick={event => select(node.id, event.detail === 0)} aria-pressed={node.id === focus}
-                  className={`block w-full rounded border px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${node.id === focus ? "border-accent bg-panel" : "border-line hover:bg-panel"}`}>
+                  className={`block min-h-[44px] w-full rounded border px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${node.id === focus ? "border-accent bg-panel" : "border-line hover:bg-panel"}`}>
                   <span className="line-clamp-3 break-words text-sm leading-snug text-text">{node.content || node.id}</span>
                   <span className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted">
                     {node.topic && <span className="break-all">{node.topic}</span>}
@@ -349,7 +395,7 @@ export default function GraphExplorer({ locale, mode }: { locale: Locale; mode: 
                       {node.archived && <span className="text-muted">{zh ? "已归档" : "Archived"}</span>}
                       {node.invalidated && <span className="text-muted">{zh ? "已失效" : "Invalidated"}</span>}
                     </div>
-                    <button className="block w-full break-words rounded px-1 py-1 text-left text-sm text-accent hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" onClick={event => select(id, event.detail === 0)}>
+                    <button className="block min-h-[44px] w-full break-words rounded px-1 py-2 text-left text-sm text-accent hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" onClick={event => select(id, event.detail === 0)}>
                       {node.content || id}
                     </button>
                   </li>;

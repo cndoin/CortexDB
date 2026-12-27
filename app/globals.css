@@ -6,20 +6,20 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --ink: #0e0f11; --panel: #181a1d; --line: #66686f; --text: #d5d9e0; --muted: #abb4c0; --faint: #8f969f; --accent: #58b9ee; --thumb: #44484f;
+  --ink: #0c0d0f; --panel: #161719; --line: #6d7177; --text: #d8dce1; --muted: #adb3ba; --faint: #a0a6ad; --accent: #58b9ee; --thumb: #777d86;
   --surface-glow: none;
   --card-shadow: none;
   --card-border: color-mix(in srgb, var(--line) 38%, transparent);
-  --header-bg: color-mix(in srgb, var(--panel) 84%, transparent);
+  --header-bg: var(--panel);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --ink: #f8fafc; --panel: #ffffff; --line: #7c8ba1; --text: #1e293b; --muted: #475569; --faint: #475569; --accent: #2563eb; --thumb: #94a3b8;
-  --surface-glow: radial-gradient(ellipse 75% 40% at 50% -14%, rgba(37, 99, 235, 0.08), transparent 68%);
-  --card-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.05);
+  --ink: #f4f5f6; --panel: #ffffff; --line: #7b8087; --text: #20262d; --muted: #50565e; --faint: #60666d; --accent: #225abd; --thumb: #7b818a;
+  --surface-glow: none;
+  --card-shadow: none;
   --card-border: color-mix(in srgb, var(--line) 32%, transparent);
-  --header-bg: color-mix(in srgb, var(--panel) 90%, transparent);
+  --header-bg: var(--panel);
 }
 
 html,
@@ -142,6 +142,14 @@ a[download] {
 
 }
 
+/* The root type size is 13px: Tailwind's 2.75rem min-h-11 and min-w-11
+   resolve to 35.75px, not 44px. Keep their compact desktop sizing but honor
+   the advertised target on narrow or touch-first viewports. */
+@media (max-width: 767px), (pointer: coarse) {
+  .min-h-11 { min-height: 44px; }
+  .min-w-11 { min-width: 44px; }
+}
+
 /* Preserve information and operating-system accessibility preferences. A busy
    status still uses text even if decorative motion is removed. */
 @media (prefers-reduced-motion: reduce) {
@@ -191,10 +199,16 @@ table tbody tr:hover {
 .activity-heatmap-table { border-collapse: separate; border-spacing: 3px; width: 100%; min-width: 810px; table-layout: fixed; }
 .activity-heatmap-table th { font-size: 11px; font-weight: 500; color: var(--muted); }
 .activity-heatmap-table th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); width: 52px; text-align: left; padding-right: 3px; }
+/* A sticky row label overlays real values during horizontal scrolling. It must
+   be opaque, unlike the translucent .bg-panel surface used by general cards. */
+.activity-distribution-table th:first-child { background-color: var(--panel); }
 .activity-heatmap-table .activity-heatmap-cell { position: relative; height: 24px; border-radius: 1px; }
 .activity-heatmap-cell { text-align: center; border-radius: 3px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Change the count, fill and contrast-safe ink together; interpolated foregrounds
+   on interpolated heat colors can briefly become illegible. */
+button.activity-heatmap-cell { transition: box-shadow 100ms ease; }
 /* Fixed, non-quantile spectrum: same counts always get the same colors. */
-.activity-heatmap-cell[data-level="0"] { background: #1c1625; color: #c9c8cc; }
+.activity-heatmap-cell[data-level="0"] { background: #24262a; color: #c9cbd0; }
 .activity-heatmap-cell[data-level="1"] { background: #493692; color: #fff; }
 .activity-heatmap-cell[data-level="2"] { background: #326bd1; color: #fff; }
 .activity-heatmap-cell[data-level="3"] { background: #24bed7; color: #07191d; }
@@ -202,9 +216,9 @@ table tbody tr:hover {
 .activity-heatmap-cell[data-level="5"] { background: #d7f04b; color: #1a260b; }
 .activity-heatmap-cell[data-level="6"] { background: #ff922f; color: #30180a; }
 .activity-heatmap-cell[data-level="7"] { background: #b62a18; color: #fff; }
-.activity-heatmap-cell[data-level="future"] { background: repeating-linear-gradient(135deg, #181a1d 0 4px, #303238 4px 6px); color: #d5d9e0; }
-[data-theme="light"] .activity-heatmap-cell[data-level="0"] { background: #eeeaf3; color: #3d3249; }
-[data-theme="light"] .activity-heatmap-cell[data-level="future"] { background: repeating-linear-gradient(135deg, #f3f6fa 0 4px, #d4dee9 4px 6px); color: #334155; }
+.activity-heatmap-cell[data-level="future"] { background: repeating-linear-gradient(135deg, #161719 0 4px, #383b40 4px 6px); color: #d8dce1; }
+[data-theme="light"] .activity-heatmap-cell[data-level="0"] { background: #e5e7e9; color: #44484e; }
+[data-theme="light"] .activity-heatmap-cell[data-level="future"] { background: repeating-linear-gradient(135deg, #f5f6f7 0 4px, #c5c9cd 4px 6px); color: #30363d; }
 @media (forced-colors: active) {
   .activity-heatmap-cell { border: 1px solid CanvasText; }
   .activity-heatmap-cell[data-level="future"] { border-style: dashed; }
@@ -213,12 +227,18 @@ table tbody tr:hover {
 /* Compact, flat observability dashboard rather than decorative hero cards. */
 .cortex-dashboard section, .cortex-dashboard .dashboard-tile {
   border-radius: 4px;
-  border-color: color-mix(in srgb, var(--line) 62%, var(--panel));
+  /* Decorative separators do not replace full-contrast interactive borders. */
+  border-color: color-mix(in srgb, var(--line) 48%, var(--panel));
   box-shadow: none;
 }
 .cortex-dashboard .dashboard-tile { background: var(--panel); }
-.cortex-dashboard .dashboard-metric { font-size: clamp(1.8rem, 3vw, 2.9rem); line-height: 1.1; }
-.cortex-dashboard .dashboard-tile:hover { border-color: var(--accent); }
+.cortex-dashboard button.dashboard-tile { border-color: var(--line); }
+.cortex-dashboard button.dashboard-tile:hover { border-color: var(--accent); }
+.cortex-dashboard .dashboard-metric {
+  font-size: clamp(1.8rem, 2.6vw, 2.6rem);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
 :root, [data-theme="dark"] {
   --metric-green: #73bf69; --metric-red: #f2495c; --metric-blue: #5794f2; --metric-amber: #ff9830; --metric-purple: #b877d9;
 }
@@ -227,3 +247,16 @@ table tbody tr:hover {
 }
 .dashboard-trend-grid { stroke: var(--line); opacity: .45; stroke-width: 1; }
 .dashboard-chart-label { fill: var(--muted); font-size: 11px; }
+
+/* Dense desktop cells retain numbers. On coarse inputs use a genuinely larger
+   target and local horizontal scroll rather than scaling away information. */
+@media (pointer: coarse) {
+  .activity-heatmap-table { min-width: 1160px; }
+  .activity-heatmap-table button.activity-heatmap-cell,
+  .activity-distribution-table button.activity-heatmap-cell { min-width: 44px; min-height: 44px; }
+}
+.activity-heatmap-table button.activity-heatmap-cell:focus-visible,
+.activity-distribution-table button.activity-heatmap-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
