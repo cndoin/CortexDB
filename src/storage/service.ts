@@ -64,6 +64,7 @@ import { canSupersede, classifyMemory, type MemoryType } from "../engine/memory-
 import { evaluateRetention, type RetentionPolicy } from "./retention.js";
 import { EXPORT_FORMAT, EXPORT_VERSION, buildExport, parseExport, type ExportedNode, type ExportedEdge } from "./portability.js";
 import { readErasedIds } from "./erase.js";
+import { StrictReplacementConflict } from "./operation-errors.js";
 import { TemporalRedirectIndex } from "../engine/redirect-index.js";
 import {
   configForPlan,
@@ -74,6 +75,8 @@ import {
   type RouterOptions,
 } from "../engine/router.js";
 import { executeRetrievalPlan, toScoredNodes, type PathExecution } from "../engine/retrieval-mixed.js";
+import { retrieveAtValidityTime } from "../engine/historical-retrieval.js";
+import { tokenize } from "../engine/text.js";
 import type { DenseIndexMode } from "../engine/dense-index.js";
 import { applyRouteFeedback } from "./route-feedback.js";
 import { GraphSnapshot } from "./graph-snapshot.js";
@@ -174,13 +177,19 @@ export interface UpsertInput {
 
   /** Ids this fact supersedes. Each gets a REPLACED_BY edge from the old node. */
   replaces?: string[];
+  /** Opt-in atomic correction: every predecessor must be open and current, with no scheduled successor. */
+  strict_replaces?: boolean;
   /** Causal links to existing nodes. */
   links?: { to: string; kind: EdgeKind }[];
 }
 
 export interface UpsertResult {
+  /** Internal, non-enumerable marker: the durable receipt was replayed, not a new commit. */
+  readonly replayed?: true;
   node: MemoryNode;
   superseded: string[];
+  /** Additive replacement receipt. Absent for writes without replacements and old persisted receipts. */
+  replacement_outcomes?: { id: string; status: "superseded" | "historical_link" | "not_found" }[];
   edges: number;
   commit: { id: number; hash: string };
 }
@@ -426,7 +435,7 @@ export class MemoryService {
     this.neural = undefined;
   }
 
-  async queryAsync(text: string, options?: { topK?: number; now?: number; seedMode?: SynPPRConfig["seedMode"]; signal?: AbortSignal }): Promise<RetrievalTrace & { embeddingModel?: string }> {
+  async queryAsync(text: string, options?: { topK?: number; now?: number; asOf?: number; seedMode?: SynPPRConfig["seedMode"]; signal?: AbortSignal }): Promise<RetrievalTrace & { embeddingModel?: string }> {
     return (await this.querySnapshotAsync(text, options)).trace;
   }
 
@@ -438,19 +447,22 @@ export class MemoryService {
     // Capture one consistent graph and its content. Awaiting the model cannot mix vectors
     // from an older revision with a graph rebuilt by a concurrent write.
     const corpus = this.indexed;
+    const requestNow = this.clock(options?.now);
+    const historical = options?.asOf !== undefined && options.asOf < requestNow;
+    const search = historical ? retrieveAtValidityTime : retrieve;
     const config = {
       ...this.config,
-      now: options?.now ?? this.fixedNow ?? Date.now(),
+      now: options?.asOf ?? requestNow,
       topK: options?.topK ?? this.config.topK,
       seedMode: neural ? options?.seedMode ?? this.config.seedMode : this.config.seedMode,
     };
-    if (!neural) return { nodes: corpus.nodes, trace: retrieve(corpus, text, { config }) };
+    if (!neural) return { nodes: corpus.nodes, trace: search(corpus, text, { config }) };
     const encoded = await this.encodeQuery(corpus, text, neural, options?.signal);
     options?.signal?.throwIfAborted();
     return {
       nodes: corpus.nodes,
       trace: {
-        ...retrieve(encoded.corpus, text, { config, queryEmbedding: encoded.queryEmbedding }),
+        ...search(encoded.corpus, text, { config, queryEmbedding: encoded.queryEmbedding }),
         embeddingModel: neural.embedder.model,
       },
     };
@@ -513,10 +525,10 @@ export class MemoryService {
       //
       // SCREENING RUNS ON THE RAW INPUT, BEFORE THE FINGERPRINT.
       //
-      // Before the fingerprint because idempotency is a promise about what the CALLER SENT: a retry carrying the same
-      // text must be recognised as the same request even though the stored form is redacted. Hashing the redacted text
-      // would work until the redaction rules change, at which point every retry across that change becomes a duplicate
-      // write.
+      // The durable key identifies the sanitized storage operation. Different raw values that are removed by
+      // redaction intentionally become equivalent if the remaining payload is identical. We never hash those
+      // stripped values into a persistent fingerprint: a low-entropy secret could be guessed from an unsalted hash.
+      // A retry across a changed screening policy can conflict; never generate a fresh key merely to retry.
       //
       // The policy is redact-and-store, not refuse. Refusing loses the fact along with the secret, and an agent that
       // cannot record "the staging database is at host db-3" because a password shared the sentence will stop
@@ -548,6 +560,9 @@ export class MemoryService {
       if (alpha !== undefined && (source !== "AI_INFERRED" || !Number.isFinite(alpha) || alpha < 0 || alpha > 0.58)) {
         throw new Error("inferredAlpha must be between 0 and 0.58 for an inferred memory.");
       }
+      if (input.strict_replaces !== undefined && typeof input.strict_replaces !== "boolean") {
+        throw new Error("strict_replaces must be a boolean");
+      }
       let fingerprint: string | undefined;
       if (requestId !== undefined) {
         if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId)) throw new Error("Invalid request_id");
@@ -557,6 +572,7 @@ export class MemoryService {
           String(input.session_id ?? ""), String(input.topic ?? ""), input.replaces ?? [],
           (input.links ?? []).map(({ to, kind }) => [to, kind]),
           ...(alpha === undefined ? [] : [alpha]),
+          ...(input.strict_replaces === true ? ["strict_replaces"] : []),
         ])).digest("hex");
         const previous = this.store.writeRequest(requestId);
         if (previous) {
@@ -578,6 +594,9 @@ export class MemoryService {
           // commit wrote, which `created_commit` proves; a superseded or deleted fact falls through to the original path and
           // keeps the ledger's copy of the old values, because there the image is genuinely the only record.
           const image = JSON.parse(recorded.after_json) as Partial<MemoryNode> & { erased?: boolean };
+          // Explicit privacy-erasure tombstones cannot be reconstructed from
+          // live rows, even if a corrupted row claims the old commit ID.
+          if (image.erased === true) throw new Error("privacy-erased write cannot be replayed; the fact no longer exists");
           const restored =
             image.content === undefined
               ? (this.store.getNode(recorded.target_id) as unknown as NodeRow | undefined)
@@ -592,6 +611,13 @@ export class MemoryService {
           const replayed = (restored !== undefined
             ? nodeFromRow(restored as unknown as Record<string, unknown>)
             : image) as MemoryNode;
+          // Compare to the already-sanitized request in memory, never persist a
+          // raw secret or its digest. This catches plausible but false content
+          // in a corrupted after-image even when its JSON shape is valid.
+          if (replayed.id !== recorded.target_id || (requestedId && replayed.id !== requestedId)
+              || replayed.content !== content) {
+            throw new Error("Stored idempotent write receipt is invalid; check the database integrity");
+          }
           // The legacy fingerprint did not include the explicit memory type.
           // Do not change persisted fingerprints (that would break valid retries
           // across an upgrade). Reject a supplied different type by the original
@@ -599,11 +625,13 @@ export class MemoryService {
           if (explicitMemoryType && String(explicitMemoryType) !== (replayed.memory_type || "SEMANTIC")) {
             throw new Error("request_id already used with different input");
           }
-          return {
-            ...JSON.parse(previous.result_json) as Pick<UpsertResult, "superseded" | "edges">,
+          // The original and replayed serialized receipts remain identical; the
+          // non-enumerable marker only controls server-side notifications.
+          return Object.defineProperty({
+            ...JSON.parse(previous.result_json) as Pick<UpsertResult, "superseded" | "edges" | "replacement_outcomes">,
             node: replayed,
             commit: { id: previous.commit_id, hash: previous.hash },
-          };
+          }, "replayed", { value: true });
         }
       }
 
@@ -623,6 +651,35 @@ export class MemoryService {
         },
         Date.parse(now),
       );
+
+      if (input.strict_replaces) {
+        if (existing) throw new Error("strict_replaces requires a new successor ID");
+        const targets = input.replaces;
+        if (!Array.isArray(targets) || !targets.length || new Set(targets).size !== targets.length ||
+            targets.some(target => typeof target !== "string" || !target.trim())) {
+          throw new Error("strict_replaces requires distinct nonempty replacement IDs");
+        }
+        const instant = Date.parse(now);
+        const successor = Date.parse(validity.valid_from);
+        if (successor > instant || Date.parse(validity.recorded_at) !== instant || validity.valid_to !== null) {
+          throw new Error("strict_replaces requires a current open successor recorded now");
+        }
+        // Run against the same immediate transaction as the write. A racing
+        // correction cannot pass after another has closed the predecessor.
+        for (const oldId of targets) {
+          const old = this.store.getNode(oldId) as NodeRow | undefined;
+          if (!old) throw new StrictReplacementConflict(oldId, "not found");
+          if (old.invalidated_at !== null) throw new StrictReplacementConflict(oldId, "already invalidated");
+          if (old.archived_at) throw new StrictReplacementConflict(oldId, "archived");
+          if (old.valid_to !== null) throw new StrictReplacementConflict(oldId, "validity already bounded");
+          if (Date.parse(old.valid_from) > instant || Date.parse(old.recorded_at) > instant) {
+            throw new StrictReplacementConflict(oldId, "not current");
+          }
+          if (!(successor > Date.parse(old.valid_from))) {
+            throw new Error(`strict_replaces ${oldId}: successor must begin after predecessor`);
+          }
+        }
+      }
 
       const node: MemoryNode = {
         id,
@@ -668,10 +725,14 @@ export class MemoryService {
 
       // Supersede the nodes this one replaces, and redirect their outgoing mass here.
       const superseded: string[] = [];
+      const replacement_outcomes: NonNullable<UpsertResult["replacement_outcomes"]> = [];
 
       for (const oldId of input.replaces ?? []) {
         const old = this.store.getNode(oldId) as NodeRow | undefined;
-        if (!old) continue;
+        if (!old) {
+          replacement_outcomes.push({id:oldId,status:"not_found"});
+          continue;
+        }
 
         // MODULE 09: A TYPE MAY FORBID SUPERSESSION, and this is enforced rather than reported.
         //
@@ -729,6 +790,7 @@ export class MemoryService {
           if (shouldCloseRecord) this.store.invalidateNode(oldId, node.recorded_at);
           superseded.push(oldId);
         }
+        replacement_outcomes.push({id:oldId,status:shouldCloseValidity || shouldCloseRecord ? "superseded" : "historical_link"});
 
         // The REPLACED_BY edge is what the energy redirect follows. Its base weight is the
         // largest of the four kinds precisely because it points at current truth.
@@ -764,12 +826,13 @@ export class MemoryService {
 
       if (requestId !== undefined && fingerprint !== undefined) {
         this.store.saveWriteRequest(requestId, fingerprint, commit.commitId, JSON.stringify({
-          superseded, edges: edgeCount,
+          superseded, edges: edgeCount, ...(replacement_outcomes.length && {replacement_outcomes}),
         }));
       }
       return {
         node,
         superseded,
+        ...(replacement_outcomes.length && {replacement_outcomes}),
         edges: edgeCount,
         commit: { id: commit.commitId, hash: commit.hash },
       };
@@ -1114,7 +1177,7 @@ export class MemoryService {
    */
   routeQuery(
     text: string,
-    options: { topK?: number; now?: number; latencyBudgetMs?: number; router?: RouterOptions } = {},
+    options: { topK?: number; now?: number; asOf?: number; latencyBudgetMs?: number; router?: RouterOptions } = {},
   ): { trace: RetrievalTrace; plan: RoutePlan } {
     const now = options.now ?? this.fixedNow ?? Date.now();
     const plan = route(
@@ -1131,13 +1194,46 @@ export class MemoryService {
 
     const config = configForPlan(plan, {
       ...this.config,
-      now,
+      now: options.asOf ?? now,
       topK: options.topK ?? this.config.topK,
     });
 
-    const trace = retrieve(this.indexed, text, { config });
+    const historical = options.asOf !== undefined && options.asOf < now;
+    let trace = historical ? retrieveAtValidityTime(this.indexed, text, { config }) : retrieve(this.indexed, text, { config });
 
-    if (!requiresGuardrails(plan)) return { trace, plan };
+    // A lexical auto plan can already expose a real redirect in its own trace,
+    // but its seed-only local graph omits the replacement destination. Rescue
+    // that exact reachable version only when no factual hit exists. Never
+    // silently widen a forced mode or a latency-constrained request.
+    if (!historical && options.asOf === undefined && !options.router?.force &&
+        !options.latencyBudgetMs && !options.router?.latencyBudgetMs &&
+        !plan.paths.some(({path}) => path === "graph") &&
+        !trace.ranked.some(({node}) => !node.is_guardrail)) {
+      const best = [...trace.seeds].sort((a,b) => b.seedScore-a.seedScore || a.id.localeCompare(b.id))[0];
+      const source = best && this.indexed.nodes.get(best.id);
+      const redirect = best && trace.redirects.find(({from,energy}) => from === best.id && energy > 0);
+      const destination = redirect && this.indexed.nodes.get(redirect.to);
+      const oldTerms = new Set(source ? tokenize(source.content) : []);
+      const nodesNeeded = trace.seeds.length + 1;
+      if (source && destination && redirect && !destination.is_guardrail &&
+          !isCurrentlyTrue(source, now) && isCurrentlyTrue(destination, now) &&
+          tokenize(text).some(token => oldTerms.has(token)) &&
+          nodesNeeded <= (options.router?.fullWalkNodeLimit ?? 20_000)) {
+        const fallback = retrieve(this.indexed, text, {
+          config: {...config, local: { maxHops:0, maxNodes:nodesNeeded, include:[redirect.to] }},
+        });
+        if (fallback.ranked.some(hit => hit.node.id === redirect.to)) {
+          plan.paths.push({path:"redirect",weight:1,limit:config.topK});
+          plan.paths.sort((a,b) => b.weight-a.weight || a.path.localeCompare(b.path));
+          plan.nodeBudget=nodesNeeded;
+          plan.maxHops=0;
+          plan.local=true;
+          plan.reasons.push("strongest old-vocabulary seed has a verified live replacement; included its resolved terminal in the bounded graph");
+          trace=fallback;
+        }
+      }
+    }
+    if (options.asOf !== undefined || !requiresGuardrails(plan)) return { trace, plan };
 
     const ranked = [...trace.ranked];
     const present = new Set(ranked.map((entry) => entry.node.id));
@@ -1267,14 +1363,15 @@ export class MemoryService {
    * This keeps the two concerns where they belong: `ranked` answers "what did the query reach", which is what recall
    * measures, and the compiled context answers "what does the agent see", which is what the safety floor governs.
    */
-  query(text: string, options?: { topK?: number; now?: number }): RetrievalTrace {
+  query(text: string, options?: { topK?: number; now?: number; asOf?: number }): RetrievalTrace {
     const config: SynPPRConfig = {
       ...this.config,
-      now: options?.now ?? this.fixedNow ?? Date.now(),
+      now: options?.asOf ?? this.clock(options?.now),
       topK: options?.topK ?? this.config.topK,
     };
 
-    return retrieve(this.indexed, text, { config });
+    return options?.asOf !== undefined && options.asOf < this.clock(options.now)
+      ? retrieveAtValidityTime(this.indexed, text, { config }) : retrieve(this.indexed, text, { config });
   }
 
   /**
@@ -1393,12 +1490,15 @@ export class MemoryService {
   }
 
   private withGuardrails(ranked: ScoredNode[], now: number, nodes = this.indexed.nodes): ScoredNode[] {
-    const present = new Set(ranked.map((entry) => entry.node.id));
-    const missing = liveGuardrails(nodes.values(), now).filter((node) => !present.has(node.id));
-    if (missing.length === 0) return ranked;
+    const current = liveGuardrails(nodes.values(), now);
+    const currentIds = new Set(current.map(node => node.id));
+    const currentRanked = ranked.filter(({node}) => !node.is_guardrail || currentIds.has(node.id));
+    const present = new Set(currentRanked.map((entry) => entry.node.id));
+    const missing = current.filter((node) => !present.has(node.id));
+    if (missing.length === 0) return currentRanked;
 
     return [
-      ...ranked,
+      ...currentRanked,
       ...missing.map((node) => ({
         node,
         score: 1,
@@ -1419,11 +1519,12 @@ export class MemoryService {
    */
   compileForResponse(
     text: string,
-    options: CompilerV2Options & { now?: number; topK?: number },
+    options: CompilerV2Options & { now?: number; asOf?: number; topK?: number },
   ): BudgetedContext & { trace: RetrievalTrace } {
     const trace = this.query(text, {
       topK: options.topK ?? Math.max(options.maxTokens, 50),
       now: options.now,
+      asOf: options.asOf,
     });
     // The context gets the rules; the trace keeps the pure ranking, so a recall measurement over `trace.ranked` still
     // describes retrieval rather than retrieval-plus-policy.
@@ -1434,15 +1535,16 @@ export class MemoryService {
   /** The same, through the router, so the plan and the budget apply together. */
   compileRouteForResponse(
     text: string,
-    options: CompilerV2Options & { now?: number; topK?: number; latencyBudgetMs?: number; router?: RouterOptions },
+    options: CompilerV2Options & { now?: number; asOf?: number; topK?: number; latencyBudgetMs?: number; router?: RouterOptions },
   ): BudgetedContext & { trace: RetrievalTrace; plan: RoutePlan } {
     const { trace, plan } = this.routeQuery(text, {
       topK: options.topK ?? Math.max(options.maxTokens, 50),
       now: options.now,
+      asOf: options.asOf,
       latencyBudgetMs: options.latencyBudgetMs,
       router: options.router,
     });
-    return { ...compileResponseBudget(trace.ranked, options), trace, plan };
+    return { ...compileResponseBudget(this.withGuardrails(trace.ranked, this.clock(options.now)), options), trace, plan };
   }
 
   async compilePlanForResponse(
@@ -1463,9 +1565,9 @@ export class MemoryService {
     };
   }
 
-  async compileBlendedForResponse(text: string, options: CompilerV2Options & { now?: number; topK?: number; signal?: AbortSignal }) {
+  async compileBlendedForResponse(text: string, options: CompilerV2Options & { now?: number; asOf?: number; topK?: number; signal?: AbortSignal }) {
     const now = this.clock(options.now);
-    const { nodes, trace } = await this.querySnapshotAsync(text, { now, topK: options.topK, seedMode: "blended", signal: options.signal });
+    const { nodes, trace } = await this.querySnapshotAsync(text, { now, asOf: options.asOf, topK: options.topK, seedMode: "blended", signal: options.signal });
     return compileResponseBudget(this.withGuardrails(trace.ranked, now, nodes), options);
   }
 
@@ -1477,7 +1579,7 @@ export class MemoryService {
       topK: Math.max(options.maxTokens, 50),
       now: options.now,
     });
-    const compiled = compile(trace.ranked, options);
+    const compiled = compile(this.withGuardrails(trace.ranked, this.clock(options.now)), options);
     return { ...compiled, trace };
   }
 
@@ -1485,11 +1587,12 @@ export class MemoryService {
     text: string,
     options: CompilerOptions & { now?: number }
   ): Promise<CompiledContext & { trace: RetrievalTrace }> {
-    const trace = await this.queryAsync(text, {
+    const now = this.clock(options.now);
+    const { nodes, trace } = await this.querySnapshotAsync(text, {
       topK: Math.max(options.maxTokens, 50),
-      now: options.now,
+      now,
     });
-    return { ...compile(trace.ranked, options), trace };
+    return { ...compile(this.withGuardrails(trace.ranked, now, nodes), options), trace };
   }
 
   /** Per-iteration damping trace, for the inspector's graph-walk panel. */

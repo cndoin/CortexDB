@@ -1,0 +1,15 @@
+{
+  "approved": 15,
+  "rejected": 15,
+  "conflicting_decisions_refused": 60,
+  "same_decision_replays": 30,
+  "current_checks": 60,
+  "refusal_statuses": {
+    "500": 60
+  },
+  "candidates": 30,
+  "decision_attempts": 120,
+  "elapsed_s": 5.242,
+  "quick_check": "ok",
+  "foreign_key_check": "empty"
+}

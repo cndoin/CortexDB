@@ -353,3 +353,30 @@ describe("policy preamble for the context budget", () => {
     assert.deepEqual(policyPreamble(rules, NOW), policyPreamble([...rules].reverse(), NOW));
   });
 });
+
+describe("omitted scopes never bypass a potentially blocking rule",()=>{
+  const scoped=rule({id:"prod",text:"restrict production",scope:{environments:["production"],projects:["billing"],actions:["deploy"]},
+    antiPattern:"production",effect:"block"});
+  it("returns UNDECIDED instead of ALLOW if requested scope is missing and the action matches",()=>{
+    const result=evaluatePolicy({action:"deploy production",now:NOW},[scoped]);
+    assert.equal(result.verdict,"UNDECIDED");
+    assert.match(result.summary,/Missing scope information/);
+    assert.equal(result.fired.length,0);
+    assert.equal(evaluatePolicy({action:"deploy production",now:NOW,environment:"",project:"billing"},[scoped]).verdict,"UNDECIDED");
+  });
+  it("allows mechanically unrelated or explicitly out-of-scope actions",()=>{
+    assert.equal(evaluatePolicy({action:"deploy staging",now:NOW},[scoped]).verdict,"ALLOW");
+    assert.equal(evaluatePolicy({action:"deploy production",project:"other",now:NOW},[scoped]).verdict,"ALLOW");
+    assert.equal(evaluatePolicy({action:"inspect production",now:NOW},[scoped]).verdict,"ALLOW");
+    assert.equal(evaluatePolicy({action:"deploy production",now:NOW},[{...scoped,effect:"warn"}]).verdict,"ALLOW");
+  });
+  it("missing principal cannot be bypassed by a confirmation token",()=>{
+    const principal=rule({id:"principal",text:"owner only",appliesTo:["owner"],antiPattern:"deploy",effect:"block"});
+    const confirm=rule({id:"other",text:"confirm deploy",antiPattern:"deploy",effect:"confirm"});
+    const result=evaluatePolicy({action:"deploy",now:NOW},[principal,confirm]);
+    assert.equal(result.verdict,"UNDECIDED");
+    assert.equal(result.confirmation,undefined);
+    assert.equal(evaluatePolicy({action:"deploy",now:NOW},[principal,{...confirm,effect:"block"}]).verdict,"DENY");
+    assert.equal(evaluatePolicy({action:"deploy",now:NOW,principal:"operator"},[principal,confirm]).verdict,"REQUIRE_CONFIRMATION");
+  });
+});

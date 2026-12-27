@@ -105,9 +105,8 @@ export const CORE_TOOLS: ToolDefinition[] = [
   {
     name: "memory_write",
     description:
-      "Record a fact. Pass `replaces` with the ids this supersedes: they are invalidated (kept, never " +
-      "deleted) and a REPLACED_BY edge is created, so a later query phrased in the OLD vocabulary still " +
-      "resolves to the new fact. Each new fact is open-ended; to record historical validity, set valid_from " +
+      "Record a fact. Pass `replaces` with predecessor ids; replacement history is kept and REPLACED_BY edges are created for existing predecessors. " +
+      "Use strict_replaces for an atomic correction of current open predecessors. Inspect replacement_outcomes; historical branches or missing IDs are not necessarily superseded. Each new fact is open-ended; to record historical validity, set valid_from " +
       "and close it by writing a later successor with replaces. Non-null valid_to is not accepted on write " +
       "(legacy callers may still pass null). " +
       "Writes from an agent are recorded as AI_INFERRED. This tool cannot upgrade a fact to USER_STATED: " +
@@ -127,7 +126,11 @@ export const CORE_TOOLS: ToolDefinition[] = [
         replaces: {
           type: "array",
           items: { type: "string" },
-          description: "Ids of facts this one supersedes.",
+          description: "Ids of facts this one supersedes. Without strict_replaces, missing IDs or historical branches may not be superseded; inspect replacement_outcomes.",
+        },
+        strict_replaces: {
+          type: "boolean",
+          description: "Require all replacement targets to be open current memories; reject atomically if any is missing, inactive or already scheduled to close.",
         },
         links: {
           type: "array",

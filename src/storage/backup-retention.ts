@@ -18,7 +18,7 @@
  * The naming is `memory.db.2026-12-10T08-30-00-000Z.bak` -- ISO-8601 with colons replaced, so lexical order is chronological
  * order and a directory listing is already sorted. A format that sorts wrong would silently keep the wrong backups.
  */
-import { readdirSync, statSync, unlinkSync } from "node:fs";
+import { readdirSync, lstatSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 /** A snapshot this module recognises: its path, its timestamp, and its size. */
@@ -27,6 +27,8 @@ export interface Snapshot {
   /** Parsed from the name. Always finite; a file whose name does not carry a timestamp is not a snapshot. */
   takenAt: number;
   bytes: number;
+  /** Identity as observed during enumeration, to reject replacements before pruning. */
+  identity?: { dev: number; ino: number; ctimeMs: number };
 }
 
 export interface RetentionPolicy {
@@ -44,6 +46,7 @@ export interface PruneResult {
   wouldRemove: Snapshot[];
   /** Set when the policy was refused, so the caller can report why instead of guessing. */
   refused?: string;
+  protectedPath?: string;
 }
 
 export const DEFAULT_KEEP = 7;
@@ -77,7 +80,7 @@ function matches(name: string, databaseName: string): number | undefined {
   if (found === null) return undefined;
   // Colons were replaced on the way out; put them back before parsing, or `Date.parse` returns NaN and the sort collapses.
   const parsed = Date.parse(found[1].replace(/T(\d{2})-(\d{2})-(\d{2})\.(\d{3})Z$/, "T$1:$2:$3.$4Z"));
-  return Number.isFinite(parsed) ? parsed : undefined;
+  return Number.isFinite(parsed) && snapshotName(databaseName, parsed) === name ? parsed : undefined;
 }
 
 /** Every snapshot of `databasePath` in its directory, newest first. */
@@ -99,9 +102,9 @@ export function listSnapshots(databasePath: string): Snapshot[] {
     if (takenAt === undefined) continue;
     const path = join(dir, name);
     try {
-      const info = statSync(path);
+      const info = lstatSync(path);
       if (!info.isFile()) continue;
-      out.push({ path, takenAt, bytes: info.size });
+      out.push({ path, takenAt, bytes: info.size, identity: { dev: info.dev, ino: info.ino, ctimeMs: info.ctimeMs } });
     } catch {
       // A file that vanished between the listing and the stat is not a snapshot any more.
     }
@@ -115,7 +118,7 @@ export function listSnapshots(databasePath: string): Snapshot[] {
  * Newest-first ordering is the whole contract: "keep 7" means the seven most recent, not the seven the filesystem happened to
  * return first.
  */
-export function planPrune(snapshots: Snapshot[], policy: RetentionPolicy = {}, now: number = Date.now()): PruneResult {
+export function planPrune(snapshots: Snapshot[], policy: RetentionPolicy = {}, now: number = Date.now(), protectedPath?: string): PruneResult {
   const keep = policy.keep ?? DEFAULT_KEEP;
 
   if (!Number.isInteger(keep) || keep < 1) {
@@ -132,25 +135,54 @@ export function planPrune(snapshots: Snapshot[], policy: RetentionPolicy = {}, n
     };
   }
 
-  const sorted = [...snapshots].sort((a, b) => b.takenAt - a.takenAt);
+  if (protectedPath !== undefined && !snapshots.some((snapshot) => snapshot.path === protectedPath)) {
+    return { kept: [...snapshots], removed: [], wouldRemove: [], refused: "The newly created snapshot is not present; refusing to prune." };
+  }
+  // The new verified snapshot outranks future-dated names (clock rollback or
+  // external files). Otherwise normal chronological policy applies.
+  const sorted = [...snapshots].sort((a, b) =>
+    Number(b.path === protectedPath) - Number(a.path === protectedPath) || b.takenAt - a.takenAt);
   const kept: Snapshot[] = [];
   const wouldRemove: Snapshot[] = [];
+  let counted = 0;
 
-  for (const [index, snapshot] of sorted.entries()) {
+  for (const snapshot of sorted) {
+    // Unknown future-dated paths can come from a rolled-back system clock.
+    // Do not delete them or count them against the current verified snapshot.
+    if (protectedPath !== undefined && snapshot.takenAt > now) {
+      kept.push(snapshot);
+      continue;
+    }
+    const index = counted++;
     const overCount = index >= keep;
     const tooOld = index > 0 && policy.maxAgeMs !== undefined && now - snapshot.takenAt > policy.maxAgeMs;
     if (overCount || tooOld) wouldRemove.push(snapshot);
     else kept.push(snapshot);
   }
 
-  return { kept, removed: [], wouldRemove };
+  return { kept, removed: [], wouldRemove, ...(protectedPath === undefined ? {} : { protectedPath }) };
 }
 
 /** Apply a plan, deleting the files. Returns what was actually removed, which may be less than planned. */
+function unchanged(snapshot: Snapshot): boolean {
+  try {
+    const info = lstatSync(snapshot.path);
+    return info.isFile() && (!snapshot.identity ||
+      (snapshot.identity.dev === info.dev && snapshot.identity.ino === info.ino && snapshot.identity.ctimeMs === info.ctimeMs));
+  } catch { return false; }
+}
+
 export function applyPrune(plan: PruneResult): PruneResult {
   const removed: Snapshot[] = [];
+  const survivors = plan.protectedPath === undefined ? [...plan.kept] : plan.kept.filter((snapshot) => snapshot.path === plan.protectedPath);
   for (const snapshot of plan.wouldRemove) {
     try {
+      // Fail closed when none of the planned survivors are still present.
+      // A replacement/symlink cannot count as a verified survivor or be unlinked.
+      if (!survivors.some(unchanged) || !unchanged(snapshot)) {
+        plan.kept.push(snapshot);
+        continue;
+      }
       unlinkSync(snapshot.path);
       removed.push(snapshot);
     } catch {

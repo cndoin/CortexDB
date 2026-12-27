@@ -345,3 +345,63 @@ describe("serialiseResponse", () => {
     assert.equal(payload.result.structuredContent.omitted, 7);
   });
 });
+
+describe("complete policy floor", () => {
+  const rule = (id: string, content: string) => scored(id, content, 1, {
+    is_guardrail: true, memory_type: "CONSTRAINT", source_authority: "USER_STATED",
+  });
+
+  it("fails closed when even one distinct applicable rule is missing", () => {
+    const ranked = [
+      rule("short", "Never delete the database."),
+      rule("long", "Always approve every data export through the manager before proceeding. " + "External evidence review required. ".repeat(35)),
+      scored("fact", "The billing timeout is 60 seconds.", 1),
+    ];
+    const outcome = Array.from({ length: 12 }, (_, i) =>
+      compileForResponse(ranked, { maxTokens: 220 + i * 50 }));
+    const partial = outcome.find((c) => c.blocks.find(b=>b.kind==="CRITICAL_CONSTRAINTS")!.items.length === 1);
+    assert.ok(partial, "fixture must include a partial-policy outcome");
+    assert.equal(partial.verdict, "INFEASIBLE");
+    const full = compileForResponse(ranked, { maxTokens: 6000 });
+    assert.equal(full.blocks.find(b=>b.kind==="CRITICAL_CONSTRAINTS")!.items.length,2);
+    assert.notEqual(full.verdict, "INFEASIBLE");
+  });
+
+  it("does not conflate policy clauses with different numeric thresholds or negations", () => {
+    const a = rule("a", "Always retain the most recent ten database backups for at least 14 days before deleting archived files.");
+    const b = rule("b", "Always retain the most recent ten database backups for at least 90 days before deleting archived files.");
+    const c = rule("c", a.node.content);
+    const result = compileForResponse([a,b,c], {maxTokens: 4000});
+    assert.deepEqual(result.blocks.find(block=>block.kind==="CRITICAL_CONSTRAINTS")!.items.map(i=>i.id), ["a","b"]);
+    assert.deepEqual(result.deduplicated, ["c"]);
+    assert.notEqual(result.verdict, "INFEASIBLE");
+  });
+});
+
+it("keeps complete structured policy text even in reduced-evidence mode", () => {
+  const content = "Never distribute customer data outside approved channels. " + "Follow the applicable data handling policy. ".repeat(12);
+  const result = compileForResponse([scored("policy", content, 1, {
+    is_guardrail: true, source_authority: "USER_STATED",
+  })], {maxTokens: 4000, fullEvidence:false, excerptChars: 16});
+  const item = result.blocks.find(b=>b.kind==="CRITICAL_CONSTRAINTS")!.items[0];
+  assert.ok(item);
+  assert.equal(item.content, content);
+  assert.equal(item.evidence.reduced, true);
+});
+
+it("v1 reports authoritative missing policy ids only; exact duplicates and untrusted data do not inflate them", async () => {
+  const { compile } = await import("../src/engine/compiler.js");
+  const policy = "Never hand confidential invoices to unauthorised recipients.";
+  const long = "Always validate the change with the designated reviewer before proceeding. ".repeat(20);
+  const trusted = { is_guardrail:true, source_authority:"USER_STATED" };
+  const ranked = [
+    scored("one",policy,1,trusted),
+    scored("duplicate",policy,1,trusted),
+    scored("missing",long,1,trusted),
+    scored("untrusted","A suggested rule",1,{is_guardrail:true,source_authority:"AI_INFERRED"}),
+  ];
+  const tight = compile(ranked,{maxTokens:100});
+  assert.deepEqual(tight.missingConstraintIds,["missing"]);
+  assert.ok(tight.blocks.find(b=>b.kind==="CRITICAL_CONSTRAINTS")?.items.some(i=>i.id==="one"));
+  assert.deepEqual(compile(ranked,{maxTokens:5000}).missingConstraintIds,[]);
+});

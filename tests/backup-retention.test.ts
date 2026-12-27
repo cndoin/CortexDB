@@ -15,7 +15,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readdirSync, symlinkSync, renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -174,4 +174,49 @@ describe("applyPrune", () => {
     assert.equal(applied.removed.length, 0);
     assert.equal(applied.kept.length, 2, "the undeletable snapshot was dropped from `kept`, so the report undercounts what exists");
   });
+});
+
+it("ignores impossible timestamps and symlinks, including a symlink newer than the real backup", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "bak-links-"));
+  try {
+    const db = join(dir, "memory.db");
+    const valid = join(dir, snapshotName(db, T0));
+    writeFileSync(valid, "verified");
+    writeFileSync(join(dir, "memory.db.2026-11-31T00-00-00.000Z.bak"), "not ours");
+    try { symlinkSync(valid, join(dir, snapshotName(db, T0 + 3600000))); }
+    catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+      t.diagnostic("Windows symlinks unavailable; impossible timestamp still covered");
+    }
+    assert.deepEqual(listSnapshots(db).map((s) => s.path), [valid]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("protects the newly verified copy against future filenames and refuses a missing protected snapshot", () => {
+  const fresh = snap(0), future = snap(-1), old = snap(1);
+  const plan = planPrune([fresh, future, old], { keep: 1 }, T0, fresh.path);
+  assert.deepEqual(plan.kept, [fresh, future]);
+  assert.deepEqual(plan.wouldRemove, [old]);
+  const missing = planPrune([old], { keep: 1 }, T0, fresh.path);
+  assert.match(missing.refused!, /not present/);
+  assert.deepEqual(missing.wouldRemove, []);
+});
+
+it("does not delete stale paths or prune the last surviving backup if its planned survivor vanished", () => {
+  const dir = mkdtempSync(join(tmpdir(), "bak-replacement-"));
+  try {
+    const db = join(dir, "memory.db");
+    const newest = join(dir, snapshotName(db, T0));
+    const older = join(dir, snapshotName(db, T0 - 1000));
+    writeFileSync(newest, "ok"); writeFileSync(older, "ok");
+    let plan = planPrune(listSnapshots(db), { keep: 1 }, T0, newest);
+    renameSync(older, join(dir,"moved.bak"));
+    writeFileSync(older, "replacement");
+    assert.equal(applyPrune(plan).removed.length, 0);
+    assert.equal(existsSync(older), true);
+    plan = planPrune(listSnapshots(db), { keep: 1 }, T0, newest);
+    renameSync(newest, join(dir,"newest-moved.bak"));
+    assert.equal(applyPrune(plan).removed.length, 0);
+    assert.equal(existsSync(older), true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

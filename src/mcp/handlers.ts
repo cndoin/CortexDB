@@ -21,6 +21,7 @@ import { RATED_ROUTE_PATHS, recordRouteFeedback, type RatedRoutePath } from "../
 import { readEntities, saveEntities } from "../storage/entity-directory.js";
 import { detectFactConflicts } from "../engine/conflict.js";
 import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
+import { isHistoricallyEligible } from "../engine/historical-retrieval.js";
 import { RETRIEVAL_MODES, type RetrievalMode } from "../engine/router.js";
 import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
 import { TYPE_PROFILES } from "../engine/memory-types.js";
@@ -41,6 +42,8 @@ export interface HandlerContext {
   countTokens?: (text: string) => number;
   signal?: AbortSignal;
   allowSearchWorker?: boolean;
+  /** Transport-local signal, never serialized into the public receipt. */
+  onWriteReplay?: () => void;
 }
 
 
@@ -216,13 +219,19 @@ async function searchInProcess(input: Record<string, unknown>, { service, now, c
         topK, now, asOf, latencyBudgetMs, router: routeForce(mode), topic, sessionId, vectorIndex, useFeedback, signal,
       })
     : undefined;
-  const legacy = mode === "auto" ? service.routeQuery(query, { topK, now: asOf ?? now, latencyBudgetMs }) : undefined;
+  const legacy = mode === "auto" ? service.routeQuery(query, { topK, now, asOf, latencyBudgetMs }) : undefined;
   const snapshot = routed || legacy ? undefined :
-    await service.querySnapshotAsync(query, { topK, now: asOf ?? now, seedMode: "blended", signal });
+    await service.querySnapshotAsync(query, { topK, now, asOf, seedMode: "blended", signal });
   const trace = legacy?.trace ?? snapshot?.trace;
   const plan = routed?.plan ?? legacy?.plan;
   const ranked = routed?.ranked ?? trace!.ranked;
-  const nodes = routed?.nodes ?? snapshot?.nodes ?? service.indexed.nodes;
+  const originalNodes = routed?.nodes ?? snapshot?.nodes ?? service.indexed.nodes;
+  const effectiveTime = routed?.now ?? asOf ?? now;
+  // Future vocabulary cannot be evidence for a past answer. Current requests
+  // still use the whole vocabulary so retired terms can resolve redirects.
+  const nodes = effectiveTime < now
+    ? new Map([...originalNodes].filter(([,node]) => isHistoricallyEligible(node,effectiveTime)))
+    : originalNodes;
   let vocabulary = vocabularies.get(nodes);
   if (!vocabulary) {
     vocabulary = corpusVocabulary(nodes.values());
@@ -288,6 +297,9 @@ function validateWriteInput(input: Record<string, unknown>): void {
   if (input.memory_type !== undefined && !Object.hasOwn(TYPE_PROFILES, input.memory_type as string)) {
     throw new Error("memory_type must be one of: " + Object.keys(TYPE_PROFILES).join(", "));
   }
+  if (input.strict_replaces !== undefined && typeof input.strict_replaces !== "boolean") {
+    throw new Error("strict_replaces must be a boolean");
+  }
   if (input.replaces !== undefined &&
       (!Array.isArray(input.replaces) || input.replaces.some(id => typeof id !== "string" || !id.trim()))) {
     throw new Error("replaces must be an array of non-empty fact id strings");
@@ -300,7 +312,7 @@ function validateWriteInput(input: Record<string, unknown>): void {
   }
 }
 
-export const write: ToolHandler = async (input, { service }) => {
+export const write: ToolHandler = async (input, { service, onWriteReplay }) => {
   validateWriteInput(input);
   const content = requires(input, "content");
   // REFUSED RATHER THAN IGNORED. A new fact is always written open-ended: it becomes true at `valid_from` and
@@ -324,6 +336,7 @@ export const write: ToolHandler = async (input, { service }) => {
     source: "AI_INFERRED",
     is_guardrail: Boolean(input.is_guardrail),
     replaces: Array.isArray(input.replaces) ? input.replaces.map(String) : [],
+    strict_replaces: input.strict_replaces as boolean | undefined,
     links: Array.isArray(input.links)
       ? (input.links as { to: string; kind: string }[]).map((link) => ({
           to: String(link.to),
@@ -336,6 +349,7 @@ export const write: ToolHandler = async (input, { service }) => {
     valid_to: input.valid_to == null ? input.valid_to : String(input.valid_to),
     ...(input.memory_type === undefined ? {} : { memory_type: String(input.memory_type) }),
   } as Parameters<MemoryService["upsert"]>[0]);
+  if (result.replayed) onWriteReplay?.();
 
   return {
     id: result.node.id,
@@ -343,6 +357,7 @@ export const write: ToolHandler = async (input, { service }) => {
     valid_from: result.node.valid_from,
     memory_type: result.node.memory_type || "SEMANTIC",
     superseded: result.superseded,
+    ...(result.replacement_outcomes && {replacement_outcomes:result.replacement_outcomes}),
     source: result.node.source_authority,
     commit: result.commit,
   };
@@ -499,7 +514,8 @@ export const context: ToolHandler = async (input, { service, now, countTokens, s
   const options = {
     ...budget,
     signal,
-    now: asOf ?? now,
+    now,
+    asOf,
     topK,
     latencyBudgetMs: optionalFiniteNumber(input, "latency_budget_ms"),
   };

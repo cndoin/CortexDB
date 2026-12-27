@@ -22,6 +22,7 @@ import math
 import re
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -32,8 +33,9 @@ class CortexDBError(Exception):
     Status 0 denotes a transport or response-integrity error. It does not prove
     that a request (in particular a write) was never executed.
 
-    The four cases worth distinguishing are kept distinguishable: a 400 means the request was wrong and the message
-    says which field, a 401 means auth, a 404/405 means the route, and a 5xx means the server. Collapsing them into
+    Known HTTP errors retain their status: a 400 means the request was wrong and the message
+    says which field, a 401 means auth, a 404/405 means the route, a 409 means a current-state conflict (refresh before retry),
+    and a 5xx means the server. Collapsing them into
     one exception would make a caller retry a request that will never succeed.
     """
 
@@ -168,6 +170,21 @@ class Client:
         tenant: Optional[str] = None,
         project: Optional[str] = None,
     ) -> None:
+        if not isinstance(base_url, str) or any(c.isspace() for c in base_url):
+            raise ValueError("base_url must be an HTTP(S) server URL")
+        try:
+            parsed = urlsplit(base_url)
+            valid = (parsed.scheme in ("http", "https") and bool(parsed.hostname)
+                     and parsed.username is None and parsed.password is None
+                     and not parsed.query and not parsed.fragment
+                     and (parsed.port is None or parsed.port > 0))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("base_url must be an HTTP(S) server URL without credentials, query or fragment")
+        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                or not 0 < timeout <= 2_147_483):
+            raise ValueError("timeout must be a positive finite number no greater than 2147483 seconds")
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
@@ -185,7 +202,12 @@ class Client:
     # ------------------------------------------------------------------ transport
 
     def _call(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
-        body = None if payload is None else json.dumps(payload).encode("utf-8")
+        # Invalid JSON payloads fail locally, before any ambiguous mutation.
+        # Do not silently turn NaN/Infinity into a server-side invalid request.
+        try:
+            body = None if payload is None else json.dumps(payload, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError, RecursionError):
+            raise ValueError("request payload is not valid finite JSON; no request sent") from None
         request = urllib.request.Request(f"{self.base_url}{path}", data=body, method=method)
         for key, value in self._scope.items():
             request.add_header(key, value)
@@ -297,6 +319,7 @@ class Client:
         session_id: str = "",
         *,
         request_id: Optional[str] = None,
+        strict_replaces: bool = False,
     ) -> Dict[str, Any]:
         """Store a fact, optionally superseding others.
 
@@ -310,6 +333,11 @@ class Client:
         A malformed keyed-write receipt is a status-0 unknown outcome,
         not a definite refusal or success.
         """
+        if not isinstance(strict_replaces, bool):
+            raise ValueError("strict_replaces must be a boolean")
+        if strict_replaces and (not replaces or not all(isinstance(x, str) and x.strip() for x in replaces)
+                                or len(set(replaces)) != len(replaces)):
+            raise ValueError("strict_replaces requires distinct nonempty replacement IDs")
         payload: Dict[str, Any] = {
             "content": content,
             "topic": topic,
@@ -321,9 +349,15 @@ class Client:
             payload["request_id"] = request_id
         if replaces:
             payload["replaces"] = list(replaces)
+        if strict_replaces:
+            payload["strict_replaces"] = True
         receipt = self._post("/v1/write", payload)
-        if request_id is not None and not _valid_keyed_write_receipt(receipt):
+        if (request_id is not None or strict_replaces) and not _valid_keyed_write_receipt(receipt):
             raise _unknown_outcome("server returned a malformed keyed write receipt")
+        if strict_replaces:
+            expected = [{"id": id_, "status": "superseded"} for id_ in replaces]
+            if receipt.get("replacement_outcomes") != expected or receipt.get("superseded") != list(replaces):
+                raise _unknown_outcome("strict replacement receipt not confirmed; verify server version and history")
         return receipt
 
     def context(self, task: str, budget: int = 2000, **options: Any) -> Dict[str, Any]:

@@ -40,10 +40,10 @@ function operations(): Array<{ path: string; method: string; operation: Operatio
 }
 
 describe("every status the router can emit is declared", () => {
-  it("declares all six failure statuses on every tool route", () => {
+  it("declares common failure statuses on every tool route", () => {
     // The list is the contract: a client generated from this document needs a branch for each. Anything missing is a
     // status a generated client will treat as an unknown error.
-    const REQUIRED = ["400", "401", "404", "405", "413", "429", "503"];
+    const REQUIRED = ["400", "401", "403", "404", "405", "413", "429", "503"];
     for (const { path, method, operation } of operations()) {
       // GET /health is deliberately excluded by the generator: it takes no body and answers before auth, so it has no
       // operation object to attach responses to. Documented rather than silently skipped.
@@ -63,7 +63,7 @@ describe("every status the router can emit is declared", () => {
   it("does not declare a status the router never returns", () => {
     // The other direction. A spec promising a 409 that never arrives invites a caller to write dead handling code and
     // to distrust the rest of the document.
-    const POSSIBLE = new Set(["200", "400", "401", "404", "405", "413", "429", "503"]);
+    const POSSIBLE = new Set(["200", "400", "401", "403", "404", "405", "409", "413", "429", "503"]);
     for (const { path, method, operation } of operations()) {
       for (const status of Object.keys(operation.responses ?? {})) {
         assert.ok(
@@ -72,6 +72,12 @@ describe("every status the router can emit is declared", () => {
             `Possible statuses: ${[...POSSIBLE].join(", ")}`,
         );
       }
+    }
+  });
+
+  it("documents domain decision conflicts only on write and manage routes", () => {
+    for (const { path, operation } of operations()) {
+      assert.equal(Object.hasOwn(operation.responses ?? {}, "409"), path === "/v1/write" || path === "/v1/manage");
     }
   });
 

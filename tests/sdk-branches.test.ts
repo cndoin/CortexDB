@@ -202,3 +202,35 @@ describe("the plain-text fallback", () => {
     assert.equal(result.verdict, "ALLOW");
   });
 });
+
+it("close drains admitted writes and later calls use a new handshake", async () => {
+  const events: string[] = [];
+  let entered!: () => void;
+  let finish!: () => void;
+  const started = new Promise<void>(resolve => entered = resolve);
+  const gate = new Promise<void>(resolve => finish = resolve);
+  let calls = 0;
+  const client = new CortexClient({transport: {
+    async request(method) {
+      events.push(method);
+      if (method === "initialize") return {serverInfo:{name:"fixture",version:"1"}};
+      if (++calls === 1) { entered(); await gate; }
+      return {structuredContent:{
+        id:"synthetic",content:"fact",valid_from:"2026-01-01T00:00:00Z",memory_type:"SEMANTIC",superseded:[],
+        source:"AI_INFERRED",commit:{id:calls,hash:"fixture"},
+      }};
+    },
+    async notify() { events.push("initialized"); },
+    async close() { events.push("close"); },
+  }});
+  const writing = client.write({content:"fact"});
+  await started;
+  const closing = client.close();
+  const later = client.write({content:"fact"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events,["initialize","initialized","tools/call"]);
+  finish();
+  await Promise.all([writing,closing,later]);
+  assert.deepEqual(events,["initialize","initialized","tools/call","close","initialize","initialized","tools/call"]);
+  await client.close();
+});

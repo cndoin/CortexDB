@@ -190,3 +190,47 @@ test("project entity directories reject stale writes, stay isolated and rotate w
   assert.equal(rotateKey(db, key, next).entityDirectory, true);
   assert.deepEqual(JSON.parse(decryptText(payload(), next)), entities);
 });
+
+test("delayed candidate approval requires fresh user confirmation against a newer authoritative contradiction", async t => {
+  const service = new MemoryService({ dbPath: ":memory:" });
+  t.after(() => service.close());
+  const now = Date.now();
+  const call = async (op:string, fields:Record<string,unknown>, at:number) =>
+    await manage({ op, ...fields }, { service, now: at }) as Record<string,unknown>;
+  const submit = await call("candidate_submit", {
+    request_id: randomUUID(), content: "Gateway timeout is 30 seconds.",
+    evidence: [{kind:"test", ref:"old integration test"}],
+  }, now - 5000);
+  service.pinClock(now - 2000);
+  const authoritative = service.upsert({content:"Gateway timeout is 90 seconds.", source:"USER_STATED"});
+  const before = service.stats();
+  const stale = await call("candidate_review", {id:submit.id, decision:"approve"}, now);
+  assert.equal(stale.state,"pending");
+  assert.match(String(stale.reason), /Newer user-stated/);
+  assert.deepEqual(service.stats(),before);
+  const oldConfirmation = await call("candidate_review", {id:submit.id, decision:"approve", evidence:[
+    {kind:"user", ref:"old message", at:new Date(now-3000).toISOString()},
+  ]}, now);
+  assert.equal(oldConfirmation.state,"pending");
+  const accepted = await call("candidate_review", {id:submit.id, decision:"approve", evidence:[
+    {kind:"user", ref:"new message"},
+  ]}, now);
+  assert.equal(accepted.state,"approved");
+  assert.equal(service.store.getNode(authoritative.node.id)?.invalidated_at,null);
+  assert.equal(service.store.getNode(String(accepted.node_id))?.source_authority,"AI_INFERRED");
+});
+
+test("newer compatible or closed assertions do not incorrectly block candidate approval", async t => {
+  const service = new MemoryService({dbPath:":memory:"});
+  t.after(()=>service.close());
+  const now=Date.now();
+  const call=async(op:string,fields:Record<string,unknown>, at:number)=> await manage({op,...fields},{service,now:at}) as Record<string,unknown>;
+  const candidate=await call("candidate_submit",{request_id:randomUUID(),content:"Gateway timeout is 30 seconds.",
+    evidence:[{kind:"test",ref:"integration test"}]},now-5000);
+  service.pinClock(now-2000);
+  service.upsert({content:"Gateway timeout is 30000 ms.",source:"USER_STATED"});
+  service.upsert({content:"Gateway timeout is 90 seconds.",source:"USER_STATED",valid_to:new Date(now-1000).toISOString()});
+  service.upsert({content:"Worker timeout is 90 seconds.",source:"USER_STATED"});
+  const result=await call("candidate_review",{id:candidate.id,decision:"approve"},now);
+  assert.equal(result.state,"approved");
+});

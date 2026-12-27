@@ -1,0 +1,77 @@
+{
+  "configured_seconds": 600,
+  "interval_s": 0.5,
+  "planned_restart_period_s": 60,
+  "elapsed_s": 601.08,
+  "iterations": 1171,
+  "read_checks": 4684,
+  "correction_writes": 98,
+  "exact_replays": 108,
+  "epochs": [
+    {
+      "epoch": 1,
+      "iterations": 118,
+      "worker_rss_kib_max": 64624
+    },
+    {
+      "epoch": 2,
+      "iterations": 120,
+      "worker_rss_kib_max": 64256
+    },
+    {
+      "epoch": 3,
+      "iterations": 120,
+      "worker_rss_kib_max": 64796
+    },
+    {
+      "epoch": 4,
+      "iterations": 119,
+      "worker_rss_kib_max": 66396
+    },
+    {
+      "epoch": 5,
+      "iterations": 118,
+      "worker_rss_kib_max": 66520
+    },
+    {
+      "epoch": 6,
+      "iterations": 119,
+      "worker_rss_kib_max": 64872
+    },
+    {
+      "epoch": 7,
+      "iterations": 120,
+      "worker_rss_kib_max": 66632
+    },
+    {
+      "epoch": 8,
+      "iterations": 117,
+      "worker_rss_kib_max": 66712
+    },
+    {
+      "epoch": 9,
+      "iterations": 119,
+      "worker_rss_kib_max": 75024
+    },
+    {
+      "epoch": 10,
+      "iterations": 101,
+      "worker_rss_kib_max": 74664
+    }
+  ],
+  "observed_worker_restarts": 9,
+  "anchor_rss_kib_first": 57328,
+  "anchor_rss_kib_peak": 84616,
+  "seed_count": 24,
+  "stats": {
+    "nodes": 122,
+    "live": 24,
+    "invalidated": 98,
+    "edges": 98,
+    "commits": 122
+  },
+  "search_p50_ms": 12.927,
+  "search_p95_ms": 207.86,
+  "quick_check": "ok",
+  "foreign_key_check": "empty"
+}

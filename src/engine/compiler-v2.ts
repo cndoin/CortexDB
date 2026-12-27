@@ -41,6 +41,7 @@
 import { compile, estimateTokens, type CompiledBlock, type CompiledContext } from "./compiler.js";
 import type { MemoryNode, ScoredNode } from "./types.js";
 import { toMillis } from "./temporal.js";
+import { mayEnterConstraints } from "./injection.js";
 
 export type CompressionVerdict = "FITS" | "COMPRESSED" | "INFEASIBLE";
 
@@ -94,10 +95,9 @@ export interface BudgetedContext {
   maxTokens: number;
   verdict: CompressionVerdict;
   /**
-   * Tokens by which the minimum viable response exceeds the ceiling.
-   *
-   * Non-zero only for INFEASIBLE, and non-zero means the caller's budget cannot hold the guardrails that
-   * apply to their own request.
+   * A measured lower bound on the shortfall, or zero when unknown.
+   * The adjustment text identifies what the bound measures (first rule or all rules).
+   * A non-zero value is not a promise that that increase alone is sufficient.
    */
   deficit: number;
   // `content` is carried so `memory_context` can page the facts that did not fit (module 13). Without it the
@@ -226,9 +226,8 @@ export function compileForResponse(
   // had merely been tightened, and a caller would have trusted it. Any response that omits a guardrail
   // while keeping facts is INFEASIBLE -- the budget cannot express the policy that applies to the request,
   // and that is a configuration error for the caller to fix, not an answer to deliver.
-  const guardrailsOffered = ranked.filter(
-    (entry) => entry.node.is_guardrail && entry.node.source_authority === "USER_STATED",
-  ).length;
+  const guardrailContents = new Set(ranked.filter((entry) => mayEnterConstraints(entry.node).allowed).map((entry) => entry.node.content));
+  const guardrailsOffered = guardrailContents.size;
   const guardrailsPacked = (candidate: BudgetedContext) =>
     candidate.blocks
       .filter((block) => block.kind === "CRITICAL_CONSTRAINTS")
@@ -285,9 +284,14 @@ export function compileForResponse(
   };
 
   const enforceGuardrailFloor = (candidate: BudgetedContext): BudgetedContext => {
-    if (guardrailsOffered === 0 || guardrailsPacked(candidate) >= Math.min(guardrailsOffered, 1)) return candidate;
+    if (guardrailsOffered === 0 || guardrailsPacked(candidate) >= guardrailsOffered) return candidate;
 
-    // A DEFICIT OF ZERO MEANS "MORE BUDGET WILL NOT HELP", and that is a real answer rather than a missing one: when no
+    if (guardrailsPacked(candidate) > 0) {
+      adjustments.push(`Only ${guardrailsPacked(candidate)} of ${guardrailsOffered} distinct applicable guardrails fit; raise max_tokens or narrow the applicable rules explicitly. Full-rule threshold is not measured.`);
+      return { ...settle(candidate, "INFEASIBLE"), deficit: 0 };
+    }
+
+    // A DEFICIT OF ZERO MEANS THE SHORTFALL IS UNKNOWN: when no
     // probed ceiling delivers a rule, the rules themselves are too long or too many, and the message says which.
     const needed = lowestCeilingThatPacksOne();
     adjustments.push(
@@ -444,10 +448,10 @@ function attachEvidence(
     const items: CompiledMemory[] = [];
     for (const item of block.items) {
       const entry = byId.get(item.id);
-      const content = full ? item.content : excerpt(item.content, excerptChars);
+      const content = full || block.kind === "CRITICAL_CONSTRAINTS" ? item.content : excerpt(item.content, excerptChars);
       items.push({
         id: item.id,
-        content: full ? content : truncate(item.content, excerptChars),
+        content: full || block.kind === "CRITICAL_CONSTRAINTS" ? content : truncate(item.content, excerptChars),
         score: item.score,
         tokens: item.tokens,
         evidence: evidenceFor(item.id, entry?.node, entry, full),

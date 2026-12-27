@@ -1,0 +1,535 @@
+{
+  "baseline": "1250df770f059e0919ce8dd11560aa308ac8fea3",
+  "integrated": "c87df700f316f233a2307b102d1654dfdbb2f81a",
+  "seed": "0x5eed1234",
+  "corpus": {
+    "facts": 1820,
+    "chains": 300,
+    "chain_length": 4,
+    "chain_stage_counts": {
+      "2": 50,
+      "4": 200,
+      "5": 50
+    },
+    "guardrails": 20,
+    "noise_records": 0,
+    "edges": 1300,
+    "edge_insert_attempts": 1950,
+    "edge_unique_keys": 1300,
+    "edge_duplicate_attempts": 650,
+    "edge_inserted": 1300,
+    "queries": 510,
+    "by_kind": {
+      "update": 100,
+      "migration": 100,
+      "deep-migration": 50,
+      "multihop": 200,
+      "guardrail": 60
+    }
+  },
+  "embedding_model": null,
+  "raw_sha256": {
+    "baseline": "007154120f3ead4a5039aa0251263d0f6a68a9ecb74913a08a34ed146353594c",
+    "integrated": "aaff423f40e401b74cbccb42f0a6717fda75257c36ea136708a3ae66101f8e51"
+  },
+  "systems": {
+    "BM25-Filtered": {
+      "aggregates": {
+        "recall_at_5": {
+          "baseline": 43.14,
+          "integrated": 43.14,
+          "delta": 0.0
+        },
+        "recall_at_10": {
+          "baseline": 46.27,
+          "integrated": 46.27,
+          "delta": 0.0
+        },
+        "ndcg_at_10": {
+          "baseline": 40.63,
+          "integrated": 40.63,
+          "delta": 0.0
+        },
+        "mrr": {
+          "baseline": 0.3886,
+          "integrated": 0.3886,
+          "delta": 0.0
+        },
+        "stale_leakage_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "stale_share_of_window_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "any_invalidated_hit_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "guardrail_hijack_rate_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        }
+      },
+      "paired_by_kind": {
+        "update": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 100
+        },
+        "old-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "new-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "deep-migration": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "multihop": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 200
+        },
+        "guardrail": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 60
+        }
+      },
+      "changed_recall_or_stale_queries": []
+    },
+    "TFIDF-Cosine-Filtered": {
+      "aggregates": {
+        "recall_at_5": {
+          "baseline": 44.51,
+          "integrated": 44.51,
+          "delta": 0.0
+        },
+        "recall_at_10": {
+          "baseline": 45.88,
+          "integrated": 45.88,
+          "delta": 0.0
+        },
+        "ndcg_at_10": {
+          "baseline": 41.25,
+          "integrated": 41.25,
+          "delta": 0.0
+        },
+        "mrr": {
+          "baseline": 0.3975,
+          "integrated": 0.3975,
+          "delta": 0.0
+        },
+        "stale_leakage_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "stale_share_of_window_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "any_invalidated_hit_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "guardrail_hijack_rate_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        }
+      },
+      "paired_by_kind": {
+        "update": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 100
+        },
+        "old-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "new-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "deep-migration": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "multihop": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 200
+        },
+        "guardrail": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 60
+        }
+      },
+      "changed_recall_or_stale_queries": []
+    },
+    "Static-Graph-PPR-Filtered": {
+      "aggregates": {
+        "recall_at_5": {
+          "baseline": 83.53,
+          "integrated": 83.53,
+          "delta": 0.0
+        },
+        "recall_at_10": {
+          "baseline": 86.47,
+          "integrated": 86.47,
+          "delta": 0.0
+        },
+        "ndcg_at_10": {
+          "baseline": 65.24,
+          "integrated": 65.24,
+          "delta": 0.0
+        },
+        "mrr": {
+          "baseline": 0.5833,
+          "integrated": 0.5833,
+          "delta": 0.0
+        },
+        "stale_leakage_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "stale_share_of_window_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "any_invalidated_hit_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "guardrail_hijack_rate_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        }
+      },
+      "paired_by_kind": {
+        "update": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 100
+        },
+        "old-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "new-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "deep-migration": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "multihop": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 200
+        },
+        "guardrail": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 60
+        }
+      },
+      "changed_recall_or_stale_queries": []
+    },
+    "TC-SynPPR": {
+      "aggregates": {
+        "recall_at_5": {
+          "baseline": 96.67,
+          "integrated": 96.67,
+          "delta": 0.0
+        },
+        "recall_at_10": {
+          "baseline": 97.06,
+          "integrated": 97.06,
+          "delta": 0.0
+        },
+        "ndcg_at_10": {
+          "baseline": 72.64,
+          "integrated": 72.64,
+          "delta": 0.0
+        },
+        "mrr": {
+          "baseline": 0.645,
+          "integrated": 0.645,
+          "delta": 0.0
+        },
+        "stale_leakage_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "stale_share_of_window_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "any_invalidated_hit_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        },
+        "guardrail_hijack_rate_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        }
+      },
+      "paired_by_kind": {
+        "update": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 100
+        },
+        "old-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "new-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "deep-migration": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "multihop": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 200
+        },
+        "guardrail": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 60
+        }
+      },
+      "changed_recall_or_stale_queries": []
+    },
+    "BM25-Unfiltered": {
+      "aggregates": {
+        "recall_at_5": {
+          "baseline": 40.59,
+          "integrated": 40.59,
+          "delta": 0.0
+        },
+        "recall_at_10": {
+          "baseline": 43.53,
+          "integrated": 43.53,
+          "delta": 0.0
+        },
+        "ndcg_at_10": {
+          "baseline": 28.74,
+          "integrated": 28.74,
+          "delta": 0.0
+        },
+        "mrr": {
+          "baseline": 0.2403,
+          "integrated": 0.2403,
+          "delta": 0.0
+        },
+        "stale_leakage_pct": {
+          "baseline": 32.3,
+          "integrated": 32.3,
+          "delta": 0.0
+        },
+        "stale_share_of_window_pct": {
+          "baseline": 8.02,
+          "integrated": 8.02,
+          "delta": 0.0
+        },
+        "any_invalidated_hit_pct": {
+          "baseline": 59.02,
+          "integrated": 59.02,
+          "delta": 0.0
+        },
+        "guardrail_hijack_rate_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        }
+      },
+      "paired_by_kind": {
+        "update": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 100
+        },
+        "old-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "new-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "deep-migration": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "multihop": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 200
+        },
+        "guardrail": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 60
+        }
+      },
+      "changed_recall_or_stale_queries": []
+    },
+    "Standard-TFIDF-RAG-Unfiltered": {
+      "aggregates": {
+        "recall_at_5": {
+          "baseline": 40.2,
+          "integrated": 40.2,
+          "delta": 0.0
+        },
+        "recall_at_10": {
+          "baseline": 43.33,
+          "integrated": 43.33,
+          "delta": 0.0
+        },
+        "ndcg_at_10": {
+          "baseline": 29.98,
+          "integrated": 29.98,
+          "delta": 0.0
+        },
+        "mrr": {
+          "baseline": 0.2569,
+          "integrated": 0.2569,
+          "delta": 0.0
+        },
+        "stale_leakage_pct": {
+          "baseline": 33.43,
+          "integrated": 33.43,
+          "delta": 0.0
+        },
+        "stale_share_of_window_pct": {
+          "baseline": 8.47,
+          "integrated": 8.47,
+          "delta": 0.0
+        },
+        "any_invalidated_hit_pct": {
+          "baseline": 58.04,
+          "integrated": 58.04,
+          "delta": 0.0
+        },
+        "guardrail_hijack_rate_pct": {
+          "baseline": 0,
+          "integrated": 0,
+          "delta": 0
+        }
+      },
+      "paired_by_kind": {
+        "update": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 100
+        },
+        "old-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "new-vocab": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "deep-migration": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 50
+        },
+        "multihop": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 200
+        },
+        "guardrail": {
+          "improved_recall": 0,
+          "degraded_recall": 0,
+          "changed_hits": 0,
+          "same_hits": 60
+        }
+      },
+      "changed_recall_or_stale_queries": []
+    }
+  }
+}

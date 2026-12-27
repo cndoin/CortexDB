@@ -80,11 +80,11 @@ test("database, model and token panels distinguish failed reads from current or 
   await page.getByTestId("management-tokens").click();
   const tokens = page.getByTestId("token-usage-panel");
   await expect(tokens.getByRole("alert")).toContainText("Current counts are unknown");
-  await expect(tokens.getByText("Successful compilations", { exact: true })).toHaveCount(0);
+  await expect(tokens.getByText("Completed compilations", { exact: true })).toHaveCount(0);
   await expect(tokens.getByRole("button", { name: "Reset usage" })).toBeDisabled();
   await page.unroute("**/api/token-usage");
   await tokens.getByRole("button", { name: "Refresh usage" }).click();
-  await expect(tokens.getByText("Successful compilations", { exact: true })).toBeVisible();
+  await expect(tokens.getByText("Completed compilations", { exact: true })).toBeVisible();
   await expect(tokens.getByRole("alert")).toHaveCount(0);
 });
 
@@ -109,17 +109,17 @@ test("failed model change and token reset leave the outcome unknown until refres
 
   await page.route("**/api/token-usage", route => route.request().method() === "POST"
     ? route.fulfill({ status: 503, json: { error: "Synthetic usage service outage" } })
-    : route.fulfill({ json: { compilations: 1, tokens: 22, budget: 100, omitted: 0, byBlock: {} } }));
+    : route.fulfill({ json: { compilations: 1, tokens: 22, budget: 100, omitted: 0, incomplete: 0, estimatedTokens: 22, tokenizerTokens: 0, unclassifiedTokens: 0, byBlock: {} } }));
   await page.getByTestId("management-tokens").click();
   const tokens = page.getByTestId("token-usage-panel");
   await tokens.getByRole("button", { name: "Reset usage", exact: true }).click();
   await tokens.getByRole("button", { name: "Confirm reset usage" }).click();
   await expect(tokens.getByRole("alert")).toContainText("Current counts are unknown");
-  await expect(tokens.getByText("Successful compilations", { exact: true })).toHaveCount(0);
+  await expect(tokens.getByText("Completed compilations", { exact: true })).toHaveCount(0);
   await expect(tokens.getByRole("button", { name: "Reset usage" })).toBeDisabled();
   await page.unroute("**/api/token-usage");
   await tokens.getByRole("button", { name: "Refresh usage" }).click();
-  await expect(tokens.getByText("Successful compilations", { exact: true })).toBeVisible();
+  await expect(tokens.getByText("Completed compilations", { exact: true })).toBeVisible();
 });
 
 
@@ -132,7 +132,7 @@ test("token usage reset requires explicit confirmation and supports cancel and E
       posts++;
       return route.fulfill({ status: 204 });
     }
-    return route.fulfill({ json: { compilations: posts ? 0 : 1, tokens: posts ? 0 : 22, budget: posts ? 0 : 100, omitted: 0, byBlock: {} } });
+    return route.fulfill({ json: { compilations: posts ? 0 : 1, tokens: posts ? 0 : 22, budget: posts ? 0 : 100, omitted: 0, incomplete: 0, estimatedTokens: posts ? 0 : 22, tokenizerTokens: 0, unclassifiedTokens: 0, byBlock: {} } });
   });
   await page.getByTestId("management-tokens").click();
   const tokens = page.getByTestId("token-usage-panel");

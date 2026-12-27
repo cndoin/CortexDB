@@ -141,26 +141,20 @@ describe("the paths disagree, which is the point", () => {
     assert.ok(ids.includes("live_answer"), `hybrid should reach the answer; got ${ids.join(",") || "nothing"}`);
   });
 
-  it("auto picks the lexical plan here, and loses the answer -- measured, not hidden", () => {
-    // THIS IS A REAL LIMITATION AND IT IS ASSERTED RATHER THAN PAPERED OVER.
-    //
-    // The question is classified `entity`, whose plan is lexical + entity. Neither can cross a vocabulary gap,
-    // so `auto` returns nothing while `graph` finds the answer through the redirect. That is the documented cost
-    // of a deterministic classifier with no dense encoder: without embeddings, a question phrased entirely in
-    // the vocabulary of a SUPERSEDED fact cannot be routed to the graph path, because the classifier has no
-    // signal telling it the question is about a redirect.
-    //
-    // Recording it as a test means it cannot regress silently AND cannot be quietly claimed as solved: if a
-    // future change makes `auto` reach the answer, this test fails and the claim must be updated.
-    const auto = idsFor(undefined);
-    const graph = idsFor("graph");
+  it("auto recovers the live redirect terminal when its lexical plan has no factual hit", () => {
+    const { trace,plan } = service.routeQuery(QUESTION,{topK:5,now:NOW});
+    assert.ok(trace.ranked.some(hit=>hit.node.id==="live_answer"));
+    assert.ok(!trace.ranked.some(hit=>hit.node.id==="old_events"),"retired record cannot be emitted");
+    assert.ok(plan.paths.some(path=>path.path==="redirect"),"rescue must be observable");
+    assert.ok(plan.reasons.some(reason=>reason.includes("verified live replacement")));
+    assert.ok(trace.local && trace.local.nodes<=plan.nodeBudget);
+  });
 
-    assert.ok(graph.includes("live_answer"), "the premise: the graph path does reach the answer");
-    assert.equal(
-      auto.includes("live_answer"),
-      false,
-      `auto now reaches the redirect-only answer -- update the router limitation note; auto=${auto.join(",")}`,
-    );
+  it("does not silently widen a forced lexical path or latency constrained auto",()=>{
+    assert.ok(!idsFor("lexical").includes("live_answer"));
+    const {trace,plan}=service.routeQuery(QUESTION,{topK:5,now:NOW,latencyBudgetMs:1});
+    assert.ok(!trace.ranked.some(hit=>hit.node.id==="live_answer"));
+    assert.ok(!plan.paths.some(path=>path.path==="redirect"));
   });
 });
 

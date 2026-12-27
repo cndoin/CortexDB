@@ -297,7 +297,7 @@ cortexdb db-backup --db ./memory.db --keep 7 --max-age-ms 2592000000 --dry-run
 cortexdb db-backup --db ./memory.db --keep 7 --max-age-ms 2592000000
 ```
 
-The first command previews a new snapshot and the files that would be pruned. The second writes the snapshot before applying the count and age limits. This example keeps at most seven snapshots and removes backups older than 30 days while preserving the newest one.
+The first command previews a new snapshot and the files that would be pruned. The second writes and validates the snapshot, flushes its file and (on Linux) publication directory, then applies the count and age limits. Other hosts use atomic same-filesystem publication; power-loss persistence is not guaranteed on all filesystems. This example keeps at most seven snapshots and removes backups older than 30 days while preserving the newly verified one. Future-dated backup names are retained separately (for example after a clock correction), and symbolic links, malformed dates and paths replaced since enumeration are not pruned. The count limit may be exceeded when such files are retained.
 
 ## Synchronize encrypted snapshots
 
@@ -537,3 +537,11 @@ TypeScript accepts `client.manage("conflicts", { entities })` and Python accepts
 Use `entity_list` to fetch the project directory and its revision. Project administrators can submit `{"op":"entity_save","revision":0,"entities":[{"id":"edge-1","aliases":["gateway","网关"]}]}` on an empty project. For updates use the revision returned by the latest read. A stale revision fails, and saving an empty list clears the directory. Inspector offers preview, reload and a confirmed local save. Stored aliases exclude commas and line breaks. The directory is stored separately from memories, participates in text encryption and key rotation, and travels with full database backups. Transfer it separately for memory-only exports.
 
 The parser handles a limited set of explicit Chinese configuration statements, including timeout, latency, port, version, replica count, capacity and status. For example, `网关超时为1000毫秒` agrees with `Gateway timeout is 1 second` using the directory above. Version components remain distinct even when their decimal interpretations agree. Review unparsed entries before drawing conclusions.
+
+### Strict current-memory correction
+
+Ordinary `memory_write` / REST `POST /v1/write` retains historical replacement branches. A successful write therefore does not prove that every ID in `replaces` was superseded. New receipts report each requested ID in `replacement_outcomes` as `superseded` (validity or record changed), `historical_link` (a version relation was added without closing the record), or `not_found` (no target was found). Historical receipts before this field was introduced remain readable without the field.
+
+For an atomic correction of **current open memories**, specify `strict_replaces: true` with nonempty distinct predecessor IDs. Within the write transaction the service checks every predecessor and rejects the entire write if a target is absent, archived, already invalidated, future-dated, or already has bounded validity (including a scheduled successor). The new successor must be open, current, recorded now, begin strictly after every predecessor, and use a new ID. Existing guardrail and memory-type protections remain in force. A second correction racing for the same target fails instead of silently creating another competing current version. Reuse the same idempotency key only for the same request, including strict mode; changing strict mode changes the request fingerprint.
+
+Both TypeScript `write({content, replaces, strict_replaces: true, requestId})` and Python `write(content, replaces=ids, strict_replaces=True, request_id=key)` verify that the response names all requested predecessors as superseded. Use an updated CortexDB server. A missing or contradictory strict receipt is an **unknown outcome**, not proof that nothing was written: older servers can ignore an unfamiliar field, so inspect history and server version before attempting another write.

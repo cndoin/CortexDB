@@ -164,8 +164,21 @@ test("live policies can be created, edited, verified and disabled", async ({ pag
   await page.getByRole("button", { name: "Save policy" }).click();
   await expect(row).toContainText("green label");
   expect(await verdict("Please APPROVE[DEMO]")).toBe("PASS");
+  const missing = await request.post("/api/verify", { data: { action: "Please print the green label" } });
+  expect(missing.ok()).toBeTruthy();
+  const missingResult = await missing.json();
+  expect(missingResult.verdict).toBe("UNDECIDED");
+  expect(missingResult.interpretation).toContain("Missing scope information");
+  expect(missingResult.notices.join(" ")).toContain("request did not name one");
   expect(await verdict("Please print the green label", "publishing")).toBe("REQUIRE_CONFIRMATION");
   expect(await verdict("Please print the green label", "example")).toBe("PASS");
+  await page.getByTestId("tab-verify").click();
+  await page.getByTestId("verify-input").fill("Please print the green label");
+  await page.getByTestId("verify-run").click();
+  await expect(page.getByTestId("verify-verdict")).toHaveText("UNDECIDED");
+  await expect(page.getByTestId("verify-result")).toContainText("missing scope or non-match");
+  await page.getByTestId("tab-management").click();
+  await page.getByTestId("management-policies").click();
 
   await row.getByRole("button", { name: "Disable", exact: true }).click();
   await row.getByRole("button", { name: "Confirm disable" }).click();
@@ -242,10 +255,10 @@ test("reports persistent tokens and budget from two actual context compilations"
   await page.getByTestId("tab-management").click();
   await page.getByTestId("management-tokens").click();
   const usage = page.getByTestId("token-usage-panel");
-  await expect(usage.getByText("Successful compilations", { exact: true }).locator("..")).toContainText("2");
+  await expect(usage.getByText("Completed compilations", { exact: true }).locator("..")).toContainText("2");
   await expect(usage.getByText("Context tokens", { exact: true }).locator("..")).toContainText(String(tokens));
   await expect(usage.getByText("Total token budget", { exact: true }).locator("..")).toContainText(String(budget));
   await usage.getByRole("button", { name: "Reset usage", exact: true }).click();
   await usage.getByRole("button", { name: "Confirm reset usage" }).click();
-  await expect(usage.getByText("Successful compilations", { exact: true }).locator("..")).toContainText("0");
+  await expect(usage.getByText("Completed compilations", { exact: true }).locator("..")).toContainText("0");
 });

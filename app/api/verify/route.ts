@@ -6,7 +6,7 @@ import {
 } from "../../../src/engine/guardrails.js";
 import { getService } from "@/app/lib/service";
 import { MANAGED_POLICY_TOPIC } from "@/src/engine/managed-policy";
-import { rulesFromMemories, scopeMatches, type PolicyRequest } from "@/src/engine/policy";
+import { evaluatePolicy, rulesFromMemories, type PolicyRule, type PolicyRequest } from "@/src/engine/policy";
 
 /**
  * Verify a proposed action against the guardrail library.
@@ -50,18 +50,22 @@ export async function POST(request: Request) {
     }
     scopeInput[field] = value.trim();
   }
-  const library = activeManagedPolicies();
-  const managed = library.filter((rule) =>
-    scopeMatches(rule.scope, scopeInput).matches &&
-    (!rule.appliesTo?.length || rule.appliesTo.includes(scopeInput.principal ?? "")));
-  const rules = [...BUILTIN_GUARDRAILS, ...library];
-  const result = verifyAction(action, [...BUILTIN_GUARDRAILS, ...managed]);
-  const confirmations = new Set(managed.filter((rule) => rule.effect === "confirm").map((rule) => rule.id));
-  const verdict = result.verdict !== "BLOCKED" && result.violations.some(({ ruleId }) => confirmations.has(ruleId))
-    ? "REQUIRE_CONFIRMATION"
-    : result.verdict !== "BLOCKED" && managed.some((rule) => !rule.antiPattern && !rule.requiredPattern)
-      ? "UNDECIDED"
-      : result.verdict;
+  const library = activeManagedPolicies(scopeInput.now);
+  // Use the same decision procedure as the core. In particular, omitted scope
+  // is not a known mismatch if a policy could prevent the proposed action.
+  // Map built-in advisory rules to warn so core verdicts preserve their meaning.
+  const builtins: PolicyRule[] = BUILTIN_GUARDRAILS.map(rule => ({
+    ...rule, effect: rule.severity === "block" ? "block" : "warn",
+  }));
+  const rules = [...builtins, ...library];
+  const decision = evaluatePolicy(scopeInput, rules);
+  const applicableIds = new Set(decision.applicable.map(rule => rule.id));
+  // Keep the Inspector's detailed pattern evidence and advisory presentation.
+  // The authoritative policy decision, not this presentation, sets permission.
+  const result = verifyAction(action, rules.filter(rule => applicableIds.has(rule.id)));
+  const verdict = decision.verdict === "DENY" ? "BLOCKED"
+    : decision.verdict === "ALLOW" ? (result.verdict === "WARN" ? "WARN" : "PASS")
+      : decision.verdict;
 
   return NextResponse.json({
     verdict,
@@ -72,7 +76,7 @@ export async function POST(request: Request) {
         : verdict === "REQUIRE_CONFIRMATION"
           ? "A policy requires human confirmation before running this action."
           : verdict === "UNDECIDED"
-            ? "A stored policy is invalid. Review it in Management before proceeding."
+            ? decision.summary
           : verdict === "WARN"
             ? "A warning rule matched. Review the highlighted rules before running this action."
             : result.enforced
@@ -80,9 +84,9 @@ export async function POST(request: Request) {
           : "No rule could be enforced mechanically, so nothing was checked.",
     action: result.action,
     violations: result.violations,
-    notices: result.notices,
+    notices: [...result.notices, ...decision.skipped.map(rule => `${rule.id}: ${rule.reason}`)],
     evaluated: result.evaluated,
-    skippedScopedRules: library.length - managed.length,
+    skippedScopedRules: decision.skipped.length,
     // The full rule library, so the panel can show what IS enforced rather than only what
     // fired. A user who cannot see the rules cannot tell a pass from a gap.
     rules: rules.map((rule: GuardrailRule) => ({
@@ -98,12 +102,12 @@ export async function POST(request: Request) {
   });
 }
 
-function activeManagedPolicies() {
+function activeManagedPolicies(reference = Date.now()) {
   const builtinIds = new Set(BUILTIN_GUARDRAILS.map(({ id }) => id));
   const stored = getService().allNodesAsNodes().filter((node) =>
     !builtinIds.has(node.id) && node.is_guardrail && node.topic === MANAGED_POLICY_TOPIC,
   );
-  return rulesFromMemories(stored, Date.now());
+  return rulesFromMemories(stored, reference);
 }
 
 /** The rule library, for a GET so the panel can render before anything is submitted. */

@@ -195,6 +195,13 @@ describe("the SDK against a real server", () => {
     assert.deepEqual((await client.search("synthetic keyed SDK fact", { topic: payload.topic })).ranked.map(row => row.id), [first.id]);
   });
 
+  it("keeps strict predecessor conflicts as MCP tool refusals, not ambiguous transport failures", async () => {
+    const before = await client.manage("stats");
+    await assert.rejects(client.write({ content:"Synthetic correction", strict_replaces:true, replaces:["missing-predecessor"] }),
+      (error: unknown) => error instanceof ToolError && /predecessor not found/.test(error.message));
+    assert.deepEqual(await client.manage("stats"), before);
+  });
+
   it("finds what it wrote", async () => {
     const result = await client.search("billing timeout", { topK: 5 });
     assert.ok(
@@ -387,4 +394,81 @@ describe("error taxonomy", () => {
   it("requires a transport or a url", () => {
     assert.throws(() => new CortexClient({}), /transport or a url is required/);
   });
+});
+
+it("failed MCP acknowledgement closes the allocated session before reinitialization", async () => {
+  const {createServer}=await import("node:http");
+  const released:string[]=[];
+  const initialSessions:(string|undefined)[]=[];
+  let handshakes=0;
+  const server=createServer(async(req,res)=>{
+    const session=req.headers["mcp-session-id"] as string|undefined;
+    if(req.method==="DELETE"){
+      if(session) released.push(session);
+      res.writeHead(204).end();
+      return;
+    }
+    const chunks:Buffer[]=[];
+    for await(const chunk of req)chunks.push(Buffer.from(chunk));
+    const packet=JSON.parse(Buffer.concat(chunks).toString());
+    if(packet.method==="initialize"){
+      initialSessions.push(session);
+      ++handshakes;
+      res.setHeader("mcp-session-id",`fixture-${handshakes}`);
+      res.setHeader("content-type","application/json");
+      res.end(JSON.stringify({jsonrpc:"2.0",id:packet.id,result:{serverInfo:{name:"fixture",version:"1"}}}));
+      return;
+    }
+    if(packet.method==="notifications/initialized") {
+      res.writeHead(handshakes===1?403:202).end();
+      return;
+    }
+    res.writeHead(500).end();
+  });
+  await listenHttp(server,"127.0.0.1",0);
+  const address=server.address();
+  assert.ok(address&&typeof address!=="string");
+  const client=new CortexClient({url:`http://127.0.0.1:${address.port}/mcp`});
+  try{
+    await assert.rejects(client.initialize(),/403.*notification/);
+    assert.equal(client.info,null);
+    assert.deepEqual(released,["fixture-1"]);
+    assert.deepEqual(await client.initialize(),{name:"fixture",version:"1"});
+    assert.deepEqual(initialSessions,[undefined,undefined]);
+    await client.close();
+    assert.deepEqual(released,["fixture-1","fixture-2"]);
+  }finally{
+    await client.close();
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+it("HTTP client validates configuration and rejects non-finite wire input before sending it", async () => {
+  for (const timeoutMs of [0, -1, NaN, Infinity, 2_147_483_648]) {
+    assert.throws(()=>new CortexClient({url:"http://127.0.0.1:1/mcp",timeoutMs}),ProtocolError);
+  }
+  for (const url of ["file:///tmp/example","http://user:password@localhost/","not a URL","http://localhost/#x"]) {
+    assert.throws(()=>new CortexClient({url}),ProtocolError);
+  }
+  const {createServer}=await import("node:http");
+  let toolCalls=0;
+  const server=createServer(async(req,res)=>{
+    const chunks:Buffer[]=[];for await(const chunk of req) chunks.push(Buffer.from(chunk));
+    const packet=JSON.parse(Buffer.concat(chunks).toString());
+    if(packet.method==="initialize"){
+      res.setHeader("content-type","application/json");
+      res.end(JSON.stringify({jsonrpc:"2.0",id:packet.id,result:{serverInfo:{name:"fixture",version:"1"}}}));
+    } else if(packet.method==="notifications/initialized") res.writeHead(202).end();
+    else { toolCalls++;res.writeHead(500).end(); }
+  });
+  await listenHttp(server,"127.0.0.1",0);
+  const address=server.address();assert.ok(address&&typeof address!=="string");
+  const client=new CortexClient({url:`http://127.0.0.1:${address.port}/mcp`});
+  try {
+    await assert.rejects(client.link("a","b","SUPPORTS",{weight:NaN}),/finite JSON.*no request sent/);
+    assert.equal(toolCalls,0);
+  } finally {
+    await client.close();server.close();server.closeAllConnections();
+  }
 });

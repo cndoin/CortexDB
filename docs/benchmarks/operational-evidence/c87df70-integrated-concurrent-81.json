@@ -1,0 +1,20 @@
+{
+  "seed_unique": 81,
+  "seed_attempts": 162,
+  "correction_unique": 81,
+  "correction_attempts": 162,
+  "exact_post_restart_receipts": 81,
+  "historical_and_current_reads": 810,
+  "key_conflicts_rejected": 20,
+  "sqlite_quick_check": "ok",
+  "stats": {
+    "nodes": 162,
+    "live": 81,
+    "invalidated": 81,
+    "edges": 81,
+    "commits": 162
+  },
+  "latency_ms_seed_p50": 13.44,
+  "latency_ms_seed_p95": 47.791,
+  "elapsed_seconds": 4.36
+}

@@ -26,6 +26,7 @@
  */
 
 import { listenHttp } from "./listen.js";
+import { isLoopbackHost, requestOriginAllowed } from "./request-origin.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 
@@ -39,6 +40,7 @@ import { CORE_TOOLS } from "./tools.js";
 import type { TenantAccess } from "./tenancy.js";
 import type { HandlerContext } from "./handlers.js";
 import { prepareTokenizer } from "../engine/local-tokenizer.js";
+import { StrictReplacementConflict, CandidateDecisionConflict } from "../storage/operation-errors.js";
 
 /** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
 export const REST_ROUTES = [
@@ -90,8 +92,14 @@ export function openApiDocument(options: { version?: string } = {}): Record<stri
               // point of generating the document from the route table is that the two cannot disagree.
               "400": { description: "The request body or its fields were invalid" },
               "401": { description: "A bearer token is required and was missing or wrong" },
+              "403": { description: "Request origin or project access was denied" },
               "404": { description: "No route matches this path and method combination" },
               "405": { description: "The path exists but not for this method" },
+              ...(route.tool === "memory_write" ? {
+                "409": { description: "Strict correction predecessor is no longer eligible; refresh current memory before deciding whether to retry. No correction was committed." },
+              } : route.tool === "memory_manage" ? {
+                "409": { description: "The candidate already has the opposite final review decision; refresh its state. No new decision was committed." },
+              } : {}),
               "413": { description: "The request body exceeded maxBodyBytes" },
               "429": {
                 description:
@@ -237,11 +245,7 @@ export interface RunningRestServer {
   close(): Promise<void>;
 }
 
-const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
-function isLoopback(host: string): boolean {
-  return LOOPBACK.has(host) || host.startsWith("127.");
-}
 
 /** Read a body with a hard ceiling, so a large upload cannot exhaust memory before it is rejected. */
 async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
@@ -267,12 +271,17 @@ async function readBody(req: IncomingMessage, maxBytes: number): Promise<string>
  * status should have been 400. A handler's validation message is the most useful thing the caller can receive, and
  * turning it into an opaque 500 both hides it and tells the caller to retry instead of fixing their request.
  *
- * The handlers validate their own input with plain `throw new Error(...)` -- there is no error class to test against,
- * so the classification has to be a heuristic. It is deliberately narrow: only a message that NAMES a field or
+ * Legacy handler field validation still uses plain `throw new Error(...)`, while domain state conflicts are typed.
+ * The compatibility heuristic is deliberately narrow: only a message that NAMES a field or
  * states a requirement becomes a 400. Anything else stays a 500, because guessing "client error" for a real crash
  * would hide a bug from the caller and from the logs.
  */
 function clientErrorStatus(error: Error): number | undefined {
+  // A strict replacement is an atomic compare-and-correct operation. A stale,
+  // missing, archived or otherwise ineligible predecessor is a state conflict,
+  // not a server outage. Use the domain type, never a substring of the message:
+  // unexpected receipt/SQLite failures must remain opaque server errors.
+  if (error instanceof StrictReplacementConflict || error instanceof CandidateDecisionConflict) return 409;
   const explicit = (error as { statusCode?: number }).statusCode;
   if (typeof explicit === "number") return explicit;
 
@@ -336,7 +345,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
   if (options.tenancy && (options.token !== undefined || options.webhooks !== undefined || options.context !== undefined)) {
     throw new Error("Scoped REST cannot use a shared bearer token, context or webhook dispatcher");
   }
-  if (!isLoopback(host) && !options.token && !options.tenancy) {
+  if (!isLoopbackHost(host) && !options.token && !options.tenancy) {
     throw new Error(
       `refusing to bind ${host} without a token: this API can write to the store, and a shared memory database ` +
         `reachable from the network without authentication is a write target. Set CORTEXDB_HTTP_TOKEN, or bind ` +
@@ -376,6 +385,10 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
   });
 
   async function route(req: IncomingMessage, res: ServerResponse, signal: AbortSignal): Promise<void> {
+    if (!requestOriginAllowed(req, host)) {
+      send(res, 403, { error: "Request origin is not allowed" });
+      return;
+    }
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
 
     // ------------------------------------------------------------------ version negotiation
@@ -521,6 +534,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     // The SAME input guard the MCP path uses. A REST client sending `null` gets the same clear refusal rather than
     // a TypeError from a property read, which is the defect `normaliseInput` exists to prevent.
     const input = normaliseInput(parsed);
+    let writeReplayed = false;
     const invoke = async () => {
       const now = options.clock?.() ?? options.context?.now ?? Date.now();
       const context: HandlerContext = grant
@@ -531,7 +545,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       }
       signal.throwIfAborted();
       if (grant || options.clock !== undefined) context.service.pinClock(context.now);
-      return handler(input, { ...context, signal, serializeResult: (result) => JSON.stringify({ result }), allowSearchWorker: true });
+      return handler(input, { ...context, signal, serializeResult: (result) => JSON.stringify({ result }), allowSearchWorker: true, onWriteReplay: () => { writeReplayed = true; } });
     };
     const outcome = await queue.run(signal, async () => grant
       ? await options.tenancy!.runTool(grant, "rest", match.tool!, input, invoke)
@@ -556,6 +570,9 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
       const rolledBack = match.tool === "memory_manage" && (input as { op?: string }).op === "rollback";
       const isWrite = match.tool === "memory_write";
       if (!isWrite && !rolledBack) return;
+      // The ledger created no new commit for an idempotent retry. Replaying
+      // old memory content to a newly registered webhook is also incorrect.
+      if (isWrite && writeReplayed) return;
       const body = outcome.result as { commit?: { id: number }; content?: string; undone?: number };
       if (rolledBack && !body.undone) return;
       const id = isWrite ? body.commit?.id : Number(input.commit_id);

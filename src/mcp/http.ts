@@ -20,6 +20,7 @@
  */
 
 import { listenHttp } from "./listen.js";
+import { isLoopbackHost, requestOriginAllowed } from "./request-origin.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, timingSafeEqual, randomBytes } from "node:crypto";
 
@@ -48,6 +49,10 @@ export interface HttpTransportOptions {
   maxBodyBytes?: number;
   rateLimit?: RateLimitOptions;
   modernServer?: ModernServerFactory;
+  /** Bound legacy stateful sessions, including unacknowledged initializations. */
+  maxSessions?: number;
+  /** Inactive stateful sessions may be reclaimed on subsequent requests. */
+  idleSessionMs?: number;
 }
 
 export interface RunningHttpTransport {
@@ -61,11 +66,7 @@ export interface RunningHttpTransport {
   close(): Promise<void>;
 }
 
-const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
-function isLoopback(host: string): boolean {
-  return LOOPBACK.has(host);
-}
 
 /**
  * Start the HTTP transport.
@@ -92,10 +93,16 @@ export async function startHttpTransport(
   const host = options.host ?? "127.0.0.1";
   const path = options.path ?? "/mcp";
   const maxBody = options.maxBodyBytes ?? 1024 * 1024;
+  const maxSessions = options.maxSessions ?? 256;
+  const idleSessionMs = options.idleSessionMs ?? 30 * 60 * 1000;
+  if (!Number.isSafeInteger(maxSessions) || maxSessions < 1 ||
+      !Number.isSafeInteger(idleSessionMs) || idleSessionMs < 1) {
+    throw new Error("maxSessions and idleSessionMs must be positive integers");
+  }
 
   const token = options.token;
   if (options.tenancy && token !== undefined) throw new Error("Scoped MCP cannot use a shared bearer token");
-  if (!isLoopback(host) && !token && !options.tenancy) {
+  if (!isLoopbackHost(host) && !token && !options.tenancy) {
     throw new Error(
       `refusing to bind ${host} without a token: this transport can write to the store, and a shared memory ` +
         `database reachable from the network without authentication is a write target. Set CORTEXDB_HTTP_TOKEN, ` +
@@ -109,8 +116,27 @@ export async function startHttpTransport(
   const limiter = new RateLimiter(options.rateLimit);
   const legacyLimitKey = token === undefined ? "anonymous" : createHash("sha256").update(token).digest("hex");
 
-  // Session id -> transport. Bounded by the number of live clients, and cleaned up on close.
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; grant?: ProjectGrant }>();
+  type Session = {
+    transport: StreamableHTTPServerTransport; grant?: ProjectGrant;
+    active: number; lastActivity: number;
+  };
+  // Bound state even if a client loses its initialize acknowledgement and
+  // never sends DELETE. Active streams are never expired as idle.
+  const sessions = new Map<string, Session>();
+  let pendingInitializations = 0;
+  function trackSession(entry: Session, res: ServerResponse): void {
+    entry.active++;
+    const settled = () => {
+      res.off("finish", settled);
+      res.off("close", settled);
+      entry.active--;
+      entry.lastActivity = Date.now();
+    };
+    // An SSE transport may return after creating its stream while the
+    // response continues. Track socket lifetime, not the handler promise.
+    res.once("finish", settled);
+    res.once("close", settled);
+  }
   const modern = options.modernServer && modernHttp(options.modernServer, host, maxBody);
 
   const httpServer = createServer((req, res) => {
@@ -121,6 +147,13 @@ export async function startHttpTransport(
   });
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // MCP results and even error responses can reveal the state of a local
+    // agent's memory; intermediaries must not reuse them.
+    res.setHeader("cache-control", "no-store");
+    if (!requestOriginAllowed(req, host)) {
+      res.writeHead(403, { "cache-control": "no-store" }).end();
+      return;
+    }
     // The endpoint path is checked before anything else so a scanner finds a 404 rather than a protocol error
     // that confirms what is running here.
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -225,6 +258,13 @@ export async function startHttpTransport(
       );
       return;
     }
+    const now = Date.now();
+    for (const [id, entry] of sessions) {
+      if (entry.active === 0 && now - entry.lastActivity >= idleSessionMs) {
+        sessions.delete(id);
+        void entry.transport.close().catch(() => undefined);
+      }
+    }
     const sessionId = req.headers["mcp-session-id"];
     const key = typeof sessionId === "string" ? sessionId : undefined;
     const session = key === undefined ? undefined : sessions.get(key);
@@ -232,27 +272,49 @@ export async function startHttpTransport(
       res.writeHead(404).end();
       return;
     }
-    let transport = session?.transport;
-    if (!transport) {
-      const created = new StreamableHTTPServerTransport({
-        sessionIdGenerator: () => randomBytes(16).toString("hex"),
-        enableJsonResponse: true,
-        onsessioninitialized: (id) => {
-          sessions.set(id, { transport: created, grant });
-        },
-        onsessionclosed: (id) => { sessions.delete(id); },
-      });
-      created.onclose = () => {
-        // Cleanup on the transport's own close, so a dropped session cannot leak an entry.
-        const id = created.sessionId;
-        if (id !== undefined) sessions.delete(id);
-      };
-      // One Server per session, because a Server can only ever be connected to one transport.
-      await serverFactory(grant).connect(created);
-      transport = created;
+    if (session) {
+      trackSession(session, res);
+      await session.transport.handleRequest(req, res, body);
+      return;
     }
 
-    await transport.handleRequest(req, res, body);
+    // Reserve capacity before factory.connect can await. An uninitialized
+    // transport is never retained, even for malformed or unsupported requests.
+    if (sessions.size + pendingInitializations >= maxSessions) {
+      res.writeHead(503, { "retry-after": "5", "content-type": "application/json" });
+      res.end(JSON.stringify({
+        jsonrpc: "2.0", error: { code: -32000, message: "MCP session capacity exhausted; close an old session or retry later" }, id: null,
+      }));
+      return;
+    }
+    pendingInitializations++;
+    let registered = false;
+    let entry: Session;
+    const created = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomBytes(16).toString("hex"),
+      enableJsonResponse: true,
+      onsessioninitialized: (id) => {
+        registered = true;
+        pendingInitializations--;
+        sessions.set(id, entry);
+      },
+      onsessionclosed: (id) => { sessions.delete(id); },
+    });
+    entry = { transport: created, grant, active: 0, lastActivity: now };
+    trackSession(entry, res);
+    created.onclose = () => {
+      const id = created.sessionId;
+      if (id !== undefined) sessions.delete(id);
+    };
+    try {
+      await serverFactory(grant).connect(created);
+      await created.handleRequest(req, res, body);
+    } finally {
+      if (!registered) {
+        pendingInitializations--;
+        await created.close().catch(() => undefined);
+      }
+    }
   }
 
   const actualPort = await listenHttp(httpServer, host, options.port ?? 0);
@@ -351,9 +413,20 @@ export function httpOptionsFromEnv(
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`CORTEXDB_HTTP_PORT must be a port number, got ${JSON.stringify(env.CORTEXDB_HTTP_PORT)}`);
   }
+  function optionalPositive(name: string): number | undefined {
+    if (env[name] === undefined) return undefined;
+    const raw = env[name]!.trim();
+    const value = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+    if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
+    return value;
+  }
+  const maxSessions = optionalPositive("CORTEXDB_HTTP_MAX_SESSIONS");
+  const idleSessionMs = optionalPositive("CORTEXDB_HTTP_IDLE_SESSION_MS");
   return {
     port,
     host: env.CORTEXDB_HTTP_HOST ?? "127.0.0.1",
+    ...(maxSessions === undefined ? {} : { maxSessions }),
+    ...(idleSessionMs === undefined ? {} : { idleSessionMs }),
     rateLimit: rateLimitFromEnv(env),
     ...(env.CORTEXDB_HTTP_TOKEN === undefined ? {} : { token: env.CORTEXDB_HTTP_TOKEN }),
     ...(env.CORTEXDB_HTTP_PATH === undefined ? {} : { path: env.CORTEXDB_HTTP_PATH }),

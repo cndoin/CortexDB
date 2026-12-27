@@ -72,8 +72,13 @@ try {
 The SDK forwards this key as `request_id` (the wire-name alias remains accepted),
 does not retry automatically, and rejects malformed write receipts with a
 `ProtocolError`. Neither a protocol failure nor a transport failure establishes
-that the write was never committed; use the saved key for an exact replay.
-A conflicting operation with that key is rejected. MCP writes are recorded as
+that the write was never committed; use the saved key to replay the original
+sanitized storage operation and receipt. A conflicting sanitized operation with
+that key is rejected. Two inputs that differ only in fragments removed by
+sensitive-data redaction may have the same persisted fingerprint; raw secrets and
+their fingerprints are not retained for comparison. Generate a new key for each
+intentional write, even if its sanitized text is identical. A retry after a
+screening-policy change may conflict rather than create a duplicate. MCP writes are recorded as
 `AI_INFERRED`; a client-supplied source cannot assign itself `USER_STATED`
 authority. For checks, `client.verify(action)` returns a decision such as
 `DENY` (the built-in force-push rule), not a boolean and not an executed action.

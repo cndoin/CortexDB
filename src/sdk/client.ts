@@ -71,6 +71,7 @@ export interface WriteResult {
   memory_type: string;
   /** Facts this write superseded, if `replaces` was used. */
   superseded: string[];
+  replacement_outcomes?: {id:string;status:"superseded"|"historical_link"|"not_found"}[];
   source: SourceAuthority;
   commit: { id: number; hash: string };
 }
@@ -239,10 +240,23 @@ export class HttpTransport implements Transport {
     private readonly timeoutMs = 30_000,
     private readonly scopeHeaders: Readonly<Record<string, string>> = {},
     private readonly signal?: AbortSignal,
-  ) {}
+  ) {
+    // Node timers clamp an invalid or overflowing timeout to ~1ms. Catch a
+    // configuration error before it masquerades as an unreachable server.
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
+      throw new ProtocolError("timeoutMs must be a positive integer no greater than 2147483647");
+    }
+    let url: URL;
+    try { url = new URL(endpoint); }
+    catch { throw new ProtocolError("endpoint must be an HTTP(S) URL"); }
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.hash) {
+      throw new ProtocolError("endpoint must be an HTTP(S) URL without credentials or fragment");
+    }
+  }
 
   async request(method: string, params: unknown): Promise<unknown> {
     const id = this.nextId++;
+    const encoded = encodeRequest({ jsonrpc: "2.0", id, method, params });
     const controller = new AbortController();
     // A timeout is not a nicety: without one, a server that accepts a connection and never answers
     // leaves the caller waiting forever with no diagnostic, which is indistinguishable from a hang
@@ -260,13 +274,11 @@ export class HttpTransport implements Transport {
           ...(this.token === undefined ? {} : { authorization: `Bearer ${this.token}` }),
           ...(this.sessionId === undefined ? {} : { "mcp-session-id": this.sessionId }),
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+        body: encoded,
         signal: this.signal ? AbortSignal.any([controller.signal, this.signal]) : controller.signal,
       });
 
-      const assigned = response.headers.get("mcp-session-id");
-      if (assigned !== null) this.sessionId = assigned;
-
+      if (!response.ok) await response.body?.cancel().catch(() => undefined);
       if (response.status === 401) {
         throw new TransportError(
           "the server refused the bearer token. Set CORTEXDB_HTTP_TOKEN on both sides, or omit it on a loopback bind.",
@@ -274,6 +286,17 @@ export class HttpTransport implements Transport {
       }
       if (!response.ok) {
         throw new TransportError(`HTTP ${response.status} ${response.statusText}`);
+      }
+
+      // Only initialization may establish a session. A late or malformed
+      // ordinary response cannot replace a session the client already owns.
+      const assigned = response.headers.get("mcp-session-id");
+      if (assigned !== null) {
+        if (method === "initialize" && this.sessionId === undefined) this.sessionId = assigned;
+        else if (assigned !== this.sessionId) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new ProtocolError("response tried to change the active MCP session");
+        }
       }
 
       let body: unknown;
@@ -340,29 +363,30 @@ export class HttpTransport implements Transport {
    * JSON-RPC result would not, because there is not one.
    */
   async notify(method: string, params: unknown): Promise<void> {
-    const response = await fetch(this.endpoint, {
-      method: "POST",
-      redirect: "error",
-      headers: {
-        ...this.scopeHeaders,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        ...(this.token === undefined ? {} : { authorization: `Bearer ${this.token}` }),
-        ...(this.sessionId === undefined ? {} : { "mcp-session-id": this.sessionId }),
-      },
-      signal: this.signal
-        ? AbortSignal.any([this.signal, AbortSignal.timeout(this.timeoutMs)])
-        : AbortSignal.timeout(this.timeoutMs),
-      body: JSON.stringify({ jsonrpc: "2.0", method, params }),
-    }).catch(() => null);
-    if (this.signal?.aborted) throw new TransportError("request cancelled");
-
-    // A rejected notification is not fatal: the session is already established, and the spec makes this
-    // notification optional in practice. Swallowing it here is honest -- the alternative is failing a
-    // successful handshake over an acknowledgement.
-    if (response !== null && !response.ok && response.status !== 202) {
-      // Read and discard the body so the socket is released.
-      await response.text().catch(() => undefined);
+    const encoded = encodeRequest({ jsonrpc: "2.0", method, params });
+    try {
+      const response = await fetch(this.endpoint, {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          ...this.scopeHeaders,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          ...(this.token === undefined ? {} : { authorization: `Bearer ${this.token}` }),
+          ...(this.sessionId === undefined ? {} : { "mcp-session-id": this.sessionId }),
+        },
+        signal: this.signal
+          ? AbortSignal.any([this.signal, AbortSignal.timeout(this.timeoutMs)])
+          : AbortSignal.timeout(this.timeoutMs),
+        body: encoded,
+      });
+      await response.body?.cancel().catch(() => undefined);
+      if (!response.ok) throw new TransportError(`HTTP ${response.status} sending MCP notification`);
+      if (this.signal?.aborted) throw new TransportError("request cancelled");
+    } catch (error) {
+      if (error instanceof CortexError) throw error;
+      if (this.signal?.aborted) throw new TransportError("request cancelled", error);
+      throw new TransportError("MCP notification did not complete", error);
     }
   }
 
@@ -414,6 +438,8 @@ export class CortexClient {
   private readonly transport: Transport;
   private handshake?: Promise<{ name: string; version: string }>;
   private closing?: Promise<void>;
+  /** Calls admitted before close must settle before their transport is released. */
+  private readonly activeCalls = new Set<Promise<unknown>>();
   private serverInfo: { name: string; version: string } | null = null;
 
   constructor(options: ClientOptions) {
@@ -459,22 +485,28 @@ export class CortexClient {
   }
 
   private async negotiate(): Promise<{ name: string; version: string }> {
-    const result = (await this.transport.request("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "cortexdb-sdk", version: "0.1.0" },
-    })) as { serverInfo?: { name?: string; version?: string } };
-
-    const info = {
-      name: result?.serverInfo?.name ?? "cortexdb",
-      version: result?.serverInfo?.version ?? "unknown",
-    };
-
-    // Through `notify`, not `request`: a notification has no response, and awaiting one stalls for the full
-    // timeout before the first real call.
-    await this.transport.notify("notifications/initialized", {});
-    this.serverInfo = info;
-    return this.serverInfo;
+    try {
+      const result = await this.transport.request("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "cortexdb-sdk", version: "0.1.0" },
+      }) as { serverInfo?: { name?: string; version?: string } } | null;
+      if (!result || typeof result !== "object" ||
+          typeof result.serverInfo?.name !== "string" || !result.serverInfo.name ||
+          typeof result.serverInfo.version !== "string" || !result.serverInfo.version) {
+        throw new ProtocolError("malformed MCP initialization response");
+      }
+      const info = { name: result.serverInfo.name, version: result.serverInfo.version };
+      await this.transport.notify("notifications/initialized", {});
+      this.serverInfo = info;
+      return info;
+    } catch (error) {
+      // A server may have allocated a session before sending a bad response,
+      // or before rejecting the initialized notification. Release it before
+      // another initialize attempt; never mask the original error.
+      await this.transport.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   /**
@@ -485,6 +517,19 @@ export class CortexClient {
    * successful result carrying an error string -- otherwise `try/catch` silently stops working.
    */
   private async call(name: string, args: Record<string, unknown>): Promise<unknown> {
+    // A call made while close is in progress belongs to a fresh session; it
+    // is not admitted to the old session's drain set (which would deadlock).
+    if (this.closing) await this.closing;
+    const pending = this.callAdmitted(name, args);
+    this.activeCalls.add(pending);
+    try {
+      return await pending;
+    } finally {
+      this.activeCalls.delete(pending);
+    }
+  }
+
+  private async callAdmitted(name: string, args: Record<string, unknown>): Promise<unknown> {
     await this.initialize();
 
     const wire = await this.transport.request("tools/call", { name, arguments: args });
@@ -594,11 +639,20 @@ export class CortexClient {
       valid_from?: string;
       valid_to?: string;
       replaces?: string[];
+      /** Atomically reject if every target cannot be currently corrected (requires updated server). */
+      strict_replaces?: boolean;
     },
   ): Promise<WriteResult> {
     const { guardrail, requestId, request_id, ...args } = input;
     if (requestId !== undefined && request_id !== undefined && requestId !== request_id) {
       throw new ProtocolError("requestId and request_id must agree");
+    }
+    if (input.strict_replaces !== undefined && typeof input.strict_replaces !== "boolean") {
+      throw new ProtocolError("strict_replaces must be a boolean");
+    }
+    if (input.strict_replaces && (!input.replaces?.length || new Set(input.replaces).size !== input.replaces.length ||
+        input.replaces.some(id=>typeof id !== "string" || !id.trim()))) {
+      throw new ProtocolError("strict_replaces requires distinct nonempty replacement IDs");
     }
     const key = requestId ?? request_id;
     const result = await this.call("memory_write", {
@@ -609,6 +663,13 @@ export class CortexClient {
     // A write may have committed despite a damaged response. Do not present
     // missing or malformed receipts as success (or as a definite rejection).
     if (!isWriteResult(result)) throw new ProtocolError("malformed write receipt; write outcome is unknown");
+    if (input.strict_replaces && (!result.replacement_outcomes ||
+        result.replacement_outcomes.length !== input.replaces!.length ||
+        result.superseded.length !== input.replaces!.length ||
+        !input.replaces!.every((id,i)=>result.replacement_outcomes![i].id===id &&
+          result.replacement_outcomes![i].status==="superseded" && result.superseded[i]===id))) {
+      throw new ProtocolError("strict replacement receipt not confirmed; write outcome is unknown (verify server version and history)");
+    }
     return result;
   }
 
@@ -733,6 +794,9 @@ export class CortexClient {
   }
 
   private async release(): Promise<void> {
+    // Drain previously admitted calls, including writes whose acknowledgements
+    // would otherwise be interrupted by a DELETE on the same session.
+    await Promise.allSettled([...this.activeCalls]);
     await this.handshake?.catch(() => undefined);
     this.serverInfo = null;
     await this.transport.close();
@@ -747,9 +811,25 @@ function isWriteResult(value: unknown): value is WriteResult {
     && typeof receipt.valid_from === "string" && Number.isFinite(Date.parse(receipt.valid_from))
     && typeof receipt.memory_type === "string" && receipt.memory_type.length > 0
     && Array.isArray(receipt.superseded) && receipt.superseded.every((id) => typeof id === "string")
+    && (receipt.replacement_outcomes === undefined || (Array.isArray(receipt.replacement_outcomes) &&
+      receipt.replacement_outcomes.every(item=>item && typeof item.id === "string" &&
+        ["superseded","historical_link","not_found"].includes(item.status))))
     && (receipt.source === "USER_STATED" || receipt.source === "AI_INFERRED")
     && !!receipt.commit && Number.isSafeInteger(receipt.commit.id) && receipt.commit.id > 0
     && typeof receipt.commit.hash === "string" && receipt.commit.hash.length > 0;
+}
+
+/** JSON.stringify silently substitutes null for non-finite numbers. A
+ * malformed mutation must fail before fetch, not become a different request. */
+function encodeRequest(packet: object): string {
+  try {
+    return JSON.stringify(packet, (_key, value: unknown) => {
+      if (typeof value === "number" && !Number.isFinite(value)) throw new TypeError("non-finite number");
+      return value;
+    });
+  } catch {
+    throw new ProtocolError("request payload is not valid finite JSON; no request sent");
+  }
 }
 
 function safeParse(text: string): unknown {

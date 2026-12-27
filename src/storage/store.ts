@@ -38,13 +38,77 @@ export function ftsContent(content: string): string {
 /** The durable idempotency receipt has this shape since its first schema. */
 export function validWriteReceipt(value: string): boolean {
   try {
-    const receipt = JSON.parse(value) as { superseded?: unknown; edges?: unknown } | null;
-    return receipt !== null && typeof receipt === "object" && !Array.isArray(receipt)
-      && Array.isArray(receipt.superseded) && receipt.superseded.every((id) => typeof id === "string")
-      && typeof receipt.edges === "number" && Number.isSafeInteger(receipt.edges) && receipt.edges >= 0;
+    const receipt = JSON.parse(value) as { superseded?: unknown; edges?: unknown; replacement_outcomes?: unknown } | null;
+    if (receipt === null || typeof receipt !== "object" || Array.isArray(receipt)
+        || !Array.isArray(receipt.superseded) || !receipt.superseded.every(id => typeof id === "string")
+        || typeof receipt.edges !== "number" || !Number.isSafeInteger(receipt.edges) || receipt.edges < 0) return false;
+    // Older receipts intentionally omit this optional field. For new receipts,
+    // the superseded projection must match exactly, in order and multiplicity.
+    // Lenient replacement lists may contain repeated or unknown targets.
+    const outcomes = receipt.replacement_outcomes;
+    if (outcomes === undefined) return true;
+    if (!Array.isArray(outcomes) || !outcomes.every(item => item !== null && typeof item === "object"
+        && !Array.isArray(item) && typeof item.id === "string"
+        && ["superseded", "historical_link", "not_found"].includes(item.status))) return false;
+    const projection = outcomes.filter(item => item.status === "superseded").map(item => item.id);
+    const superseded = receipt.superseded;
+    return projection.length === superseded.length && projection.every((id, i) => id === superseded[i]);
   } catch {
     return false;
   }
+}
+
+/** Format-2 ledger invariants understood by the exact rollback implementation.
+ * Erasure tombstones intentionally retain no row identity/content. They are
+ * structurally healthy history but are irreversible, not valid undo images.
+ */
+export function validRollbackOperation(
+  op: string, kind: string, target: string, before: string | null, after: string | null,
+): boolean {
+  if (kind !== "node" && kind !== "edge") return false;
+  if (typeof target !== "string" || !target ||
+      (kind === "edge" && (!/^\d+$/.test(target) || !Number.isSafeInteger(Number(target)) || Number(target) <= 0))) return false;
+  if (op !== "insert" && op !== "update" && !(op === "invalidate" && kind === "node")) return false;
+  function image(value: string | null): boolean {
+    if (typeof value !== "string") return false;
+    if (kind === "node" && value === '{"erased":true}') return true;
+    try {
+      const row = JSON.parse(value);
+      if (row === null || typeof row !== "object" || Array.isArray(row)) return false;
+      if (kind === "edge") {
+        return typeof row.id === "number" && String(row.id) === target
+          && typeof row.from_id === "string" && typeof row.to_id === "string" && typeof row.kind === "string"
+          && Number.isFinite(row.weight) && Number.isSafeInteger(row.coactivation_count);
+      }
+      return row.id === target
+        && (row.content === undefined || typeof row.content === "string")
+        && ["valid_from", "recorded_at", "source_authority", "last_activated_at", "session_id", "topic"]
+          .every((key) => typeof row[key] === "string")
+        && ["valid_to", "invalidated_at"].every((key) => row[key] === null || typeof row[key] === "string")
+        && Number.isFinite(row.alpha) && Number.isSafeInteger(row.validation_count)
+        && Number.isSafeInteger(row.created_commit)
+        && (typeof row.is_guardrail === "boolean" || row.is_guardrail === 0 || row.is_guardrail === 1)
+        && (row.memory_type === undefined || typeof row.memory_type === "string")
+        && (row.archived_at === undefined || row.archived_at === null || typeof row.archived_at === "string");
+    } catch { return false; }
+  }
+  return (op === "insert" ? before === null : image(before)) && image(after);
+}
+
+/** A durable write receipt must refer to the original upsert operation,
+ * never an arbitrary commit's node/edge or an incomplete operation chain.
+ * Privacy-erased receipts keep a tombstone instead of the original text.
+ */
+export function validReceiptOperation(
+  commitId: number, kind: string, op: string, target: string, after: string | null,
+): boolean {
+  if (kind !== "node" || (op !== "insert" && op !== "update") || typeof after !== "string") return false;
+  if (after === '{"erased":true}') return true;
+  try {
+    const row = JSON.parse(after);
+    return row !== null && typeof row === "object" && !Array.isArray(row) && row.created_commit === commitId && row.id === target
+      && (row.content === undefined || typeof row.content === "string");
+  } catch { return false; }
 }
 
 export interface StorageOptions {
@@ -505,14 +569,26 @@ export class Store {
     fingerprint: string; commit_id: number; hash: string; reverted: number; result_json: string;
   } | undefined {
     const row = this.db.prepare(`
-      SELECT r.fingerprint, r.commit_id, c.hash, c.reverted, r.result_json
-      FROM memory_write_requests r JOIN memory_commits c ON c.id = r.commit_id
+      SELECT r.fingerprint, r.commit_id, c.hash, c.reverted, r.result_json, c.message,
+             c.rollback_format, o.target_kind, o.op, o.target_id, o.before_json, o.after_json,
+             (SELECT COUNT(*) FROM commit_ops q WHERE q.commit_id=r.commit_id AND q.seq=0) AS first_count
+      FROM memory_write_requests r
+      LEFT JOIN memory_commits c ON c.id = r.commit_id
+      LEFT JOIN commit_ops o ON o.commit_id=c.id AND o.seq=0
       WHERE r.request_id = ?
-    `).get(requestId) as ReturnType<Store["writeRequest"]>;
-    if (row && !validWriteReceipt(row.result_json)) {
+    `).get(requestId) as (NonNullable<ReturnType<Store["writeRequest"]>> & {
+      message: string | null; rollback_format: number | null; target_kind: string; op: string;
+      target_id: string; before_json: string | null; after_json: string | null; first_count: number;
+    }) | undefined;
+    if (!row) return undefined;
+    if (!validWriteReceipt(row.result_json) || row.first_count !== 1 ||
+        !row.message?.startsWith("upsert ") ||
+        !validReceiptOperation(row.commit_id, row.target_kind, row.op, row.target_id, row.after_json) ||
+        (row.rollback_format === 2 && !validRollbackOperation(row.op, row.target_kind, row.target_id, row.before_json, row.after_json))) {
       throw new Error("Stored idempotent write receipt is invalid; check the database integrity");
     }
-    return row;
+    const { fingerprint, commit_id, hash, reverted, result_json } = row;
+    return { fingerprint, commit_id, hash, reverted, result_json };
   }
 
   saveWriteRequest(requestId: string, fingerprint: string, commitId: number, resultJson: string): void {
@@ -879,6 +955,10 @@ export class Store {
         for (let i = recorded.length - 1; i >= 0; i--) {
           const entry = recorded[i];
           ops++;
+          // Even a legacy update cannot mean deletion just because its before-image is missing.
+          if (entry.op !== "insert" && !entry.before_json) {
+            throw new Error(`Commit ${id} is missing a rollback before-image; restore a verified backup`);
+          }
 
           if (entry.target_kind === "node") {
             if (entry.op === "insert") {
@@ -945,6 +1025,12 @@ export class Store {
     const target = this.db.prepare("SELECT 1 FROM memory_commits WHERE id = ?").get(commitId);
     if (!target) throw new Error(`no commit with id ${commitId}`);
 
+    const unsupported = this.db.prepare(`
+      SELECT id FROM memory_commits WHERE id >= ? AND
+        (rollback_format NOT IN (1,2) OR reverted NOT IN (0,1)) LIMIT 1
+    `).get(commitId) as { id: number } | undefined;
+    if (unsupported) throw new Error(`Commit ${unsupported.id} has an unsupported rollback format or state`);
+
     const legacy = this.db.prepare(`
       SELECT c.id FROM memory_commits c JOIN commit_ops o ON o.commit_id = c.id
       WHERE c.id >= ? AND c.reverted = 0
@@ -955,6 +1041,26 @@ export class Store {
       ORDER BY c.id DESC LIMIT 1
     `).get(commitId) as { id: number } | undefined;
     if (legacy) throw new Error(`Commit ${legacy.id} has incomplete legacy operation history; exact rollback requires a backup`);
+
+    // Validate before preview and again inside rollback's transaction. A
+    // missing update image used to act as an instruction to DELETE the live row.
+    // A mismatched target/image ID could instead restore over unrelated memory.
+    this.db.function("cortexdb_valid_rollback_op", { deterministic: true }, (
+      op: string, kind: string, target: string, before: string | null, after: string | null,
+    ) => Number(validRollbackOperation(op, kind, target, before, after)));
+    const bad = this.db.prepare(`
+      SELECT c.id FROM memory_commits c JOIN commit_ops o ON o.commit_id=c.id
+      WHERE c.id >= ? AND c.reverted=0 AND c.rollback_format=2
+        AND cortexdb_valid_rollback_op(o.op,o.target_kind,o.target_id,o.before_json,o.after_json)=0
+      LIMIT 1
+    `).get(commitId) as { id: number } | undefined;
+    if (bad) throw new Error(`Commit ${bad.id} has an invalid rollback operation image; restore a verified backup`);
+    const scrubbed = this.db.prepare(`
+      SELECT c.id FROM memory_commits c JOIN commit_ops o ON o.commit_id=c.id
+      WHERE c.id >= ? AND c.reverted=0 AND o.target_kind='node'
+        AND o.before_json='{"erased":true}' LIMIT 1
+    `).get(commitId) as { id: number } | undefined;
+    if (scrubbed) throw new Error(`Commit ${scrubbed.id} contains erased history and cannot be rolled back exactly`);
 
     return this.db.prepare(`
       SELECT id, message FROM memory_commits WHERE id >= ? AND reverted = 0 ORDER BY id DESC

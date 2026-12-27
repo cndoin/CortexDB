@@ -87,9 +87,8 @@ const TOOLS = [
   {
     name: "memory_upsert",
     description:
-      "Store a fact. Pass `replaces` with the ids of facts this one supersedes: they are " +
-      "invalidated (kept, never deleted) and a REPLACED_BY edge is created so later queries " +
-      "using the OLD vocabulary still resolve to this new fact. " +
+      "Store a fact. Pass `replaces` with predecessor ids; replacement history is kept and REPLACED_BY edges are created for existing predecessors. " +
+      "Use strict_replaces for an atomic correction. Inspect replacement_outcomes for missing or historical targets. " +
       "Agent writes are recorded as AI_INFERRED. Confirm trusted facts at a user-controlled entry point.",
     inputSchema: {
       type: "object" as const,
@@ -111,7 +110,11 @@ const TOOLS = [
         replaces: {
           type: "array",
           items: { type: "string" },
-          description: "Ids of facts this one supersedes.",
+          description: "Ids of facts this one supersedes. Without strict_replaces, missing IDs or historical branches may not be superseded; inspect replacement_outcomes.",
+        },
+        strict_replaces: {
+          type: "boolean",
+          description: "Require all replacement targets to be open current memories; reject atomically if any is missing, inactive or already scheduled to close.",
         },
         links: {
           type: "array",

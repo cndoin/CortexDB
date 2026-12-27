@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getService } from "@/app/lib/service";
+import { isLocalWrite } from "@/app/lib/local-write";
+import { InspectorRequestError, readInspectorJson, inspectorQuery, inspectorTopK } from "@/app/lib/inspector-request";
 
 export const dynamic = "force-dynamic";
 
@@ -11,20 +13,17 @@ export const dynamic = "force-dynamic";
  * legible instead of a black box.
  */
 export async function POST(req: Request) {
+  if (!isLocalWrite(req, "application/json")) return NextResponse.json({error:"Expected same-origin JSON"},{status:415});
   try {
-    const body = await req.json();
-    const query = String(body.query ?? "");
+    const body = await readInspectorJson(req);
+    const query = inspectorQuery(body);
+    const topK = inspectorTopK(body);
     const service = getService();
-
-    if (!query.trim()) {
-      return NextResponse.json({ error: "a query is required" }, { status: 400 });
-    }
-
-    const trace = await service.queryAsync(query, { topK: Number(body.topK ?? 10) });
+    const { trace, nodes } = await service.querySnapshotAsync(query, { topK, signal: req.signal });
 
     return NextResponse.json({
       query,
-      embedding_model: trace.embeddingModel ?? null,
+      embedding_model: "embeddingModel" in trace ? trace.embeddingModel : null,
       iterations: trace.iterations,
       converged: trace.converged,
       residual: trace.residual,
@@ -34,14 +33,14 @@ export async function POST(req: Request) {
         id: seed.id,
         seedScore: seed.seedScore,
         activity: seed.activity,
-        content: service.store.getNode(seed.id)?.content ?? "",
+        content: nodes.get(seed.id)?.content ?? "",
       })),
       redirects: trace.redirects
         .filter((redirect) => redirect.energy > 0)
         .map((redirect) => ({
           ...redirect,
-          from_content: service.store.getNode(redirect.from)?.content ?? "",
-          to_content: service.store.getNode(redirect.to)?.content ?? "",
+          from_content: nodes.get(redirect.from)?.content ?? "",
+          to_content: nodes.get(redirect.to)?.content ?? "",
         })),
       ranked: trace.ranked.map((entry, index) => ({
         position: index + 1,
@@ -58,7 +57,7 @@ export async function POST(req: Request) {
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : String(error) },
-      { status: 400 }
+      { status: error instanceof InspectorRequestError ? error.status : 503 }
     );
   }
 }

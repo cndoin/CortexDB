@@ -24,10 +24,25 @@ it("rejects malformed idempotency receipts rather than returning wrongly typed r
     assert.deepEqual(service.upsert(input), original);
     const persisted = service.store.writeRequest("one")!.result_json;
     assert.equal(validWriteReceipt(persisted), true);
+    // Optional outcomes are additive: legacy absence stays valid, and the
+    // lenient repeated-target case may mix a historical link and supersession.
+    assert.equal(validWriteReceipt(JSON.stringify({
+      superseded: ["previous"], edges: 0, replacement_outcomes: [
+        { id: "previous", status: "superseded" },
+        { id: "previous", status: "historical_link" },
+        { id: "missing", status: "not_found" },
+      ],
+    })), true);
     assert.equal(inspectDatabase(source).ok, true);
     for (const corrupt of ["{not json", "null", "[]", "{}",
       '{"superseded":null,"edges":"not a count"}', '{"superseded":[3],"edges":0}',
-      '{"superseded":[],"edges":-1}', '{"superseded":[],"edges":0.5}']) {
+      '{"superseded":[],"edges":-1}', '{"superseded":[],"edges":0.5}',
+      '{"superseded":["previous"],"edges":0,"replacement_outcomes":null}',
+      '{"superseded":["previous"],"edges":0,"replacement_outcomes":[]}',
+      '{"superseded":["previous"],"edges":0,"replacement_outcomes":[{"id":3,"status":"superseded"}]}',
+      '{"superseded":["previous"],"edges":0,"replacement_outcomes":[{"id":"previous","status":"wrong"}]}',
+      '{"superseded":["previous"],"edges":0,"replacement_outcomes":[{"id":"wrong","status":"superseded"}]}',
+      '{"superseded":["previous"],"edges":0,"replacement_outcomes":[{"id":"previous","status":"historical_link"}]}']) {
       service.store.db.prepare("UPDATE memory_write_requests SET result_json=? WHERE request_id=?").run(corrupt, "one");
       assert.throws(() => service.upsert(input), /Stored idempotent write receipt is invalid/);
       assert.equal(service.stats().nodes, 2);
@@ -50,4 +65,46 @@ it("rejects malformed idempotency receipts rather than returning wrongly typed r
     service.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("refuses a receipt detached from its originating node write, including valid JSON with a wrong commit identity", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cortex-receipt-origin-"));
+  const source = join(dir, "source.db");
+  const service = new MemoryService({ dbPath: source });
+  try {
+    const input = { id: "synthetic", content: "original synthetic", request_id: "once" };
+    const write = service.upsert(input);
+    const db = service.store.db;
+    const after = String(db.prepare("SELECT after_json FROM commit_ops WHERE commit_id=? AND seq=0").pluck().get(write.commit.id));
+    db.prepare("UPDATE commit_ops SET after_json=? WHERE commit_id=? AND seq=0").run(JSON.stringify({ ...JSON.parse(after), created_commit: 999 }), write.commit.id);
+    assert.throws(() => service.upsert(input), /Stored idempotent write receipt is invalid/);
+    assert.match(inspectDatabase(source).issues.join("; "), /Idempotent write receipt is invalid/);
+    for (const partial of [{ id: "wrong" }, { content: 123 }, { content: null }]) {
+      db.prepare("UPDATE commit_ops SET after_json=? WHERE commit_id=? AND seq=0")
+        .run(JSON.stringify({ ...JSON.parse(after), ...partial }), write.commit.id);
+      assert.throws(() => service.upsert(input), /Stored idempotent write receipt is invalid/);
+      assert.match(inspectDatabase(source).issues.join("; "), /Idempotent write receipt is invalid/);
+    }
+    // An arbitrary well-typed alternate text cannot be detected by a schema-
+    // only offline check, but an actual retry has the sanitized original input.
+    db.prepare("UPDATE commit_ops SET after_json=? WHERE commit_id=? AND seq=0")
+      .run(JSON.stringify({ ...JSON.parse(after), content: "plausible but false" }), write.commit.id);
+    assert.throws(() => service.upsert(input), /Stored idempotent write receipt is invalid/);
+    db.prepare("UPDATE commit_ops SET after_json=? WHERE commit_id=? AND seq=0").run(after, write.commit.id);
+    assert.deepEqual(service.upsert(input), write);
+    const unrelated = service.bulkLoad([{ id: "other", content: "unrelated synthetic" }]);
+    assert.equal(unrelated, 1);
+    const latest = service.log(1)[0].id;
+    db.prepare("UPDATE memory_write_requests SET commit_id=? WHERE request_id=?").run(latest, "once");
+    assert.throws(() => service.upsert(input), /Stored idempotent write receipt is invalid/);
+    assert.match(inspectDatabase(source).issues.join("; "), /Idempotent write receipt is invalid/);
+    db.prepare("UPDATE memory_write_requests SET commit_id=? WHERE request_id=?").run(write.commit.id, "once");
+    db.prepare("DELETE FROM commit_ops WHERE commit_id=?").run(write.commit.id);
+    assert.throws(() => service.upsert(input), /Stored idempotent write receipt is invalid/);
+    assert.match(inspectDatabase(source).issues.join("; "), /Idempotent write receipt is invalid/);
+    assert.equal(service.stats().nodes, 2);
+    assert.equal(service.stats().commits, 2);
+    assert.equal(cli("db-backup", join(dir,"bad.db"), "--db", source).status, 1);
+    assert.equal(existsSync(join(dir,"bad.db")), false);
+  } finally { service.close(); rmSync(dir,{recursive:true,force:true}); }
 });

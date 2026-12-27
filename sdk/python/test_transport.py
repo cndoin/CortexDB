@@ -63,6 +63,20 @@ def response_server(body, *, status=200, content_length=None, stall=False, heade
 
 
 class TestResponseIntegrity(unittest.TestCase):
+    def test_client_rejects_invalid_server_configuration(self):
+        for base_url in ("file:///tmp/example", "https://user:pass@localhost", "not a URL", "http://localhost?x=1", "http://localhost:0"):
+            with self.subTest(base_url=base_url), self.assertRaises(ValueError):
+                Client(base_url)
+        for timeout in (0, -1, True, float("nan"), float("inf"), 10**100):
+            with self.subTest(timeout=timeout), self.assertRaises(ValueError):
+                Client(timeout=timeout)
+
+    def test_non_finite_wire_input_never_sends_a_request(self):
+        with response_server(b'{"result":{}}') as (client, received):
+            with self.assertRaisesRegex(ValueError, "finite JSON; no request sent"):
+                client.search("synthetic fact", top_k=float("nan"))
+            self.assertEqual(received, [])
+
     def assert_unknown_write(self, body, *, content_length=None, stall=False, reason):
         with response_server(body, content_length=content_length, stall=stall) as (client, received):
             with self.assertRaises(CortexDBError) as caught:
@@ -131,6 +145,17 @@ class TestResponseIntegrity(unittest.TestCase):
         for body in (b"null", b"[]", b"true", b'"unexpected"'):
             with self.subTest(body=body):
                 self.assert_unknown_write(body, reason="object")
+
+    def test_strict_conflict_is_distinct_from_unknown_outcome_and_never_retried(self):
+        message = "strict_replaces predecessor: predecessor already invalidated"
+        with response_server(json.dumps({"error": message}).encode(), status=409) as (client, received):
+            with self.assertRaises(CortexDBError) as caught:
+                client.write("synthetic correction", replaces=["predecessor"],
+                             request_id="correction", strict_replaces=True)
+            self.assertEqual(caught.exception.status, 409)
+            self.assertEqual(caught.exception.message, message)
+            self.assertEqual(len(received), 1)
+            self.assertTrue(received[0][1]["strict_replaces"])
 
     def test_http_error_status_survives_incomplete_body(self):
         with response_server(b'{"error":', status=400, content_length=100) as (client, received):
@@ -269,6 +294,24 @@ class TestResponseIntegrity(unittest.TestCase):
         with response_server(b'{"result":null}') as (client, received):
             self.assertIsNone(client.write("synthetic fact"))
             self.assertEqual(len(received), 1)
+
+    def test_strict_replacement_requires_matching_receipt(self):
+        receipt = {"id":"new", "content":"Corrected fact", "valid_from":"2026-12-27T12:00:00Z",
+                   "memory_type":"SEMANTIC", "superseded":["old"], "source":"AI_INFERRED",
+                   "commit":{"id":4,"hash":"hash"}}
+        for value in (receipt, {**receipt,"replacement_outcomes":[{"id":"old","status":"historical_link"}]},
+                      {**receipt,"replacement_outcomes":[{"id":"other","status":"superseded"}]}):
+            with response_server(json.dumps({"result":value}).encode()) as (client, received):
+                with self.assertRaises(CortexDBError) as caught:
+                    client.write("Corrected fact",replaces=["old"],strict_replaces=True)
+                self.assertEqual(caught.exception.status,0)
+                self.assertTrue(received[0][1]["strict_replaces"])
+        valid={**receipt,"replacement_outcomes":[{"id":"old","status":"superseded"}]}
+        with response_server(json.dumps({"result":valid}).encode()) as (client,received):
+            with self.assertRaises(ValueError):
+                client.write("Corrected fact",replaces=["old","old"],strict_replaces=True)
+            self.assertEqual(len(received),0)
+            self.assertEqual(client.write("Corrected fact",replaces=["old"],strict_replaces=True),valid)
 
     def test_malformed_response_does_not_echo_memory_content(self):
         with response_server(b'broken synthetic-secret-content') as (client, _):

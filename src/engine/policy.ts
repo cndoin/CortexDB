@@ -111,19 +111,19 @@ export interface PolicyDecision {
  * without an environment scope applies in every environment, because the alternative is that a rule
  * silently stops applying when someone adds a new environment name.
  */
-export function scopeMatches(scope: PolicyScope | undefined, request: PolicyRequest): { matches: boolean; reason: string } {
+export function scopeMatches(scope: PolicyScope | undefined, request: PolicyRequest): { matches: boolean; reason: string; unknown?: true } {
   if (!scope) return { matches: true, reason: "rule has no scope" };
 
   const check = (
     declared: string[] | undefined,
     actual: string | undefined,
     label: string,
-  ): { ok: boolean; reason: string } => {
+  ): { ok: boolean; reason: string; unknown?: true } => {
     if (!declared || declared.length === 0) return { ok: true, reason: "" };
-    if (actual === undefined) {
+    if (actual === undefined || !actual.trim()) {
       // The request did not say. A scoped rule cannot be assumed to apply, and cannot be assumed not to.
       // Refusing to decide is the honest answer, and it is reported rather than swallowed.
-      return { ok: false, reason: `rule is scoped to ${label} but the request did not name one` };
+      return { ok: false, unknown: true, reason: `rule is scoped to ${label} but the request did not name one` };
     }
     const normalised = actual.trim().toLowerCase();
     if (declared.some((value) => value.trim().toLowerCase() === normalised)) return { ok: true, reason: "" };
@@ -131,10 +131,10 @@ export function scopeMatches(scope: PolicyScope | undefined, request: PolicyRequ
   };
 
   const environment = check(scope.environments, request.environment, "environment");
-  if (!environment.ok) return { matches: false, reason: environment.reason };
+  if (!environment.ok && !environment.unknown) return { matches: false, reason: environment.reason };
 
   const project = check(scope.projects, request.project, "project");
-  if (!project.ok) return { matches: false, reason: project.reason };
+  if (!project.ok && !project.unknown) return { matches: false, reason: project.reason };
 
   if (scope.actions && scope.actions.length > 0) {
     // Whole-word matching, not substring: a rule scoped to "drop" must not fire on "dropdown".
@@ -143,6 +143,8 @@ export function scopeMatches(scope: PolicyScope | undefined, request: PolicyRequ
     if (!hit) return { matches: false, reason: `action does not contain any of ${scope.actions.join(", ")}` };
   }
 
+  const missing = [environment, project].filter(result => result.unknown);
+  if (missing.length) return { matches: false, unknown: true, reason: missing.map(result => result.reason).join("; ") };
   return { matches: true, reason: "all scopes match" };
 }
 
@@ -187,27 +189,33 @@ export function evaluatePolicy(
   const skipped: PolicyDecision["skipped"] = [];
 
   const active: PolicyRule[] = [];
+  const unknownScope: string[] = [];
 
   for (const rule of rules) {
-    // A rule aimed at other principals does not bind this one, and saying so keeps the audit honest.
-    if (rule.appliesTo && rule.appliesTo.length > 0) {
-      if (request.principal === undefined) {
-        skipped.push({ id: rule.id, reason: "rule names principals but the request did not identify one" });
-        continue;
-      }
-      if (!rule.appliesTo.includes(request.principal)) {
-        skipped.push({ id: rule.id, reason: `rule does not apply to principal "${request.principal}"` });
-        continue;
-      }
+    // An explicitly mismatching dimension is decisive. A missing dimension is
+    // not a mismatch: an omitted environment/principal must not bypass a rule.
+    const principalMissing = Boolean(rule.appliesTo?.length && !request.principal?.trim());
+    if (rule.appliesTo?.length && !principalMissing && !rule.appliesTo.includes(request.principal!)) {
+      skipped.push({ id: rule.id, reason: `rule does not apply to principal "${request.principal}"` });
+      continue;
     }
-
     const scope = scopeMatches(rule.scope, request);
-    if (!scope.matches) {
+    if (!scope.matches && !scope.unknown) {
       skipped.push({ id: rule.id, reason: scope.reason });
       continue;
     }
-
     const effect = rule.effect ?? "block";
+    if (principalMissing || scope.unknown) {
+      const reason = [principalMissing ? "rule names principals but the request did not identify one" : "",
+        scope.unknown ? scope.reason : ""].filter(Boolean).join("; ");
+      skipped.push({ id: rule.id, reason });
+      // A mechanically satisfied scoped rule cannot stop this action regardless
+      // of scope; a prose rule or a matching/malformed pattern can.
+      const couldPrevent = !(rule.antiPattern || rule.requiredPattern) ||
+        verifyAction(request.action, [{...rule,severity:"block"}]).violations.length > 0;
+      if (effect !== "warn" && couldPrevent) unknownScope.push(rule.id);
+      continue;
+    }
     const enforceable = Boolean(rule.antiPattern || rule.requiredPattern);
     applicable.push({ id: rule.id, effect, enforceable, text: rule.text });
     active.push({ ...rule, effect });
@@ -243,6 +251,14 @@ export function evaluatePolicy(
       skipped,
       evaluated: applicable.some((entry) => entry.enforceable),
       summary: `denied by ${blocking.map((entry) => entry.id).join(", ")}: ${blocking[0].explanation}`,
+    };
+  }
+
+  if (unknownScope.length) {
+    return {
+      verdict: "UNDECIDED", applicable, fired, skipped,
+      evaluated: applicable.some(entry => entry.enforceable),
+      summary: `Missing scope information for ${unknownScope.join(", ")}: these rules could prevent this action. Supply the missing scope before approval.`,
     };
   }
 

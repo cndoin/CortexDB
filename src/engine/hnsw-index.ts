@@ -16,9 +16,15 @@ const indexes = new WeakMap<Embeddings, { index: NativeIndex; ids: string[] }>()
 const require = createRequire(import.meta.url);
 let addon: Native | null | undefined;
 
+/** For small collections a bounded exact scan is cheaper and cannot lose an
+ * eligible neighbour due to stochastic native graph construction. */
+export const HNSW_EXACT_MAX = 512;
+
 export function searchHnsw(
   vectors: Embeddings, query: Float32Array, eligible: (id: string) => boolean, limit: number,
 ): { id: string; score: number }[] | undefined {
+  // Undefined is the documented signal that the caller must run exact search.
+  if (vectors.size <= HNSW_EXACT_MAX) return;
   if (addon === undefined) {
     try {
       addon = require("usearch") as Native;

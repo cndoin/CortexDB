@@ -110,3 +110,14 @@ describe("a valid configuration resolves with its defaults", () => {
     assert.equal(options?.token, "");
   });
 });
+
+it("accepts explicit positive integer legacy session capacity and idle timeout",()=>{
+  const options=httpOptionsFromEnv({CORTEXDB_HTTP_PORT:"7334",CORTEXDB_HTTP_MAX_SESSIONS:"32",CORTEXDB_HTTP_IDLE_SESSION_MS:"60000"});
+  assert.equal(options?.maxSessions,32);
+  assert.equal(options?.idleSessionMs,60000);
+  for(const name of ["CORTEXDB_HTTP_MAX_SESSIONS","CORTEXDB_HTTP_IDLE_SESSION_MS"]){
+    for(const value of ["","0","-1","1.5","NaN","9007199254740992"]){
+      assert.throws(()=>httpOptionsFromEnv({CORTEXDB_HTTP_PORT:"7334",[name]:value}),new RegExp(name));
+    }
+  }
+});

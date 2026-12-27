@@ -22,9 +22,12 @@ nav:
   - Project isolation: project-isolation.md
   - Plugin development: plugins.md
   - MCP compatibility: mcp-compatibility.md
+  - Transport reliability: transport-reliability.md
   - Local operations: local-operations.md
   - Inspector UX principles: inspector-ux-principles.md
   - Evaluation:
+      - Operational recovery: benchmarks/operational-recovery-2026-12-27.md
+      - Paired sprint retrieval: benchmarks/retrieval-sprint-2026-12-27.md
       - Routed retrieval: benchmarks/routed-retrieval-2026-12-10.md
       - Chinese and mixed-language retrieval: benchmarks/retrieval-2026-12-10.md
   - Architecture decisions: decisions/README.md

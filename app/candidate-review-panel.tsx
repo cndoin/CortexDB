@@ -3,12 +3,7 @@
 import { useEffect, useState } from "react";
 import type { Locale } from "./i18n";
 
-type State = "pending" | "approved" | "rejected";
-type Entry = {
-  id: string; node_id: string | null; created_at: string; content?: string;
-  task?: { runtime?: Record<string, string>; id: string; stage: string };
-  provenance?: string; evidence?: { kind: string; ref: string; at: string }[];
-};
+import { candidateDecision, candidatePage, type ReviewEntry as Entry, type ReviewState as State } from "./lib/candidate-review-result";
 const button = "rounded border border-line px-3 py-1 text-sm disabled:opacity-40";
 
 export default function CandidateReviewPanel({ locale, onChanged }: { locale: Locale; onChanged: () => void }) {
@@ -25,10 +20,15 @@ export default function CandidateReviewPanel({ locale, onChanged }: { locale: Lo
 
   useEffect(() => {
     const abort = new AbortController();
+    setPage(undefined);
+    setNotice("");
+    setSelected("");
+    setReference("");
     const params = new URLSearchParams({ state, after });
     void fetch("/api/candidate-review?" + params, { signal: abort.signal }).then(async (response) => {
       if (!response.ok) throw new Error();
-      const data = await response.json();
+      const data = candidatePage(await response.json(), state, after);
+      if (!data) throw new Error("Invalid review page");
       if (!abort.signal.aborted) setPage(data);
     }).catch(() => {
       if (!abort.signal.aborted) setNotice(zh ? "候选队列暂时不可用。" : "The review queue is unavailable.");
@@ -52,9 +52,13 @@ export default function CandidateReviewPanel({ locale, onChanged }: { locale: Lo
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, decision, reference: decision === "approve" ? reference : undefined }),
       });
-      const result = await response.json();
-      if (!response.ok || result.state === "pending") {
-        setNotice(result.reason ?? (zh ? "审批没有保存。" : "The review could not be saved."));
+      const payload = await response.json();
+      const result = response.ok ? candidateDecision(payload, id, decision) : null;
+      if (!result) throw new Error("Invalid review receipt");
+      if (result.status === "pending") {
+        setNotice(zh && result.reasonCode === "newer_authoritative_conflict"
+          ? "存在更新的用户确认记忆与该候选冲突，请补充最新人工确认引用，或拒绝候选。"
+          : result.reason);
         return;
       }
       navigate([""]);
@@ -83,6 +87,7 @@ export default function CandidateReviewPanel({ locale, onChanged }: { locale: Lo
       </label>
     </div>
     {notice && <p role="alert" className="text-sm text-muted">{notice}</p>}
+    {!page && !notice && <p role="status" className="text-sm text-muted">{zh ? "正在读取候选队列…" : "Loading review queue…"}</p>}
     {page?.entries.length === 0 && <p className="text-sm text-muted">{zh ? "当前没有候选。" : "No candidates in this state."}</p>}
     <ul className="space-y-2">
       {page?.entries.map((entry) => <li key={entry.id} className="space-y-2 rounded border border-line p-3 text-sm">
@@ -101,7 +106,7 @@ export default function CandidateReviewPanel({ locale, onChanged }: { locale: Lo
           <input value={reference} onChange={(event) => setReference(event.target.value)} maxLength={1024}
             aria-label={zh ? "补充人工证据引用" : "Optional human evidence reference"}
             placeholder={zh ? "可填写人工证据引用" : "Optional human evidence reference"}
-            className="min-w-48 flex-1 rounded border border-line bg-ink px-2 py-1" />
+            className="min-w-0 flex-1 rounded border border-line bg-ink px-2 py-1" />
           <button className={button} disabled={busy} onClick={() => void review(entry.id, "approve")}>{zh ? "批准并写入" : "Approve and save"}</button>
           <button className={button} disabled={busy} onClick={() => void review(entry.id, "reject")}>{zh ? "拒绝并清除文本" : "Reject and clear text"}</button>
         </div> : <button className={button} disabled={busy} onClick={() => { setSelected(entry.id); setReference(""); }}>

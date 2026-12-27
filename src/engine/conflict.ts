@@ -545,7 +545,7 @@ export function detectFactConflicts(
           overlap_start: new Date(overlap.start).toISOString(),
           overlap_end: overlap.end === null ? null : new Date(overlap.end).toISOString(),
           because: verdict.reason,
-          suggestion: suggestResolution(left, right, leftNode, rightNode, bothLive),
+          suggestion: suggestResolution(left, right, leftNode, rightNode, bothLive, reference),
         });
       }
     }
@@ -598,10 +598,22 @@ export function suggestResolution(
   leftNode: MemoryNode,
   rightNode: MemoryNode,
   bothLive: boolean,
+  reference = Date.now(),
 ): ResolutionSuggestion {
   if (!bothLive) {
     // One of them is not currently true, so the record is history rather than a contradiction.
-    const live = isCurrentlyTrue(leftNode, Date.now()) ? left : right;
+    const leftLive = isCurrentlyTrue(leftNode, reference);
+    const rightLive = isCurrentlyTrue(rightNode, reference);
+    // Historic audits use the caller's reference, not the machine's wall clock.
+    // If neither is current, choosing one as current would be a false suggestion.
+    if (!leftLive && !rightLive) {
+      return {
+        action: "keep-both-annotated",
+        rationale: "neither assertion is currently true at the requested instant; both are history and should be retained",
+        confidence: 0.9,
+      };
+    }
+    const live = leftLive ? left : right;
     return {
       action: "keep-both-annotated",
       rationale: "only one assertion is currently true; the other is history and both should be retained",
@@ -643,7 +655,7 @@ export function suggestResolution(
 
   return {
     action: "keep-both-annotated",
-    keep: leftAt >= rightAt ? left.nodeId : right.nodeId,
+    ...(leftAt !== rightAt && { keep: leftAt > rightAt ? left.nodeId : right.nodeId }),
     rationale:
       leftAt === rightAt
         ? "same instantaneous assertion time and the same (inferred) authority; neither can be preferred"

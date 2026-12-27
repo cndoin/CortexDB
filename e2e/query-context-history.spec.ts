@@ -121,7 +121,8 @@ test("a correction callback invalidates even an earlier in-flight retrieval and 
   await page.route("**/api/memories", async route => {
     if (route.request().method() !== "POST") return route.continue();
     await correctionGate;
-    await route.fulfill({ status: 200, json: { id: "corrected-fixture", superseded: [route.request().postDataJSON().id] } });
+    const predecessor=route.request().postDataJSON().id;
+    await route.fulfill({ status: 200, json: { id: "corrected-fixture", superseded: [predecessor], replacement_outcomes: [{id:predecessor,status:"superseded"}] } });
   });
   try {
     await page.getByTestId("query-input").fill("billing timeout");
@@ -193,7 +194,7 @@ test("malformed successful retrieval and compilation payloads fail without crash
   await expect(page.getByTestId("ranked-list")).toHaveCount(0);
   await page.getByTestId("tab-context").click();
   await page.route("**/api/compile", route => route.fulfill({ status: 200, json: {
-    text: "invalid block", tokens: 1, max_tokens: 300, count_mode: "estimated",
+    text: "invalid block", tokens: 1, max_tokens: 300, count_mode: "estimated", missing_constraint_ids: [],
     blocks: [{ kind: "memory", tokens: 1, items: null }], omitted: [], deduplicated: [],
   } }), { times: 1 });
   await page.getByTestId("run-compile").click();
@@ -252,7 +253,7 @@ test("context reports estimated budget use and all omitted evidence without a ho
     id: `omitted-${index}`, content: `Synthetic omitted item ${index + 1}`, reason: "budget",
   }));
   await page.route("**/api/compile", route => route.fulfill({ json: {
-    text: "<OMITTED>9</OMITTED>", tokens: 30, max_tokens: 100, count_mode: "estimated",
+    text: "<OMITTED>9</OMITTED>", tokens: 30, max_tokens: 100, count_mode: "estimated", missing_constraint_ids: [],
     blocks: [], omitted, deduplicated: ["synthetic-duplicate"],
   } }), { times: 1 });
   await page.goto("/");

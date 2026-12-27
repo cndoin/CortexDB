@@ -36,6 +36,7 @@ import CandidateReviewPanel from "./candidate-review-panel";
 import GraphExplorer from "./graph-explorer";
 import { comparisonBounds, validComparison, validConflictReport, validDirectory, validRules, validVerification, verifyDraftError } from "./lib/inspection-result";
 import OverviewPanel from "./overview-panel";
+import { MAX_INSPECTOR_QUERY, MAX_INSPECTOR_BUDGET } from "./lib/inspector-request";
 import BenchmarkPanel from "./benchmark-panel";
 import QuickNavigation from "./quick-navigation";
 
@@ -135,6 +136,8 @@ interface CompileResult {
   text: string;
   tokens: number;
   count_mode: "tokenizer" | "estimated";
+  telemetry_recorded?: boolean;
+  missing_constraint_ids: string[];
   max_tokens: number;
   blocks: CompiledBlock[];
   omitted: { id: string; content: string; reason: string }[];
@@ -442,8 +445,8 @@ export default function Inspector() {
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(null);
   const [budget, setBudget] = useState("300");
   const budgetValue = Number(budget);
-  const budgetValid = budget.trim() !== "" && Number.isSafeInteger(budgetValue) && budgetValue > 0;
-  const queryValid = query.trim().length > 0;
+  const budgetValid = budget.trim() !== "" && Number.isSafeInteger(budgetValue) && budgetValue > 0 && budgetValue <= MAX_INSPECTOR_BUDGET;
+  const queryValid = query.trim().length > 0 && query.length <= MAX_INSPECTOR_QUERY;
   const contextDraftChanged = context !== null && (query.trim() !== compiledQuery || budgetValue !== context.max_tokens);
   const [managementTab, setManagementTab] = useState<ManagementTab>("portability");
   useEffect(() => { mainRegion.current?.scrollTo({ top: 0, behavior: "instant" }); }, [tab, managementTab]);
@@ -623,6 +626,8 @@ export default function Inspector() {
       if (!data || typeof data.text !== "string" || !Number.isFinite(data.tokens) ||
           !Number.isSafeInteger(data.tokens) || data.tokens < 0 ||
           data.max_tokens !== maxTokens || !["estimated", "tokenizer"].includes(data.count_mode) ||
+          (data.telemetry_recorded !== undefined && typeof data.telemetry_recorded !== "boolean") ||
+          (!Array.isArray(data.missing_constraint_ids) || !data.missing_constraint_ids.every((id: unknown) => typeof id === "string")) ||
           !Array.isArray(data.blocks) || !data.blocks.every((block: CompiledBlock) => block &&
             typeof block.kind === "string" && Number.isFinite(block.tokens) && Array.isArray(block.items) &&
             block.items.every(item => item && typeof item.id === "string" && typeof item.content === "string")) ||
@@ -644,7 +649,7 @@ export default function Inspector() {
   }
 
   async function copyContext() {
-    if (!context?.text || contextDraftChanged || context.tokens > context.max_tokens) return;
+    if (!context?.text || contextDraftChanged || context.tokens > context.max_tokens || context.missing_constraint_ids.length > 0) return;
     const request = ++copyRequest.current;
     setCopyStatus(null);
     try {
@@ -740,8 +745,12 @@ export default function Inspector() {
       if (response.status >= 400 && response.status < 500) acceptedMutation = false;
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
-      if (!result || typeof result.id !== "string" || !result.id.trim() || !Array.isArray(result.superseded) ||
-          !result.superseded.includes(correction.id)) throw new Error("Invalid correction response");
+      if (!result || typeof result.id !== "string" || !result.id.trim() || result.id === correction.id ||
+          !Array.isArray(result.superseded) || result.superseded.length !== 1 || result.superseded[0] !== correction.id ||
+          !Array.isArray(result.replacement_outcomes) || result.replacement_outcomes.length !== 1 ||
+          result.replacement_outcomes[0]?.id !== correction.id || result.replacement_outcomes[0]?.status !== "superseded") {
+        throw new Error("Invalid strict correction response");
+      }
       setCorrection(null);
       setCorrected(true);
       refreshManagementData();
@@ -1031,7 +1040,7 @@ export default function Inspector() {
               <div className="flex flex-wrap gap-2">
                 <input
                   id="retrieve-query"
-                  data-testid="query-input"
+                  data-testid="query-input" maxLength={MAX_INSPECTOR_QUERY}
                   disabled={pendingQuery !== null}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -1244,13 +1253,13 @@ export default function Inspector() {
             <form className="mb-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void runCompile(); }}>
               <label htmlFor="compile-question" className="block text-[14px] font-medium text-text">{isChinese ? "编译上下文" : "Compile context"}</label>
               <div className="flex flex-wrap items-end gap-2">
-                <input id="compile-question" data-testid="compile-query" aria-label={isChinese ? "编译问题" : "Context question"}
+                <input id="compile-question" data-testid="compile-query" maxLength={MAX_INSPECTOR_QUERY} aria-label={isChinese ? "编译问题" : "Context question"}
                   disabled={pendingQuery !== null} value={query} onChange={(e) => setQuery(e.target.value)}
                   placeholder={isChinese ? "输入要编译的问题" : "Question to compile"} aria-describedby="compile-help"
                   className="min-h-[44px] min-w-0 basis-full rounded border border-line bg-panel px-3 py-2 text-[16px] text-text outline-none focus:border-blue-600 sm:flex-1 sm:basis-0" />
                 <label className="flex flex-col gap-1 text-[12px] text-muted">
                   {isChinese ? "最大 Token 数" : "Max tokens"}
-                  <input data-testid="budget-input" disabled={pendingQuery !== null} type="number" min={1} step={1} required value={budget}
+                  <input data-testid="budget-input" disabled={pendingQuery !== null} type="number" min={1} max={MAX_INSPECTOR_BUDGET} step={1} required value={budget}
                     aria-invalid={!budgetValid} aria-describedby="compile-help" onChange={(e) => setBudget(e.target.value)}
                     className="min-h-[44px] w-28 rounded border border-line bg-panel px-2 py-2 text-[16px] text-text outline-none focus:border-blue-600" />
                 </label>
@@ -1260,7 +1269,7 @@ export default function Inspector() {
                 </button>
               </div>
               <p id="compile-help" className="text-[14px] text-muted">
-                {!budgetValid ? (isChinese ? "Token 预算必须是正整数。" : "Token budget must be a positive whole number.") :
+                {!budgetValid ? (isChinese ? "Token 预算必须是 1–65536 的整数。" : "Token budget must be an integer from 1 to 65536.") :
                   pendingQuery === "retrieve" ? (isChinese ? "请等待当前检索完成。" : "Wait for retrieval to finish.") :
                   (isChinese ? "Token 预算限制生成的上下文大小。按回车提交。" : "The token budget limits the size of the compiled context. Press Enter to submit.")}
               </p>
@@ -1284,6 +1293,8 @@ export default function Inspector() {
                   <span>{context.omitted.length} {isChinese ? "条省略" : "omitted"}</span>
                   <span>{context.deduplicated.length} {isChinese ? "条已去重" : "deduplicated items"}</span>
                 </p>
+                {context.missing_constraint_ids.length > 0 && <p role="alert" data-testid="compile-incomplete-constraints" className="mt-2 border-l-4 border-red-500 pl-2 text-[14px] font-semibold text-text">{isChinese ? `仍缺少 ${context.missing_constraint_ids.length} 条必要约束。此输出仅供检查，请增加预算并重新编译。` : `${context.missing_constraint_ids.length} required constraints are missing. Output is for inspection only; increase the budget and recompile.`}</p>}
+                {context.telemetry_recorded === false && <p role="status" data-testid="compile-telemetry-warning" className="mt-2 text-[14px] text-muted">{isChinese ? "上下文已编译，但本次用量未能记录。" : "Context compiled, but this run's usage could not be recorded."}</p>}
                 {contextDraftChanged && <p data-testid="compile-draft-changed" className="mt-2 border-l-2 border-amber-500 pl-2 text-[14px] font-medium text-text">{isChinese ? "问题或预算已修改。重新编译以更新输出。" : "Question or budget edited. Compile again to update this output."}</p>}
               </div>
               <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
@@ -1305,7 +1316,7 @@ export default function Inspector() {
                     ? `${context.max_tokens - context.tokens} ${context.count_mode === "estimated" ? (isChinese ? "估算剩余 Token" : "estimated tokens remaining") : (isChinese ? "剩余 Token" : "tokens remaining")}`
                     : (isChinese ? "输出超出预算，请检查后再使用。" : "Output exceeds the budget; review before use.")}</p>
                   <div className="mb-2 flex flex-wrap items-center gap-2">
-                    <button data-testid="copy-context" type="button" disabled={!context.text || contextDraftChanged || context.tokens > context.max_tokens} onClick={() => void copyContext()}
+                    <button data-testid="copy-context" type="button" disabled={!context.text || contextDraftChanged || context.tokens > context.max_tokens || context.missing_constraint_ids.length > 0} onClick={() => void copyContext()}
                       className="min-h-[44px] rounded border border-line px-3 py-2 text-[14px] font-medium text-text hover:bg-ink disabled:opacity-50">{isChinese ? "复制上下文" : "Copy context"}</button>
                     {copyStatus && !contextDraftChanged && <span data-testid="copy-context-feedback" role="status" className="text-[12px] text-muted">
                       {copyStatus === "copied" ? (isChinese ? "已复制。" : "Copied.") : (isChinese ? "无法自动复制，请手动选择文本。" : "Clipboard unavailable. Select the text to copy manually.")}
@@ -1955,8 +1966,8 @@ export default function Inspector() {
                 }`}
               >
                 {!!verifyResult.skippedScopedRules && <p className="mb-2 text-xs text-muted">{isChinese
-                  ? `有 ${verifyResult.skippedScopedRules} 条策略不适用于本次校验范围。`
-                  : `${verifyResult.skippedScopedRules} scoped policies did not apply to this verification.`}</p>}
+                  ? `有 ${verifyResult.skippedScopedRules} 条范围策略未校验（范围缺失或不匹配），原因见下方说明。`
+                  : `${verifyResult.skippedScopedRules} scoped policies were not evaluated (missing scope or non-match). See reasons below.`}</p>}
                 <div className="flex items-center gap-2">
                   {verifyResult.verdict === "PASS" && verifyResult.enforced ? (
                     <ShieldCheck size={18} className="shrink-0 text-text" aria-hidden="true" />

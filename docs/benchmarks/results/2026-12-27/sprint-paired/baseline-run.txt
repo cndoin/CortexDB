@@ -1,0 +1,32 @@
+CortexDB benchmark
+  distractors: 0
+  seed mode: blended
+  benchmark completed in 33614ms
+
+
+  embeddings: SPARSE TF-IDF (neural disabled)
+
+system                              tier      R@5     R@10   ndcg@10     mrr   stale%  hijack%     p50      p99
+----------------------------------------------------------------------------------------------------------------
+BM25-Filtered                       fair   43.14%   46.27%    40.63%   0.389    0.00%    0.00%    5.49    32.64
+TFIDF-Cosine-Filtered               fair   44.51%   45.88%    41.25%   0.398    0.00%    0.00%    6.43    28.26
+Static-Graph-PPR-Filtered           fair   83.53%   86.47%    65.24%   0.583    0.00%    0.00%   17.40   174.00
+TC-SynPPR                           ours   96.67%   97.06%    72.64%   0.645    0.00%    0.00%    3.56    19.71
+BM25-Unfiltered                 unfiltered   40.59%   43.53%    28.74%   0.240   32.30%    0.00%    2.31    11.72
+Standard-TFIDF-RAG-Unfiltered   unfiltered   40.20%   43.33%    29.98%   0.257   33.43%    0.00%   11.14    48.90
+
+WIN  [fair      ] Recall@5 (%) vs fair baselines: TC-SynPPR (margin 13.14)
+WIN  [fair      ] Recall@10 (%) vs fair baselines: TC-SynPPR (margin 10.59)
+WIN  [fair      ] NDCG@10 (%) vs fair baselines: TC-SynPPR (margin 7.40)
+WIN  [fair      ] MRR vs fair baselines: TC-SynPPR (margin 0.06)
+WIN  [fair      ] Mean latency (ms) vs fair baselines: TC-SynPPR (margin 2.48)
+WIN  [fair      ] multihop Recall@10 (%) vs fair baselines: TC-SynPPR (margin 24.00)
+LOSS [fair      ] guardrail Recall@10 (%) vs fair baselines: BM25-Filtered (margin -1.67)
+WIN  [fair      ] migration_old_vocab Recall@10 (%) vs fair baselines: TC-SynPPR (margin 2.00)
+WIN  [fair      ] deep_migration Recall@10 (%) vs fair baselines: TC-SynPPR (margin 4.00)
+MEAS [unfiltered] Stale-fact leakage (%) of an unfiltered store (not a fair fight): Standard-TFIDF-RAG-Unfiltered (margin 33.43)
+
+
+real	0m35.665s
+user	0m35.581s
+sys	0m1.865s

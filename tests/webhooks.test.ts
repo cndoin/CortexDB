@@ -23,6 +23,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 
 import {
   WebhookDispatcher,
@@ -386,4 +389,63 @@ describe("webhooks, wired into the REST server", () => {
       service.close();
     }
   });
+});
+
+it("does not emit a second commit event when replaying an idempotent receipt after restart", async () => {
+  const directory = mkdtempSync(join(tmpdir(),"cortex-webhook-replay-"));
+  const database = join(directory,"memory.db");
+  let service = new MemoryService({dbPath:database});
+  // A receiver is deliberately added only after the initial write; replays must
+  // not send this older content to a subscription that never saw the commit.
+  const deliveries: unknown[] = [];
+  const dispatcher = new WebhookDispatcher({
+    fetchImpl: async (_url, options) => {
+      deliveries.push(JSON.parse(String(options?.body)));
+      return new Response(null,{status:204});
+    },
+  });
+  let server = await startRestServer({port:0,context:{service,now:NOW},webhooks:dispatcher});
+  const payload = {content:"synthetic test for durable replay",request_id:"test-webhook-replay"};
+  async function write(body: object) {
+    const response=await fetch(`http://127.0.0.1:${server.port}/v1/write`,{
+      method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),
+    });
+    assert.equal(response.status,200);
+    return response.json();
+  }
+  try {
+    const first=await write(payload);
+    await server.close();
+    service.close();
+    service = new MemoryService({dbPath:database});
+    dispatcher.subscribe({id:"new-subscriber",url:"http://127.0.0.1:1234/fixture",includeContent:true});
+    server=await startRestServer({port:0,context:{service,now:NOW},webhooks:dispatcher});
+    assert.deepEqual(await write(payload),first);
+    await dispatcher.idle();
+    assert.equal(deliveries.length,0);
+    assert.equal(service.stats().commits,1);
+    await write({content:"synthetic subsequent write",request_id:"new-key"});
+    await dispatcher.idle();
+    assert.equal(deliveries.length,1);
+    assert.equal(service.stats().commits,2);
+  } finally {
+    await server.close();
+    service.close();
+    rmSync(directory,{recursive:true,force:true});
+  }
+});
+
+it("a corrupted live row cannot resurrect a privacy-erased durable receipt", async () => {
+  const service = new MemoryService({dbPath:":memory:"});
+  try {
+    const input={id:"erased-fixture",content:"synthetic private text",request_id:"erase-replay-once"};
+    const receipt=service.upsert(input);
+    const previous=service.store.getNode(input.id)!;
+    const {eraseFacts}=await import("../src/storage/erase.js");
+    eraseFacts(service.store.db,[{id:input.id}],{now:Date.now()});
+    // Deliberately bypass the service's allocated-ID guard to exercise the
+    // replay path's defense in depth against a physically corrupted store.
+    service.store.upsertNode({...previous,created_commit:receipt.commit.id});
+    assert.throws(()=>service.upsert(input),/privacy-erased write cannot be replayed/);
+  } finally { service.close(); }
 });

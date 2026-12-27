@@ -86,6 +86,7 @@
     "src",
     "app",
     "next.config.mjs",
+    "proxy.ts",
     "postcss.config.mjs",
     "scripts/postbuild-cli.mjs",
     "deploy/systemd",

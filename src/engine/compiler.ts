@@ -79,6 +79,8 @@ export interface CompiledContext {
   omitted: { id: string; content: string; score: number; reason: string }[];
   /** Nodes dropped because a near-identical one was already packed. */
   deduplicated: string[];
+  /** One representative id per distinct trusted rule absent from the final policy block. */
+  missingConstraintIds: string[];
 }
 
 export interface CompilerOptions {
@@ -209,6 +211,7 @@ export function compile(
     maxTokens,
     omitted: [],
     deduplicated: [],
+    missingConstraintIds: [],
   };
 
   if (ranked.length === 0) return empty;
@@ -280,12 +283,14 @@ export function compile(
     Math.floor(packingBudget * guardrailReserve)
   );
 
-  // Phase 1: guardrails, against their own reserved slice.
+  // Phase 1: guardrails, against their own reserved slice. Only byte-identical
+  // rule text may be deduplicated. Lexical overlap cannot establish policy
+  // equivalence: a different number or negation may change the required action.
   let guardrailSpent = blockOverhead;
   for (const entry of guardrails) {
     const content = entry.node.content;
 
-    if (isDuplicate(content)) {
+    if (guardrailBlock.items.some((item) => item.content === content)) {
       deduplicated.push(entry.node.id);
       continue;
     }
@@ -313,19 +318,21 @@ export function compile(
     packed.push(content);
   }
 
-  // Phase 2: facts and causal chain, against what remains of the whole budget.
-  // A guardrail that did not fit its reserve is retried here rather than being lost --
-  // an unused fact budget should not starve a constraint.
+  // Phase 2: retry deferred rules BEFORE facts against the remaining budget.
+  // The reserve is a floor, not a ceiling: facts cannot crowd out a rule simply
+  // because it did not fit the reserved slice.
   const deferredGuardrails = omitted.filter(
     (entry) => entry.reason === "guardrail reserve exhausted"
   );
   const retryQueue = [...deferredGuardrails];
 
-  for (const entry of [...facts, ...guardrails.filter((g) => retryQueue.some((r) => r.id === g.node.id))]) {
+  for (const entry of [...guardrails.filter((g) => retryQueue.some((r) => r.id === g.node.id)), ...facts]) {
     const content = entry.node.content;
 
-    if (isDuplicate(content)) {
+    if (isTrustedConstraint(entry) ? guardrailBlock.items.some((item) => item.content === content) : isDuplicate(content)) {
       if (!deduplicated.includes(entry.node.id)) deduplicated.push(entry.node.id);
+      const duplicateOmission = omitted.findIndex((item) => item.id === entry.node.id);
+      if (duplicateOmission !== -1) omitted.splice(duplicateOmission, 1);
       continue;
     }
 
@@ -406,5 +413,12 @@ export function compile(
       }
     }
   }
-  return { blocks, text, tokens: countTokens(text), maxTokens, omitted, deduplicated };
+  const deliveredRules = new Set(guardrailBlock.items.map((item) => item.content));
+  const missingRules = new Map<string, string>();
+  for (const entry of guardrails) {
+    if (!deliveredRules.has(entry.node.content) && !missingRules.has(entry.node.content)) {
+      missingRules.set(entry.node.content, entry.node.id);
+    }
+  }
+  return { blocks, text, tokens: countTokens(text), maxTokens, omitted, deduplicated, missingConstraintIds: [...missingRules.values()] };
 }

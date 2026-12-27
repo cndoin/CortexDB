@@ -1612,9 +1612,10 @@ async function databaseCommand(args: ParsedArgs): Promise<void> {
     const dryRun = args.flags.get("dry-run") === true;
     // Keep the old snapshots until a new copy is durable. Simulate that copy in a preview.
     if (!dryRun) await copyDatabase(database, target);
-    const snapshots = listSnapshots(database);
+    const snapshots = listSnapshots(resolve(database));
     if (dryRun && !existsSync(target)) snapshots.push({ path: target, takenAt, bytes: 0 });
-    const plan = planPrune(snapshots, policy, takenAt);
+    const plan = planPrune(snapshots, policy, takenAt, target);
+    if (plan.refused) fail(plan.refused);
     const applied = dryRun ? plan : applyPrune(plan);
     line(
       JSON.stringify(

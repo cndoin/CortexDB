@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createRequire } from "node:module";
 import { searchApproximate } from "../src/engine/dense-index.js";
+import { HNSW_EXACT_MAX } from "../src/engine/hnsw-index.js";
+import { cosineSimilarity } from "../src/engine/embedder.js";
+import { makeNode } from "../src/engine/node.js";
+import { indexCorpus } from "../src/engine/tc-synppr.js";
+import { executeRetrievalPlan } from "../src/engine/retrieval-mixed.js";
+import { DEFAULT_CONFIG } from "../src/engine/types.js";
+import type { RoutePlan } from "../src/engine/router.js";
 import { buildPackedAdjacency, packedLookups } from "../src/engine/graph-adjacency.js";
 import type { MemoryEdge } from "../src/engine/types.js";
 import { GraphSnapshot } from "../src/storage/graph-snapshot.js";
@@ -8,7 +16,7 @@ import { packVector, unpackVector } from "../src/engine/embedder.js";
 import { decodeEmbedding, embeddingStorage, quantizeEmbedding } from "../src/storage/embedding-codec.js";
 import { MemoryService } from "../src/storage/service.js";
 
-test("IVF, PQ and installed HNSW preserve eligible candidates and rescore exactly", () => {
+test("IVF and PQ preserve eligible candidates and rescore exactly; small HNSW explicitly falls back", () => {
   const vectors = new Map<string, Float32Array>(Array.from({ length: 400 }, (_, index) => {
     const angle = index * Math.PI / 400;
     return [`item-${index}`, Float32Array.of(Math.cos(angle), Math.sin(angle), 0.01)] as const;
@@ -16,17 +24,48 @@ test("IVF, PQ and installed HNSW preserve eligible candidates and rescore exactl
   vectors.set("wrong-dimensions", Float32Array.of(1));
   const query = vectors.get("item-20")!;
   const eligible = (id: string) => Number(id.split("-")[1]) % 2 === 0;
-  for (const mode of ["ivf", "ivf-pq", "hnsw"] as const) {
+  for (const mode of ["ivf", "ivf-pq"] as const) {
     const hits = searchApproximate(mode, vectors, query, eligible, 5);
-    if (mode === "hnsw" && hits === undefined) continue;
     assert.ok(hits);
     assert.ok(hits.every(({ id }) => eligible(id)));
     assert.ok(hits.find(({ id }) => id === "item-20")!.score > 0.999);
   }
   assert.deepEqual(searchApproximate("ivf-pq", new Map(), query, eligible, 5), []);
+  // This is an intentional exact-search signal, not an optional native skip.
+  assert.equal(searchApproximate("hnsw", vectors, query, eligible, 5), undefined);
 });
 
-test("IVF and IVF-PQ achieve high top-10 recall on clustered 64-d dense embeddings", () => {
+test("routed HNSW small corpus performs exact scoring and keeps the live eligible nearest neighbours", () => {
+  const count = HNSW_EXACT_MAX - 1;
+  const vectors = new Map(Array.from({ length: count }, (_, i) => {
+    const angle = i * Math.PI / count;
+    return [`item-${i}`, Float32Array.of(Math.cos(angle), Math.sin(angle), 0.01)] as const;
+  }));
+  vectors.set("item-512", Float32Array.of(100)); // live, but wrong dimensions
+  const query = vectors.get("item-20")!;
+  const nodes = [...vectors.keys()].map((id, i) => makeNode({
+    id, content: `synthetic numbered fact ${i}`, invalidated_at: Number(id.split("-")[1]) % 2 ? "2026-01-02T00:00:00.000Z" : null,
+  }));
+  const corpus = indexCorpus(nodes, [], vectors, "synthetic-vector-fixture");
+  const plan: RoutePlan = {
+    intent: "entity", confidence: 1, paths: [{ path: "vector", weight: 1, limit: 5 }],
+    nodeBudget: 0, maxHops: 0, local: false, reasons: [], version: 1,
+  };
+  const config = { ...DEFAULT_CONFIG, now: Date.parse("2026-01-03T00:00:00.000Z"), topK: 5 };
+  const exact = [...vectors.entries()].filter(([id,vector]) => vector.length === query.length && Number(id.split("-")[1]) % 2 === 0)
+    .map(([id, vector]) => ({ id, score: cosineSimilarity(query, vector) }))
+    .sort((a,b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, 5);
+  const result = executeRetrievalPlan(corpus, "synthetic query", plan, config, {
+    historical: false, queryEmbedding: query, vectorIndex: "hnsw",
+  });
+  assert.deepEqual(result.paths[0].candidates.map(({ id, score }) => ({ id, score })), exact);
+  assert.equal(result.fused[0].id, "item-20");
+  assert.ok(plan.reasons.some(r => r.includes("hnsw intentionally bypassed")));
+  assert.ok(plan.reasons.some(r => r.includes("exact scan of the eligible scope")));
+  assert.equal(searchApproximate("hnsw", vectors, query, () => true, 5), undefined);
+});
+
+test("IVF, IVF-PQ and available native HNSW achieve high top-10 recall on 600 clustered 64-d embeddings", () => {
   const dims = 64;
   const clusters = 8;
   let state = 0x12345678;
@@ -57,14 +96,39 @@ test("IVF and IVF-PQ achieve high top-10 recall on clustered 64-d dense embeddin
     .slice(0, 10)
     .map((x) => x.id);
   const truth = new Set(exact);
-  for (const mode of ["ivf", "ivf-pq", "hnsw"] as const) {
-    const hits = searchApproximate(mode, vectors, query, eligible, 10);
-    if (mode === "hnsw" && hits === undefined) continue;
-    assert.ok(hits);
+  const verify = (mode: "ivf" | "ivf-pq" | "hnsw", hits: NonNullable<ReturnType<typeof searchApproximate>>) => {
+    assert.ok(hits.every(({id, score}) => eligible(id)
+      && score === cosineSimilarity(query, vectors.get(id)!)), `${mode} returned non-eligible or inaccurately rescored candidates`);
     const top10 = hits.sort((a, b) => b.score - a.score).slice(0, 10).map((x) => x.id);
     const recall = top10.filter((id) => truth.has(id)).length / exact.length;
     assert.ok(recall >= 0.8, `${mode} recall@10 dropped to ${recall}`);
+  };
+  for (const mode of ["ivf", "ivf-pq"] as const) {
+    const hits = searchApproximate(mode, vectors, query, eligible, 10);
+    assert.ok(hits);
+    verify(mode, hits);
   }
+  let installed: boolean;
+  try {
+    createRequire(import.meta.url)("usearch");
+    installed = true;
+  } catch { installed = false; }
+  if (!installed) {
+    assert.equal(searchApproximate("hnsw", vectors, query, eligible, 10), undefined);
+    return;
+  }
+  // Each independently built native graph may legitimately request exact
+  // fallback if too few scoped candidates are returned. Do not let all builds
+  // bypass the installed-native coverage; every actual native answer must pass.
+  let nativeAnswers = 0;
+  for (let build = 0; build < 3; build++) {
+    const hits = searchApproximate("hnsw", new Map(vectors), query, eligible, 10);
+    if (hits !== undefined) {
+      nativeAnswers++;
+      verify("hnsw", hits);
+    }
+  }
+  assert.ok(nativeAnswers > 0, "installed HNSW never produced a native candidate pool");
 });
 
 test("INT8 storage reduces vector bytes and validates the encoding scale", () => {

@@ -3,7 +3,7 @@ import { constants, copyFileSync, existsSync, lstatSync } from "node:fs";
 import { databaseFileKey, rekeyDatabaseCopy, openDatabase, requireEncryptedDatabase } from "./database-connection.js";
 import type { ExportDocument } from "./portability.js";
 import { readErasedIds } from "./erase.js";
-import { ftsContent, STORAGE_SCHEMA_VERSION, validWriteReceipt } from "./store.js";
+import { ftsContent, STORAGE_SCHEMA_VERSION, validWriteReceipt, validRollbackOperation, validReceiptOperation } from "./store.js";
 import { isEncrypted } from "./encryption.js";
 import { chmod, link, lstat, mkdtemp, open, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -56,14 +56,34 @@ export function inspectDatabase(path: string, fileKey?: Buffer | null) {
           // must not be copied into a falsely healthy backup.
           db.function("cortexdb_valid_write_receipt", { deterministic: true }, (value: string) =>
             Number(validWriteReceipt(value)));
+          db.function("cortexdb_valid_receipt_operation", { deterministic: true }, (
+            commitId: number, kind: string, op: string, target: string, after: string | null,
+          ) => Number(validReceiptOperation(commitId, kind, op, target, after)));
           if (db.prepare(`
-            SELECT 1 FROM memory_write_requests WHERE cortexdb_valid_write_receipt(result_json)=0 LIMIT 1
+            SELECT 1 FROM memory_write_requests r
+            LEFT JOIN memory_commits c ON c.id=r.commit_id
+            LEFT JOIN commit_ops o ON o.commit_id=r.commit_id AND o.seq=0
+            WHERE cortexdb_valid_write_receipt(r.result_json)=0
+               OR c.message IS NULL OR c.message NOT LIKE 'upsert %'
+               OR (SELECT COUNT(*) FROM commit_ops q WHERE q.commit_id=r.commit_id AND q.seq=0)<>1
+               OR cortexdb_valid_receipt_operation(r.commit_id,o.target_kind,o.op,o.target_id,o.after_json)=0
+            LIMIT 1
           `).get()) issues.push("Idempotent write receipt is invalid");
         }
       }
       if (issues.length > 0) return { ok: false, schemaVersion, issues };
 
       if ((db.pragma("foreign_key_check") as unknown[]).length > 0) issues.push("Foreign key check failed");
+      // A tombstone is legitimate history, but any live row carrying an erased
+      // ID violates the irreversible privacy contract. Do not copy such data
+      // into another "healthy" snapshot.
+      const explicitErasureLedger = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='memory_erased_ids'").get();
+      if ((explicitErasureLedger && db.prepare(`
+            SELECT 1 FROM memory_erased_ids e JOIN memory_nodes n ON n.id=e.id LIMIT 1
+          `).get()) || db.prepare(`
+            SELECT 1 FROM commit_ops o JOIN memory_nodes n ON n.id=o.target_id
+            WHERE o.target_kind='node' AND (o.before_json='{"erased":true}' OR o.after_json='{"erased":true}') LIMIT 1
+          `).get()) issues.push("An erased memory ID has a live row");
       // Only when the index exists. Absent is a legitimate configuration now, not damage.
       const hasFts =
         (db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='memory_fts'").get() as { n: number })
@@ -112,6 +132,24 @@ export function inspectDatabase(path: string, fileKey?: Buffer | null) {
            OR (after_json IS NOT NULL AND NOT json_valid(after_json))
         LIMIT 1
       `).get()) issues.push("Commit operation contains invalid JSON");
+      const commitColumns = new Set((db.pragma("table_info(memory_commits)") as { name: string }[]).map((column) => column.name));
+      if (schemaVersion >= 2 && (!commitColumns.has("rollback_format") || !commitColumns.has("reverted"))) {
+        issues.push("Commit rollback metadata is missing");
+      }
+      if (commitColumns.has("rollback_format") && commitColumns.has("reverted") &&
+          db.prepare("SELECT 1 FROM memory_commits WHERE rollback_format NOT IN (1,2) OR reverted NOT IN (0,1) LIMIT 1").get()) {
+        issues.push("Commit rollback format or state is invalid");
+      }
+      if (commitColumns.has("rollback_format")) {
+        db.function("cortexdb_valid_rollback_op", { deterministic: true }, (
+          op: string, kind: string, target: string, before: string | null, after: string | null,
+        ) => Number(validRollbackOperation(op, kind, target, before, after)));
+        if (db.prepare(`
+          SELECT 1 FROM commit_ops o JOIN memory_commits c ON o.commit_id=c.id
+          WHERE c.rollback_format=2
+            AND cortexdb_valid_rollback_op(o.op,o.target_kind,o.target_id,o.before_json,o.after_json)=0 LIMIT 1
+        `).get()) issues.push("Commit operation rollback image is inconsistent");
+      }
       return { ok: issues.length === 0, schemaVersion, issues };
     })();
   } finally {
@@ -243,7 +281,24 @@ export async function copyDatabase(
     }
     // The stage is on the same filesystem. A hard link publishes atomically and fails if
     // another process created the target in the meantime.
+    for (const suffix of ["-wal", "-shm", "-journal"]) await requireAbsent(destination + suffix);
     await link(temporary, destination);
+    // File sync alone protects the inode, not the newly published directory
+    // entry. A rotating backup must not prune older copies before the directory
+    // entry has been flushed on Linux. Directory fsync support differs by
+    // platform/filesystem; retain the existing atomic publication on other
+    // hosts rather than promising unvalidated power-loss persistence.
+    if (process.platform === "linux") {
+      try {
+        const directory = await open(dirname(destination), "r");
+        try { await directory.sync(); } finally { await directory.close(); }
+      } catch {
+        // The complete file was published, but durability is not confirmed.
+        // Never delete a path that another process might now own; callers
+        // that rotate refuse to prune when this operation reports failure.
+        throw new Error("Snapshot was published but its directory could not be synchronized; verify the destination before retrying.");
+      }
+    }
   } finally {
     await rm(stage, { recursive: true, force: true });
   }

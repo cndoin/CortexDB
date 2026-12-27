@@ -44,7 +44,9 @@ import { configForPlan, nestedRelation, type RoutePlan, type RoutePath } from ".
 import { indexedGuardrails, LEXICAL_BASELINE, SEED_ABSOLUTE_FLOOR, replacementDestinations, retrieve, termPostings, type IndexedCorpus } from "./tc-synppr.js";
 import { cosineSimilarity } from "./embedder.js";
 import { searchApproximate, type DenseIndexMode } from "./dense-index.js";
+import { HNSW_EXACT_MAX } from "./hnsw-index.js";
 import { isAnswerableAt, isTrueAt, toMillis } from "./temporal.js";
+import { retrieveAtValidityTime } from "./historical-retrieval.js";
 
 
 export interface RankedCandidate {
@@ -648,7 +650,7 @@ export function executeRetrievalPlan(
       case "graph": {
         const graphConfig = configForPlan(plan, { ...config, topK: limit });
         const graphOptions = { config: graphConfig, fuseGuardrails: false };
-        const graph = retrieve(corpus, query, { ...graphOptions, queryEmbedding: options.queryEmbedding });
+        const graph = (options.historical ? retrieveAtValidityTime : retrieve)(corpus, query, { ...graphOptions, queryEmbedding: options.queryEmbedding });
         if (graph.seedFallback) plan.reasons.push("graph used lexical seeds after neural scoring returned none");
         const ranking = graph.ranked;
         protectGraph = Boolean(structural && ranking.slice(0, config.topK)
@@ -676,7 +678,9 @@ export function executeRetrievalPlan(
           break;
         }
         const index = options.vectorIndex;
-        if (index && index !== "exact" && corpus.embeddings.size >= Math.max(256, limit * 8)) {
+        const smallHnsw = index === "hnsw" && corpus.embeddings.size <= HNSW_EXACT_MAX;
+        if (smallHnsw) plan.reasons.push("hnsw intentionally bypassed for a small corpus; use bounded exact scoring");
+        if (index && index !== "exact" && !smallHnsw && corpus.embeddings.size >= Math.max(256, limit * 8)) {
           const approximate = searchApproximate(
             index, options.indexVectors ?? corpus.embeddings, embedding,
             (id) => corpus.nodes.has(id) && isCandidate(id), limit,
@@ -691,9 +695,10 @@ export function executeRetrievalPlan(
         }
         if (index) {
           const dense: typeof hits = [];
-          for (const id of corpus.embeddings.keys()) {
-            if (!isCandidate(id)) continue;
-            dense.push({ id, score: cosineSimilarity(embedding, corpus.embeddings.get(id)!) });
+          for (const [id, vector] of corpus.embeddings) {
+            if (vector.length !== embedding.length || !isCandidate(id)) continue;
+            const score = cosineSimilarity(embedding, vector);
+            if (Number.isFinite(score)) dense.push({ id, score });
           }
           const best = dense.reduce((score, candidate) => Math.max(score, candidate.score), 0);
           hits = rank(dense.filter(({ score }) => score >= Math.max(LEXICAL_BASELINE, best * 0.75))).slice(0, limit);

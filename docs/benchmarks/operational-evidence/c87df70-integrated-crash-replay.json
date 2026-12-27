@@ -1,0 +1,98 @@
+{
+  "cycles": 12,
+  "batch": 20,
+  "acknowledged": 20,
+  "unknown": 220,
+  "exact_ack_receipts": 20,
+  "anchor_replays": 12,
+  "commits": 252,
+  "quick_check": "ok",
+  "foreign_key_check": "empty",
+  "elapsed_s": 10.79,
+  "phases": [
+    {
+      "cycle": 0,
+      "ack": 0,
+      "unknown": 20,
+      "committed_before_crash": 0,
+      "commits_after_replay": 21
+    },
+    {
+      "cycle": 1,
+      "ack": 1,
+      "unknown": 19,
+      "committed_before_crash": 1,
+      "commits_after_replay": 42
+    },
+    {
+      "cycle": 2,
+      "ack": 0,
+      "unknown": 20,
+      "committed_before_crash": 0,
+      "commits_after_replay": 63
+    },
+    {
+      "cycle": 3,
+      "ack": 2,
+      "unknown": 18,
+      "committed_before_crash": 2,
+      "commits_after_replay": 84
+    },
+    {
+      "cycle": 4,
+      "ack": 1,
+      "unknown": 19,
+      "committed_before_crash": 1,
+      "commits_after_replay": 105
+    },
+    {
+      "cycle": 5,
+      "ack": 0,
+      "unknown": 20,
+      "committed_before_crash": 0,
+      "commits_after_replay": 126
+    },
+    {
+      "cycle": 6,
+      "ack": 0,
+      "unknown": 20,
+      "committed_before_crash": 0,
+      "commits_after_replay": 147
+    },
+    {
+      "cycle": 7,
+      "ack": 5,
+      "unknown": 15,
+      "committed_before_crash": 5,
+      "commits_after_replay": 168
+    },
+    {
+      "cycle": 8,
+      "ack": 5,
+      "unknown": 15,
+      "committed_before_crash": 5,
+      "commits_after_replay": 189
+    },
+    {
+      "cycle": 9,
+      "ack": 6,
+      "unknown": 14,
+      "committed_before_crash": 6,
+      "commits_after_replay": 210
+    },
+    {
+      "cycle": 10,
+      "ack": 0,
+      "unknown": 20,
+      "committed_before_crash": 0,
+      "commits_after_replay": 231
+    },
+    {
+      "cycle": 11,
+      "ack": 0,
+      "unknown": 20,
+      "committed_before_crash": 0,
+      "commits_after_replay": 252
+    }
+  ]
+}

@@ -353,3 +353,27 @@ describe("configuration assertions across languages", () => {
     assert.equal(compare("网关状态是停止。", "网关状态是就绪。").conflicts.length, 1);
   });
 });
+
+describe("historical conflict recommendations respect the requested instant", () => {
+  it("suggests the single live fact at reference time, even when both have now expired", () => {
+    const left = node("historic-a", "billing timeout is 30 seconds", {valid_to: "2026-04-01T00:00:00.000Z"});
+    const right = node("historic-b", "billing timeout is 90 seconds", {valid_to: "2026-02-01T00:00:00.000Z"});
+    const report = detectFactConflicts([left, right], NOW, { includeClosed: true });
+    assert.equal(report.conflicts.length, 1);
+    assert.equal(report.conflicts[0].severity, "info");
+    assert.equal(report.conflicts[0].suggestion.keep, "historic-a");
+    const closed = detectFactConflicts([left, right], Date.parse("2026-05-01T00:00:00Z"), { includeClosed: true });
+    assert.equal(closed.conflicts.length, 1);
+    assert.equal(closed.conflicts[0].suggestion.keep, undefined);
+    assert.match(closed.conflicts[0].suggestion.rationale, /neither assertion/);
+  });
+  it("does not arbitrarily prefer one equally timed inferred assertion", () => {
+    const left = node("a", "billing timeout is 30 seconds", {source_authority:"AI_INFERRED"});
+    const right = node("b", "billing timeout is 90 seconds", {source_authority:"AI_INFERRED"});
+    for (const pair of [[left,right], [right,left]]) {
+      const suggestion = detectFactConflicts(pair, NOW).conflicts[0].suggestion;
+      assert.equal(suggestion.keep, undefined);
+      assert.match(suggestion.rationale, /neither can be preferred/);
+    }
+  });
+});

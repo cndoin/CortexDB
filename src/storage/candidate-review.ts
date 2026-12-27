@@ -1,8 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { canPromote, freshEvidence, promotedAlpha, type CapturedCandidate, type Evidence } from "../engine/learning.js";
+import { extractAssertion, valuesCompatible } from "../engine/conflict.js";
+import { makeNode, nodeFromRow } from "../engine/node.js";
 import { screenForStorage } from "../engine/redact.js";
 import { decryptText, encryptText } from "./encryption.js";
 import type { MemoryService } from "./service.js";
+import { CandidateDecisionConflict } from "./operation-errors.js";
 
 type State = "pending" | "approved" | "rejected";
 type Entry = {
@@ -103,6 +106,35 @@ export function listCandidates(service: MemoryService, state: State, after: stri
   return { entries, next: rows.length > limit ? entries.at(-1)!.id : null };
 }
 
+/** A candidate captured before a newer, incompatible user-stated configuration
+ * should not be promoted just because an old test is within the age window.
+ * Use the existing conservative assertion parser, not similarity guessing. Scope
+ * this gate to general memory: runtime/task-specific evidence has a separate scope.
+ * A fresh user reference can approve keeping a disputed assertion; it never
+ * replaces or invalidates the authoritative fact by itself.
+ */
+function newerAuthoritativeConflict(
+  service: MemoryService, entry: Entry, content: string, topic: string, evidence: Evidence[], now: number,
+): boolean {
+  const assertion = extractAssertion(makeNode({ id: entry.id, content, topic }));
+  if (!assertion) return false;
+  const instant = new Date(now).toISOString();
+  const rows = service.store.db.prepare(`SELECT id, recorded_at FROM memory_nodes
+    WHERE source_authority='USER_STATED' AND invalidated_at IS NULL AND archived_at IS NULL
+      AND recorded_at > ? AND recorded_at <= ? AND valid_from <= ?
+      AND (valid_to IS NULL OR valid_to > ?) AND session_id NOT LIKE 'scoped-task:%'
+      AND session_id NOT LIKE 'task:%'`).iterate(entry.created_at, instant, instant, instant) as Iterable<{id:string;recorded_at:string}>;
+  for (const row of rows) {
+    const node = service.store.getNode(row.id);
+    if (!node) continue;
+    const other = extractAssertion(nodeFromRow(node as unknown as Record<string, unknown>));
+    if (!other || other.subject !== assertion.subject || valuesCompatible(assertion, other).compatible) continue;
+    if (!evidence.some(item => item.kind === "user" && freshEvidence(item, now) &&
+        Date.parse(item.at) >= Date.parse(row.recorded_at))) return true;
+  }
+  return false;
+}
+
 export function reviewCandidate(service: MemoryService, id: string, decision: "approve" | "reject", input: Record<string, unknown>, now: number) {
   if (!tableExists(service)) throw new Error("Candidate ID is not one of the submitted candidates.");
   const db = service.store.db;
@@ -110,8 +142,13 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
     const entry = db.prepare("SELECT * FROM candidate_review WHERE id = ?").get(id) as Entry | undefined;
     if (!entry) throw new Error("Candidate ID is not one of the submitted candidates.");
     if (entry.state !== "pending") {
+      // Do not misrepresent damaged persisted state as a final rejection or
+      // a user conflict. It is a storage failure and remains a server error.
+      if (entry.state !== "approved" && entry.state !== "rejected") {
+        throw new Error("Invalid candidate review state");
+      }
       const same = decision === (entry.state === "approved" ? "approve" : "reject");
-      if (!same) throw new Error("Candidate already has a different decision.");
+      if (!same) throw new CandidateDecisionConflict();
       return summary(entry);
     }
     let node_id: string | null = null;
@@ -127,6 +164,9 @@ export function reviewCandidate(service: MemoryService, id: string, decision: "a
       };
       const verdict = canPromote(candidate, { now });
       if (!verdict.promote) return { ...summary(entry), reason: verdict.reason };
+      if (!task && newerAuthoritativeConflict(service, entry, content, topic, candidate.established_by, now)) {
+        return { ...summary(entry), reason_code: "newer_authoritative_conflict", reason: "Newer user-stated memory contradicts this candidate; supply a fresh user confirmation or reject it." };
+      }
       // Retain only the evidence actually used by the reviewer, never the draft text.
       const key = service.store.encryptionKeyForLedger;
       const written = service.upsert({ content, topic, session_id: task && (task.runtime ? "scoped-task:" : "task:") + task.id, inferredAlpha: promotedAlpha(candidate) });

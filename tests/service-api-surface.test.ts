@@ -159,3 +159,24 @@ describe("the causal walk is deterministic and does not repeat a node", () => {
     assert.equal(typeof shallow.truncated, "boolean");
   });
 });
+
+it("v1 Inspector and routed context include unrelated mandatory rules without altering retrieval trace", async () => {
+  const rule = service.upsert({
+    content: "Never disclose personal credentials to external services.",
+    source: "USER_STATED", is_guardrail: true, topic: "privacy",
+  });
+  const query = "billing service timeout staging";
+  const options = {maxTokens: 3000, now: NOW};
+  const id = rule.node.id;
+  const baseline = service.query(query, { now: NOW, topK: 3000 }).ranked.map(entry => entry.node.id);
+  const routedBaseline = service.routeQuery(query, { now: NOW, topK: 3000 }).trace.ranked.map(entry => entry.node.id);
+  for (const [compiled, expected] of [
+    [service.compileContext(query, options), baseline],
+    [await service.compileContextAsync(query, options), baseline],
+    [service.compileRouteForResponse(query, options), routedBaseline],
+  ] as const) {
+    const constraints = compiled.blocks.find(block=>block.kind==="CRITICAL_CONSTRAINTS");
+    assert.ok(constraints?.items.some(item=>item.id===id));
+    assert.deepEqual(compiled.trace.ranked.map(entry=>entry.node.id), expected, "policy injection cannot skew the corresponding retrieval trace");
+  }
+});

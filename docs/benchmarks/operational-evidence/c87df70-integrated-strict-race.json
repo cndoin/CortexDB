@@ -1,0 +1,22 @@
+{
+  "predecessors": 40,
+  "competing_attempts": 160,
+  "winners": 40,
+  "refused_stale_with_no_extra_commit": 120,
+  "refusal_statuses": {
+    "500": 120
+  },
+  "key_flag_mismatch_refused": 40,
+  "cross_process_replays": 40,
+  "restart_replays": 40,
+  "current_checks": 80,
+  "historical_checks": 80,
+  "stats": {
+    "nodes": 80,
+    "live": 40,
+    "invalidated": 40,
+    "edges": 40,
+    "commits": 80
+  },
+  "elapsed_s": 7.1
+}
