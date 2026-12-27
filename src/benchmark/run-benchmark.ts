@@ -156,7 +156,12 @@ export interface BenchmarkReport {
     chain_stage_counts?: Record<string, number>;
     guardrails: number;
     noise_records: number;
+    /** Persisted store edge count in new reports; historical reports counted insert attempts. */
     edges: number;
+    edge_insert_attempts?: number;
+    edge_unique_keys?: number;
+    edge_duplicate_attempts?: number;
+    edge_inserted?: number;
     queries: number;
     by_kind: Record<string, number>;
   };
@@ -243,6 +248,19 @@ export async function runBenchmark(options: RunOptions = {}): Promise<BenchmarkR
   }
 }
 
+/** Bulk-link exactly as before, then report both attempted and persisted graph sizes. */
+export function linkCorpusEdges(service: MemoryService, links: Parameters<MemoryService["bulkLink"]>[0]) {
+  const unique = new Set(links.map(({ from, to, kind }) => JSON.stringify([from, to, kind]))).size;
+  const inserted = service.bulkLink(links);
+  return {
+    edges: service.store.stats().edges,
+    edge_insert_attempts: links.length,
+    edge_unique_keys: unique,
+    edge_duplicate_attempts: links.length - unique,
+    edge_inserted: inserted,
+  };
+}
+
 async function runWithService(
   service: MemoryService,
   corpus: ReturnType<typeof generateCorpus>,
@@ -318,7 +336,7 @@ async function runWithService(
       .filter((link): link is { from: string; to: string; kind: "REPLACED_BY" } => link !== null),
   ];
 
-  service.bulkLink(allLinks);
+  const edgeMetadata = linkCorpusEdges(service, allLinks);
 
   // The benchmark's "now" is the end of the generated timeline, not wall clock, so the
   // decay is a function of the corpus rather than of when the suite happens to run.
@@ -607,9 +625,9 @@ async function runWithService(
       { key: "migration_old_vocab", match: (r) => r.kind === "migration" && r.subkind === "old-vocab" },
       { key: "migration_new_vocab", match: (r) => r.kind === "migration" && r.subkind === "new-vocab" },
       {
-        // The five-hop chains with a competing branch. Reported separately because it is the
-        // only kind that separates TC-SynPPR from Static-Graph-PPR: both reach 100% on the
-        // two-hop rename, so averaging them together would hide the difference.
+        // Multi-stage chains with a competing branch are a distinct stressor:
+        // names may share individual lexical terms. Report separately rather than
+        // interpreting them as a zero-overlap or single-mechanism ablation.
         key: "deep_migration",
         match: (r) => r.kind === "deep-migration",
       },
@@ -816,7 +834,7 @@ async function runWithService(
       chain_stage_counts: chainStageCounts,
       guardrails: corpus.facts.filter((fact) => fact.is_guardrail).length,
       noise_records: noiseRecords,
-      edges: allLinks.length,
+      ...edgeMetadata,
       queries: gradedQueries.length,
       by_kind: kindCounts,
     },

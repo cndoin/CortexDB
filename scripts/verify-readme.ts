@@ -173,7 +173,7 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
 // --- report -------------------------------------------------------------------
 if (problems.length === 0) {
   console.log(`README matches BENCHMARK_RESULTS.json across ${systems.length} systems.`);
-  console.log(`  facts=${report.corpus.facts} chains=${report.corpus.chains} queries=${report.corpus.queries} edges=${report.corpus.edges}`);
+  console.log(`  facts=${report.corpus.facts} chains=${report.corpus.chains} queries=${report.corpus.queries} ${report.corpus.edge_insert_attempts === undefined ? "historical_edge_insert_attempts" : "persisted_edges"}=${report.corpus.edges}`);
   console.log(`  tiers: fair=${fair.length} ours=1 unfiltered=${unfiltered.length}`);
   console.log(`  ties: ${ties.length}`);
   console.log(`  unfiltered leakage: ${unfiltered.map((s) => `${s.name}=${s.stale_leakage_pct}%`).join(", ")}`);

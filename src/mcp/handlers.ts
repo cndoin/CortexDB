@@ -23,6 +23,7 @@ import { detectFactConflicts } from "../engine/conflict.js";
 import { assessAnswerability, corpusVocabulary } from "../engine/retrieval-mixed.js";
 import { RETRIEVAL_MODES, type RetrievalMode } from "../engine/router.js";
 import { EDGE_KINDS, type EdgeKind } from "../engine/types.js";
+import { TYPE_PROFILES } from "../engine/memory-types.js";
 import { eraseFacts } from "../storage/erase.js";
 import { canPromote, extractCandidates, promotedAlpha } from "../engine/learning.js";
 import { listCandidates, reviewCandidate, submitCandidate, taskHistory } from "../storage/candidate-review.js";
@@ -116,6 +117,13 @@ const edgeKinds = (input: Record<string, unknown>, field = "kinds"): EdgeKind[] 
   if (invalid.length > 0) throw new Error(`${field} must be drawn from ${EDGE_KINDS.join(", ")}`);
   return kinds;
 };
+
+function optionalString(input: Record<string, unknown>, field: string): string | undefined {
+  const raw = input[field];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") throw new Error(field + " must be a string");
+  return raw;
+}
 
 function optionalFiniteNumber(input: Record<string, unknown>, field: string): number | undefined {
   const raw = input[field];
@@ -277,6 +285,9 @@ function validateWriteInput(input: Record<string, unknown>): void {
   for (const key of ["request_id", "topic", "session_id", "memory_type"] as const) {
     if (input[key] !== undefined && typeof input[key] !== "string") throw new Error(key + " must be a string");
   }
+  if (input.memory_type !== undefined && !Object.hasOwn(TYPE_PROFILES, input.memory_type as string)) {
+    throw new Error("memory_type must be one of: " + Object.keys(TYPE_PROFILES).join(", "));
+  }
   if (input.replaces !== undefined &&
       (!Array.isArray(input.replaces) || input.replaces.some(id => typeof id !== "string" || !id.trim()))) {
     throw new Error("replaces must be an array of non-empty fact id strings");
@@ -367,13 +378,16 @@ export const link: ToolHandler = async (input, { service }) => {
  * true, and inverting truth because an action failed would be the store learning the wrong lesson.
  */
 export const feedback: ToolHandler = async (input, { service }) => {
-  const ids = Array.isArray(input.node_ids) ? input.node_ids.map(String) : [];
-  if (ids.length === 0) throw new Error("node_ids is required");
+  const ids = input.node_ids;
+  if (ids === undefined || (Array.isArray(ids) && ids.length === 0)) throw new Error("node_ids is required");
+  if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !id.trim())) {
+    throw new Error("node_ids must be an array of non-empty fact id strings");
+  }
 
-  const outcome = String(input.outcome ?? "success");
+  const outcome = input.outcome === undefined ? "success" : input.outcome;
   if (outcome !== "success" && outcome !== "failure") throw new Error("outcome must be success or failure");
 
-  const note = input.note === undefined ? "" : String(input.note);
+  const note = optionalString(input, "note") ?? "";
   const reinforced = service.reinforceNodes(ids, { outcome, note });
 
   return {
@@ -390,9 +404,9 @@ export const feedback: ToolHandler = async (input, { service }) => {
 
 export const verify: ToolHandler = async (input, { service, now }) => {
   const action = requires(input, "action");
-  const principal = input.principal === undefined ? undefined : String(input.principal);
-  const project = input.project === undefined ? undefined : String(input.project);
-  const environment = input.environment === undefined ? undefined : String(input.environment);
+  const principal = optionalString(input, "principal");
+  const project = optionalString(input, "project");
+  const environment = optionalString(input, "environment");
 
   const decision = service.verifyStoredAction({ action, principal, project, environment, now });
 

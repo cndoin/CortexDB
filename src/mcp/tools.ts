@@ -107,7 +107,9 @@ export const CORE_TOOLS: ToolDefinition[] = [
     description:
       "Record a fact. Pass `replaces` with the ids this supersedes: they are invalidated (kept, never " +
       "deleted) and a REPLACED_BY edge is created, so a later query phrased in the OLD vocabulary still " +
-      "resolves to the new fact. " +
+      "resolves to the new fact. Each new fact is open-ended; to record historical validity, set valid_from " +
+      "and close it by writing a later successor with replaces. Non-null valid_to is not accepted on write " +
+      "(legacy callers may still pass null). " +
       "Writes from an agent are recorded as AI_INFERRED. This tool cannot upgrade a fact to USER_STATED: " +
       "only a user-controlled entry point can, which is why `source` is absent. " +
       "A fact that is a rule (is_guardrail) cannot be superseded -- invalidate it explicitly instead, " +
@@ -116,7 +118,6 @@ export const CORE_TOOLS: ToolDefinition[] = [
       type: "object",
       properties: {
         content: { type: "string", description: "The fact, as one clear sentence." },
-        valid_to: { type: "string", description: "Exclusive upper bound for fact validity, as an ISO instant." },
         valid_from: {
           type: "string",
           description:
@@ -469,14 +470,14 @@ export const CORE_TOOLS: ToolDefinition[] = [
 export const LEGACY_TOOLS: (ToolDefinition & { forwardsTo: string })[] = [
   {
     name: "memory_upsert",
-    description: "[deprecated: use memory_write] Record a fact. Kept so existing clients keep working.",
+    description: "[deprecated: use memory_write] Record an open-ended fact. Non-null valid_to is not accepted; see memory_write for replacing a historical fact.",
     inputSchema: CORE_TOOLS[1].inputSchema,
     writes: true,
     forwardsTo: "memory_write",
   },
   {
     name: "memory_record",
-    description: "[deprecated: use memory_write] Same tool, earlier name.",
+    description: "[deprecated: use memory_write] Same open-ended write, earlier name. Non-null valid_to is not accepted.",
     inputSchema: CORE_TOOLS[1].inputSchema,
     writes: true,
     forwardsTo: "memory_write",

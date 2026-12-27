@@ -271,7 +271,7 @@ flowchart TB
 
 Six systems share a fixed-seed synthetic corpus, query set and grader, separated into two fairness tiers. The tables below are transcribed from the **same historical** [BENCHMARK_RESULTS.json](BENCHMARK_RESULTS.json) run at `2026-12-09T22:05:13.869Z` (not a new run on this revision); see the [rendered report](BENCHMARK_RESULTS.md) and its per-query evidence. That historical JSON did not capture machine/commit/model-file hashes. New runs record provenance.
 
-**Corpus:** 6,820 facts, 300 overwrite/evolution chains (mixed lengths), 1,950 edges, 5,000 distractors and 510 queries under seed `0x5eed1234`. Query counts are fixed, and the generator validates grading references and lexical separation.
+**Corpus:** 6,820 facts, 300 overwrite/evolution chains (mixed lengths), 1,950 planned edge insert attempts (historical report did not record persisted edge count), 5,000 distractors and 510 queries under seed `0x5eed1234`. Query counts are fixed, and the generator validates grading references and lexical separation.
 
 **Embedding mode of this run:** `Xenova/all-MiniLM-L6-v2@q8` (real neural vectors, not TF-IDF). Use `npm run benchmark -- --local-neural --output-dir data/benchmarks` to require an available local model without remote download or fallback. For an offline sparse-only test, use `npm run benchmark -- --no-neural --output-dir data/benchmarks`. Do not compare their results as if they were one run.
 
@@ -298,6 +298,8 @@ These systems have no invalidation filtering. Their rows are a measurement of th
 Labelled stale leak is the mean fraction of each query's known stale answer set returned; queries with no stale labels count as zero. Labelled stale share is the mean fraction of the returned window matching those labels. Neither is the share of queries with *any* invalidated row in the corpus. New reports separately record that latter metric; it was not captured by the historical report.
 
 ### By query kind (Recall@10)
+
+The deep-migration category stresses multi-stage redirects with competing branches. Composite names in the current generator may share lexical tokens with the live terminus; it is **not** a zero-lexical-overlap test. The separate old-vocabulary two-stage migration category validates its lexical separation.
 
 | System | Update (100) | Multi-hop (200) | Old vocab (50) | New vocab (50) | Deep migration (50) | Guardrail (60) |
 |---|---:|---:|---:|---:|---:|---:|

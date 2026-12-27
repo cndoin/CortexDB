@@ -106,7 +106,15 @@ export function renderMarkdown(report: BenchmarkReport): string {
     ? Object.entries(report.corpus.chain_stage_counts).map(([stages, count]) => `${count} × ${stages} stages`).join(", ")
     : "mixed lengths (historical report did not record distribution)"} |`);
   lines.push(`| Guardrail rules | ${report.corpus.guardrails} |`);
-  lines.push(`| Causal edges | ${report.corpus.edges} |`);
+  if (report.corpus.edge_insert_attempts === undefined) {
+    lines.push(`| Planned edge insert attempts (historical) | ${report.corpus.edges} (stored count was not recorded) |`);
+  } else {
+    lines.push(`| Persisted edges | ${report.corpus.edges} |`);
+    lines.push(`| Planned edge insert attempts | ${report.corpus.edge_insert_attempts} |`);
+    lines.push(`| Unique planned edge keys | ${report.corpus.edge_unique_keys} |`);
+    lines.push(`| Duplicate edge attempts | ${report.corpus.edge_duplicate_attempts} |`);
+    lines.push(`| New edges inserted | ${report.corpus.edge_inserted} |`);
+  }
   lines.push(`| Distractor records | ${report.corpus.noise_records} |`);
   lines.push(
     `| Queries | **${report.corpus.queries}** (${Object.entries(report.corpus.by_kind)

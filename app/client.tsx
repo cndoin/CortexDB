@@ -388,6 +388,8 @@ export default function Inspector() {
     }
   }, [mode, themeReady]);
 
+  const [inventoryState, setInventoryState] = useState<"loading" | "ready" | "error">("loading");
+  const inventoryRequest = useRef(0);
   const [nodes, setNodes] = useState<MemoryNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
   const [stats, setStats] = useState({ nodes: 0, live: 0, invalidated: 0, edges: 0, commits: 0 });
@@ -401,6 +403,8 @@ export default function Inspector() {
   const [budget, setBudget] = useState(300);
   const [managementTab, setManagementTab] = useState<ManagementTab>("portability");
 
+  const [commitsState, setCommitsState] = useState<"loading" | "ready" | "error">("loading");
+  const commitsRequest = useRef(0);
   const [commits, setCommits] = useState<Commit[]>([]);
   const [rollbackMessage, setRollbackMessage] = useState<string | null>(null);
   const [rollbackPreview, setRollbackPreview] = useState<RollbackPreview | null>(null);
@@ -413,19 +417,47 @@ export default function Inspector() {
   const [bench, setBench] = useState<BenchPayload | null>(null);
 
   const loadMemories = useCallback(async () => {
-    const response = await fetch("/api/memories", { cache: "no-store" });
-    if (!response.ok) return;
-    const data = await response.json();
-    setNodes(data.nodes ?? []);
-    setEdges(data.edges ?? []);
-    setStats(data.stats ?? stats);
+    const request = ++inventoryRequest.current;
+    setInventoryState("loading");
+    try {
+      const response = await fetch("/api/memories", { cache: "no-store" });
+      if (!response.ok) throw new Error("Memory inventory unavailable");
+      const data = await response.json();
+      if (!Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.stats ||
+          !["nodes", "live", "invalidated", "edges", "commits"].every(key =>
+            Number.isSafeInteger(data.stats[key]) && data.stats[key] >= 0)) {
+        throw new Error("Invalid memory inventory");
+      }
+      if (request !== inventoryRequest.current) return;
+      setNodes(data.nodes);
+      setEdges(data.edges);
+      setStats(data.stats);
+      setInventoryState("ready");
+    } catch {
+      if (request !== inventoryRequest.current) return;
+      setNodes([]);
+      setEdges([]);
+      setInventoryState("error");
+    }
   }, []);
 
   const loadCommits = useCallback(async () => {
-    const response = await fetch("/api/commits?limit=40", { cache: "no-store" });
-    if (!response.ok) return;
-    const data = await response.json();
-    setCommits(data.commits ?? []);
+    const request = ++commitsRequest.current;
+    setCommitsState("loading");
+    try {
+      const response = await fetch("/api/commits?limit=40", { cache: "no-store" });
+      if (!response.ok) throw new Error("Commit history unavailable");
+      const data = await response.json();
+      if (!Array.isArray(data.commits)) throw new Error("Invalid commit history");
+      if (request !== commitsRequest.current) return;
+      setCommits(data.commits);
+      setCommitsState("ready");
+    } catch {
+      if (request !== commitsRequest.current) return;
+      setCommits([]);
+      setRollbackPreview(null);
+      setCommitsState("error");
+    }
   }, []);
 
   useEffect(() => {
@@ -610,6 +642,7 @@ export default function Inspector() {
         </button>
 
         <span data-testid="stats" className="flex basis-full flex-wrap items-center gap-2 text-[11px] font-mono text-muted sm:ml-auto sm:basis-auto">
+          {inventoryState === "ready" ? <>
           <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-emerald-400">
             <CircleDot size={9} />
             {stats.live} {t.statLive.toLowerCase()}
@@ -624,6 +657,14 @@ export default function Inspector() {
           <span className="rounded-full border border-line/40 bg-panel/70 px-2.5 py-0.5">
             {stats.commits} {t.statCommits.toLowerCase()}
           </span>
+          </> : inventoryState === "loading"
+            ? <span role="status">{isChinese ? "正在读取数据库…" : "Loading inventory…"}</span>
+            : <span role="alert" className="flex flex-wrap items-center gap-2">
+              {isChinese ? "无法读取数据库统计。" : "Memory inventory unavailable."}
+              <button data-testid="inventory-retry" type="button" onClick={() => void loadMemories()} className="rounded border border-line px-2 py-1">
+                {isChinese ? "重试" : "Retry"}
+              </button>
+            </span>}
         </span>
       </header>
 
@@ -1008,7 +1049,14 @@ export default function Inspector() {
           </div>
         ) : null}
 
-        {tab === "timeline" ? (
+        {tab === "timeline" ? inventoryState !== "ready" ? (
+          <section className="mx-auto max-w-5xl rounded border border-line bg-panel p-3 text-sm">
+            {inventoryState === "loading" ? <p role="status">{isChinese ? "正在加载时间线…" : "Loading timeline…"}</p> :
+              <p role="alert" className="flex flex-wrap items-center gap-2">{isChinese ? "时间线不可用，未确认记忆数量。" : "Timeline unavailable. Memory counts are unverified."}
+                <button data-testid="timeline-retry" type="button" onClick={() => void loadMemories()} className="rounded border border-line px-2 py-1">{isChinese ? "重试" : "Retry"}</button>
+              </p>}
+          </section>
+        ) : (
           <div className="mx-auto max-w-5xl">
             {corrected && <p role="status" className="mb-3 text-sm">{isChinese ? "已保存新版本。" : "Corrected memory saved."}</p>}
             {correction && <form className="mb-3 space-y-3 rounded border border-line bg-panel p-3" data-testid="correction-form"
@@ -1109,7 +1157,14 @@ export default function Inspector() {
           </div>
         ) : null}
 
-        {tab === "commits" ? (
+        {tab === "commits" ? commitsState !== "ready" ? (
+          <section className="mx-auto max-w-4xl rounded border border-line bg-panel p-3 text-sm">
+            {commitsState === "loading" ? <p role="status">{isChinese ? "正在加载提交…" : "Loading commit history…"}</p> :
+              <p role="alert" className="flex flex-wrap items-center gap-2">{isChinese ? "无法读取提交历史。" : "Commit history unavailable."}
+                <button data-testid="commits-retry" type="button" onClick={() => void loadCommits()} className="rounded border border-line px-2 py-1">{isChinese ? "重试" : "Retry"}</button>
+              </p>}
+          </section>
+        ) : (
           <div className="mx-auto max-w-4xl">
             {rollbackMessage ? (
               <div
@@ -1142,6 +1197,7 @@ export default function Inspector() {
               </div>
             </section>}
             <ul data-testid="commit-list" className="space-y-1">
+              {commits.length === 0 && <li className="text-xs text-muted">{isChinese ? "尚无提交。" : "No commits yet."}</li>}
               {commits.map((commit) => (
                 <li
                   key={commit.id}

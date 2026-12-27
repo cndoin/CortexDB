@@ -299,6 +299,13 @@ describe("corpus validator catches real violations", () => {
     assert.ok(issues.some((issue) => issue.includes("overlapping relevant and stale")));
   });
 
+  it("rejects an old-vocabulary migration without its stale evidence label", () => {
+    const corpus = generateCorpus({ noiseRecords: 0 });
+    const query = corpus.queries.find((q) => q.kind === "migration" && q.subkind === "old-vocab")!;
+    query.stale = [];
+    assert.ok(validateCorpus(corpus).some((issue) => issue.includes("no stale evidence label")));
+  });
+
   it("rejects missing deep-migration coverage", () => {
     const corpus = generateCorpus({ noiseRecords: 0 });
     corpus.queries = corpus.queries.filter((q) => q.kind !== "deep-migration");

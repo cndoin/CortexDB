@@ -2,9 +2,17 @@
 
 A dependency-free client for the CortexDB REST API. One file, standard library only.
 
+Use a new disposable database for these examples, not your normal memory store.
+From a repository checkout with Node dependencies installed:
+
 ```bash
-cortexdb serve --port 7399          # in one terminal
+npm run build:cli
+node dist/cli.js serve --host 127.0.0.1 --port 7399 --db ./sdk-example.db
 ```
+
+In another terminal, run the Python snippet from `sdk/python` (or put that
+directory on your Python import path). The example assumes a loopback server without
+authentication; for a protected server supply its bearer token to `Client(token=...)`.
 
 ```python
 from cortexdb import Client
@@ -18,12 +26,12 @@ with Client("http://127.0.0.1:7399") as memory:
 
     # Read the verdict, not a boolean.
     verdict = memory.verify("git push --force origin main")
-    if verdict["verdict"] == "DENY":
-        print("blocked:", verdict["summary"])
+    print(verdict["verdict"], verdict["summary"])
+    # A fresh store's built-in force-push rule returns DENY.
+    # Never treat anything other than ALLOW as an unconditional approval.
 ```
 
 Remote writes are recorded as `AI_INFERRED`; a client-supplied `source` cannot assign itself `USER_STATED` trust.
-
 
 ## Why no `requests`
 
@@ -56,7 +64,8 @@ store fragile.
 
 **Erasure is not invalidation.** `memory.erase([...])` destroys facts including their history. An invalidated fact
 keeps its history on purpose — that is what makes "what did we believe last week" answerable. A user who asked for
-deletion did not ask for a version trail, so erasure is separate and irreversible.
+deletion did not ask for a version trail, so erasure is separate and irreversible within this database.
+It does not erase external backups, exports or other copies; inspect the returned `outside_database` list.
 
 ## Reproduce a durable temporal correction
 
@@ -87,13 +96,24 @@ The server rate-limits. A client that treats that as an error is worse than no c
 first refusal disables the protection it was given, and an agent that retries immediately turns one refusal into a
 flood.
 
+Set `CORTEXDB_REQUEST_ID` to a unique key that you have saved before the first
+submission; use the same key and input for the same logical write. If your server
+has a bearer token, set `CORTEXDB_TOKEN` to that token on the client. The example
+assumes the 429 comes from CortexDB's own limiter, not an arbitrary proxy.
+
 ```python
+import os
+import time
 from cortexdb import Client, RateLimited
 
-with Client(token=os.environ["CORTEXDB_TOKEN"]) as memory:
+key = os.environ["CORTEXDB_REQUEST_ID"]
+with Client(os.environ.get("CORTEXDB_URL", "http://127.0.0.1:7399"),
+            token=os.environ.get("CORTEXDB_TOKEN")) as memory:
     for attempt in range(5):
         try:
-            memory.write("the staging database is on db-3", topic="ops")
+            receipt = memory.write("the staging database is on db-3", topic="ops",
+                                   request_id=key)
+            print(receipt["id"])
             break
         except RateLimited as limited:
             # For a trusted CortexDB limiter only: no write was executed.
@@ -104,9 +124,9 @@ with Client(token=os.environ["CORTEXDB_TOKEN"]) as memory:
 ```
 
 **`RateLimited` is a subclass of `CortexDBError`**, so an existing `except CortexDBError` keeps working. It is a
-distinct type because the correct response is different: every other status means *change the request*, and a 429
-means *the request was fine — wait*. A caller that cannot tell them apart will retry a bad field forever, or abandon a
-request that would have succeeded.
+distinct type so the caller can apply bounded backoff to a known limiter refusal.
+Other errors require different handling: for example, a 400 requires correcting input,
+and status 0 or a 503 can leave a write outcome uncertain. Do not retry every failure.
 
 A positive integral JSON `retry_after_ms` takes precedence; otherwise the SDK uses whole seconds from
 `Retry-After`. The `limit` field uses the same positive-integer validation and falls back to
@@ -130,10 +150,11 @@ real `cortexdb serve` with `CORTEXDB_HTTP_RATE_LIMIT=2` and asserts the client s
 |---:|---|---|
 | 400 | The request was wrong; the message names the field | Fix the call |
 | 401 | A token is required and was missing or wrong | Set `token=` |
+| 403 | Project scope or role denied the request | Check the credential and expected tenant/project/role |
 | 404 / 405 | No such route / wrong method for an existing route | Fix the path |
 | 413 | Body over the 1 MB ceiling | Send less |
 | 429 | Over the server's request allowance | Catch `RateLimited`; use a bounded backoff policy and verify ambiguous writes |
-| 503 | The per-request deadline expired | Retry, or raise `timeout=` |
+| 503 | The server's per-request deadline expired | Retry reads if appropriate; for writes check the outcome or replay the exact saved key. Increasing the client timeout does not change a server deadline |
 | 0 | Transport or response-integrity error (e.g. unreachable server, timeout while reading, empty or malformed response) | Check the connection and verify any attempted write before retrying |
 
 A status 0 does not prove the request was never executed: a write may already
@@ -144,16 +165,19 @@ idempotent operation before resending a mutation. For writes, generate and persi
 key only for the exact same write to the same database or project. The server
 can replay its original receipt instead of creating a second write; an ambiguous
 request without a pre-existing key should not be blindly resent. A different write
-using that key is rejected rather than silently reusing its receipt. Malformed HTTP success
-responses are reported as errors, not successful writes. JSON numbers that
-decode to non-finite floats (including overflowing exponents) and responses
+using that key is rejected rather than silently reusing its receipt. A keyed write
+with an incomplete or malformed receipt raises status 0 (unknown outcome), not a
+definite refusal or success. The unkeyed API retains its legacy wrapped/unwrapped
+JSON behavior. Malformed JSON, numbers that decode to non-finite floats
+(including overflowing exponents), and responses
 that exceed the JSON parser's nesting limit are also unusable. A known HTTP
 error status is retained even if the error response cannot be parsed.
 
 ## Tests
 
-The tests start a real `cortexdb serve` process rather than mocking HTTP, because a mocked transport would test the
-client against my memory of the API:
+From the repository root, the real-service tests start `cortexdb serve` on
+temporary SQLite databases; the transport tests use a loopback fault-injection
+fixture for malformed or missing acknowledgements:
 
 ```bash
 npm run test:python       # real service, rate limiting and response-integrity tests
@@ -165,7 +189,7 @@ drop, truncate or corrupt acknowledgements, and checks that the SDK reports an
 unknown outcome without resending the write. It does not replace the real
 CortexDB service tests.
 
-22 real-service client tests, covering the round trip, keyed replay, concurrent competing REST processes, and a lost acknowledgement across process restart, the flat `ranked` shape, supersession, all five verdicts, the error statuses, the
+22 real-service client tests, covering the round trip, keyed replay, concurrent competing REST processes, and a lost acknowledgement across process restart, the flat `ranked` shape, supersession, policy-verdict handling, the error statuses, the
 unreachable-server case, and the auth asymmetry: an unauthenticated `/health` answers `{ok: true}` and nothing else,
 so a container probe works without a secret while an anonymous caller learns nothing about the surface.
 
@@ -178,6 +202,8 @@ python -m pip install -r sdk/python/requirements-langchain.txt
 ```
 
 The following example assumes a running CortexDB REST server and a working directory of `sdk/python`.
+Documents may be empty on a fresh store; the graph's per-thread retrieval only sees facts in the
+specified topic and session.
 
 ```python
 from typing import TypedDict
@@ -218,8 +244,16 @@ From the repository root, run `npm run build:cli` and `python -B sdk/python/chec
 Use a project token and supply both IDs to guard against selecting the wrong token.
 
 ```python
-client = Client(base_url, token=token, tenant="north", project="search")
+import os
+from cortexdb import Client
+
+with Client(os.environ["CORTEXDB_URL"], token=os.environ["PROJECT_TOKEN"],
+            tenant="north", project="search") as client:
+    print(client.search("billing timeout")["ranked"])
 ```
+
+Set `CORTEXDB_URL` to the final REST base URL (no `/mcp` suffix) and
+`PROJECT_TOKEN` to the intended project credential.
 
 The TypeScript MCP equivalent is `new CortexClient({ url, token, scope: { tenant: "north", project: "search" } })`.
 The token determines access. The IDs only assert which grant you expect.

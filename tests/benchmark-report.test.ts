@@ -27,6 +27,20 @@ describe("benchmark report evidence", () => {
     assert.equal(markdown.match(/\| Deep migration \(5 stages\) \|/g)?.length, historical.systems.length);
   });
 
+  it("distinguishes archived edge attempts from actual persisted graph counts", () => {
+    const archived = renderMarkdown(historical);
+    assert.match(archived, /Planned edge insert attempts \(historical\) \| 1950 \(stored count was not recorded\)/);
+    const report = structuredClone(historical);
+    Object.assign(report.corpus, {
+      edges: 1300, edge_insert_attempts: 1950, edge_unique_keys: 1300,
+      edge_duplicate_attempts: 650, edge_inserted: 1300,
+    });
+    const markdown = renderMarkdown(report);
+    assert.match(markdown, /Persisted edges \| 1300 \|/);
+    assert.match(markdown, /Planned edge insert attempts \| 1950 \|/);
+    assert.match(markdown, /Duplicate edge attempts \| 650 \|/);
+  });
+
   it("labels sparse mode, ties, actual noise count and global stale metrics", () => {
     const report = structuredClone(historical);
     report.embedding_model = null;
@@ -71,6 +85,23 @@ describe("README benchmark table verification", () => {
     assert.ok(problems.some((p) => p.includes("BM25-Filtered has 9 columns, expected 10")));
     assert.ok(problems.some((p) => p.includes("BM25-Filtered / p99 ms")));
   });
+  it("verifies historical versus persisted edge metrics in their proper schema", () => {
+    const report = structuredClone(historical);
+    Object.assign(report.corpus, {
+      edges: 1300, edge_insert_attempts: 1950, edge_unique_keys: 1300,
+      edge_duplicate_attempts: 650, edge_inserted: 1300,
+    });
+    const newReadme = readme.replace(
+      "1,950 planned edge insert attempts (historical report did not record persisted edge count)",
+      "1,300 persisted edges, 1,950 planned edge insert attempts, 1,300 unique planned edge keys, 650 duplicate edge attempts, 1,300 new edges inserted",
+    );
+    assert.deepEqual(verifyBenchmarkReadme(newReadme, report), []);
+    assert.ok(verifyBenchmarkReadme(newReadme.replace("650 duplicate edge attempts", "651 duplicate edge attempts"), report)
+      .some((problem) => problem.includes("missing edge metric: duplicate edge attempts")));
+    assert.ok(verifyBenchmarkReadme(readme.replace("1,950 planned edge insert attempts", "1,950 persisted edges"), historical)
+      .some((problem) => problem.includes("Historical benchmark")));
+  });
+
   it("rejects duplicate rows", () => {
     const problems = verifyBenchmarkReadme(readme.replace(bm25, bm25 + "\n" + bm25), historical);
     assert.ok(problems.some((p) => p.includes("duplicate row BM25-Filtered")));

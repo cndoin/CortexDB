@@ -43,6 +43,9 @@ it("stdio rejects malformed write fields before storing a fact and keeps the con
       ["memory_record", { content: "invalid replacement", replaces: seeded.body.id }, "replaces"],
       ["memory_write", { content: "invalid link", links: [{ to: seeded.body.id, kind: null }] }, "links"],
       ["memory_write", { content: "invalid request", request_id: { wrong: true } }, "request_id"],
+      ["memory_write", { content: "invalid enum", memory_type: "BOGUS" }, "memory_type"],
+      ["memory_upsert", { content: "invalid inherited enum", memory_type: "constructor" }, "memory_type"],
+      ["memory_record", { content: "invalid inherited profile", memory_type: "__proto__" }, "memory_type"],
     ] as const;
     const observed = [];
     for (const [name, args, field] of bad) {
@@ -55,6 +58,11 @@ it("stdio rejects malformed write fields before storing a fact and keeps the con
     const found = await call(client, "memory_search", { query: "synthetic ordinary fact", top_k: 30 });
     assert.equal(found.error, false);
     assert.deepEqual(found.body.ranked.map((x: { content: string }) => x.content), ["synthetic ordinary fact"]);
+    for (const type of ["WORKING", "EPISODIC", "SEMANTIC", "PROCEDURAL", "CONSTRAINT", "PORTRAIT"]) {
+      const valid = await call(client, "memory_write", { content: "synthetic explicit type " + type, memory_type: type });
+      assert.equal(valid.error, false, type);
+      assert.equal(valid.body.memory_type, type);
+    }
   } finally { await client.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -244,4 +252,70 @@ it("read-only stdio uses the existing reader management policy without storing o
     await writer.client.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("stdio refuses malformed learning feedback and verification scope without changing memory", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cortex-mcp-feedback-scope-"));
+  const { client, ready } = connect(dir, false);
+  try {
+    await ready;
+    const seed = (await call(client, "memory_write", { content: "synthetic feedback fixture" })).body.id;
+    const before = (await call(client, "memory_stats", {})).body;
+    const cases = [
+      ["memory_feedback", { node_ids: [[seed]] }, "node_ids"],
+      ["memory_reinforce", { node_ids: [seed], outcome: null }, "outcome"],
+      ["memory_feedback", { node_ids: [seed], outcome: ["failure"] }, "outcome"],
+      ["memory_feedback", { node_ids: [seed], note: { wrong: true } }, "note"],
+      ["memory_verify", { action: "synthetic check", principal: ["fixture"] }, "principal"],
+      ["memory_verify", { action: "synthetic check", project: { wrong: true } }, "project"],
+      ["memory_verify", { action: "synthetic check", environment: ["fixture"] }, "environment"],
+    ] as const;
+    const observed = [];
+    for (const [name, args, field] of cases) {
+      const r = await call(client, name, args);
+      observed.push({ field, error: r.error, message: r.body.error });
+    }
+    assert.deepEqual(observed.map(x => x.error), cases.map(() => true), JSON.stringify(observed));
+    for (const x of observed) assert.match(String(x.message), new RegExp(x.field));
+    assert.deepEqual((await call(client, "memory_stats", {})).body, before);
+    for (const outcome of ["success", "failure"]) {
+      const valid = await call(client, "memory_feedback", { node_ids: [seed], outcome, note: "fixture observation" });
+      assert.equal(valid.error, false);
+      assert.equal(valid.body.outcome, outcome);
+    }
+    const verify = await call(client, "memory_verify", { action: "synthetic check", principal: "fixture", project: "project", environment: "local" });
+    assert.equal(verify.error, false);
+    assert.equal(verify.body.principal, "fixture");
+    assert.equal(verify.body.project, "project");
+    assert.equal(verify.body.environment, "local");
+  } finally { await client.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("stdio discovery does not advertise an unavailable write end-time, and legacy null remains compatible", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cortex-mcp-write-discovery-"));
+  const { client, ready } = connect(dir, false);
+  try {
+    await ready;
+    const listed = await client.listTools();
+    const legacy = await call(client, "memory_upsert", {
+      content: "synthetic open-ended legacy fact", valid_to: null,
+    });
+    assert.equal(legacy.error, false, "a legacy explicit null must remain accepted");
+    const before = (await call(client, "memory_stats", {})).body;
+    const refused = await call(client, "memory_write", {
+      content: "synthetic unsupported closed fact", valid_to: "2030-01-01T00:00:00.000Z",
+    });
+    assert.equal(refused.error, true, "existing non-null refusal must remain in place");
+    assert.deepEqual((await call(client, "memory_stats", {})).body, before);
+    for (const name of ["memory_write", "memory_upsert", "memory_record"]) {
+      const tool = listed.tools.find(t => t.name === name);
+      assert.ok(tool, name);
+      assert.equal(Object.hasOwn(tool.inputSchema.properties ?? {}, "valid_to"), false,
+        "discovery must not offer an end instant that this write cannot accept: " + name);
+    }
+    const core = listed.tools.find(t => t.name === "memory_write")!;
+    assert.match(core.description ?? "", /open-ended/);
+    assert.match(core.description ?? "", /replaces/);
+    assert.match(core.description ?? "", /invalidate/);
+  } finally { await client.close(); rmSync(dir, { recursive: true, force: true }); }
 });

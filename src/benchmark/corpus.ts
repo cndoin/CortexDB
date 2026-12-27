@@ -769,8 +769,9 @@ export function generateCorpus(options: { noiseRecords?: number } = {}): Generat
     // Invalidation of stages 0..3 is performed by the runner from `chain_stage` ordering.
     // Nothing to do here.
 
-    // The question names the FIRST, oldest name only. Nothing in the live terminus shares a
-    // term with it, and the four intermediates in between are all dead.
+    // The question names the FIRST, oldest name only. The four intermediate stages
+    // are dead. Composite names can share modifiers/nouns with the terminus, so
+    // this is a multi-stage branching test, not a zero-overlap lexical ablation.
     queries.push({
       text: `What replaced the ${liveTerms[0]}?`,
       relevant: [liveIndices[deepHops - 1]],
@@ -1105,7 +1106,10 @@ export function validateCorpus(corpus: GeneratedCorpus): string[] {
   for (const query of corpus.queries) {
     if (query.kind !== "migration") continue;
     if (query.subkind !== "old-vocab") continue;
-    if (query.stale.length === 0) continue;
+    if (query.stale.length === 0) {
+      issues.push(`migration old-vocab question has no stale evidence label: "${query.text}"`);
+      continue;
+    }
 
     const liveTokens = contentTokens(corpus.facts[query.relevant[0]].content);
     const queryTokens = contentTokens(query.text);

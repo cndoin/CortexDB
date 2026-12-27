@@ -22,6 +22,7 @@ import math
 import re
 import urllib.error
 import urllib.request
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 
@@ -95,6 +96,34 @@ def _positive_rate_integer(value: Any) -> int:
     if not 0 < value <= _MAX_RATE_INTEGER or value % 1 != 0:
         return 0
     return int(value)
+
+
+def _valid_keyed_write_receipt(receipt: Any) -> bool:
+    # Keyed writes need an auditable original receipt for safe replay. Keep
+    # unkeyed/other methods' legacy envelope behavior separate.
+    if not isinstance(receipt, dict):
+        return False
+    commit = receipt.get("commit")
+    superseded = receipt.get("superseded")
+    timestamp = receipt.get("valid_from")
+    if not (
+        isinstance(receipt.get("id"), str) and receipt["id"]
+        and isinstance(receipt.get("content"), str)
+        and isinstance(timestamp, str)
+        and isinstance(receipt.get("memory_type"), str) and receipt["memory_type"]
+        and isinstance(superseded, list) and all(isinstance(id_, str) for id_ in superseded)
+        and receipt.get("source") in ("USER_STATED", "AI_INFERRED")
+        and isinstance(commit, dict) and _positive_rate_integer(commit.get("id")) > 0
+        and isinstance(commit.get("hash"), str) and commit["hash"]
+    ):
+        return False
+    try:
+        # The server returns an absolute instant. Python versions before 3.11
+        # need the explicit UTC offset instead of the trailing Z.
+        normalized = timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp
+        return datetime.fromisoformat(normalized).tzinfo is not None
+    except (ValueError, OverflowError):
+        return False
 
 
 def _rate_header_integer(value: Optional[str], multiplier: int = 1) -> int:
@@ -278,6 +307,8 @@ class Client:
         `request_id` is the server idempotency key. Persist a unique key before
         a write and reuse it only for that exact write against the same database
         or project if the acknowledgement is ambiguous. No automatic retry.
+        A malformed keyed-write receipt is a status-0 unknown outcome,
+        not a definite refusal or success.
         """
         payload: Dict[str, Any] = {
             "content": content,
@@ -290,7 +321,10 @@ class Client:
             payload["request_id"] = request_id
         if replaces:
             payload["replaces"] = list(replaces)
-        return self._post("/v1/write", payload)
+        receipt = self._post("/v1/write", payload)
+        if request_id is not None and not _valid_keyed_write_receipt(receipt):
+            raise _unknown_outcome("server returned a malformed keyed write receipt")
+        return receipt
 
     def context(self, task: str, budget: int = 2000, **options: Any) -> Dict[str, Any]:
         """Compile a task context under a token budget."""

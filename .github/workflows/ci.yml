@@ -182,6 +182,33 @@ jobs:
           fi
           echo "dry run wrote nothing"
 
+  # The source build cannot catch a package-only failure. Install the tarball into a new
+  # consumer, then exercise the real first-use Inspector CLI and an isolated SQLite fixture.
+  installed-inspector:
+    name: Installed Inspector first run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install locked source dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build and pack without publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build:cli
+          fixture=$(mktemp -d "$RUNNER_TEMP/cortex-installed-ui.XXXXXX")
+          trap 'rm -rf -- "$fixture"' EXIT
+          npm pack --ignore-scripts --pack-destination "$fixture"
+          npm install --prefix "$fixture/consumer" --ignore-scripts --no-audit --no-fund "$fixture"/*.tgz
+          node scripts/smoke-installed-ui.mjs "$fixture/consumer/node_modules/@cndoin/cortexdb"
+
   # The browser suite, kept separate because it needs a production Next.js build and a Chromium download.
   # Splitting it means a flaky browser never masks a failing unit test, and the core gate stays fast.
   e2e:

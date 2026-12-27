@@ -14,7 +14,7 @@ Run timestamp: 2026-12-09T22:05:13.869Z. Embedding mode: **Xenova/all-MiniLM-L6-
 | Facts | 6820 |
 | Overwrite chains | 300 total; mixed lengths (historical report did not record distribution) |
 | Guardrail rules | 20 |
-| Causal edges | 1950 |
+| Planned edge insert attempts (historical) | 1950 (stored count was not recorded) |
 | Distractor records | 5000 |
 | Queries | **510** (multihop: 200, update: 100, migration: 100, guardrail: 60, deep-migration: 50) |
 | Cutoffs | Recall@5 and Recall@10, plus NDCG@10 and MRR@10 |

@@ -48,6 +48,9 @@ it("REST rejects malformed write, text and edge fields without storing or commit
       ["replaces", { content: "wrong replaces", replaces: seedId }],
       ["links", { content: "wrong link", links: [{ to: seedId, kind: null }] }],
       ["request_id", { content: "wrong request id", request_id: { wrong: true } }],
+      ["memory_type", { content: "invalid enum", memory_type: "BOGUS" }],
+      ["memory_type", { content: "invalid inherited enum", memory_type: "constructor" }],
+      ["memory_type", { content: "invalid inherited profile", memory_type: "__proto__" }],
     ] as const;
     const responses = [];
     for (const [field, body] of cases) {
@@ -58,6 +61,11 @@ it("REST rejects malformed write, text and edge fields without storing or commit
     for (const r of responses) assert.match(String(r.error), new RegExp(r.field));
     const after = await post("/v1/manage", { op: "stats" });
     assert.deepEqual(after, before);
+    for (const type of ["WORKING", "EPISODIC", "SEMANTIC", "PROCEDURAL", "CONSTRAINT", "PORTRAIT"]) {
+      const valid = await post("/v1/write", { content: "synthetic explicit type " + type, memory_type: type });
+      assert.equal(valid.status, 200, type);
+      assert.equal(valid.payload.result.memory_type, type);
+    }
     const another = await post("/v1/write", { content: "after invalid requests" });
     assert.equal(another.status, 200);
     const to = another.payload.result.id;
@@ -125,6 +133,34 @@ it("REST rejects malformed write, text and edge fields without storing or commit
     assert.equal(validContext.payload.result.max_tokens, 30);
     assert.equal(validContext.payload.result.route, undefined);
     assert.ok(Number.isInteger(validContext.payload.result.omitted_page.offset));
+    const beforeFeedback = await post("/v1/manage", { op: "stats" });
+    const feedbackCases = [
+      ["/v1/feedback", { node_ids: [[seedId]] }, "node_ids"],
+      ["/v1/feedback", { node_ids: [seedId], outcome: null }, "outcome"],
+      ["/v1/feedback", { node_ids: [seedId], outcome: ["failure"] }, "outcome"],
+      ["/v1/feedback", { node_ids: [seedId], note: { wrong: true } }, "note"],
+      ["/v1/verify", { action: "synthetic check", principal: ["fixture"] }, "principal"],
+      ["/v1/verify", { action: "synthetic check", project: { wrong: true } }, "project"],
+      ["/v1/verify", { action: "synthetic check", environment: ["fixture"] }, "environment"],
+    ] as const;
+    const feedbackResponses = [];
+    for (const [path, body, field] of feedbackCases) {
+      const r = await post(path, body);
+      feedbackResponses.push({ field, status: r.status, error: r.payload.error });
+    }
+    assert.deepEqual(feedbackResponses.map(r => r.status), feedbackCases.map(() => 400), JSON.stringify(feedbackResponses));
+    for (const r of feedbackResponses) assert.match(String(r.error), new RegExp(r.field));
+    assert.deepEqual(await post("/v1/manage", { op: "stats" }), beforeFeedback);
+    for (const outcome of ["success", "failure"]) {
+      const valid = await post("/v1/feedback", { node_ids: [seedId], outcome, note: "fixture observation" });
+      assert.equal(valid.status, 200);
+      assert.equal(valid.payload.result.outcome, outcome);
+    }
+    const verified = await post("/v1/verify", { action: "synthetic check", principal: "fixture", project: "project", environment: "local" });
+    assert.equal(verified.status, 200);
+    assert.equal(verified.payload.result.principal, "fixture");
+    assert.equal(verified.payload.result.project, "project");
+    assert.equal(verified.payload.result.environment, "local");
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
     await exited;

@@ -30,10 +30,28 @@ export function verifyBenchmarkReadme(readme: string, report: BenchmarkReport): 
   must(section.includes(report.embedding_model ?? "sparse TF-IDF"), "Benchmark section does not identify actual embedding mode");
   for (const [value, label] of [
     [report.corpus.facts, "facts"], [report.corpus.chains, "overwrite/evolution chains"],
-    [report.corpus.edges, "edges"], [report.corpus.noise_records, "distractors"],
+    [report.corpus.noise_records, "distractors"],
     [report.corpus.queries, "queries"],
   ] as const) {
     must(section.includes(`${value.toLocaleString("en-US")} ${label}`), `Benchmark section has missing corpus figure ${value} ${label}`);
+  }
+  const c = report.corpus;
+  if (c.edge_insert_attempts === undefined) {
+    must(section.includes(`${c.edges.toLocaleString("en-US")} planned edge insert attempts`),
+      "Historical benchmark must label the recorded value as planned edge insert attempts, not persisted edges");
+  } else {
+    const fields = [
+      [c.edges, "persisted edges"], [c.edge_insert_attempts, "planned edge insert attempts"],
+      [c.edge_unique_keys, "unique planned edge keys"], [c.edge_duplicate_attempts, "duplicate edge attempts"],
+      [c.edge_inserted, "new edges inserted"],
+    ] as const;
+    for (const [value, label] of fields) {
+      must(value !== undefined && Number.isSafeInteger(value) && value >= 0, `Invalid JSON edge metric: ${label}`);
+      must(value !== undefined && section.includes(`${value.toLocaleString("en-US")} ${label}`),
+        `Benchmark section has missing edge metric: ${label}`);
+    }
+    must(c.edge_insert_attempts === (c.edge_unique_keys ?? -1) + (c.edge_duplicate_attempts ?? -1),
+      "JSON edge attempts do not reconcile with unique and duplicate keys");
   }
   must(section.includes("0x" + report.seed.toString(16)), "Benchmark section has incorrect or missing seed");
 

@@ -13,10 +13,10 @@
 
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, chmodSync, statSync, symlinkSync, lstatSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, chmodSync, statSync, symlinkSync, lstatSync, copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 
 import {
@@ -79,6 +79,22 @@ function write(name: string, content: string): string {
   writeFileSync(path, content, "utf8");
   return path;
 }
+
+it("transpiles the actual scoped package when the Inspector is under node_modules", async () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const installed = file(`node_modules/${manifest.name}`);
+  mkdirSync(installed, { recursive: true });
+  copyFileSync(fileURLToPath(new URL("../next.config.mjs", import.meta.url)), join(installed, "next.config.mjs"));
+  copyFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), join(installed, "package.json"));
+  const { default: config } = await import(pathToFileURL(join(installed, "next.config.mjs")).href);
+  assert.deepEqual(config.transpilePackages, [manifest.name]);
+  const webpackConfig = { externals: [] as Record<string, string>[], resolve: { alias: {}, extensionAlias: {} } };
+  config.webpack(webpackConfig, { isServer: true });
+  assert.ok(webpackConfig.externals.some((entry) => entry["@huggingface/transformers"] === "import @huggingface/transformers"));
+  for (const name of ["better-sqlite3", "better-sqlite3-multiple-ciphers", "usearch"]) {
+    assert.ok(webpackConfig.externals.some((entry) => entry[name] === `commonjs ${name}`));
+  }
+});
 
 // ------------------------------------------------------------------ JSON injection
 

@@ -216,6 +216,60 @@ class TestResponseIntegrity(unittest.TestCase):
         with response_server(b'{"result":null}') as (client, _):
             self.assertIsNone(client.history("synthetic-id"))
 
+    def test_keyed_write_requires_a_complete_typed_receipt(self):
+        full = {"id": "synthetic-id", "content": "synthetic fact",
+                "valid_from": "2026-01-01T00:00:00.000Z", "memory_type": "SEMANTIC",
+                "superseded": [], "source": "AI_INFERRED",
+                "commit": {"id": 4, "hash": "synthetic-hash"}}
+        malformed = [None, [], {}, {"error": "synthetic refusal"}]
+        for field in full:
+            malformed.append({key: value for key, value in full.items() if key != field})
+        malformed.extend([
+            {**full, "id": ""},
+            {**full, "content": False},
+            {**full, "valid_from": "not an instant"},
+            {**full, "valid_from": "2026-01-01"},
+            {**full, "memory_type": []},
+            {**full, "superseded": "not a list"},
+            {**full, "superseded": [3]},
+            {**full, "source": ["AI_INFERRED"]},
+            *[{**full, "commit": {"id": value, "hash": "synthetic-hash"}}
+              for value in (0, -1, True, 1.5, 9007199254740992, "4")],
+            {**full, "commit": {"id": 4, "hash": ""}},
+            {**full, "commit": []},
+        ])
+        for receipt in malformed:
+            with self.subTest(receipt=receipt):
+                with response_server(json.dumps({"result": receipt}).encode()) as (client, received):
+                    with self.assertRaises(CortexDBError) as caught:
+                        client.write("synthetic fact", request_id="fixture-key")
+                    self.assertEqual(caught.exception.status, 0)
+                    self.assertIn("outcome is unknown", caught.exception.message)
+                    self.assertIn("receipt", caught.exception.message)
+                    self.assertEqual(len(received), 1)
+                    self.assertEqual(received[0][1]["request_id"], "fixture-key")
+        # Even error-shaped unwrapped 200 responses are ambiguous, not receipts.
+        with response_server(b'{"error":"synthetic refusal"}') as (client, received):
+            with self.assertRaises(CortexDBError) as caught:
+                client.write("synthetic fact", request_id="fixture-key")
+            self.assertEqual(caught.exception.status, 0)
+            self.assertEqual(len(received), 1)
+
+    def test_keyed_write_accepts_complete_wrapped_and_unwrapped_receipts(self):
+        receipt = {"id": "synthetic-id", "content": "synthetic fact",
+                   "valid_from": "2026-01-01T00:00:00.123Z", "memory_type": "SEMANTIC",
+                   "superseded": ["old-id"], "source": "AI_INFERRED",
+                   "commit": {"id": 4, "hash": "synthetic-hash"}}
+        for response in ({"result": receipt}, receipt):
+            with self.subTest(response=response):
+                with response_server(json.dumps(response).encode()) as (client, received):
+                    self.assertEqual(client.write("synthetic fact", request_id="fixture-key"), receipt)
+                    self.assertEqual(len(received), 1)
+        # Preserve deliberate legacy no-key semantics.
+        with response_server(b'{"result":null}') as (client, received):
+            self.assertIsNone(client.write("synthetic fact"))
+            self.assertEqual(len(received), 1)
+
     def test_malformed_response_does_not_echo_memory_content(self):
         with response_server(b'broken synthetic-secret-content') as (client, _):
             with self.assertRaises(CortexDBError) as caught:

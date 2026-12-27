@@ -1,8 +1,8 @@
 # Build a CortexDB plugin
 
 A plugin runs in the host application. It can use the Node SDK to start a private
-MCP process, or connect to a shared server with a scoped token. No database migration
-or server-side code registration is needed.
+MCP process, or connect to a shared server with a scoped token. No plugin-specific database
+migration or server-side code registration is needed.
 
 ## Read an existing local database
 
@@ -13,6 +13,7 @@ Install the package in a Node project. Save this example as `lookup.mjs`, then r
 import { createLocalClient } from "@cndoin/cortexdb/stdio";
 
 const [database, query] = process.argv.slice(2);
+if (!database || !query) throw new Error("Pass the absolute database path and query");
 const client = createLocalClient({
   database,
   timeoutMs: 10000,
@@ -41,29 +42,52 @@ For a writable local or HTTP client, generate and persist a unique `requestId`
 before submitting a fact. Reuse the same key only for the exact same write to
 the same database or project if its acknowledgement was lost:
 
-```ts
-const input = {
-  content: "Synthetic project uses a copper fixture.",
-  topic: "project",
-  requestId: savedRequestId, // stored by the caller before submission
-};
-const receipt = await client.write(input);
+For example, save the following as `write-once.mjs` and pass the path to a
+disposable database plus the caller's already-persisted key. Use a different key
+for every different logical write:
+
+```js
+import { createLocalClient } from "@cndoin/cortexdb/stdio";
+
+const [database, savedRequestId] = process.argv.slice(2);
+if (!database || !savedRequestId) throw new Error("Pass the database and saved request ID");
+const client = createLocalClient({
+  database,
+  readOnly: false,
+  keyFile: process.env.CORTEXDB_KEY_FILE,
+});
+try {
+  const input = {
+    content: "Synthetic project uses a copper fixture.",
+    topic: "project",
+    requestId: savedRequestId,
+  };
+  const receipt = await client.write(input);
+  console.log(receipt.id, receipt.commit.id);
+} finally {
+  await client.close();
+}
 ```
 
 The SDK forwards this key as `request_id` (the wire-name alias remains accepted),
 does not retry automatically, and rejects malformed write receipts with a
 `ProtocolError`. Neither a protocol failure nor a transport failure establishes
 that the write was never committed; use the saved key for an exact replay.
-A conflicting operation with that key is rejected.
+A conflicting operation with that key is rejected. MCP writes are recorded as
+`AI_INFERRED`; a client-supplied source cannot assign itself `USER_STATED`
+authority. For checks, `client.verify(action)` returns a decision such as
+`DENY` (the built-in force-push rule), not a boolean and not an executed action.
 
 ## Share a project across processes
 
 ```js
 import { CortexClient } from "@cndoin/cortexdb";
 
+const token = process.env.PROJECT_TOKEN;
+if (!token) throw new Error("Set PROJECT_TOKEN to the intended project credential");
 const client = new CortexClient({
   url: "http://127.0.0.1:7777/mcp",
-  token: process.env.PROJECT_TOKEN,
+  token,
   scope: { tenant: "north", project: "search" },
 });
 try {
@@ -74,7 +98,9 @@ try {
 }
 ```
 
-Use a reader grant for search. Store credentials separately for each endpoint,
+Use a reader grant for search. A reader's write is refused as a `ToolError`;
+an HTTP 403 scope mismatch is a `TransportError`, so check the credential
+and expected project rather than retrying. Store credentials separately for each endpoint,
 workspace, tenant and project. A project switch must retire the previous client.
 Keep credentials in the host secret store. Use HTTPS outside loopback.
 See [project isolation](project-isolation.md) for server setup.
