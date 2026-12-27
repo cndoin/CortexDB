@@ -1,0 +1,107 @@
+{
+  "cycles": 12,
+  "batch": 16,
+  "attempted_strict_corrections": 192,
+  "acknowledged": 19,
+  "unknown": 173,
+  "independently_committed_without_ack": 1,
+  "exact_ack_receipts": 19,
+  "same_key_replay_checks": 192,
+  "current_and_historical_checks": 384,
+  "stats": {
+    "nodes": 384,
+    "live": 192,
+    "invalidated": 192,
+    "edges": 192,
+    "commits": 384
+  },
+  "elapsed_s": 17.25,
+  "quick_check": "ok",
+  "foreign_key_check": "empty",
+  "phases": [
+    {
+      "cycle": 0,
+      "ack": 0,
+      "unknown": 16,
+      "persisted_before_replay": 0,
+      "commits_after_replay": 32
+    },
+    {
+      "cycle": 1,
+      "ack": 1,
+      "unknown": 15,
+      "persisted_before_replay": 1,
+      "commits_after_replay": 64
+    },
+    {
+      "cycle": 2,
+      "ack": 1,
+      "unknown": 15,
+      "persisted_before_replay": 1,
+      "commits_after_replay": 96
+    },
+    {
+      "cycle": 3,
+      "ack": 2,
+      "unknown": 14,
+      "persisted_before_replay": 2,
+      "commits_after_replay": 128
+    },
+    {
+      "cycle": 4,
+      "ack": 1,
+      "unknown": 15,
+      "persisted_before_replay": 1,
+      "commits_after_replay": 160
+    },
+    {
+      "cycle": 5,
+      "ack": 0,
+      "unknown": 16,
+      "persisted_before_replay": 0,
+      "commits_after_replay": 192
+    },
+    {
+      "cycle": 6,
+      "ack": 1,
+      "unknown": 15,
+      "persisted_before_replay": 1,
+      "commits_after_replay": 224
+    },
+    {
+      "cycle": 7,
+      "ack": 1,
+      "unknown": 15,
+      "persisted_before_replay": 2,
+      "commits_after_replay": 256
+    },
+    {
+      "cycle": 8,
+      "ack": 4,
+      "unknown": 12,
+      "persisted_before_replay": 4,
+      "commits_after_replay": 288
+    },
+    {
+      "cycle": 9,
+      "ack": 7,
+      "unknown": 9,
+      "persisted_before_replay": 7,
+      "commits_after_replay": 320
+    },
+    {
+      "cycle": 10,
+      "ack": 0,
+      "unknown": 16,
+      "persisted_before_replay": 0,
+      "commits_after_replay": 352
+    },
+    {
+      "cycle": 11,
+      "ack": 1,
+      "unknown": 15,
+      "persisted_before_replay": 1,
+      "commits_after_replay": 384
+    }
+  ]
+}

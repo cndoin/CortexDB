@@ -12,7 +12,10 @@ type Native = { Index: new (options: {
 }) => NativeIndex };
 
 type Embeddings = ReadonlyMap<string, Float32Array>;
-const indexes = new WeakMap<Embeddings, { index: NativeIndex; ids: string[] }>();
+// Like the IVF cache, native graphs depend on the embedding dimension as well
+// as the immutable snapshot identity. A differently sized query can otherwise
+// be interpreted by the native API as several queries into the first graph.
+const indexes = new WeakMap<Embeddings, Map<number, { index: NativeIndex; ids: string[] }>>();
 const require = createRequire(import.meta.url);
 let addon: Native | null | undefined;
 
@@ -33,7 +36,9 @@ export function searchHnsw(
     }
   }
   if (!addon || limit > 512) return;
-  let snapshot = indexes.get(vectors);
+  let byDimension = indexes.get(vectors);
+  if (!byDimension) indexes.set(vectors, byDimension = new Map());
+  let snapshot = byDimension.get(query.length);
   if (!snapshot) {
     const index = new addon.Index({
       dimensions: query.length,
@@ -60,7 +65,7 @@ export function searchHnsw(
       if (++used === batch) flush();
     }
     if (used) flush();
-    indexes.set(vectors, snapshot = { index, ids });
+    byDimension.set(query.length, snapshot = { index, ids });
   }
   const target = Math.max(64, 4 * limit);
   const max = Math.min(2048, snapshot.ids.length);

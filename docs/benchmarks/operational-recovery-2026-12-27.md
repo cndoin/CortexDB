@@ -137,3 +137,74 @@ python examples/receipt-content-corruption-probe.py
 - Same-shape corrupted receipt still refused HTTP 500 after restart with unchanged one commit; corruption is not a valid client conflict and intentionally retains internal-failure status.
 
 These tests close the measured protocol diagnostic gap without mixing candidate evidence with older c87df70 runs. The status checks prove actual HTTP behavior, not a generalized external-agent SDK installation or authentication claim.
+
+Candidate `0af4039` independently reran the strict process-kill scenario: 12 cycles, 192 corrections, 19 acknowledged/173 unknown, and one independently persisted unacknowledged correction (eighth cycle: two persisted, one acknowledged). All 192 unique corrections converged after reopen, 19 acknowledged receipts and 192 same-key checks were exact, 384 current/historical IDs matched, final 384 commits/192 live/192 invalidated/192 edges, SQLite checks clean. The run used 17.25s. No physical power-loss claim. Three live snapshots restored 127/135/144 commits, with 360 current reads, 46 historical reads, 46 exact replay receipts, source 240 commits, quick/FK clean. The scoped-review probe again passed 32 candidates, 32 duplicate replays, 32 promotions, 64 current and 64 cross-project checks, nine denied requests, two live credential revocations, 198 audit events and 16 commits per project. Separate raw JSON preserves each run's actual count rather than combining results across builds.
+
+## Twenty-minute integrated strict correction soak
+
+Compiled CLI and source Python SDK of `c87df700f316f233a2307b102d1654dfdbb2f81a`. This actual elapsed synthetic run used strict correction mode, 24 independent topics, nominal 0.5-second pacing and normal worker restarts every approximately 60 seconds. One service stayed continuously running while a separate process was restarted; both shared only a disposable local SQLite database. The strict mode rotates all corrected topics, so its workload is not the same as the earlier baseline's two repeatedly corrected topics.
+
+```sh
+python examples/bounded-soak-probe.py --seconds 1200 --interval 0.5 --restart-every 60 --strict
+```
+
+| Metric | Observed |
+|---|---:|
+| Wall elapsed | 1201.06 s |
+| Iterations / exact reads | 2,339 / 9,356 |
+| Strict corrections / exact replays | 195 / 215 |
+| Distinct corrected topics | 24 |
+| Normal worker restarts | 19 |
+| Final nodes / current / invalidated / edges / commits | 219 / 24 / 195 / 195 / 219 |
+| Anchor first / peak sampled RSS (Linux KiB) | 57,304 / 135,228 |
+| Highest sampled worker RSS (Linux KiB) | 79,224 |
+| Search request elapsed p50 / p95 | 11.005 / 181.265 ms |
+| SQLite quick_check / foreign_key_check | ok / empty |
+
+Environment reported Linux x86_64, Node v24.24.0, Python 3.12.16, 9 logical CPUs visible, 10,206,448 KiB total OS-visible memory and no swap; these are host-visible values, not guaranteed isolated allocation (cgroup quota was not visible). Shared concurrent development and another independent soak may overlap. No neural model, actual user data, remote network, Windows machine, isolated benchmark CPU or encrypted DB was used. These are bounded operational observations, not a production SLA, peak throughput, leak proof or a cross-hardware performance claim.
+
+## Twelve-minute hardening candidate strict correction soak
+
+Compiled CLI and source Python SDK of `54823d1b6794330111ea627ed19c7285e06a2241`. This actual elapsed synthetic run used strict correction mode, 24 independent topics, nominal 0.5-second pacing and normal worker restarts every approximately 60 seconds. One service stayed continuously running while a separate process was restarted; both shared only a disposable local SQLite database. The strict mode rotates all corrected topics, so its workload is not the same as the earlier baseline's two repeatedly corrected topics.
+
+```sh
+python examples/bounded-soak-probe.py --seconds 720 --interval 0.5 --restart-every 60 --strict
+```
+
+| Metric | Observed |
+|---|---:|
+| Wall elapsed | 721.17 s |
+| Iterations / exact reads | 1,375 / 5,500 |
+| Strict corrections / exact replays | 115 / 127 |
+| Distinct corrected topics | 24 |
+| Normal worker restarts | 11 |
+| Final nodes / current / invalidated / edges / commits | 139 / 24 / 115 / 115 / 139 |
+| Anchor first / peak sampled RSS (Linux KiB) | 57,568 / 90,396 |
+| Highest sampled worker RSS (Linux KiB) | 75,776 |
+| Search request elapsed p50 / p95 | 17.569 / 322.235 ms |
+| SQLite quick_check / foreign_key_check | ok / empty |
+
+Environment reported Linux x86_64, Node v24.24.0, Python 3.12.16, 9 logical CPUs visible, 10,206,448 KiB total OS-visible memory and no swap; these are host-visible values, not guaranteed isolated allocation (cgroup quota was not visible). Shared concurrent development and another independent soak may overlap. No neural model, actual user data, remote network, Windows machine, isolated benchmark CPU or encrypted DB was used. These are bounded operational observations, not a production SLA, peak throughput, leak proof or a cross-hardware performance claim.
+
+## Thirty-minute candidate strict correction soak
+
+Compiled CLI and source Python SDK of `0af4039b72d39449955a33d67bcb1f684316b461`. This actual elapsed synthetic run used strict correction mode, 24 independent topics, nominal 0.5-second pacing and normal worker restarts every approximately 60 seconds. One service stayed continuously running while a separate process was restarted; both shared only a disposable local SQLite database. The strict mode rotates all corrected topics, so its workload is not the same as the earlier baseline's two repeatedly corrected topics.
+
+```sh
+python examples/bounded-soak-probe.py --seconds 1800 --interval 0.5 --restart-every 60 --strict
+```
+
+| Metric | Observed |
+|---|---:|
+| Wall elapsed | 1801.30 s |
+| Iterations / exact reads | 3,463 / 13,852 |
+| Strict corrections / exact replays | 289 / 319 |
+| Distinct corrected topics | 24 |
+| Normal worker restarts | 29 |
+| Final nodes / current / invalidated / edges / commits | 313 / 24 / 289 / 289 / 313 |
+| Anchor first / peak sampled RSS (Linux KiB) | 57,536 / 183,988 |
+| Highest sampled worker RSS (Linux KiB) | 95,320 |
+| Search request elapsed p50 / p95 | 14.361 / 235.582 ms |
+| SQLite quick_check / foreign_key_check | ok / empty |
+
+Environment reported Linux x86_64, Node v24.24.0, Python 3.12.16, 9 logical CPUs visible, 10,206,448 KiB total OS-visible memory and no swap; these are host-visible values, not guaranteed isolated allocation (cgroup quota was not visible). Shared concurrent development and another independent soak may overlap. No neural model, actual user data, remote network, Windows machine, isolated benchmark CPU or encrypted DB was used. These are bounded operational observations, not a production SLA, peak throughput, leak proof or a cross-hardware performance claim.

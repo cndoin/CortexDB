@@ -1,0 +1,179 @@
+{
+  "configured_seconds": 1800,
+  "interval_s": 0.5,
+  "planned_restart_period_s": 60,
+  "strict_corrections": true,
+  "elapsed_s": 1801.3,
+  "iterations": 3463,
+  "read_checks": 13852,
+  "correction_writes": 289,
+  "exact_replays": 319,
+  "epochs": [
+    {
+      "epoch": 1,
+      "iterations": 119,
+      "worker_rss_kib_max": 64552
+    },
+    {
+      "epoch": 2,
+      "iterations": 117,
+      "worker_rss_kib_max": 66696
+    },
+    {
+      "epoch": 3,
+      "iterations": 117,
+      "worker_rss_kib_max": 63672
+    },
+    {
+      "epoch": 4,
+      "iterations": 115,
+      "worker_rss_kib_max": 69272
+    },
+    {
+      "epoch": 5,
+      "iterations": 119,
+      "worker_rss_kib_max": 64928
+    },
+    {
+      "epoch": 6,
+      "iterations": 119,
+      "worker_rss_kib_max": 64804
+    },
+    {
+      "epoch": 7,
+      "iterations": 120,
+      "worker_rss_kib_max": 66744
+    },
+    {
+      "epoch": 8,
+      "iterations": 119,
+      "worker_rss_kib_max": 74808
+    },
+    {
+      "epoch": 9,
+      "iterations": 120,
+      "worker_rss_kib_max": 69968
+    },
+    {
+      "epoch": 10,
+      "iterations": 117,
+      "worker_rss_kib_max": 75296
+    },
+    {
+      "epoch": 11,
+      "iterations": 119,
+      "worker_rss_kib_max": 74168
+    },
+    {
+      "epoch": 12,
+      "iterations": 120,
+      "worker_rss_kib_max": 75276
+    },
+    {
+      "epoch": 13,
+      "iterations": 119,
+      "worker_rss_kib_max": 79020
+    },
+    {
+      "epoch": 14,
+      "iterations": 120,
+      "worker_rss_kib_max": 77752
+    },
+    {
+      "epoch": 15,
+      "iterations": 117,
+      "worker_rss_kib_max": 77132
+    },
+    {
+      "epoch": 16,
+      "iterations": 118,
+      "worker_rss_kib_max": 77652
+    },
+    {
+      "epoch": 17,
+      "iterations": 114,
+      "worker_rss_kib_max": 77812
+    },
+    {
+      "epoch": 18,
+      "iterations": 115,
+      "worker_rss_kib_max": 77924
+    },
+    {
+      "epoch": 19,
+      "iterations": 115,
+      "worker_rss_kib_max": 77812
+    },
+    {
+      "epoch": 20,
+      "iterations": 117,
+      "worker_rss_kib_max": 79584
+    },
+    {
+      "epoch": 21,
+      "iterations": 109,
+      "worker_rss_kib_max": 79256
+    },
+    {
+      "epoch": 22,
+      "iterations": 118,
+      "worker_rss_kib_max": 77588
+    },
+    {
+      "epoch": 23,
+      "iterations": 117,
+      "worker_rss_kib_max": 81572
+    },
+    {
+      "epoch": 24,
+      "iterations": 119,
+      "worker_rss_kib_max": 80524
+    },
+    {
+      "epoch": 25,
+      "iterations": 119,
+      "worker_rss_kib_max": 77836
+    },
+    {
+      "epoch": 26,
+      "iterations": 119,
+      "worker_rss_kib_max": 92332
+    },
+    {
+      "epoch": 27,
+      "iterations": 117,
+      "worker_rss_kib_max": 95320
+    },
+    {
+      "epoch": 28,
+      "iterations": 115,
+      "worker_rss_kib_max": 95164
+    },
+    {
+      "epoch": 29,
+      "iterations": 117,
+      "worker_rss_kib_max": 93436
+    },
+    {
+      "epoch": 30,
+      "iterations": 57,
+      "worker_rss_kib_max": 77032
+    }
+  ],
+  "observed_worker_restarts": 29,
+  "anchor_rss_kib_first": 57536,
+  "anchor_rss_kib_peak": 183988,
+  "seed_count": 24,
+  "topics_corrected": 24,
+  "stats": {
+    "nodes": 313,
+    "live": 24,
+    "invalidated": 289,
+    "edges": 289,
+    "commits": 313
+  },
+  "search_p50_ms": 14.361,
+  "search_p95_ms": 235.582,
+  "quick_check": "ok",
+  "foreign_key_check": "empty"
+}

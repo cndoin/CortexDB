@@ -576,10 +576,16 @@ export class MemoryService {
         ])).digest("hex");
         const previous = this.store.writeRequest(requestId);
         if (previous) {
-          if (previous.fingerprint !== fingerprint) throw new Error("request_id already used with different input");
-          if (previous.reverted) throw new Error("request_id belongs to a rolled-back write");
           const [recorded] = this.store.commitOps(previous.commit_id);
           if (!recorded?.after_json) throw new Error("Incomplete idempotent write history");
+          // Refuse a privacy-erased key before comparing fingerprints. This
+          // also prevents a legacy retained digest from becoming a guessing
+          // oracle via distinct errors for correctly and incorrectly guessed text.
+          if (recorded.after_json === '{"erased":true}') {
+            throw new Error("privacy-erased write cannot be replayed; the fact no longer exists");
+          }
+          if (previous.fingerprint !== fingerprint) throw new Error("request_id already used with different input");
+          if (previous.reverted) throw new Error("request_id belongs to a rolled-back write");
 
           // THE NODE IS REBUILT FROM `memory_nodes`, NOT FROM THE LEDGER, when the ledger image is redacted.
           //

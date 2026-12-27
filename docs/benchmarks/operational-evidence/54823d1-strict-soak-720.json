@@ -1,0 +1,89 @@
+{
+  "configured_seconds": 720,
+  "interval_s": 0.5,
+  "planned_restart_period_s": 60,
+  "strict_corrections": true,
+  "elapsed_s": 721.17,
+  "iterations": 1375,
+  "read_checks": 5500,
+  "correction_writes": 115,
+  "exact_replays": 127,
+  "epochs": [
+    {
+      "epoch": 1,
+      "iterations": 118,
+      "worker_rss_kib_max": 64768
+    },
+    {
+      "epoch": 2,
+      "iterations": 118,
+      "worker_rss_kib_max": 67252
+    },
+    {
+      "epoch": 3,
+      "iterations": 109,
+      "worker_rss_kib_max": 66164
+    },
+    {
+      "epoch": 4,
+      "iterations": 115,
+      "worker_rss_kib_max": 74304
+    },
+    {
+      "epoch": 5,
+      "iterations": 116,
+      "worker_rss_kib_max": 73948
+    },
+    {
+      "epoch": 6,
+      "iterations": 113,
+      "worker_rss_kib_max": 65768
+    },
+    {
+      "epoch": 7,
+      "iterations": 118,
+      "worker_rss_kib_max": 69064
+    },
+    {
+      "epoch": 8,
+      "iterations": 118,
+      "worker_rss_kib_max": 65208
+    },
+    {
+      "epoch": 9,
+      "iterations": 117,
+      "worker_rss_kib_max": 67712
+    },
+    {
+      "epoch": 10,
+      "iterations": 118,
+      "worker_rss_kib_max": 75776
+    },
+    {
+      "epoch": 11,
+      "iterations": 119,
+      "worker_rss_kib_max": 75684
+    },
+    {
+      "epoch": 12,
+      "iterations": 96,
+      "worker_rss_kib_max": 75152
+    }
+  ],
+  "observed_worker_restarts": 11,
+  "anchor_rss_kib_first": 57568,
+  "anchor_rss_kib_peak": 90396,
+  "seed_count": 24,
+  "topics_corrected": 24,
+  "stats": {
+    "nodes": 139,
+    "live": 24,
+    "invalidated": 115,
+    "edges": 115,
+    "commits": 139
+  },
+  "search_p50_ms": 17.569,
+  "search_p95_ms": 322.235,
+  "quick_check": "ok",
+  "foreign_key_check": "empty"
+}

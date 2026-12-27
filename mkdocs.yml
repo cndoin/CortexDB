@@ -27,6 +27,8 @@ nav:
   - Inspector UX principles: inspector-ux-principles.md
   - Evaluation:
       - Operational recovery: benchmarks/operational-recovery-2026-12-27.md
+      - Independent durability: benchmarks/independent-durability-2026-12-27.md
+      - Independent temporal retrieval: benchmarks/retrieval-independent-2026-12-27.md
       - Paired sprint retrieval: benchmarks/retrieval-sprint-2026-12-27.md
       - Routed retrieval: benchmarks/routed-retrieval-2026-12-10.md
       - Chinese and mixed-language retrieval: benchmarks/retrieval-2026-12-10.md

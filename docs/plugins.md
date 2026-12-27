@@ -77,8 +77,16 @@ sanitized storage operation and receipt. A conflicting sanitized operation with
 that key is rejected. Two inputs that differ only in fragments removed by
 sensitive-data redaction may have the same persisted fingerprint; raw secrets and
 their fingerprints are not retained for comparison. Generate a new key for each
-intentional write, even if its sanitized text is identical. A retry after a
-screening-policy change may conflict rather than create a duplicate. MCP writes are recorded as
+intentional write, even if its sanitized text is identical. A confirmed privacy
+erasure also clears the erased write's stored input fingerprint but keeps its
+request key reserved; any retry of that key is refused without comparing the
+submitted text. Existing databases erased by older versions can still contain
+legacy digests: a confirmed erasure of that same ID again clears its retained
+fingerprints and reports `receipt_fingerprints_scrubbed` even when the node is
+already absent. Read-only operations do not rewrite legacy databases or
+backups. Historical copies, WAL/filesystem retention, and exports remain
+outside the logical erasure guarantee. A retry after a screening-policy
+change may conflict rather than create a duplicate. MCP writes are recorded as
 `AI_INFERRED`; a client-supplied source cannot assign itself `USER_STATED`
 authority. For checks, `client.verify(action)` returns a decision such as
 `DENY` (the built-in force-push rule), not a boolean and not an executed action.

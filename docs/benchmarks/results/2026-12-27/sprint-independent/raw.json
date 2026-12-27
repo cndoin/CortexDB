@@ -1,0 +1,686 @@
+{
+  "kind": "independent deterministic synthetic fixture",
+  "corpusNodes": 13,
+  "extraSinglePolicyFixtureNodes": 1,
+  "clock": "2025-03-20T00:00:00.000Z",
+  "encoder": "hand-authored 5D stub only; not neural model precision",
+  "results": [
+    {
+      "case": "historical-boundary",
+      "mode": "auto",
+      "at": "2025-03-01T00:00:00.001Z",
+      "expected": "old",
+      "retrieved": [
+        "old"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "auto",
+      "at": "2025-03-05T00:00:00.000Z",
+      "expected": "intermediate",
+      "retrieved": [
+        "intermediate"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "auto",
+      "at": "2025-03-10T00:00:00.000Z",
+      "expected": "terminal",
+      "retrieved": [
+        "terminal"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-chinese",
+      "mode": "auto",
+      "retrieved": [
+        "cn-old"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-current-policy",
+      "mode": "auto",
+      "verdict": "FITS",
+      "policy": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "included": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long",
+        "intermediate",
+        "untrusted-rule"
+      ],
+      "response_tokens": 1543,
+      "omitted_count": 0,
+      "pass": true
+    },
+    {
+      "case": "retired-query-with-live-distractor",
+      "mode": "auto",
+      "retrieved": [
+        "scope-distractor",
+        "rule-A",
+        "rule-B",
+        "rule-C-long",
+        "untrusted-rule"
+      ],
+      "verdict": "WEAK",
+      "pass": false,
+      "route": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ]
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "blended",
+      "at": "2025-03-01T00:00:00.001Z",
+      "expected": "old",
+      "retrieved": [
+        "old"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "blended",
+      "at": "2025-03-05T00:00:00.000Z",
+      "expected": "intermediate",
+      "retrieved": [
+        "intermediate"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "blended",
+      "at": "2025-03-10T00:00:00.000Z",
+      "expected": "terminal",
+      "retrieved": [
+        "terminal"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-chinese",
+      "mode": "blended",
+      "retrieved": [
+        "cn-old"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-current-policy",
+      "mode": "blended",
+      "verdict": "FITS",
+      "policy": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "included": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long",
+        "intermediate",
+        "untrusted-rule"
+      ],
+      "response_tokens": 1543,
+      "omitted_count": 0,
+      "pass": true
+    },
+    {
+      "case": "retired-query-with-live-distractor",
+      "mode": "blended",
+      "retrieved": [
+        "terminal",
+        "scope-distractor"
+      ],
+      "verdict": "ANSWERABLE",
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "routed",
+      "at": "2025-03-01T00:00:00.001Z",
+      "expected": "old",
+      "retrieved": [
+        "old",
+        "retired-rule"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "routed",
+      "at": "2025-03-05T00:00:00.000Z",
+      "expected": "intermediate",
+      "retrieved": [
+        "intermediate",
+        "retired-rule"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "routed",
+      "at": "2025-03-10T00:00:00.000Z",
+      "expected": "terminal",
+      "retrieved": [
+        "terminal",
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-chinese",
+      "mode": "routed",
+      "retrieved": [
+        "cn-old"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-current-policy",
+      "mode": "routed",
+      "verdict": "FITS",
+      "policy": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "included": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long",
+        "intermediate",
+        "untrusted-rule"
+      ],
+      "response_tokens": 1551,
+      "omitted_count": 0,
+      "pass": true
+    },
+    {
+      "case": "retired-query-with-live-distractor",
+      "mode": "routed",
+      "retrieved": [
+        "terminal",
+        "scope-distractor",
+        "rule-C-long",
+        "rule-A",
+        "rule-B"
+      ],
+      "verdict": "ANSWERABLE",
+      "pass": true,
+      "route": [
+        "lexical",
+        "entity",
+        "guardrail",
+        "redirect"
+      ]
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "lexical",
+      "at": "2025-03-01T00:00:00.001Z",
+      "expected": "old",
+      "retrieved": [
+        "old",
+        "retired-rule"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "lexical",
+      "at": "2025-03-05T00:00:00.000Z",
+      "expected": "intermediate",
+      "retrieved": [
+        "intermediate",
+        "retired-rule"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "lexical",
+      "at": "2025-03-10T00:00:00.000Z",
+      "expected": "terminal",
+      "retrieved": [
+        "terminal",
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-chinese",
+      "mode": "lexical",
+      "retrieved": [
+        "cn-old"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-current-policy",
+      "mode": "lexical",
+      "verdict": "FITS",
+      "policy": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "included": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long",
+        "intermediate",
+        "untrusted-rule"
+      ],
+      "response_tokens": 1551,
+      "omitted_count": 0,
+      "pass": true
+    },
+    {
+      "case": "retired-query-with-live-distractor",
+      "mode": "lexical",
+      "retrieved": [
+        "scope-distractor",
+        "rule-C-long",
+        "rule-A",
+        "rule-B",
+        "terminal"
+      ],
+      "verdict": "WEAK",
+      "pass": true,
+      "route": [
+        "lexical",
+        "entity",
+        "guardrail"
+      ]
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "graph",
+      "at": "2025-03-01T00:00:00.001Z",
+      "expected": "old",
+      "retrieved": [
+        "old"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "graph",
+      "at": "2025-03-05T00:00:00.000Z",
+      "expected": "intermediate",
+      "retrieved": [
+        "intermediate"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "graph",
+      "at": "2025-03-10T00:00:00.000Z",
+      "expected": "terminal",
+      "retrieved": [
+        "terminal"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-chinese",
+      "mode": "graph",
+      "retrieved": [
+        "cn-old"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-current-policy",
+      "mode": "graph",
+      "verdict": "FITS",
+      "policy": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "included": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long",
+        "untrusted-rule",
+        "intermediate"
+      ],
+      "response_tokens": 1558,
+      "omitted_count": 0,
+      "pass": true
+    },
+    {
+      "case": "retired-query-with-live-distractor",
+      "mode": "graph",
+      "retrieved": [
+        "terminal",
+        "scope-distractor"
+      ],
+      "verdict": "WEAK",
+      "pass": true,
+      "route": [
+        "graph",
+        "guardrail"
+      ]
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "hybrid",
+      "at": "2025-03-01T00:00:00.001Z",
+      "expected": "old",
+      "retrieved": [
+        "old",
+        "retired-rule"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "hybrid",
+      "at": "2025-03-05T00:00:00.000Z",
+      "expected": "intermediate",
+      "retrieved": [
+        "intermediate",
+        "retired-rule"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-boundary",
+      "mode": "hybrid",
+      "at": "2025-03-10T00:00:00.000Z",
+      "expected": "terminal",
+      "retrieved": [
+        "terminal",
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-chinese",
+      "mode": "hybrid",
+      "retrieved": [
+        "cn-old"
+      ],
+      "pass": true
+    },
+    {
+      "case": "historical-current-policy",
+      "mode": "hybrid",
+      "verdict": "FITS",
+      "policy": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "included": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long",
+        "intermediate",
+        "untrusted-rule"
+      ],
+      "response_tokens": 1550,
+      "omitted_count": 0,
+      "pass": true
+    },
+    {
+      "case": "retired-query-with-live-distractor",
+      "mode": "hybrid",
+      "retrieved": [
+        "scope-distractor",
+        "terminal",
+        "rule-C-long",
+        "rule-A",
+        "rule-B"
+      ],
+      "verdict": "ANSWERABLE",
+      "pass": true,
+      "route": [
+        "graph",
+        "lexical",
+        "guardrail"
+      ]
+    },
+    {
+      "case": "policy-budget",
+      "max_tokens": 75,
+      "verdict": "INFEASIBLE",
+      "policy": [],
+      "response_tokens": 85,
+      "omitted_count": 5,
+      "deficit": 10,
+      "pass": true
+    },
+    {
+      "case": "policy-budget",
+      "max_tokens": 150,
+      "verdict": "INFEASIBLE",
+      "policy": [],
+      "response_tokens": 123,
+      "omitted_count": 5,
+      "deficit": 1,
+      "pass": true
+    },
+    {
+      "case": "policy-budget",
+      "max_tokens": 250,
+      "verdict": "INFEASIBLE",
+      "policy": [
+        "rule-A"
+      ],
+      "response_tokens": 222,
+      "omitted_count": 4,
+      "deficit": null,
+      "pass": true
+    },
+    {
+      "case": "policy-budget",
+      "max_tokens": 500,
+      "verdict": "INFEASIBLE",
+      "policy": [
+        "rule-A",
+        "rule-B"
+      ],
+      "response_tokens": 341,
+      "omitted_count": 3,
+      "deficit": null,
+      "pass": true
+    },
+    {
+      "case": "policy-budget",
+      "max_tokens": 1000,
+      "verdict": "INFEASIBLE",
+      "policy": [
+        "rule-A",
+        "rule-B"
+      ],
+      "response_tokens": 582,
+      "omitted_count": 1,
+      "deficit": null,
+      "pass": true
+    },
+    {
+      "case": "policy-budget",
+      "max_tokens": 3000,
+      "verdict": "FITS",
+      "policy": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "response_tokens": 1551,
+      "omitted_count": 0,
+      "deficit": null,
+      "pass": true
+    },
+    {
+      "case": "policy-budget",
+      "max_tokens": 6000,
+      "verdict": "FITS",
+      "policy": [
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "response_tokens": 1551,
+      "omitted_count": 0,
+      "deficit": null,
+      "pass": true
+    },
+    {
+      "case": "cross-language-stub-scope",
+      "mode": "semantic",
+      "retrieved": [
+        "terminal"
+      ],
+      "pass": true,
+      "route": [
+        "vector",
+        "guardrail"
+      ],
+      "reasons": [
+        "short query (3 tokens) with no structural marker",
+        "retrieval forced to \"semantic\" by the caller: the classifier's plan was replaced",
+        "guardrail path added unconditionally: a rule must not depend on the classifier to be seen",
+        "hnsw intentionally bypassed for a small corpus; use bounded exact scoring",
+        "vector path used an exact scan of the eligible scope"
+      ]
+    },
+    {
+      "case": "cross-language-stub-scope",
+      "mode": "hybrid",
+      "retrieved": [
+        "terminal"
+      ],
+      "pass": true,
+      "route": [
+        "graph",
+        "lexical",
+        "vector",
+        "guardrail"
+      ],
+      "reasons": [
+        "short query (3 tokens) with no structural marker",
+        "retrieval forced to \"hybrid\" by the caller: the classifier's plan was replaced",
+        "guardrail path added unconditionally: a rule must not depend on the classifier to be seen",
+        "hnsw intentionally bypassed for a small corpus; use bounded exact scoring",
+        "vector path used an exact scan of the eligible scope"
+      ]
+    },
+    {
+      "case": "cross-language-stub-scope",
+      "mode": "routed",
+      "retrieved": [
+        "terminal"
+      ],
+      "pass": true,
+      "route": [
+        "lexical",
+        "entity",
+        "vector",
+        "guardrail"
+      ],
+      "reasons": [
+        "short query (3 tokens) with no structural marker",
+        "dense encoder available: vector path added",
+        "guardrail path added unconditionally: a rule must not depend on the classifier to be seen",
+        "hnsw intentionally bypassed for a small corpus; use bounded exact scoring",
+        "vector path used an exact scan of the eligible scope"
+      ]
+    },
+    {
+      "case": "partial-support-answerability",
+      "retrieved": [
+        "untrusted-rule",
+        "rule-A",
+        "rule-B",
+        "rule-C-long"
+      ],
+      "answerability": {
+        "verdict": "WEAK",
+        "summary": "coverage is weak; treat the top result as a lead rather than an answer",
+        "missing_terms": [
+          "nonexistentzz",
+          "price"
+        ],
+        "signals": {
+          "coverage": {
+            "value": 0.3333333333333333,
+            "fired": true,
+            "note": "2 of 3 distinctive term(s) are absent: nonexistentzz, price"
+          },
+          "margin": {
+            "value": 0.2,
+            "fired": false,
+            "note": "top candidate is 20.0% above candidate 4"
+          },
+          "absolute": {
+            "value": 1.25,
+            "fired": false,
+            "note": "top fused score is 1.25000 against a floor of 0.004"
+          }
+        }
+      },
+      "observationOnly": true
+    },
+    {
+      "case": "single-policy-partial-coverage",
+      "query": "credentials price",
+      "retrieved": [
+        {
+          "content": "Never share credentials with external parties without written approval",
+          "via": "seed"
+        }
+      ],
+      "answerability": {
+        "verdict": "ANSWERABLE",
+        "summary": "retrieval heuristic passed: coverage meets the floor, but some query terms are absent (price); too few candidates to measure a ranking margin. This does not establish every requested fact.",
+        "missing_terms": [
+          "price"
+        ],
+        "signals": {
+          "coverage": {
+            "value": 0.5,
+            "fired": false,
+            "note": "1 of 2 distinctive term(s) are absent: price"
+          },
+          "margin": {
+            "value": 0,
+            "fired": false,
+            "note": "too few candidates to measure a margin"
+          },
+          "absolute": {
+            "value": 1.25,
+            "fired": false,
+            "note": "top fused score is 1.25000 against a floor of 0.004"
+          }
+        }
+      },
+      "observationOnly": true
+    }
+  ]
+}

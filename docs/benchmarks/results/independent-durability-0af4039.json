@@ -1,0 +1,383 @@
+{
+  "core": "0af4039b72d39449955a33d67bcb1f684316b461",
+  "checks": [
+    {
+      "name": "CLI initial backup and pre-erase content",
+      "pass": true
+    },
+    {
+      "name": "erase removes both versions and explicitly discloses old backup",
+      "pass": true
+    },
+    {
+      "name": "CLI backup/restore post-erasure, source and restored healthy",
+      "pass": true
+    },
+    {
+      "name": "restored erased IDs and receipts cannot resurrect; unaffected fact remains",
+      "pass": true
+    },
+    {
+      "name": "pre-erase backup intentionally unchanged",
+      "pass": true
+    },
+    {
+      "name": "existing destination files, symlinks, hard links and orphan WAL refused without overwriting",
+      "pass": true
+    },
+    {
+      "name": "unwritable destination directory fails without partial snapshot",
+      "pass": true
+    },
+    {
+      "name": "malformed source and valid SQLite without CortexDB schema rejected",
+      "pass": true
+    },
+    {
+      "name": "CLI migration to whole-file encryption, wrong key refuses, plaintext source stays",
+      "pass": true
+    },
+    {
+      "name": "CLI encrypted key rotation, backup and restore retain erasure boundaries",
+      "pass": true
+    },
+    {
+      "name": "tampered encrypted page cannot produce a backup",
+      "pass": true
+    }
+  ],
+  "outcomes": [
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "before.db",
+        "--db",
+        "source.db"
+      ],
+      "key": null,
+      "status": 0,
+      "output": "[fixture]/before.db",
+      "expected_success": true
+    },
+    {
+      "command": "db-check",
+      "fixture_args": [
+        "--db",
+        "source.db"
+      ],
+      "key": null,
+      "status": 0,
+      "output": "{\n  \"ok\": true,\n  \"schemaVersion\": 4,\n  \"issues\": []\n}",
+      "expected_success": true
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "after.db",
+        "--db",
+        "source.db"
+      ],
+      "key": null,
+      "status": 0,
+      "output": "[fixture]/after.db",
+      "expected_success": true
+    },
+    {
+      "command": "db-restore",
+      "fixture_args": [
+        "after.db",
+        "--db",
+        "restored.db"
+      ],
+      "key": null,
+      "status": 0,
+      "output": "[fixture]/restored.db",
+      "expected_success": true
+    },
+    {
+      "command": "db-check",
+      "fixture_args": [
+        "--db",
+        "restored.db"
+      ],
+      "key": null,
+      "status": 0,
+      "output": "{\n  \"ok\": true,\n  \"schemaVersion\": 4,\n  \"issues\": []\n}",
+      "expected_success": true
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "occupied.db",
+        "--db",
+        "source.db"
+      ],
+      "key": null,
+      "status": 1,
+      "output": "error: Error: Destination already exists: [fixture]/occupied.db",
+      "expected_success": false
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "dangling.db",
+        "--db",
+        "source.db"
+      ],
+      "key": null,
+      "status": 1,
+      "output": "error: Error: Destination already exists: [fixture]/dangling.db",
+      "expected_success": false
+    },
+    {
+      "command": "db-restore",
+      "fixture_args": [
+        "after.db",
+        "--db",
+        "hardlink.db"
+      ],
+      "key": null,
+      "status": 1,
+      "output": "error: Error: Destination already exists: [fixture]/hardlink.db",
+      "expected_success": false
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "pending.db",
+        "--db",
+        "source.db"
+      ],
+      "key": null,
+      "status": 1,
+      "output": "error: Error: Destination already exists: [fixture]/pending.db-wal",
+      "expected_success": false
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "directory.db",
+        "--db",
+        "source.db"
+      ],
+      "key": null,
+      "status": 1,
+      "output": "error: Error: Destination already exists: [fixture]/directory.db",
+      "expected_success": false
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "locked/blocked.db",
+        "--db",
+        "source.db"
+      ],
+      "key": null,
+      "status": 1,
+      "output": "error: Error: EACCES: permission denied, mkdtemp '[fixture]/locked/.cortexdb-[stage]'",
+      "expected_success": false
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "bad-out.db",
+        "--db",
+        "malformed.db"
+      ],
+      "key": null,
+      "status": 1,
+      "output": "error: SqliteError: file is not a database",
+      "expected_success": false
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "unrelated-out.db",
+        "--db",
+        "unrelated.db"
+      ],
+      "key": null,
+      "status": 1,
+      "output": "error: Error: Snapshot failed integrity checks: CortexDB schema is missing required tables",
+      "expected_success": false
+    },
+    {
+      "command": "db-file-encrypt",
+      "fixture_args": [
+        "enc.db",
+        "--db",
+        "restored.db"
+      ],
+      "key": "file-key-1",
+      "status": 0,
+      "output": "{\"database\":\"[fixture]/enc.db\",\"file_encrypted\":true}",
+      "expected_success": true
+    },
+    {
+      "command": "db-check",
+      "fixture_args": [
+        "--db",
+        "enc.db"
+      ],
+      "key": "file-key-1",
+      "status": 0,
+      "output": "{\n  \"ok\": true,\n  \"schemaVersion\": 4,\n  \"issues\": []\n}",
+      "expected_success": true
+    },
+    {
+      "command": "db-check",
+      "fixture_args": [
+        "--db",
+        "enc.db"
+      ],
+      "key": "file-key-2",
+      "status": 1,
+      "output": "error: Error: Could not open the encrypted database. Check the file key and database integrity.",
+      "expected_success": false
+    },
+    {
+      "command": "db-check",
+      "fixture_args": [
+        "--db",
+        "enc.db"
+      ],
+      "key": null,
+      "status": 1,
+      "output": "error: SqliteError: file is not a database",
+      "expected_success": false
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "wrong-key-backup.db",
+        "--db",
+        "enc.db"
+      ],
+      "key": "file-key-2",
+      "status": 1,
+      "output": "error: Error: Could not open the encrypted database. Check the file key and database integrity.",
+      "expected_success": false
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "plaintext-as-encrypted.db",
+        "--db",
+        "restored.db"
+      ],
+      "key": "file-key-1",
+      "status": 1,
+      "output": "error: Error: Expected an encrypted database file. Use db-file-encrypt to migrate plaintext databases.",
+      "expected_success": false
+    },
+    {
+      "command": "db-file-rotate",
+      "fixture_args": [
+        "rot.db",
+        "--db",
+        "enc.db",
+        "--new-key-file",
+        "file-key-2"
+      ],
+      "key": "file-key-1",
+      "status": 0,
+      "output": "{\"database\":\"[fixture]/rot.db\",\"file_key_rotated\":true}",
+      "expected_success": true
+    },
+    {
+      "command": "db-check",
+      "fixture_args": [
+        "--db",
+        "rot.db"
+      ],
+      "key": "file-key-2",
+      "status": 0,
+      "output": "{\n  \"ok\": true,\n  \"schemaVersion\": 4,\n  \"issues\": []\n}",
+      "expected_success": true
+    },
+    {
+      "command": "db-check",
+      "fixture_args": [
+        "--db",
+        "rot.db"
+      ],
+      "key": "file-key-1",
+      "status": 1,
+      "output": "error: Error: Could not open the encrypted database. Check the file key and database integrity.",
+      "expected_success": false
+    },
+    {
+      "command": "db-check",
+      "fixture_args": [
+        "--db",
+        "enc.db"
+      ],
+      "key": "file-key-1",
+      "status": 0,
+      "output": "{\n  \"ok\": true,\n  \"schemaVersion\": 4,\n  \"issues\": []\n}",
+      "expected_success": true
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "enc-backup.db",
+        "--db",
+        "rot.db"
+      ],
+      "key": "file-key-2",
+      "status": 0,
+      "output": "[fixture]/enc-backup.db",
+      "expected_success": true
+    },
+    {
+      "command": "db-restore",
+      "fixture_args": [
+        "enc-backup.db",
+        "--db",
+        "enc-restored.db"
+      ],
+      "key": "file-key-2",
+      "status": 0,
+      "output": "[fixture]/enc-restored.db",
+      "expected_success": true
+    },
+    {
+      "command": "db-check",
+      "fixture_args": [
+        "--db",
+        "enc-restored.db"
+      ],
+      "key": "file-key-2",
+      "status": 0,
+      "output": "{\n  \"ok\": true,\n  \"schemaVersion\": 4,\n  \"issues\": []\n}",
+      "expected_success": true
+    },
+    {
+      "command": "db-backup",
+      "fixture_args": [
+        "tampered-copy.db",
+        "--db",
+        "damaged.db"
+      ],
+      "key": "file-key-2",
+      "status": 1,
+      "output": "error: Error: Could not open the encrypted database. Check the file key and database integrity.",
+      "expected_success": false
+    }
+  ],
+  "environment": {
+    "platform": "linux",
+    "node": "v24.24.0",
+    "test_account": "non-root",
+    "whole_file_cipher_driver": "better-sqlite3-multiple-ciphers@13.2.0",
+    "sqlite_cipher_version": "3.54.1"
+  },
+  "focused_suite": {
+    "tests": 78,
+    "passed": 78,
+    "failed": 0,
+    "skipped": 0,
+    "duration_ms": 9768.609163
+  },
+  "scope": "Synthetic operational fixtures; compiled CLI. Paths in this report are placeholders. No production, Windows, physical power-loss or forensic erasure claim."
+}

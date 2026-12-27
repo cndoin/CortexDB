@@ -38,6 +38,9 @@ import type { Database } from "better-sqlite3";
 import { decryptText, isEncrypted } from "./encryption.js";
 import { verifyEmbeddingKey } from "./embedding-encryption.js";
 
+/** Keep the request key reserved without retaining a verifier for erased text. */
+export const ERASED_WRITE_FINGERPRINT = "privacy-erased";
+
 export interface EraseTarget {
   id: string;
   /** Whether to also erase versions this fact superseded, which may hold older sensitive text. */
@@ -50,6 +53,8 @@ export interface ErasureReport {
   requested: string[];
   erased: { id: string; versions_removed: number; ledger_entries_scrubbed: number }[];
   not_found: string[];
+  /** Account for content fingerprints removed, including confirmed re-erasure of legacy tombstones. */
+  receipt_fingerprints_scrubbed: number;
   /** Copies that remain outside this database, named so the caller can act. */
   outside_database: string[];
   /** A digest of what was erased, so a later audit can prove the erasure happened without keeping the text. */
@@ -104,6 +109,7 @@ export function eraseFacts(
   const erased: ErasureReport["erased"] = [];
   const notFound: string[] = [];
   const digestParts: string[] = [];
+  let receiptFingerprintsScrubbed = 0;
   db.pragma("secure_delete = ON");
 
   const nodeSelect = db.prepare("SELECT id, content, valid_from, recorded_at FROM memory_nodes WHERE id = ?");
@@ -124,6 +130,21 @@ export function eraseFacts(
            after_json  = CASE WHEN after_json  IS NULL THEN NULL ELSE '{"erased":true}' END
      WHERE target_kind = 'node' AND target_id = ?
   `);
+  // Request IDs remain reserved forever. The original deterministic digest
+  // of their input would otherwise allow guessing erased low-entropy text.
+  // The first operation identifies the request's own node, not a predecessor
+  // merely mentioned by the write. Only canonical erased images qualify.
+  const scrubReceipts = db.prepare(`
+    UPDATE memory_write_requests SET fingerprint = ?
+    WHERE fingerprint <> ? AND commit_id IN (
+      SELECT commit_id FROM commit_ops
+      WHERE seq = 0 AND target_kind = 'node' AND target_id = ?
+        AND after_json = '{"erased":true}'
+    )`
+  );
+  const scrubRequestFingerprints = (id: string) => {
+    receiptFingerprintsScrubbed += scrubReceipts.run(ERASED_WRITE_FINGERPRINT, ERASED_WRITE_FINGERPRINT, id).changes;
+  };
   const readOps = db.prepare(
     "SELECT before_json, after_json FROM commit_ops WHERE target_kind = 'node' AND target_id = ?",
   );
@@ -144,6 +165,9 @@ export function eraseFacts(
         | undefined;
 
       if (!row) {
+        // Explicitly re-erasing a previously erased ID upgrades its legacy
+        // receipt fingerprints; ordinary reads never rewrite existing files.
+        scrubRequestFingerprints(target.id);
         notFound.push(target.id);
         continue;
       }
@@ -195,6 +219,7 @@ export function eraseFacts(
         }
         ledgerEntries += operations.length;
         scrubOps.run(id);
+        scrubRequestFingerprints(id);
         clearCandidate?.run(id);
         deleteNode.run(id);
         versionsRemoved++;
@@ -219,19 +244,20 @@ export function eraseFacts(
   const totalVersions = erased.reduce((sum, entry) => sum + entry.versions_removed, 0);
   const totalLedger = erased.reduce((sum, entry) => sum + entry.ledger_entries_scrubbed, 0);
 
+  const summary = erased.length === 0
+    ? notFound.length === 0 ? "nothing was requested" : `nothing was erased: ${notFound.length} id(s) were not found`
+    : `erased ${erased.length} fact(s) and ${totalVersions - erased.length} chained version(s), scrubbed ` +
+      `${totalLedger} ledger entries. ${outside.length} location(s) remain outside this database.`;
   return {
     requested,
     erased,
     not_found: notFound,
+    receipt_fingerprints_scrubbed: receiptFingerprintsScrubbed,
     outside_database: outside,
     audit_digest: `sha256:${createDigest(digestParts)}`,
-    summary:
-      erased.length === 0
-        ? notFound.length === 0
-          ? "nothing was requested"
-          : `nothing was erased: ${notFound.length} id(s) were not found`
-        : `erased ${erased.length} fact(s) and ${totalVersions - erased.length} chained version(s), scrubbed ` +
-          `${totalLedger} ledger entries. ${outside.length} location(s) remain outside this database.`,
+    summary: receiptFingerprintsScrubbed > 0
+      ? `${summary} Scrubbed ${receiptFingerprintsScrubbed} request fingerprint(s).`
+      : summary,
   };
 }
 

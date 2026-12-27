@@ -229,6 +229,20 @@ describe("answerability", () => {
     assert.equal(partial.signals.coverage.fired, false);
     assert.equal(partial.verdict, "ANSWERABLE");
     assert.deepEqual(partial.missing_terms, ["nonexistentword"]);
+    assert.match(partial.summary, /coverage meets the floor, but some query terms are absent \(nonexistentword\)/);
+    assert.match(partial.summary, /does not establish every requested fact/);
+  });
+
+  it("does not claim complete evidence or a measured separation from one candidate", () => {
+    const report = assessAnswerability("billing timeout nonexistentword", fused(0.9), { nodes, vocabulary });
+    assert.equal(report.verdict, "ANSWERABLE"); // Preserve the existing heuristic threshold.
+    assert.deepEqual(report.missing_terms, ["nonexistentword"]);
+    assert.equal(report.signals.margin.fired, false);
+    assert.match(report.summary, /nonexistentword/);
+    assert.match(report.summary, /too few candidates to measure a ranking margin/);
+    assert.doesNotMatch(report.summary, /ranking separates/);
+    const compared = assessAnswerability("billing timeout", fused(0.9, 0.1), { nodes, vocabulary });
+    assert.match(compared.signals.margin.note, /above candidate 2/);
   });
 
   it("fires coverage once a majority of distinctive terms are absent", () => {

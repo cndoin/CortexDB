@@ -1,0 +1,37 @@
+{
+  "seeds": 120,
+  "corrections": 120,
+  "source_commits": 240,
+  "snapshots": [
+    {
+      "snapshot": 0,
+      "before": 121,
+      "snapshot_commits": 127,
+      "after": 129,
+      "current_reads": 120,
+      "historical_reads": 7,
+      "exact_replays": 7
+    },
+    {
+      "snapshot": 1,
+      "before": 129,
+      "snapshot_commits": 135,
+      "after": 137,
+      "current_reads": 120,
+      "historical_reads": 15,
+      "exact_replays": 15
+    },
+    {
+      "snapshot": 2,
+      "before": 137,
+      "snapshot_commits": 144,
+      "after": 145,
+      "current_reads": 120,
+      "historical_reads": 24,
+      "exact_replays": 24
+    }
+  ],
+  "quick_check": "ok",
+  "foreign_key_check": "empty",
+  "elapsed_s": 10.62
+}

@@ -302,7 +302,7 @@ export function assessAnswerability(
       note:
         ranked.length <= 1
           ? "too few candidates to measure a margin"
-          : `top candidate is ${(margin * 100).toFixed(1)}% above the fifth`,
+          : `top candidate is ${(margin * 100).toFixed(1)}% above candidate ${Math.min(5, ranked.length)}`,
     },
     absolute: {
       value: top,
@@ -352,7 +352,12 @@ export function assessAnswerability(
       unsupported && verdict === "WEAK" ? "Check the requested detail against the sources: " + unsupported.join(" ") :
       unsupported ? "The retrieved evidence does not establish the requested attribute: " + unsupported.join(" ") :
       verdict === "ANSWERABLE"
-        ? "the corpus contains the query's distinctive terms and the ranking separates a top candidate"
+        ? "retrieval heuristic passed: " + (tokens.length === 0
+            ? "no distinctive query terms to evaluate"
+            : missing.length === 0 ? "all distinctive query terms appear in the corpus"
+              : `coverage meets the floor, but some query terms are absent (${missing.slice(0, 5).join(", ")})`) + "; " +
+          (ranked.length <= 1 ? "too few candidates to measure a ranking margin" : "the ranking separates a top candidate") +
+          ". This does not establish every requested fact."
         : verdict === "WEAK"
           ? `${[signals.coverage.fired && "coverage", signals.margin.fired && "margin", signals.absolute.fired && "absolute score"].filter(Boolean).join(" and ")} is weak; treat the top result as a lead rather than an answer`
           : "the corpus cannot answer this as asked: " + (missing.length > 0 ? `it does not contain ${missing.slice(0, 3).join(", ")}` : "the ranking does not separate any candidate"),

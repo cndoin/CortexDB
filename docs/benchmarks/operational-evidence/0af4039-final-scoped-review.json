@@ -1,0 +1,13 @@
+{
+  "projects": 2,
+  "unique_candidates": 32,
+  "exact_duplicate_candidates": 32,
+  "admin_approvals": 32,
+  "current_reads": 64,
+  "cross_project_isolation_reads": 64,
+  "denied_requests": 9,
+  "revoked_writer_processes": 2,
+  "audit_events": 198,
+  "project_commits": 16,
+  "elapsed_s": 1.9
+}

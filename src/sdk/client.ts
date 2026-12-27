@@ -771,6 +771,7 @@ export class CortexClient {
   ): Promise<{
     erased: { id: string; versions_removed: number; ledger_entries_scrubbed: number }[];
     not_found: string[];
+    receipt_fingerprints_scrubbed?: number;
     outside_database: string[];
     summary: string;
   }> {
@@ -783,6 +784,7 @@ export class CortexClient {
     })) as {
       erased: { id: string; versions_removed: number; ledger_entries_scrubbed: number }[];
       not_found: string[];
+      receipt_fingerprints_scrubbed?: number;
       outside_database: string[];
       summary: string;
     };

@@ -1,0 +1,129 @@
+{
+  "configured_seconds": 1200,
+  "interval_s": 0.5,
+  "planned_restart_period_s": 60,
+  "strict_corrections": true,
+  "elapsed_s": 1201.06,
+  "iterations": 2339,
+  "read_checks": 9356,
+  "correction_writes": 195,
+  "exact_replays": 215,
+  "epochs": [
+    {
+      "epoch": 1,
+      "iterations": 120,
+      "worker_rss_kib_max": 64876
+    },
+    {
+      "epoch": 2,
+      "iterations": 119,
+      "worker_rss_kib_max": 64872
+    },
+    {
+      "epoch": 3,
+      "iterations": 120,
+      "worker_rss_kib_max": 64480
+    },
+    {
+      "epoch": 4,
+      "iterations": 118,
+      "worker_rss_kib_max": 64856
+    },
+    {
+      "epoch": 5,
+      "iterations": 118,
+      "worker_rss_kib_max": 64780
+    },
+    {
+      "epoch": 6,
+      "iterations": 118,
+      "worker_rss_kib_max": 74904
+    },
+    {
+      "epoch": 7,
+      "iterations": 120,
+      "worker_rss_kib_max": 67648
+    },
+    {
+      "epoch": 8,
+      "iterations": 120,
+      "worker_rss_kib_max": 68768
+    },
+    {
+      "epoch": 9,
+      "iterations": 115,
+      "worker_rss_kib_max": 68580
+    },
+    {
+      "epoch": 10,
+      "iterations": 114,
+      "worker_rss_kib_max": 76328
+    },
+    {
+      "epoch": 11,
+      "iterations": 118,
+      "worker_rss_kib_max": 74340
+    },
+    {
+      "epoch": 12,
+      "iterations": 119,
+      "worker_rss_kib_max": 75768
+    },
+    {
+      "epoch": 13,
+      "iterations": 120,
+      "worker_rss_kib_max": 77240
+    },
+    {
+      "epoch": 14,
+      "iterations": 120,
+      "worker_rss_kib_max": 77768
+    },
+    {
+      "epoch": 15,
+      "iterations": 120,
+      "worker_rss_kib_max": 77916
+    },
+    {
+      "epoch": 16,
+      "iterations": 120,
+      "worker_rss_kib_max": 76424
+    },
+    {
+      "epoch": 17,
+      "iterations": 119,
+      "worker_rss_kib_max": 79224
+    },
+    {
+      "epoch": 18,
+      "iterations": 120,
+      "worker_rss_kib_max": 71028
+    },
+    {
+      "epoch": 19,
+      "iterations": 119,
+      "worker_rss_kib_max": 78972
+    },
+    {
+      "epoch": 20,
+      "iterations": 82,
+      "worker_rss_kib_max": 78316
+    }
+  ],
+  "observed_worker_restarts": 19,
+  "anchor_rss_kib_first": 57304,
+  "anchor_rss_kib_peak": 135228,
+  "seed_count": 24,
+  "topics_corrected": 24,
+  "stats": {
+    "nodes": 219,
+    "live": 24,
+    "invalidated": 195,
+    "edges": 195,
+    "commits": 219
+  },
+  "search_p50_ms": 11.005,
+  "search_p95_ms": 181.265,
+  "quick_check": "ok",
+  "foreign_key_check": "empty"
+}
