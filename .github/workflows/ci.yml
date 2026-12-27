@@ -23,8 +23,10 @@ name: CI
 on:
   push:
     branches: [main, "next/**"]
+  # The V2 preview is the default development branch; a PR into it must run
+  # the same acceptance checks as a push, before it can be merged.
   pull_request:
-    branches: [main]
+    branches: [main, "next/cortexdb-v2"]
   workflow_dispatch:
 
 # A push that supersedes an in-flight run on the same ref cancels it. Without this, a force-push leaves two
