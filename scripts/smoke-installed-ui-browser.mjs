@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Installed full-package Inspector cold/warm startup and real browser smoke.
- * node scripts/smoke-installed-ui-browser.mjs <installed-package> <absolute-chromium> <new-evidence-dir> [--warm-only]
+ * node scripts/smoke-installed-ui-browser.mjs <installed-package> <absolute-chromium> <new-evidence-dir> [--warm-only] [--asia-shanghai]
  * Uses only synthetic SQLite data and an isolated HOME/browser context. A browser
  * driver (Playwright) is a test dependency external to the installed package.
  * Linux/POSIX process-group cleanup; cold mode needs no BUILD_ID, warm-only needs one.
@@ -16,9 +16,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
 import { chromium, expect } from "@playwright/test";
 
-const [installed,exe,artifactArg,mode,...extra]=process.argv.slice(2);
-const warmOnly=mode==="--warm-only";
-assert.ok(installed&&exe&&artifactArg&&(!mode||warmOnly)&&!extra.length&&existsSync(exe),"pass installed package, Chromium executable, a new evidence directory, and optional --warm-only");
+const [installed,exe,artifactArg,...flags]=process.argv.slice(2);
+const warmOnly=flags.includes("--warm-only"), shanghai=flags.includes("--asia-shanghai");
+assert.ok(installed&&exe&&artifactArg&&flags.every(flag=>["--warm-only","--asia-shanghai"].includes(flag))&&new Set(flags).size===flags.length&&existsSync(exe),"pass installed package, Chromium executable, a new evidence directory, and optional --warm-only / --asia-shanghai");
 const pkg=resolve(installed), artifact=resolve(artifactArg);
 assert.ok(pkg.split(sep).includes("node_modules"),"must be a fresh installed package");
 assert.ok(!existsSync(artifact),"evidence directory must not exist");
@@ -26,6 +26,7 @@ const manifest=JSON.parse(readFileSync(join(pkg,"package.json"),"utf8"));
 assert.equal(manifest.name,"@cndoin/cortexdb");
 assert.equal(existsSync(join(pkg,".next","BUILD_ID")),warmOnly,"cold requires no existing build; --warm-only requires the completed build");
 const listed=["dist/cli.js","dist/storage/service.js","src/storage/service.ts","app/page.tsx","app/activity-heatmap.tsx","app/activity-distribution-panel.tsx","app/api/activity-heatmap/route.ts","app/api/activity-distribution/route.ts","next.config.mjs","proxy.ts","tsconfig.json"];
+if(shanghai) listed.push("app/lib/local-hour-start.ts");
 for(const path of listed) assert.ok(existsSync(join(pkg,path)),"packed file missing "+path);
 mkdirSync(artifact,{recursive:false});
 const cli=join(pkg,manifest.bin.cortexdb),buildId=join(pkg,".next","BUILD_ID");
@@ -177,7 +178,7 @@ try {
     ranges:{7:snapshots[7].totals,30:snapshots[30].totals},invalidRangeRejected:true,
   },null,2)+"\n");
   browser=await chromium.launch({executablePath:exe,headless:true,args:["--no-sandbox","--disable-dev-shm-usage"],env:browserEnv});
-  const context=await browser.newContext({viewport:{width:1600,height:1200},colorScheme:"light",locale:"en-US"});
+  const context=await browser.newContext({viewport:{width:1600,height:1200},colorScheme:"light",locale:"en-US",...(shanghai?{timezoneId:"Asia/Shanghai"}:{})});
   const external=[];
   await context.route("**/*",route=>{
     const url=new URL(route.request().url());
@@ -220,6 +221,34 @@ try {
   await page.getByTestId("heatmap-metric").selectOption("operations");
   await expect(page.getByTestId("heatmap-stat-0")).toHaveText(snapshots[30].totals.operations.toLocaleString("en-US"));
   await page.screenshot({path:join(artifact,"installed-dark-30d.png"),fullPage:true});
+  let timezone=null;
+  if(shanghai){
+    // Select an existing real ledger hour late enough to cross Shanghai's
+    // midnight. Expected display is independently calculated as UTC+8.
+    const selected=snapshots[30].heatmap.cells.findIndex((cell,i)=>i%24>=16&&cell?.commits>0&&cell.operations>0);
+    assert.ok(selected>=0,"fixture lacks a nonzero late UTC hour");
+    const at=Date.parse(snapshots[30].heatmap.start)+selected*3_600_000;
+    const expectedUTC=new Date(at).toISOString().slice(0,16).replace("T"," ")+" UTC";
+    const expectedLocal=new Date(at+8*3_600_000).toISOString().slice(0,16).replace("T"," ")+" UTC+08:00";
+    assert.notEqual(expectedUTC.slice(0,10),expectedLocal.slice(0,10),"selected hour must cross midnight");
+    const expected=snapshots[30].heatmap.cells[selected];
+    const selection=page.getByTestId(`hour-cell-${Math.floor(selected/24)}-${selected%24}`);
+    await selection.click();
+    await expect(selection).toHaveAttribute("aria-pressed","true");
+    await expect(page.getByTestId("hour-detail-utc")).toHaveText(expectedUTC);
+    await expect(page.getByTestId("hour-detail-local")).toContainText(expectedLocal);
+    const detail=page.getByTestId("hour-detail");
+    await expect(detail.locator(".tabular-nums").nth(0)).toHaveText(expected.commits.toLocaleString("en-US"));
+    await expect(detail.locator(".tabular-nums").nth(1)).toHaveText(expected.operations.toLocaleString("en-US"));
+    assert.equal(await selection.getAttribute("aria-label"),expectedUTC+" · "+expected.commits+" commits, "+expected.operations+" ledger operations");
+    const refreshed=await assertApi(cold.url,seed);
+    assert.deepEqual(refreshed[30].totals,snapshots[30].totals,"local display must not re-bucket UTC ledger");
+    assert.deepEqual(refreshed[30].heatmap.cells[selected],expected);
+    await expect(page.getByTestId("heatmap-stat-0")).toHaveText(snapshots[30].totals.operations.toLocaleString("en-US"));
+    timezone={id:"Asia/Shanghai",selectedCell:await selection.getAttribute("data-testid"),utc:expectedUTC,local:expectedLocal,cell:expected,utcTotalsUnchanged:true,dateRollover:true};
+    await detail.screenshot({path:join(artifact,"installed-shanghai-selected-hour.png")});
+  }
+
   // Nonzero spectral colors are deliberately shared across themes. Verify
   // a real nonzero cell keeps color and exact information, while the zero
   // cell and page surface truly repaint; measure computed contrast in both.
@@ -265,7 +294,7 @@ try {
   const warmSnapshots=await assertApi(warm.url,seed);
   assert.deepEqual(warmSnapshots[30].totals,snapshots[30].totals);
   browser=await chromium.launch({executablePath:exe,headless:true,args:["--no-sandbox","--disable-dev-shm-usage"],env:browserEnv});
-  const secondContext=await browser.newContext({viewport:{width:1600,height:1200},colorScheme:"light",locale:"en-US"});
+  const secondContext=await browser.newContext({viewport:{width:1600,height:1200},colorScheme:"light",locale:"en-US",...(shanghai?{timezoneId:"Asia/Shanghai"}:{})});
   await secondContext.route("**/*",route=>new URL(route.request().url()).origin===warm.url?route.continue():route.abort());
   const second=await pageOverview(secondContext,warm.url);
   await expect(second.page.getByTestId("heatmap-stat-0")).toHaveText(snapshots[7].totals.commits.toLocaleString("en-US"));
@@ -283,7 +312,7 @@ try {
     coldBuildInvoked:warmOnly?null:cold.buildInvoked,warmBuildInvoked:warm.buildInvoked,buildIdUnchanged:true,
     ranges:{7:snapshots[7].totals,30:snapshots[30].totals},heatmapCells:{7:168,30:720},distributionCells:{7:49,30:210},
     theme:{light,dark,bodyContrast:{light:ratio(light.foreground,light.background),dark:ratio(dark.foreground,dark.background)},lightTile,darkTile,lightZero,darkZero,cellContrast:{active:ratio(lightTile.foreground,lightTile.background),lightZero:ratio(lightZero.foreground,lightZero.background),darkZero:ratio(darkZero.foreground,darkZero.background)},observedTile:tileId,sharedActiveHue:true,emptyCellRepainted:true,exactValueUnchanged:true,persistedAfterReload:true},invalidCliArgumentsRejected:true,invalidRangeRejected:true,syntheticHttp503Recovery:true,
-    mobileContained:true,browserErrors:0,remoteBrowserRequests:0,dbIntegrity:true,modelCalls:0};
+    mobileContained:true,browserErrors:0,remoteBrowserRequests:0,dbIntegrity:true,modelCalls:0,...(timezone?{timezone}: {})};
   writeFileSync(join(artifact,"result.json"),JSON.stringify(result,null,2)+"\n");
   console.log(JSON.stringify(result));
 }finally{await clean();}

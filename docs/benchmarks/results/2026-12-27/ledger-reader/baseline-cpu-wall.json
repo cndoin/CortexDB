@@ -1,0 +1,1747 @@
+{
+  "kind": "ledger-only synthetic SQLite reader diagnostic",
+  "runtime": {
+    "node": "v24.24.0",
+    "platform": "linux",
+    "arch": "x64",
+    "availableParallelism": 9
+  },
+  "asOf": "2026-12-27T15:37:19.123Z",
+  "warmRepeats": 5,
+  "fixture": "deterministic valid UTC/numeric-offset/future/malformed dates, boundary ms, weighted op bands; ledger tables only",
+  "timing": "actual synchronous reader call, excludes opening connection and independent reference checks; first after read-only connection reopen, OS cache not evicted; warm wall and process user+system CPU samples sequential shared-host load; no production throughput claim",
+  "results": [
+    {
+      "commits": 1000,
+      "operations": 4030,
+      "databaseBytes": 352256,
+      "sqlite": "3.54.1",
+      "quickCheck": "ok",
+      "cases": [
+        {
+          "metric": "hourly",
+          "days": 7,
+          "firstAfterReopenMs": 9.191768000000025,
+          "firstAfterReopenCpuMs": 9.305,
+          "warmMs": {
+            "min": 6.0164740000000165,
+            "median": 6.715757999999937,
+            "max": 7.897613999999976,
+            "samples": [
+              7.897613999999976,
+              6.695378000000005,
+              7.014389000000051,
+              6.0164740000000165,
+              6.715757999999937
+            ]
+          },
+          "warmCpuMs": {
+            "min": 6.744,
+            "median": 8.248,
+            "max": 11.535,
+            "samples": [
+              8.248,
+              11.535,
+              7.66,
+              8.816,
+              6.744
+            ]
+          },
+          "totals": {
+            "commits": 210,
+            "operations": 1204
+          },
+          "excluded": {
+            "beforeWindow": 753,
+            "future": 20,
+            "malformed": 17
+          },
+          "ledgerCommits": 1000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+              "bindings": [
+                "2026-12-21T00:00:00.000Z",
+                "2026-12-27T15:37:19.123Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 84,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN c"
+                },
+                {
+                  "id": 96,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                },
+                {
+                  "id": 116,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 2"
+                },
+                {
+                  "id": 121,
+                  "parent": 116,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                }
+              ]
+            },
+            {
+              "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+              "bindings": [],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "hourly",
+          "days": 30,
+          "firstAfterReopenMs": 7.920990000000074,
+          "firstAfterReopenCpuMs": 12.802,
+          "warmMs": {
+            "min": 4.655671999999981,
+            "median": 6.003334999999993,
+            "max": 12.243409000000042,
+            "samples": [
+              12.243409000000042,
+              6.632443999999964,
+              6.003334999999993,
+              5.961191999999983,
+              4.655671999999981
+            ]
+          },
+          "warmCpuMs": {
+            "min": 4.669,
+            "median": 6.12,
+            "max": 12.815,
+            "samples": [
+              12.815,
+              6.659,
+              6.12,
+              5.991,
+              4.669
+            ]
+          },
+          "totals": {
+            "commits": 512,
+            "operations": 1648
+          },
+          "excluded": {
+            "beforeWindow": 451,
+            "future": 20,
+            "malformed": 17
+          },
+          "ledgerCommits": 1000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+              "bindings": [
+                "2026-11-28T00:00:00.000Z",
+                "2026-12-27T15:37:19.123Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 84,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN c"
+                },
+                {
+                  "id": 96,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                },
+                {
+                  "id": 116,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 2"
+                },
+                {
+                  "id": 121,
+                  "parent": 116,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                }
+              ]
+            },
+            {
+              "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+              "bindings": [],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "distribution",
+          "days": 7,
+          "firstAfterReopenMs": 8.40910000000008,
+          "firstAfterReopenCpuMs": 8.438,
+          "warmMs": {
+            "min": 4.204115000000002,
+            "median": 5.2138479999999845,
+            "max": 6.827032000000031,
+            "samples": [
+              5.2138479999999845,
+              4.204115000000002,
+              4.826274000000012,
+              6.827032000000031,
+              5.622783000000027
+            ]
+          },
+          "warmCpuMs": {
+            "min": 4.221,
+            "median": 5.238,
+            "max": 6.85,
+            "samples": [
+              5.238,
+              4.221,
+              4.909,
+              6.85,
+              6.517
+            ]
+          },
+          "totals": {
+            "commits": 210,
+            "operations": 1204
+          },
+          "excluded": {
+            "beforeWindow": 753,
+            "future": 20,
+            "malformed": 17
+          },
+          "ledgerCommits": 1000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+              "bindings": [
+                "2026-12-27T15:37:19.123Z",
+                "2026-12-21T00:00:00.000Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE measured"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "MATERIALIZE placed"
+                },
+                {
+                  "id": 9,
+                  "parent": 6,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 12,
+                  "parent": 9,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 87,
+                  "parent": 6,
+                  "notused": 216,
+                  "detail": "SCAN classified"
+                },
+                {
+                  "id": 118,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN placed"
+                },
+                {
+                  "id": 130,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 3"
+                },
+                {
+                  "id": 135,
+                  "parent": 130,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                },
+                {
+                  "id": 161,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN measured"
+                },
+                {
+                  "id": 163,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "distribution",
+          "days": 30,
+          "firstAfterReopenMs": 5.653988000000027,
+          "firstAfterReopenCpuMs": 5.942,
+          "warmMs": {
+            "min": 5.253495999999927,
+            "median": 5.590314999999919,
+            "max": 6.3460810000000265,
+            "samples": [
+              5.590314999999919,
+              5.754036000000042,
+              5.253495999999927,
+              5.506710999999996,
+              6.3460810000000265
+            ]
+          },
+          "warmCpuMs": {
+            "min": 5.273,
+            "median": 5.61,
+            "max": 6.528,
+            "samples": [
+              5.61,
+              6.528,
+              5.273,
+              5.556,
+              6.37
+            ]
+          },
+          "totals": {
+            "commits": 512,
+            "operations": 1648
+          },
+          "excluded": {
+            "beforeWindow": 451,
+            "future": 20,
+            "malformed": 17
+          },
+          "ledgerCommits": 1000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+              "bindings": [
+                "2026-12-27T15:37:19.123Z",
+                "2026-11-28T00:00:00.000Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE measured"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "MATERIALIZE placed"
+                },
+                {
+                  "id": 9,
+                  "parent": 6,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 12,
+                  "parent": 9,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 87,
+                  "parent": 6,
+                  "notused": 216,
+                  "detail": "SCAN classified"
+                },
+                {
+                  "id": 118,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN placed"
+                },
+                {
+                  "id": 130,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 3"
+                },
+                {
+                  "id": 135,
+                  "parent": 130,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                },
+                {
+                  "id": 161,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN measured"
+                },
+                {
+                  "id": 163,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "commits": 10000,
+      "operations": 40300,
+      "databaseBytes": 3313664,
+      "sqlite": "3.54.1",
+      "quickCheck": "ok",
+      "cases": [
+        {
+          "metric": "distribution",
+          "days": 7,
+          "firstAfterReopenMs": 57.076235,
+          "firstAfterReopenCpuMs": 57.162,
+          "warmMs": {
+            "min": 41.165275000000065,
+            "median": 79.2816620000001,
+            "max": 479.9962740000003,
+            "samples": [
+              79.2816620000001,
+              56.84670600000004,
+              41.165275000000065,
+              479.9962740000003,
+              203.60552800000005
+            ]
+          },
+          "warmCpuMs": {
+            "min": 41.21,
+            "median": 79.303,
+            "max": 494.743,
+            "samples": [
+              79.303,
+              57.796,
+              41.21,
+              494.743,
+              191.52
+            ]
+          },
+          "totals": {
+            "commits": 2190,
+            "operations": 11644
+          },
+          "excluded": {
+            "beforeWindow": 7503,
+            "future": 200,
+            "malformed": 107
+          },
+          "ledgerCommits": 10000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+              "bindings": [
+                "2026-12-27T15:37:19.123Z",
+                "2026-12-21T00:00:00.000Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE measured"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "MATERIALIZE placed"
+                },
+                {
+                  "id": 9,
+                  "parent": 6,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 12,
+                  "parent": 9,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 87,
+                  "parent": 6,
+                  "notused": 216,
+                  "detail": "SCAN classified"
+                },
+                {
+                  "id": 118,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN placed"
+                },
+                {
+                  "id": 130,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 3"
+                },
+                {
+                  "id": 135,
+                  "parent": 130,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                },
+                {
+                  "id": 161,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN measured"
+                },
+                {
+                  "id": 163,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "distribution",
+          "days": 30,
+          "firstAfterReopenMs": 29.87934099999984,
+          "firstAfterReopenCpuMs": 30.66,
+          "warmMs": {
+            "min": 40.82698399999981,
+            "median": 45.04201899999998,
+            "max": 72.5831290000001,
+            "samples": [
+              40.82698399999981,
+              41.88533899999993,
+              50.02514199999996,
+              72.5831290000001,
+              45.04201899999998
+            ]
+          },
+          "warmCpuMs": {
+            "min": 39.637,
+            "median": 44.249,
+            "max": 72.247,
+            "samples": [
+              39.637,
+              40.872,
+              49.026,
+              72.247,
+              44.249
+            ]
+          },
+          "totals": {
+            "commits": 5192,
+            "operations": 15778
+          },
+          "excluded": {
+            "beforeWindow": 4501,
+            "future": 200,
+            "malformed": 107
+          },
+          "ledgerCommits": 10000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+              "bindings": [
+                "2026-12-27T15:37:19.123Z",
+                "2026-11-28T00:00:00.000Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE measured"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "MATERIALIZE placed"
+                },
+                {
+                  "id": 9,
+                  "parent": 6,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 12,
+                  "parent": 9,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 87,
+                  "parent": 6,
+                  "notused": 216,
+                  "detail": "SCAN classified"
+                },
+                {
+                  "id": 118,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN placed"
+                },
+                {
+                  "id": 130,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 3"
+                },
+                {
+                  "id": 135,
+                  "parent": 130,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                },
+                {
+                  "id": 161,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN measured"
+                },
+                {
+                  "id": 163,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "hourly",
+          "days": 7,
+          "firstAfterReopenMs": 96.53866199999993,
+          "firstAfterReopenCpuMs": 93.781,
+          "warmMs": {
+            "min": 44.988344999999754,
+            "median": 83.15601500000002,
+            "max": 109.01051300000017,
+            "samples": [
+              109.01051300000017,
+              44.988344999999754,
+              83.15601500000002,
+              85.85380299999997,
+              82.4193650000002
+            ]
+          },
+          "warmCpuMs": {
+            "min": 44.967,
+            "median": 83.032,
+            "max": 106.537,
+            "samples": [
+              106.537,
+              44.967,
+              83.032,
+              85.698,
+              82.182
+            ]
+          },
+          "totals": {
+            "commits": 2190,
+            "operations": 11644
+          },
+          "excluded": {
+            "beforeWindow": 7503,
+            "future": 200,
+            "malformed": 107
+          },
+          "ledgerCommits": 10000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+              "bindings": [
+                "2026-12-21T00:00:00.000Z",
+                "2026-12-27T15:37:19.123Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 84,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN c"
+                },
+                {
+                  "id": 96,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                },
+                {
+                  "id": 116,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 2"
+                },
+                {
+                  "id": 121,
+                  "parent": 116,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                }
+              ]
+            },
+            {
+              "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+              "bindings": [],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "hourly",
+          "days": 30,
+          "firstAfterReopenMs": 79.29796000000033,
+          "firstAfterReopenCpuMs": 74.846,
+          "warmMs": {
+            "min": 65.84751199999982,
+            "median": 77.64881999999989,
+            "max": 113.55343499999981,
+            "samples": [
+              77.64881999999989,
+              65.84751199999982,
+              79.44270400000005,
+              113.55343499999981,
+              74.60116100000005
+            ]
+          },
+          "warmCpuMs": {
+            "min": 61.687,
+            "median": 78.65,
+            "max": 113.581,
+            "samples": [
+              78.65,
+              61.687,
+              79.33,
+              113.581,
+              74.631
+            ]
+          },
+          "totals": {
+            "commits": 5192,
+            "operations": 15778
+          },
+          "excluded": {
+            "beforeWindow": 4501,
+            "future": 200,
+            "malformed": 107
+          },
+          "ledgerCommits": 10000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+              "bindings": [
+                "2026-11-28T00:00:00.000Z",
+                "2026-12-27T15:37:19.123Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 84,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN c"
+                },
+                {
+                  "id": 96,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                },
+                {
+                  "id": 116,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 2"
+                },
+                {
+                  "id": 121,
+                  "parent": 116,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                }
+              ]
+            },
+            {
+              "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+              "bindings": [],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "commits": 100000,
+      "operations": 403000,
+      "databaseBytes": 34426880,
+      "sqlite": "3.54.1",
+      "quickCheck": "ok",
+      "cases": [
+        {
+          "metric": "hourly",
+          "days": 7,
+          "firstAfterReopenMs": 998.7864850000005,
+          "firstAfterReopenCpuMs": 963.462,
+          "warmMs": {
+            "min": 409.6322199999995,
+            "median": 656.3365819999999,
+            "max": 710.7323820000001,
+            "samples": [
+              409.6322199999995,
+              560.3129879999997,
+              656.9183250000006,
+              710.7323820000001,
+              656.3365819999999
+            ]
+          },
+          "warmCpuMs": {
+            "min": 413.606,
+            "median": 648.02,
+            "max": 761.901,
+            "samples": [
+              413.606,
+              560.83,
+              648.02,
+              761.901,
+              657.753
+            ]
+          },
+          "totals": {
+            "commits": 21990,
+            "operations": 116044
+          },
+          "excluded": {
+            "beforeWindow": 75003,
+            "future": 2000,
+            "malformed": 1007
+          },
+          "ledgerCommits": 100000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+              "bindings": [
+                "2026-12-21T00:00:00.000Z",
+                "2026-12-27T15:37:19.123Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 84,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN c"
+                },
+                {
+                  "id": 96,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                },
+                {
+                  "id": 116,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 2"
+                },
+                {
+                  "id": 121,
+                  "parent": 116,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                }
+              ]
+            },
+            {
+              "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+              "bindings": [],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "hourly",
+          "days": 30,
+          "firstAfterReopenMs": 995.9889129999992,
+          "firstAfterReopenCpuMs": 999.776,
+          "warmMs": {
+            "min": 714.261407,
+            "median": 850.9556269999994,
+            "max": 1018.8941189999987,
+            "samples": [
+              714.261407,
+              782.8577669999995,
+              1018.8941189999987,
+              850.9556269999994,
+              883.6155889999973
+            ]
+          },
+          "warmCpuMs": {
+            "min": 714.863,
+            "median": 863.238,
+            "max": 1019.286,
+            "samples": [
+              714.863,
+              790.563,
+              1019.286,
+              981.168,
+              863.238
+            ]
+          },
+          "totals": {
+            "commits": 51992,
+            "operations": 157078
+          },
+          "excluded": {
+            "beforeWindow": 45001,
+            "future": 2000,
+            "malformed": 1007
+          },
+          "ledgerCommits": 100000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+              "bindings": [
+                "2026-11-28T00:00:00.000Z",
+                "2026-12-27T15:37:19.123Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 84,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN c"
+                },
+                {
+                  "id": 96,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                },
+                {
+                  "id": 116,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 2"
+                },
+                {
+                  "id": 121,
+                  "parent": 116,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                }
+              ]
+            },
+            {
+              "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+              "bindings": [],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "distribution",
+          "days": 7,
+          "firstAfterReopenMs": 391.2942949999997,
+          "firstAfterReopenCpuMs": 391.556,
+          "warmMs": {
+            "min": 223.30055100000027,
+            "median": 352.4682270000012,
+            "max": 984.4199869999975,
+            "samples": [
+              297.94066199999725,
+              984.4199869999975,
+              382.50071200000093,
+              352.4682270000012,
+              223.30055100000027
+            ]
+          },
+          "warmCpuMs": {
+            "min": 222.782,
+            "median": 351.848,
+            "max": 1009.338,
+            "samples": [
+              297.927,
+              1009.338,
+              381.7,
+              351.848,
+              222.782
+            ]
+          },
+          "totals": {
+            "commits": 21990,
+            "operations": 116044
+          },
+          "excluded": {
+            "beforeWindow": 75003,
+            "future": 2000,
+            "malformed": 1007
+          },
+          "ledgerCommits": 100000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+              "bindings": [
+                "2026-12-27T15:37:19.123Z",
+                "2026-12-21T00:00:00.000Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE measured"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "MATERIALIZE placed"
+                },
+                {
+                  "id": 9,
+                  "parent": 6,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 12,
+                  "parent": 9,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 87,
+                  "parent": 6,
+                  "notused": 216,
+                  "detail": "SCAN classified"
+                },
+                {
+                  "id": 118,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN placed"
+                },
+                {
+                  "id": 130,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 3"
+                },
+                {
+                  "id": 135,
+                  "parent": 130,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                },
+                {
+                  "id": 161,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN measured"
+                },
+                {
+                  "id": 163,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "distribution",
+          "days": 30,
+          "firstAfterReopenMs": 1116.9252110000016,
+          "firstAfterReopenCpuMs": 1149.447,
+          "warmMs": {
+            "min": 354.2734700000001,
+            "median": 393.76272900000185,
+            "max": 735.2520829999994,
+            "samples": [
+              381.93187599999874,
+              354.2734700000001,
+              412.11279699999795,
+              735.2520829999994,
+              393.76272900000185
+            ]
+          },
+          "warmCpuMs": {
+            "min": 360.278,
+            "median": 390.828,
+            "max": 734.298,
+            "samples": [
+              390.828,
+              360.278,
+              404.489,
+              734.298,
+              388.204
+            ]
+          },
+          "totals": {
+            "commits": 51992,
+            "operations": 157078
+          },
+          "excluded": {
+            "beforeWindow": 45001,
+            "future": 2000,
+            "malformed": 1007
+          },
+          "ledgerCommits": 100000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+              "bindings": [
+                "2026-12-27T15:37:19.123Z",
+                "2026-11-28T00:00:00.000Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE measured"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "MATERIALIZE placed"
+                },
+                {
+                  "id": 9,
+                  "parent": 6,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 12,
+                  "parent": 9,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 87,
+                  "parent": 6,
+                  "notused": 216,
+                  "detail": "SCAN classified"
+                },
+                {
+                  "id": 118,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN placed"
+                },
+                {
+                  "id": 130,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 3"
+                },
+                {
+                  "id": 135,
+                  "parent": 130,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                },
+                {
+                  "id": 161,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN measured"
+                },
+                {
+                  "id": 163,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "commits": 250000,
+      "operations": 1007500,
+      "databaseBytes": 86986752,
+      "sqlite": "3.54.1",
+      "quickCheck": "ok",
+      "cases": [
+        {
+          "metric": "distribution",
+          "days": 7,
+          "firstAfterReopenMs": 1761.985572999998,
+          "firstAfterReopenCpuMs": 1763.942,
+          "warmMs": {
+            "min": 786.9413129999957,
+            "median": 1256.7266759999984,
+            "max": 1465.1559269999998,
+            "samples": [
+              936.1050849999956,
+              1256.7266759999984,
+              1465.1559269999998,
+              1404.5106910000031,
+              786.9413129999957
+            ]
+          },
+          "warmCpuMs": {
+            "min": 787.407,
+            "median": 1264.775,
+            "max": 1466.73,
+            "samples": [
+              940.87,
+              1264.775,
+              1466.73,
+              1419.923,
+              787.407
+            ]
+          },
+          "totals": {
+            "commits": 54990,
+            "operations": 290044
+          },
+          "excluded": {
+            "beforeWindow": 187503,
+            "future": 5000,
+            "malformed": 2507
+          },
+          "ledgerCommits": 250000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+              "bindings": [
+                "2026-12-27T15:37:19.123Z",
+                "2026-12-21T00:00:00.000Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE measured"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "MATERIALIZE placed"
+                },
+                {
+                  "id": 9,
+                  "parent": 6,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 12,
+                  "parent": 9,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 87,
+                  "parent": 6,
+                  "notused": 216,
+                  "detail": "SCAN classified"
+                },
+                {
+                  "id": 118,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN placed"
+                },
+                {
+                  "id": 130,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 3"
+                },
+                {
+                  "id": 135,
+                  "parent": 130,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                },
+                {
+                  "id": 161,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN measured"
+                },
+                {
+                  "id": 163,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "distribution",
+          "days": 30,
+          "firstAfterReopenMs": 1849.0306560000026,
+          "firstAfterReopenCpuMs": 1913.119,
+          "warmMs": {
+            "min": 1295.5711289999963,
+            "median": 1771.2659979999953,
+            "max": 2189.5381500000003,
+            "samples": [
+              1454.5603869999977,
+              1934.6701109999995,
+              1771.2659979999953,
+              2189.5381500000003,
+              1295.5711289999963
+            ]
+          },
+          "warmCpuMs": {
+            "min": 1289.674,
+            "median": 1766.555,
+            "max": 2186.46,
+            "samples": [
+              1460.012,
+              1940.878,
+              1766.555,
+              2186.46,
+              1289.674
+            ]
+          },
+          "totals": {
+            "commits": 129992,
+            "operations": 392578
+          },
+          "excluded": {
+            "beforeWindow": 112501,
+            "future": 5000,
+            "malformed": 2507
+          },
+          "ledgerCommits": 250000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+              "bindings": [
+                "2026-12-27T15:37:19.123Z",
+                "2026-11-28T00:00:00.000Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE measured"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "MATERIALIZE placed"
+                },
+                {
+                  "id": 9,
+                  "parent": 6,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 12,
+                  "parent": 9,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 87,
+                  "parent": 6,
+                  "notused": 216,
+                  "detail": "SCAN classified"
+                },
+                {
+                  "id": 118,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN placed"
+                },
+                {
+                  "id": 130,
+                  "parent": 3,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 3"
+                },
+                {
+                  "id": 135,
+                  "parent": 130,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                },
+                {
+                  "id": 161,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN measured"
+                },
+                {
+                  "id": 163,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "hourly",
+          "days": 7,
+          "firstAfterReopenMs": 1361.2406530000007,
+          "firstAfterReopenCpuMs": 1364.66,
+          "warmMs": {
+            "min": 1353.4972849999976,
+            "median": 1442.6299010000002,
+            "max": 1751.997516000003,
+            "samples": [
+              1381.4598719999995,
+              1442.6299010000002,
+              1353.4972849999976,
+              1751.997516000003,
+              1569.0745009999955
+            ]
+          },
+          "warmCpuMs": {
+            "min": 1347.092,
+            "median": 1443.135,
+            "max": 1759.449,
+            "samples": [
+              1380.426,
+              1443.135,
+              1347.092,
+              1759.449,
+              1572.879
+            ]
+          },
+          "totals": {
+            "commits": 54990,
+            "operations": 290044
+          },
+          "excluded": {
+            "beforeWindow": 187503,
+            "future": 5000,
+            "malformed": 2507
+          },
+          "ledgerCommits": 250000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+              "bindings": [
+                "2026-12-21T00:00:00.000Z",
+                "2026-12-27T15:37:19.123Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 84,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN c"
+                },
+                {
+                  "id": 96,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                },
+                {
+                  "id": 116,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 2"
+                },
+                {
+                  "id": 121,
+                  "parent": 116,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                }
+              ]
+            },
+            {
+              "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+              "bindings": [],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "metric": "hourly",
+          "days": 30,
+          "firstAfterReopenMs": 1581.6393269999971,
+          "firstAfterReopenCpuMs": 1553.926,
+          "warmMs": {
+            "min": 1506.2273290000012,
+            "median": 1754.0409050000017,
+            "max": 2498.897761,
+            "samples": [
+              1592.728446000001,
+              1506.2273290000012,
+              1754.0409050000017,
+              1832.8459850000072,
+              2498.897761
+            ]
+          },
+          "warmCpuMs": {
+            "min": 1510.562,
+            "median": 1781.496,
+            "max": 2506.365,
+            "samples": [
+              1590.61,
+              1510.562,
+              1781.496,
+              1833.129,
+              2506.365
+            ]
+          },
+          "totals": {
+            "commits": 129992,
+            "operations": 392578
+          },
+          "excluded": {
+            "beforeWindow": 112501,
+            "future": 5000,
+            "malformed": 2507
+          },
+          "ledgerCommits": 250000,
+          "validatedReads": 6,
+          "queryPlans": [
+            {
+              "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+              "bindings": [
+                "2026-11-28T00:00:00.000Z",
+                "2026-12-27T15:37:19.123Z"
+              ],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "MATERIALIZE classified"
+                },
+                {
+                  "id": 6,
+                  "parent": 3,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                },
+                {
+                  "id": 84,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN c"
+                },
+                {
+                  "id": 96,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "USE TEMP B-TREE FOR GROUP BY"
+                },
+                {
+                  "id": 116,
+                  "parent": 0,
+                  "notused": 0,
+                  "detail": "CORRELATED SCALAR SUBQUERY 2"
+                },
+                {
+                  "id": 121,
+                  "parent": 116,
+                  "notused": 52,
+                  "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                }
+              ]
+            },
+            {
+              "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+              "bindings": [],
+              "plan": [
+                {
+                  "id": 3,
+                  "parent": 0,
+                  "notused": 216,
+                  "detail": "SCAN memory_commits"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

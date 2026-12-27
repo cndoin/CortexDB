@@ -123,7 +123,7 @@ const check = await cortex.verify("reorder the imports in main.ts");
 
 ---
 
-[查看新版 Inspector 深浅色、30 天热力图和手机实际效果（合成测试数据）](docs/inspector-ux-principles.md#production-inspector-showcase-2026-12-27)
+[两小时工程冲刺验收报告（中文）](docs/sprint-2026-12-27.zh-CN.md) · [查看新版 Inspector 深浅色、30 天热力图和手机实际效果（合成测试数据）](docs/inspector-ux-principles.md#production-inspector-showcase-2026-12-27)
 
 ## 安装
 

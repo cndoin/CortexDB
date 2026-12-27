@@ -1,0 +1,4788 @@
+{
+  "kind": "paired real baseline and no-schema candidate SQLite readers; synthetic ledger only",
+  "baselineSha": "f923e3a45ea47f8b24b7299463583ad155fcfd15",
+  "runtime": {
+    "node": "v24.24.0",
+    "platform": "linux",
+    "arch": "x64",
+    "availableParallelism": 9
+  },
+  "asOf": "2026-12-27T15:37:19.123Z",
+  "warmPairs": 5,
+  "fixture": "deterministic valid UTC/numeric-offset/future/malformed dates, boundary ms, weighted op bands; ledger tables only",
+  "timing": "actual synchronous reader call, excludes opening connection and independent reference checks; first after read-only connection reopen, OS cache not evicted; warm pairs alternate order on same connection; wall+process CPU; shared-host load; no production throughput claim",
+  "results": [
+    {
+      "commits": 1000,
+      "operations": 4030,
+      "databaseBytes": 352256,
+      "sqlite": "3.54.1",
+      "quickCheck": "ok",
+      "cases": [
+        {
+          "metric": "hourly",
+          "days": 7,
+          "firstAfterReopen": {
+            "baseline": {
+              "ms": 14.116864999999962,
+              "cpuMs": 14.36
+            },
+            "candidate": {
+              "ms": 4.790120000000002,
+              "cpuMs": 4.814
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 7.202559999999949,
+                "cpuMs": 9.19
+              },
+              "candidate": {
+                "ms": 6.504087000000027,
+                "cpuMs": 7.832
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 8.791662999999971,
+                "cpuMs": 9.242
+              },
+              "candidate": {
+                "ms": 6.458418999999935,
+                "cpuMs": 6.858
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 5.798823999999968,
+                "cpuMs": 6.716
+              },
+              "candidate": {
+                "ms": 3.4613729999999805,
+                "cpuMs": 3.572
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 5.3999919999999975,
+                "cpuMs": 5.427
+              },
+              "candidate": {
+                "ms": 3.591506000000095,
+                "cpuMs": 5.759
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 5.355065999999965,
+                "cpuMs": 5.37
+              },
+              "candidate": {
+                "ms": 4.559198000000038,
+                "cpuMs": 4.572
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 5.355065999999965,
+                "median": 5.798823999999968,
+                "max": 8.791662999999971,
+                "samples": [
+                  7.202559999999949,
+                  8.791662999999971,
+                  5.798823999999968,
+                  5.3999919999999975,
+                  5.355065999999965
+                ]
+              },
+              "cpuMs": {
+                "min": 5.37,
+                "median": 6.716,
+                "max": 9.242,
+                "samples": [
+                  9.19,
+                  9.242,
+                  6.716,
+                  5.427,
+                  5.37
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 3.4613729999999805,
+                "median": 4.559198000000038,
+                "max": 6.504087000000027,
+                "samples": [
+                  6.504087000000027,
+                  6.458418999999935,
+                  3.4613729999999805,
+                  3.591506000000095,
+                  4.559198000000038
+                ]
+              },
+              "cpuMs": {
+                "min": 3.572,
+                "median": 5.759,
+                "max": 7.832,
+                "samples": [
+                  7.832,
+                  6.858,
+                  3.572,
+                  5.759,
+                  4.572
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.5969094768180583,
+            "median": 0.734607206850394,
+            "max": 0.9030243413453096,
+            "samples": [
+              0.9030243413453096,
+              0.734607206850394,
+              0.5969094768180583,
+              0.6650946890291868,
+              0.8513803564699421
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.5318642048838594,
+            "median": 0.8513966480446927,
+            "max": 1.0611756034641608,
+            "samples": [
+              0.8522306855277476,
+              0.7420471759359445,
+              0.5318642048838594,
+              1.0611756034641608,
+              0.8513966480446927
+            ]
+          },
+          "totals": {
+            "commits": 210,
+            "operations": 1204
+          },
+          "excluded": {
+            "beforeWindow": 753,
+            "future": 20,
+            "malformed": 17
+          },
+          "ledgerCommits": 1000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+                "bindings": [
+                  "2026-12-21T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 96,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 116,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 121,
+                    "parent": 116,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              },
+              {
+                "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+                "bindings": [],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "cd9de0c7ef009cd8d71cd19b3193815d9740f96848ae678cc15e7e13bf5530c8",
+                "bindings": [
+                  "2026-12-21T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 98,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 125,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 125,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "hourly",
+          "days": 30,
+          "firstAfterReopen": {
+            "baseline": {
+              "ms": 8.181419000000005,
+              "cpuMs": 8.354
+            },
+            "candidate": {
+              "ms": 6.580950999999914,
+              "cpuMs": 7.685
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 6.861815999999976,
+                "cpuMs": 7.667
+              },
+              "candidate": {
+                "ms": 4.7159299999999575,
+                "cpuMs": 4.729
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 7.935354999999959,
+                "cpuMs": 13.632
+              },
+              "candidate": {
+                "ms": 6.689230000000066,
+                "cpuMs": 15.566
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 7.239023999999972,
+                "cpuMs": 15.38
+              },
+              "candidate": {
+                "ms": 5.551315999999929,
+                "cpuMs": 8.236
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 10.328902999999968,
+                "cpuMs": 10.342
+              },
+              "candidate": {
+                "ms": 7.72027700000001,
+                "cpuMs": 10.779
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 7.587571000000025,
+                "cpuMs": 9.345
+              },
+              "candidate": {
+                "ms": 5.358980999999858,
+                "cpuMs": 5.398
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 6.861815999999976,
+                "median": 7.587571000000025,
+                "max": 10.328902999999968,
+                "samples": [
+                  6.861815999999976,
+                  7.935354999999959,
+                  7.239023999999972,
+                  10.328902999999968,
+                  7.587571000000025
+                ]
+              },
+              "cpuMs": {
+                "min": 7.667,
+                "median": 10.342,
+                "max": 15.38,
+                "samples": [
+                  7.667,
+                  13.632,
+                  15.38,
+                  10.342,
+                  9.345
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 4.7159299999999575,
+                "median": 5.551315999999929,
+                "max": 7.72027700000001,
+                "samples": [
+                  4.7159299999999575,
+                  6.689230000000066,
+                  5.551315999999929,
+                  7.72027700000001,
+                  5.358980999999858
+                ]
+              },
+              "cpuMs": {
+                "min": 4.729,
+                "median": 8.236,
+                "max": 15.566,
+                "samples": [
+                  4.729,
+                  15.566,
+                  8.236,
+                  10.779,
+                  5.398
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.687271416196525,
+            "median": 0.747444041250076,
+            "max": 0.8429654375891312,
+            "samples": [
+              0.687271416196525,
+              0.8429654375891312,
+              0.7668597313670945,
+              0.747444041250076,
+              0.706284132300026
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.5355006501950585,
+            "median": 0.6167992695969741,
+            "max": 1.1418720657276995,
+            "samples": [
+              0.6167992695969741,
+              1.1418720657276995,
+              0.5355006501950585,
+              1.0422548830013536,
+              0.5776350989834135
+            ]
+          },
+          "totals": {
+            "commits": 512,
+            "operations": 1648
+          },
+          "excluded": {
+            "beforeWindow": 451,
+            "future": 20,
+            "malformed": 17
+          },
+          "ledgerCommits": 1000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+                "bindings": [
+                  "2026-11-28T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 96,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 116,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 121,
+                    "parent": 116,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              },
+              {
+                "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+                "bindings": [],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "cd9de0c7ef009cd8d71cd19b3193815d9740f96848ae678cc15e7e13bf5530c8",
+                "bindings": [
+                  "2026-11-28T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 98,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 125,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 125,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "distribution",
+          "days": 7,
+          "firstAfterReopen": {
+            "baseline": {
+              "ms": 7.774167000000034,
+              "cpuMs": 7.969
+            },
+            "candidate": {
+              "ms": 6.541101000000026,
+              "cpuMs": 6.558
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 5.064976000000115,
+                "cpuMs": 5.09
+              },
+              "candidate": {
+                "ms": 6.296039000000064,
+                "cpuMs": 6.352
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 4.601851000000124,
+                "cpuMs": 4.612
+              },
+              "candidate": {
+                "ms": 4.12896099999989,
+                "cpuMs": 4.14
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 5.152566999999863,
+                "cpuMs": 5.163
+              },
+              "candidate": {
+                "ms": 3.9164270000001125,
+                "cpuMs": 3.927
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 4.033209999999826,
+                "cpuMs": 4.043
+              },
+              "candidate": {
+                "ms": 4.159396000000015,
+                "cpuMs": 4.171
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 4.148380999999972,
+                "cpuMs": 4.159
+              },
+              "candidate": {
+                "ms": 3.1249149999998735,
+                "cpuMs": 3.133
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 4.033209999999826,
+                "median": 4.601851000000124,
+                "max": 5.152566999999863,
+                "samples": [
+                  5.064976000000115,
+                  4.601851000000124,
+                  5.152566999999863,
+                  4.033209999999826,
+                  4.148380999999972
+                ]
+              },
+              "cpuMs": {
+                "min": 4.043,
+                "median": 4.612,
+                "max": 5.163,
+                "samples": [
+                  5.09,
+                  4.612,
+                  5.163,
+                  4.043,
+                  4.159
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 3.1249149999998735,
+                "median": 4.12896099999989,
+                "max": 6.296039000000064,
+                "samples": [
+                  6.296039000000064,
+                  4.12896099999989,
+                  3.9164270000001125,
+                  4.159396000000015,
+                  3.1249149999998735
+                ]
+              },
+              "cpuMs": {
+                "min": 3.133,
+                "median": 4.14,
+                "max": 6.352,
+                "samples": [
+                  6.352,
+                  4.14,
+                  3.927,
+                  4.171,
+                  3.133
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.7532854383432704,
+            "median": 0.8972391761488537,
+            "max": 1.2430540638297045,
+            "samples": [
+              1.2430540638297045,
+              0.8972391761488537,
+              0.7600923966636857,
+              1.0312867418260379,
+              0.7532854383432704
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.7533060831930753,
+            "median": 0.8976582827406764,
+            "max": 1.2479371316306485,
+            "samples": [
+              1.2479371316306485,
+              0.8976582827406764,
+              0.7606042998256827,
+              1.031659658669305,
+              0.7533060831930753
+            ]
+          },
+          "totals": {
+            "commits": 210,
+            "operations": 1204
+          },
+          "excluded": {
+            "beforeWindow": 753,
+            "future": 20,
+            "malformed": 17
+          },
+          "ledgerCommits": 1000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-12-21T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE placed"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 12,
+                    "parent": 9,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 87,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 118,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN placed"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 135,
+                    "parent": 130,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 161,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 163,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "7f192e988e4fac7e56e8004cc666a68c831d8c97331aad2f3685dc3d7c1c769c",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-12-21T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 151,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 156,
+                    "parent": 151,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 182,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 184,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "distribution",
+          "days": 30,
+          "firstAfterReopen": {
+            "baseline": {
+              "ms": 5.951628999999912,
+              "cpuMs": 6.436
+            },
+            "candidate": {
+              "ms": 5.598586999999952,
+              "cpuMs": 5.898
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 8.735388999999941,
+                "cpuMs": 8.765
+              },
+              "candidate": {
+                "ms": 8.862577000000101,
+                "cpuMs": 8.882
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 5.205193999999892,
+                "cpuMs": 5.218
+              },
+              "candidate": {
+                "ms": 5.416537000000062,
+                "cpuMs": 5.535
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 9.386193000000048,
+                "cpuMs": 9.406
+              },
+              "candidate": {
+                "ms": 7.568242000000055,
+                "cpuMs": 7.585
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 10.89011800000003,
+                "cpuMs": 10.992
+              },
+              "candidate": {
+                "ms": 4.355487000000039,
+                "cpuMs": 4.696
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 5.6520859999998265,
+                "cpuMs": 5.667
+              },
+              "candidate": {
+                "ms": 6.62223199999994,
+                "cpuMs": 6.634
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 5.205193999999892,
+                "median": 8.735388999999941,
+                "max": 10.89011800000003,
+                "samples": [
+                  8.735388999999941,
+                  5.205193999999892,
+                  9.386193000000048,
+                  10.89011800000003,
+                  5.6520859999998265
+                ]
+              },
+              "cpuMs": {
+                "min": 5.218,
+                "median": 8.765,
+                "max": 10.992,
+                "samples": [
+                  8.765,
+                  5.218,
+                  9.406,
+                  10.992,
+                  5.667
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 4.355487000000039,
+                "median": 6.62223199999994,
+                "max": 8.862577000000101,
+                "samples": [
+                  8.862577000000101,
+                  5.416537000000062,
+                  7.568242000000055,
+                  4.355487000000039,
+                  6.62223199999994
+                ]
+              },
+              "cpuMs": {
+                "min": 4.696,
+                "median": 6.634,
+                "max": 8.882,
+                "samples": [
+                  8.882,
+                  5.535,
+                  7.585,
+                  4.696,
+                  6.634
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.399948558867776,
+            "median": 1.0145600842733118,
+            "max": 1.1716438851072228,
+            "samples": [
+              1.0145600842733118,
+              1.0406023291351243,
+              0.8063164693076326,
+              0.399948558867776,
+              1.1716438851072228
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.4272197962154293,
+            "median": 1.013348545350827,
+            "max": 1.1706370213516852,
+            "samples": [
+              1.013348545350827,
+              1.060751245688003,
+              0.8064001701041887,
+              0.4272197962154293,
+              1.1706370213516852
+            ]
+          },
+          "totals": {
+            "commits": 512,
+            "operations": 1648
+          },
+          "excluded": {
+            "beforeWindow": 451,
+            "future": 20,
+            "malformed": 17
+          },
+          "ledgerCommits": 1000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-11-28T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE placed"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 12,
+                    "parent": 9,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 87,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 118,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN placed"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 135,
+                    "parent": 130,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 161,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 163,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "7f192e988e4fac7e56e8004cc666a68c831d8c97331aad2f3685dc3d7c1c769c",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-11-28T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 151,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 156,
+                    "parent": 151,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 182,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 184,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "commits": 10000,
+      "operations": 40300,
+      "databaseBytes": 3313664,
+      "sqlite": "3.54.1",
+      "quickCheck": "ok",
+      "cases": [
+        {
+          "metric": "distribution",
+          "days": 7,
+          "firstAfterReopen": {
+            "candidate": {
+              "ms": 43.73825600000009,
+              "cpuMs": 43.764
+            },
+            "baseline": {
+              "ms": 43.126442000000225,
+              "cpuMs": 43.143
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 51.05464499999971,
+                "cpuMs": 51.068
+              },
+              "candidate": {
+                "ms": 41.1908669999998,
+                "cpuMs": 41.218
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 56.61418400000002,
+                "cpuMs": 56.616
+              },
+              "candidate": {
+                "ms": 94.58546500000011,
+                "cpuMs": 94.614
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 55.20569999999998,
+                "cpuMs": 55.22
+              },
+              "candidate": {
+                "ms": 121.87065900000016,
+                "cpuMs": 121.87
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 80.30767300000025,
+                "cpuMs": 80.311
+              },
+              "candidate": {
+                "ms": 60.04252799999995,
+                "cpuMs": 60.058
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 58.41609100000005,
+                "cpuMs": 58.809
+              },
+              "candidate": {
+                "ms": 63.50574400000005,
+                "cpuMs": 63.524
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 51.05464499999971,
+                "median": 56.61418400000002,
+                "max": 80.30767300000025,
+                "samples": [
+                  51.05464499999971,
+                  56.61418400000002,
+                  55.20569999999998,
+                  80.30767300000025,
+                  58.41609100000005
+                ]
+              },
+              "cpuMs": {
+                "min": 51.068,
+                "median": 56.616,
+                "max": 80.311,
+                "samples": [
+                  51.068,
+                  56.616,
+                  55.22,
+                  80.311,
+                  58.809
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 41.1908669999998,
+                "median": 63.50574400000005,
+                "max": 121.87065900000016,
+                "samples": [
+                  41.1908669999998,
+                  94.58546500000011,
+                  121.87065900000016,
+                  60.04252799999995,
+                  63.50574400000005
+                ]
+              },
+              "cpuMs": {
+                "min": 41.218,
+                "median": 63.524,
+                "max": 121.87,
+                "samples": [
+                  41.218,
+                  94.614,
+                  121.87,
+                  60.058,
+                  63.524
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.7476561797525842,
+            "median": 1.087127586130335,
+            "max": 2.2075738374841767,
+            "samples": [
+              0.8067995967849748,
+              1.6707026104977523,
+              2.2075738374841767,
+              0.7476561797525842,
+              1.087127586130335
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.7478178580767266,
+            "median": 1.0801748031763847,
+            "max": 2.2069902209344443,
+            "samples": [
+              0.807119918539986,
+              1.671153030945316,
+              2.2069902209344443,
+              0.7478178580767266,
+              1.0801748031763847
+            ]
+          },
+          "totals": {
+            "commits": 2190,
+            "operations": 11644
+          },
+          "excluded": {
+            "beforeWindow": 7503,
+            "future": 200,
+            "malformed": 107
+          },
+          "ledgerCommits": 10000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-12-21T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE placed"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 12,
+                    "parent": 9,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 87,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 118,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN placed"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 135,
+                    "parent": 130,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 161,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 163,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "7f192e988e4fac7e56e8004cc666a68c831d8c97331aad2f3685dc3d7c1c769c",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-12-21T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 151,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 156,
+                    "parent": 151,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 182,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 184,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "distribution",
+          "days": 30,
+          "firstAfterReopen": {
+            "candidate": {
+              "ms": 77.73552600000039,
+              "cpuMs": 77.949
+            },
+            "baseline": {
+              "ms": 90.65862199999992,
+              "cpuMs": 91.21
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 74.61155700000018,
+                "cpuMs": 74.603
+              },
+              "candidate": {
+                "ms": 86.64572399999997,
+                "cpuMs": 86.676
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 88.95235800000046,
+                "cpuMs": 75.514
+              },
+              "candidate": {
+                "ms": 1008.6316559999996,
+                "cpuMs": 982.368
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 91.97750499999984,
+                "cpuMs": 92.006
+              },
+              "candidate": {
+                "ms": 130.5639170000004,
+                "cpuMs": 130.585
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 72.46522199999981,
+                "cpuMs": 77.772
+              },
+              "candidate": {
+                "ms": 54.136960999999246,
+                "cpuMs": 54.803
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 41.16998700000022,
+                "cpuMs": 41.19
+              },
+              "candidate": {
+                "ms": 37.57827600000019,
+                "cpuMs": 37.648
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 41.16998700000022,
+                "median": 74.61155700000018,
+                "max": 91.97750499999984,
+                "samples": [
+                  74.61155700000018,
+                  88.95235800000046,
+                  91.97750499999984,
+                  72.46522199999981,
+                  41.16998700000022
+                ]
+              },
+              "cpuMs": {
+                "min": 41.19,
+                "median": 75.514,
+                "max": 92.006,
+                "samples": [
+                  74.603,
+                  75.514,
+                  92.006,
+                  77.772,
+                  41.19
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 37.57827600000019,
+                "median": 86.64572399999997,
+                "max": 1008.6316559999996,
+                "samples": [
+                  86.64572399999997,
+                  1008.6316559999996,
+                  130.5639170000004,
+                  54.136960999999246,
+                  37.57827600000019
+                ]
+              },
+              "cpuMs": {
+                "min": 37.648,
+                "median": 86.676,
+                "max": 982.368,
+                "samples": [
+                  86.676,
+                  982.368,
+                  130.585,
+                  54.803,
+                  37.648
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.7470750727845612,
+            "median": 1.1612909244073244,
+            "max": 11.339009765204812,
+            "samples": [
+              1.1612909244073244,
+              11.339009765204812,
+              1.419520098963335,
+              0.7470750727845612,
+              0.9127589960132848
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.7046623463457284,
+            "median": 1.1618299532190395,
+            "max": 13.009084408189212,
+            "samples": [
+              1.1618299532190395,
+              13.009084408189212,
+              1.4193096102428104,
+              0.7046623463457284,
+              0.9140082544306872
+            ]
+          },
+          "totals": {
+            "commits": 5192,
+            "operations": 15778
+          },
+          "excluded": {
+            "beforeWindow": 4501,
+            "future": 200,
+            "malformed": 107
+          },
+          "ledgerCommits": 10000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-11-28T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE placed"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 12,
+                    "parent": 9,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 87,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 118,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN placed"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 135,
+                    "parent": 130,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 161,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 163,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "7f192e988e4fac7e56e8004cc666a68c831d8c97331aad2f3685dc3d7c1c769c",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-11-28T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 151,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 156,
+                    "parent": 151,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 182,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 184,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "hourly",
+          "days": 7,
+          "firstAfterReopen": {
+            "candidate": {
+              "ms": 29.946520999999848,
+              "cpuMs": 29.976
+            },
+            "baseline": {
+              "ms": 49.95452699999987,
+              "cpuMs": 50.22
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 60.67977599999995,
+                "cpuMs": 61.022
+              },
+              "candidate": {
+                "ms": 28.42769599999974,
+                "cpuMs": 28.46
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 56.34776499999953,
+                "cpuMs": 56.367
+              },
+              "candidate": {
+                "ms": 30.042883000000074,
+                "cpuMs": 30.044
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 60.95827300000019,
+                "cpuMs": 64.064
+              },
+              "candidate": {
+                "ms": 28.43616699999984,
+                "cpuMs": 28.453
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 47.44350300000042,
+                "cpuMs": 47.462
+              },
+              "candidate": {
+                "ms": 68.83482499999991,
+                "cpuMs": 68.853
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 46.04287199999999,
+                "cpuMs": 46.042
+              },
+              "candidate": {
+                "ms": 29.36921799999982,
+                "cpuMs": 29.386
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 46.04287199999999,
+                "median": 56.34776499999953,
+                "max": 60.95827300000019,
+                "samples": [
+                  60.67977599999995,
+                  56.34776499999953,
+                  60.95827300000019,
+                  47.44350300000042,
+                  46.04287199999999
+                ]
+              },
+              "cpuMs": {
+                "min": 46.042,
+                "median": 56.367,
+                "max": 64.064,
+                "samples": [
+                  61.022,
+                  56.367,
+                  64.064,
+                  47.462,
+                  46.042
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 28.42769599999974,
+                "median": 29.36921799999982,
+                "max": 68.83482499999991,
+                "samples": [
+                  28.42769599999974,
+                  30.042883000000074,
+                  28.43616699999984,
+                  68.83482499999991,
+                  29.36921799999982
+                ]
+              },
+              "cpuMs": {
+                "min": 28.453,
+                "median": 29.386,
+                "max": 68.853,
+                "samples": [
+                  28.46,
+                  30.044,
+                  28.453,
+                  68.853,
+                  29.386
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.46648577134066366,
+            "median": 0.5331690263136493,
+            "max": 1.4508799023545818,
+            "samples": [
+              0.4684871611918898,
+              0.5331690263136493,
+              0.46648577134066366,
+              1.4508799023545818,
+              0.6378667690408154
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.44413399100899104,
+            "median": 0.5330069012010574,
+            "max": 1.4506974000252832,
+            "samples": [
+              0.466389171118613,
+              0.5330069012010574,
+              0.44413399100899104,
+              1.4506974000252832,
+              0.6382433430346205
+            ]
+          },
+          "totals": {
+            "commits": 2190,
+            "operations": 11644
+          },
+          "excluded": {
+            "beforeWindow": 7503,
+            "future": 200,
+            "malformed": 107
+          },
+          "ledgerCommits": 10000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+                "bindings": [
+                  "2026-12-21T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 96,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 116,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 121,
+                    "parent": 116,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              },
+              {
+                "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+                "bindings": [],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "cd9de0c7ef009cd8d71cd19b3193815d9740f96848ae678cc15e7e13bf5530c8",
+                "bindings": [
+                  "2026-12-21T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 98,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 125,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 125,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "hourly",
+          "days": 30,
+          "firstAfterReopen": {
+            "candidate": {
+              "ms": 74.81585900000027,
+              "cpuMs": 74.846
+            },
+            "baseline": {
+              "ms": 93.25212999999985,
+              "cpuMs": 93.259
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 56.95376599999963,
+                "cpuMs": 56.972
+              },
+              "candidate": {
+                "ms": 40.83933800000068,
+                "cpuMs": 41.605
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 57.04226699999981,
+                "cpuMs": 57.091
+              },
+              "candidate": {
+                "ms": 39.466317999999774,
+                "cpuMs": 39.488
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 78.88764999999967,
+                "cpuMs": 68.633
+              },
+              "candidate": {
+                "ms": 38.12088800000038,
+                "cpuMs": 38.131
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 314.1545329999999,
+                "cpuMs": 315.783
+              },
+              "candidate": {
+                "ms": 69.02214099999946,
+                "cpuMs": 77.319
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 59.251242999999704,
+                "cpuMs": 59.449
+              },
+              "candidate": {
+                "ms": 105.27843200000007,
+                "cpuMs": 95.703
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 56.95376599999963,
+                "median": 59.251242999999704,
+                "max": 314.1545329999999,
+                "samples": [
+                  56.95376599999963,
+                  57.04226699999981,
+                  78.88764999999967,
+                  314.1545329999999,
+                  59.251242999999704
+                ]
+              },
+              "cpuMs": {
+                "min": 56.972,
+                "median": 59.449,
+                "max": 315.783,
+                "samples": [
+                  56.972,
+                  57.091,
+                  68.633,
+                  315.783,
+                  59.449
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 38.12088800000038,
+                "median": 40.83933800000068,
+                "max": 105.27843200000007,
+                "samples": [
+                  40.83933800000068,
+                  39.466317999999774,
+                  38.12088800000038,
+                  69.02214099999946,
+                  105.27843200000007
+                ]
+              },
+              "cpuMs": {
+                "min": 38.131,
+                "median": 41.605,
+                "max": 95.703,
+                "samples": [
+                  41.605,
+                  39.488,
+                  38.131,
+                  77.319,
+                  95.703
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.21970760803887393,
+            "median": 0.6918784977462398,
+            "max": 1.7768138973894707,
+            "samples": [
+              0.7170612387598907,
+              0.6918784977462398,
+              0.48323011269825555,
+              0.21970760803887393,
+              1.7768138973894707
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.24484851939464758,
+            "median": 0.6916676884272477,
+            "max": 1.6098336389173915,
+            "samples": [
+              0.7302710103208593,
+              0.6916676884272477,
+              0.5555782203896086,
+              0.24484851939464758,
+              1.6098336389173915
+            ]
+          },
+          "totals": {
+            "commits": 5192,
+            "operations": 15778
+          },
+          "excluded": {
+            "beforeWindow": 4501,
+            "future": 200,
+            "malformed": 107
+          },
+          "ledgerCommits": 10000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+                "bindings": [
+                  "2026-11-28T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 96,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 116,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 121,
+                    "parent": 116,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              },
+              {
+                "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+                "bindings": [],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "cd9de0c7ef009cd8d71cd19b3193815d9740f96848ae678cc15e7e13bf5530c8",
+                "bindings": [
+                  "2026-11-28T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 98,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 125,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 125,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "commits": 100000,
+      "operations": 403000,
+      "databaseBytes": 34426880,
+      "sqlite": "3.54.1",
+      "quickCheck": "ok",
+      "cases": [
+        {
+          "metric": "hourly",
+          "days": 7,
+          "firstAfterReopen": {
+            "baseline": {
+              "ms": 1097.6929120000004,
+              "cpuMs": 1102.252
+            },
+            "candidate": {
+              "ms": 352.14070600000014,
+              "cpuMs": 352.156
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 781.801003999999,
+                "cpuMs": 781.833
+              },
+              "candidate": {
+                "ms": 407.72670599999947,
+                "cpuMs": 407.739
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 555.5467769999996,
+                "cpuMs": 555.552
+              },
+              "candidate": {
+                "ms": 335.5544910000008,
+                "cpuMs": 335.575
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 946.2835539999996,
+                "cpuMs": 944.722
+              },
+              "candidate": {
+                "ms": 500.5659259999993,
+                "cpuMs": 500.583
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 721.2086500000005,
+                "cpuMs": 724.051
+              },
+              "candidate": {
+                "ms": 410.64842300000237,
+                "cpuMs": 410.641
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 1896.7951199999989,
+                "cpuMs": 1901.973
+              },
+              "candidate": {
+                "ms": 596.3736929999977,
+                "cpuMs": 596.387
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 555.5467769999996,
+                "median": 781.801003999999,
+                "max": 1896.7951199999989,
+                "samples": [
+                  781.801003999999,
+                  555.5467769999996,
+                  946.2835539999996,
+                  721.2086500000005,
+                  1896.7951199999989
+                ]
+              },
+              "cpuMs": {
+                "min": 555.552,
+                "median": 781.833,
+                "max": 1901.973,
+                "samples": [
+                  781.833,
+                  555.552,
+                  944.722,
+                  724.051,
+                  1901.973
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 335.5544910000008,
+                "median": 410.64842300000237,
+                "max": 596.3736929999977,
+                "samples": [
+                  407.72670599999947,
+                  335.5544910000008,
+                  500.5659259999993,
+                  410.64842300000237,
+                  596.3736929999977
+                ]
+              },
+              "cpuMs": {
+                "min": 335.575,
+                "median": 410.641,
+                "max": 596.387,
+                "samples": [
+                  407.739,
+                  335.575,
+                  500.583,
+                  410.641,
+                  596.387
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.31441123330178017,
+            "median": 0.5289808999470359,
+            "max": 0.6040076279661344,
+            "samples": [
+              0.5215223617185326,
+              0.6040076279661344,
+              0.5289808999470359,
+              0.569389209350168,
+              0.31441123330178017
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.31356228505872585,
+            "median": 0.5298733384000797,
+            "max": 0.6040388658487413,
+            "samples": [
+              0.5215167433454458,
+              0.6040388658487413,
+              0.5298733384000797,
+              0.5671437509236228,
+              0.31356228505872585
+            ]
+          },
+          "totals": {
+            "commits": 21990,
+            "operations": 116044
+          },
+          "excluded": {
+            "beforeWindow": 75003,
+            "future": 2000,
+            "malformed": 1007
+          },
+          "ledgerCommits": 100000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+                "bindings": [
+                  "2026-12-21T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 96,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 116,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 121,
+                    "parent": 116,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              },
+              {
+                "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+                "bindings": [],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "cd9de0c7ef009cd8d71cd19b3193815d9740f96848ae678cc15e7e13bf5530c8",
+                "bindings": [
+                  "2026-12-21T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 98,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 125,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 125,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "hourly",
+          "days": 30,
+          "firstAfterReopen": {
+            "baseline": {
+              "ms": 1838.062339,
+              "cpuMs": 1838.083
+            },
+            "candidate": {
+              "ms": 997.1407269999982,
+              "cpuMs": 1000.733
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 658.5885019999987,
+                "cpuMs": 658.854
+              },
+              "candidate": {
+                "ms": 477.97792599999957,
+                "cpuMs": 477.994
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 836.1963750000032,
+                "cpuMs": 837.147
+              },
+              "candidate": {
+                "ms": 544.9523810000028,
+                "cpuMs": 544.941
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 735.8186209999985,
+                "cpuMs": 735.805
+              },
+              "candidate": {
+                "ms": 583.860216000001,
+                "cpuMs": 583.873
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 545.683943,
+                "cpuMs": 545.736
+              },
+              "candidate": {
+                "ms": 831.2493279999981,
+                "cpuMs": 825.937
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 668.2721700000002,
+                "cpuMs": 668.307
+              },
+              "candidate": {
+                "ms": 470.4621939999997,
+                "cpuMs": 470.477
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 545.683943,
+                "median": 668.2721700000002,
+                "max": 836.1963750000032,
+                "samples": [
+                  658.5885019999987,
+                  836.1963750000032,
+                  735.8186209999985,
+                  545.683943,
+                  668.2721700000002
+                ]
+              },
+              "cpuMs": {
+                "min": 545.736,
+                "median": 668.307,
+                "max": 837.147,
+                "samples": [
+                  658.854,
+                  837.147,
+                  735.805,
+                  545.736,
+                  668.307
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 470.4621939999997,
+                "median": 544.9523810000028,
+                "max": 831.2493279999981,
+                "samples": [
+                  477.97792599999957,
+                  544.9523810000028,
+                  583.860216000001,
+                  831.2493279999981,
+                  470.4621939999997
+                ]
+              },
+              "cpuMs": {
+                "min": 470.477,
+                "median": 544.941,
+                "max": 825.937,
+                "samples": [
+                  477.994,
+                  544.941,
+                  583.873,
+                  825.937,
+                  470.477
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.651703830933255,
+            "median": 0.725761115701957,
+            "max": 1.52331645206573,
+            "samples": [
+              0.725761115701957,
+              0.651703830933255,
+              0.793483882218852,
+              1.52331645206573,
+              0.7039978845744834
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.6509501915434207,
+            "median": 0.7254930530891518,
+            "max": 1.5134368998929886,
+            "samples": [
+              0.7254930530891518,
+              0.6509501915434207,
+              0.7935159451213298,
+              1.5134368998929886,
+              0.7039833489698596
+            ]
+          },
+          "totals": {
+            "commits": 51992,
+            "operations": 157078
+          },
+          "excluded": {
+            "beforeWindow": 45001,
+            "future": 2000,
+            "malformed": 1007
+          },
+          "ledgerCommits": 100000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+                "bindings": [
+                  "2026-11-28T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 96,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 116,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 121,
+                    "parent": 116,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              },
+              {
+                "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+                "bindings": [],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "cd9de0c7ef009cd8d71cd19b3193815d9740f96848ae678cc15e7e13bf5530c8",
+                "bindings": [
+                  "2026-11-28T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 98,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 125,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 125,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "distribution",
+          "days": 7,
+          "firstAfterReopen": {
+            "baseline": {
+              "ms": 371.75024600000324,
+              "cpuMs": 371.739
+            },
+            "candidate": {
+              "ms": 334.49955499999487,
+              "cpuMs": 333.477
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 321.28544200000033,
+                "cpuMs": 321.952
+              },
+              "candidate": {
+                "ms": 243.37454900000012,
+                "cpuMs": 243.364
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 392.6956149999969,
+                "cpuMs": 392.667
+              },
+              "candidate": {
+                "ms": 261.0722089999981,
+                "cpuMs": 258.336
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 397.4880790000025,
+                "cpuMs": 398.453
+              },
+              "candidate": {
+                "ms": 1048.6259019999998,
+                "cpuMs": 1045.514
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 505.23836100000335,
+                "cpuMs": 510.093
+              },
+              "candidate": {
+                "ms": 427.8755569999994,
+                "cpuMs": 441.028
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 390.85577500000363,
+                "cpuMs": 390.699
+              },
+              "candidate": {
+                "ms": 1393.7373829999997,
+                "cpuMs": 1385.607
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 321.28544200000033,
+                "median": 392.6956149999969,
+                "max": 505.23836100000335,
+                "samples": [
+                  321.28544200000033,
+                  392.6956149999969,
+                  397.4880790000025,
+                  505.23836100000335,
+                  390.85577500000363
+                ]
+              },
+              "cpuMs": {
+                "min": 321.952,
+                "median": 392.667,
+                "max": 510.093,
+                "samples": [
+                  321.952,
+                  392.667,
+                  398.453,
+                  510.093,
+                  390.699
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 243.37454900000012,
+                "median": 427.8755569999994,
+                "max": 1393.7373829999997,
+                "samples": [
+                  243.37454900000012,
+                  261.0722089999981,
+                  1048.6259019999998,
+                  427.8755569999994,
+                  1393.7373829999997
+                ]
+              },
+              "cpuMs": {
+                "min": 243.364,
+                "median": 441.028,
+                "max": 1385.607,
+                "samples": [
+                  243.364,
+                  258.336,
+                  1045.514,
+                  441.028,
+                  1385.607
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.6648207900156975,
+            "median": 0.846878602315782,
+            "max": 3.565861046827277,
+            "samples": [
+              0.757502573054648,
+              0.6648207900156975,
+              2.638131701051576,
+              0.846878602315782,
+              3.565861046827277
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.6579009695237951,
+            "median": 0.8646031213915893,
+            "max": 3.5464820744358185,
+            "samples": [
+              0.7559015008448464,
+              0.6579009695237951,
+              2.6239330611138576,
+              0.8646031213915893,
+              3.5464820744358185
+            ]
+          },
+          "totals": {
+            "commits": 21990,
+            "operations": 116044
+          },
+          "excluded": {
+            "beforeWindow": 75003,
+            "future": 2000,
+            "malformed": 1007
+          },
+          "ledgerCommits": 100000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-12-21T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE placed"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 12,
+                    "parent": 9,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 87,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 118,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN placed"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 135,
+                    "parent": 130,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 161,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 163,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "7f192e988e4fac7e56e8004cc666a68c831d8c97331aad2f3685dc3d7c1c769c",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-12-21T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 151,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 156,
+                    "parent": 151,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 182,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 184,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "distribution",
+          "days": 30,
+          "firstAfterReopen": {
+            "baseline": {
+              "ms": 493.7473880000034,
+              "cpuMs": 493.079
+            },
+            "candidate": {
+              "ms": 869.9585020000013,
+              "cpuMs": 859.333
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 462.02013199999783,
+                "cpuMs": 462.029
+              },
+              "candidate": {
+                "ms": 570.2979439999981,
+                "cpuMs": 570.289
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 479.7557670000024,
+                "cpuMs": 479.77
+              },
+              "candidate": {
+                "ms": 1439.1526440000016,
+                "cpuMs": 1424.608
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 557.5487219999995,
+                "cpuMs": 557.55
+              },
+              "candidate": {
+                "ms": 1638.9242470000027,
+                "cpuMs": 1621.708
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 769.358107,
+                "cpuMs": 769.338
+              },
+              "candidate": {
+                "ms": 385.3918980000017,
+                "cpuMs": 385.426
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 1257.248784000003,
+                "cpuMs": 1248.598
+              },
+              "candidate": {
+                "ms": 403.8275189999986,
+                "cpuMs": 403.851
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 462.02013199999783,
+                "median": 557.5487219999995,
+                "max": 1257.248784000003,
+                "samples": [
+                  462.02013199999783,
+                  479.7557670000024,
+                  557.5487219999995,
+                  769.358107,
+                  1257.248784000003
+                ]
+              },
+              "cpuMs": {
+                "min": 462.029,
+                "median": 557.55,
+                "max": 1248.598,
+                "samples": [
+                  462.029,
+                  479.77,
+                  557.55,
+                  769.338,
+                  1248.598
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 385.3918980000017,
+                "median": 570.2979439999981,
+                "max": 1638.9242470000027,
+                "samples": [
+                  570.2979439999981,
+                  1439.1526440000016,
+                  1638.9242470000027,
+                  385.3918980000017,
+                  403.8275189999986
+                ]
+              },
+              "cpuMs": {
+                "min": 385.426,
+                "median": 570.289,
+                "max": 1621.708,
+                "samples": [
+                  570.289,
+                  1424.608,
+                  1621.708,
+                  385.426,
+                  403.851
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.3211993713091534,
+            "median": 1.2343573461426585,
+            "max": 2.999761009647216,
+            "samples": [
+              1.2343573461426585,
+              2.999761009647216,
+              2.939517538702212,
+              0.5009265444706644,
+              0.3211993713091534
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.3234435743129494,
+            "median": 1.234314296288761,
+            "max": 2.9693561498217895,
+            "samples": [
+              1.234314296288761,
+              2.9693561498217895,
+              2.908632409649359,
+              0.5009839628355808,
+              0.3234435743129494
+            ]
+          },
+          "totals": {
+            "commits": 51992,
+            "operations": 157078
+          },
+          "excluded": {
+            "beforeWindow": 45001,
+            "future": 2000,
+            "malformed": 1007
+          },
+          "ledgerCommits": 100000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-11-28T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE placed"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 12,
+                    "parent": 9,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 87,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 118,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN placed"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 135,
+                    "parent": 130,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 161,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 163,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "7f192e988e4fac7e56e8004cc666a68c831d8c97331aad2f3685dc3d7c1c769c",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-11-28T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 151,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 156,
+                    "parent": 151,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 182,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 184,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "commits": 250000,
+      "operations": 1007500,
+      "databaseBytes": 86986752,
+      "sqlite": "3.54.1",
+      "quickCheck": "ok",
+      "cases": [
+        {
+          "metric": "distribution",
+          "days": 7,
+          "firstAfterReopen": {
+            "candidate": {
+              "ms": 1046.6673239999946,
+              "cpuMs": 1045.528
+            },
+            "baseline": {
+              "ms": 1560.9078239999944,
+              "cpuMs": 1547.668
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1720.9160449999908,
+                "cpuMs": 1707.8
+              },
+              "candidate": {
+                "ms": 1165.3860600000044,
+                "cpuMs": 1164.286
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 1050.5617469999997,
+                "cpuMs": 1040.977
+              },
+              "candidate": {
+                "ms": 958.4551849999989,
+                "cpuMs": 958.269
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 894.3867529999989,
+                "cpuMs": 893.241
+              },
+              "candidate": {
+                "ms": 891.9840009999898,
+                "cpuMs": 887.208
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 992.5084150000039,
+                "cpuMs": 990.923
+              },
+              "candidate": {
+                "ms": 1417.324701999998,
+                "cpuMs": 1412.093
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 2422.5441710000014,
+                "cpuMs": 2399.332
+              },
+              "candidate": {
+                "ms": 1971.6565520000004,
+                "cpuMs": 1959.586
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 894.3867529999989,
+                "median": 1050.5617469999997,
+                "max": 2422.5441710000014,
+                "samples": [
+                  1720.9160449999908,
+                  1050.5617469999997,
+                  894.3867529999989,
+                  992.5084150000039,
+                  2422.5441710000014
+                ]
+              },
+              "cpuMs": {
+                "min": 893.241,
+                "median": 1040.977,
+                "max": 2399.332,
+                "samples": [
+                  1707.8,
+                  1040.977,
+                  893.241,
+                  990.923,
+                  2399.332
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 891.9840009999898,
+                "median": 1165.3860600000044,
+                "max": 1971.6565520000004,
+                "samples": [
+                  1165.3860600000044,
+                  958.4551849999989,
+                  891.9840009999898,
+                  1417.324701999998,
+                  1971.6565520000004
+                ]
+              },
+              "cpuMs": {
+                "min": 887.208,
+                "median": 1164.286,
+                "max": 1959.586,
+                "samples": [
+                  1164.286,
+                  958.269,
+                  887.208,
+                  1412.093,
+                  1959.586
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.6771893744531916,
+            "median": 0.9123263699035095,
+            "max": 1.428022856612246,
+            "samples": [
+              0.6771893744531916,
+              0.9123263699035095,
+              0.9973135201388553,
+              1.428022856612246,
+              0.8138784735496157
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.6817461061014171,
+            "median": 0.9205477162319627,
+            "max": 1.425027978965066,
+            "samples": [
+              0.6817461061014171,
+              0.9205477162319627,
+              0.9932459437038829,
+              1.425027978965066,
+              0.8167214874806822
+            ]
+          },
+          "totals": {
+            "commits": 54990,
+            "operations": 290044
+          },
+          "excluded": {
+            "beforeWindow": 187503,
+            "future": 5000,
+            "malformed": 2507
+          },
+          "ledgerCommits": 250000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-12-21T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE placed"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 12,
+                    "parent": 9,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 87,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 118,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN placed"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 135,
+                    "parent": 130,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 161,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 163,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "7f192e988e4fac7e56e8004cc666a68c831d8c97331aad2f3685dc3d7c1c769c",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-12-21T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 151,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 156,
+                    "parent": 151,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 182,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 184,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "distribution",
+          "days": 30,
+          "firstAfterReopen": {
+            "candidate": {
+              "ms": 1559.9276510000054,
+              "cpuMs": 1543.02
+            },
+            "baseline": {
+              "ms": 1065.7112320000015,
+              "cpuMs": 1063.485
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1069.3509059999924,
+                "cpuMs": 1069.314
+              },
+              "candidate": {
+                "ms": 945.079555999997,
+                "cpuMs": 937.321
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 1255.4371299999912,
+                "cpuMs": 1239.699
+              },
+              "candidate": {
+                "ms": 1516.0643169999967,
+                "cpuMs": 1506.889
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1534.3884319999925,
+                "cpuMs": 1523.828
+              },
+              "candidate": {
+                "ms": 1540.2695610000083,
+                "cpuMs": 1539.616
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 1288.3012279999966,
+                "cpuMs": 1280.925
+              },
+              "candidate": {
+                "ms": 1179.4912940000067,
+                "cpuMs": 1179.414
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1307.2033770000126,
+                "cpuMs": 1307.074
+              },
+              "candidate": {
+                "ms": 1162.9045380000025,
+                "cpuMs": 1157.836
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 1069.3509059999924,
+                "median": 1288.3012279999966,
+                "max": 1534.3884319999925,
+                "samples": [
+                  1069.3509059999924,
+                  1255.4371299999912,
+                  1534.3884319999925,
+                  1288.3012279999966,
+                  1307.2033770000126
+                ]
+              },
+              "cpuMs": {
+                "min": 1069.314,
+                "median": 1280.925,
+                "max": 1523.828,
+                "samples": [
+                  1069.314,
+                  1239.699,
+                  1523.828,
+                  1280.925,
+                  1307.074
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 945.079555999997,
+                "median": 1179.4912940000067,
+                "max": 1540.2695610000083,
+                "samples": [
+                  945.079555999997,
+                  1516.0643169999967,
+                  1540.2695610000083,
+                  1179.4912940000067,
+                  1162.9045380000025
+                ]
+              },
+              "cpuMs": {
+                "min": 937.321,
+                "median": 1179.414,
+                "max": 1539.616,
+                "samples": [
+                  937.321,
+                  1506.889,
+                  1539.616,
+                  1179.414,
+                  1157.836
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.8837880537597859,
+            "median": 0.9155399904656536,
+            "max": 1.2075987564586428,
+            "samples": [
+              0.8837880537597859,
+              1.2075987564586428,
+              1.0038328814773128,
+              0.9155399904656536,
+              0.8896125564400155
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.8765629179081168,
+            "median": 0.9207518004567012,
+            "max": 1.215528124165624,
+            "samples": [
+              0.8765629179081168,
+              1.215528124165624,
+              1.010360749375914,
+              0.9207518004567012,
+              0.8858228378806402
+            ]
+          },
+          "totals": {
+            "commits": 129992,
+            "operations": 392578
+          },
+          "excluded": {
+            "beforeWindow": 112501,
+            "future": 5000,
+            "malformed": 2507
+          },
+          "ledgerCommits": 250000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "3af912e66c85d7929ff25d05f70fe0a83e7b2202f8ba85b6ae14d71c8cb6b9ca",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-11-28T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE placed"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 12,
+                    "parent": 9,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 87,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 118,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN placed"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 135,
+                    "parent": 130,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 161,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 163,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "7f192e988e4fac7e56e8004cc666a68c831d8c97331aad2f3685dc3d7c1c769c",
+                "bindings": [
+                  "2026-12-27T15:37:19.123Z",
+                  "2026-11-28T00:00:00.000Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE measured"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 9,
+                    "parent": 6,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN classified"
+                  },
+                  {
+                    "id": 151,
+                    "parent": 3,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 3"
+                  },
+                  {
+                    "id": 156,
+                    "parent": 151,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  },
+                  {
+                    "id": 182,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN measured"
+                  },
+                  {
+                    "id": 184,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "hourly",
+          "days": 7,
+          "firstAfterReopen": {
+            "candidate": {
+              "ms": 784.9620750000031,
+              "cpuMs": 787.085
+            },
+            "baseline": {
+              "ms": 1725.6793710000056,
+              "cpuMs": 1720.914
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1839.4571799999976,
+                "cpuMs": 1833.685
+              },
+              "candidate": {
+                "ms": 1515.076939999999,
+                "cpuMs": 1507.255
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 1785.8491230000072,
+                "cpuMs": 1779.767
+              },
+              "candidate": {
+                "ms": 961.7365399999981,
+                "cpuMs": 961.676
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1025.8568489999889,
+                "cpuMs": 1027.012
+              },
+              "candidate": {
+                "ms": 1101.1856980000011,
+                "cpuMs": 1097.561
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 1552.2236779999948,
+                "cpuMs": 1546.375
+              },
+              "candidate": {
+                "ms": 722.796171000009,
+                "cpuMs": 722.814
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1206.3373799999972,
+                "cpuMs": 1206.283
+              },
+              "candidate": {
+                "ms": 955.1445590000076,
+                "cpuMs": 949.573
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 1025.8568489999889,
+                "median": 1552.2236779999948,
+                "max": 1839.4571799999976,
+                "samples": [
+                  1839.4571799999976,
+                  1785.8491230000072,
+                  1025.8568489999889,
+                  1552.2236779999948,
+                  1206.3373799999972
+                ]
+              },
+              "cpuMs": {
+                "min": 1027.012,
+                "median": 1546.375,
+                "max": 1833.685,
+                "samples": [
+                  1833.685,
+                  1779.767,
+                  1027.012,
+                  1546.375,
+                  1206.283
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 722.796171000009,
+                "median": 961.7365399999981,
+                "max": 1515.076939999999,
+                "samples": [
+                  1515.076939999999,
+                  961.7365399999981,
+                  1101.1856980000011,
+                  722.796171000009,
+                  955.1445590000076
+                ]
+              },
+              "cpuMs": {
+                "min": 722.814,
+                "median": 961.676,
+                "max": 1507.255,
+                "samples": [
+                  1507.255,
+                  961.676,
+                  1097.561,
+                  722.814,
+                  949.573
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.46565207144070603,
+            "median": 0.7917723307222808,
+            "max": 1.0734301760264537,
+            "samples": [
+              0.8236543674259387,
+              0.5385317984670501,
+              1.0734301760264537,
+              0.46565207144070603,
+              0.7917723307222808
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.4674247837684908,
+            "median": 0.7871892416621971,
+            "max": 1.068693452462094,
+            "samples": [
+              0.8219814199276322,
+              0.5403381453864466,
+              1.068693452462094,
+              0.4674247837684908,
+              0.7871892416621971
+            ]
+          },
+          "totals": {
+            "commits": 54990,
+            "operations": 290044
+          },
+          "excluded": {
+            "beforeWindow": 187503,
+            "future": 5000,
+            "malformed": 2507
+          },
+          "ledgerCommits": 250000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+                "bindings": [
+                  "2026-12-21T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 96,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 116,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 121,
+                    "parent": 116,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              },
+              {
+                "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+                "bindings": [],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "cd9de0c7ef009cd8d71cd19b3193815d9740f96848ae678cc15e7e13bf5530c8",
+                "bindings": [
+                  "2026-12-21T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 98,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 125,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 125,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "metric": "hourly",
+          "days": 30,
+          "firstAfterReopen": {
+            "candidate": {
+              "ms": 1270.1769229999918,
+              "cpuMs": 1270.01
+            },
+            "baseline": {
+              "ms": 1677.8737090000068,
+              "cpuMs": 1675.265
+            }
+          },
+          "pairs": [
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1502.8832709999988,
+                "cpuMs": 1502.577
+              },
+              "candidate": {
+                "ms": 1137.495529000007,
+                "cpuMs": 1137.964
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 1810.8485539999965,
+                "cpuMs": 1812.468
+              },
+              "candidate": {
+                "ms": 1095.440459000005,
+                "cpuMs": 1088.536
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1680.5504739999888,
+                "cpuMs": 1680.298
+              },
+              "candidate": {
+                "ms": 1172.958409999992,
+                "cpuMs": 1172.774
+              }
+            },
+            {
+              "order": [
+                "baseline",
+                "candidate"
+              ],
+              "baseline": {
+                "ms": 2549.149038000003,
+                "cpuMs": 2539.632
+              },
+              "candidate": {
+                "ms": 1983.4316649999819,
+                "cpuMs": 1966.92
+              }
+            },
+            {
+              "order": [
+                "candidate",
+                "baseline"
+              ],
+              "baseline": {
+                "ms": 1791.3069209999812,
+                "cpuMs": 1791.724
+              },
+              "candidate": {
+                "ms": 1467.1274669999839,
+                "cpuMs": 1459.664
+              }
+            }
+          ],
+          "summaries": {
+            "baseline": {
+              "wallMs": {
+                "min": 1502.8832709999988,
+                "median": 1791.3069209999812,
+                "max": 2549.149038000003,
+                "samples": [
+                  1502.8832709999988,
+                  1810.8485539999965,
+                  1680.5504739999888,
+                  2549.149038000003,
+                  1791.3069209999812
+                ]
+              },
+              "cpuMs": {
+                "min": 1502.577,
+                "median": 1791.724,
+                "max": 2539.632,
+                "samples": [
+                  1502.577,
+                  1812.468,
+                  1680.298,
+                  2539.632,
+                  1791.724
+                ]
+              }
+            },
+            "candidate": {
+              "wallMs": {
+                "min": 1095.440459000005,
+                "median": 1172.958409999992,
+                "max": 1983.4316649999819,
+                "samples": [
+                  1137.495529000007,
+                  1095.440459000005,
+                  1172.958409999992,
+                  1983.4316649999819,
+                  1467.1274669999839
+                ]
+              },
+              "cpuMs": {
+                "min": 1088.536,
+                "median": 1172.774,
+                "max": 1966.92,
+                "samples": [
+                  1137.964,
+                  1088.536,
+                  1172.774,
+                  1966.92,
+                  1459.664
+                ]
+              }
+            }
+          },
+          "pairedWallRatio": {
+            "min": 0.60493212233584,
+            "median": 0.7568755012111702,
+            "max": 0.8190262929263807,
+            "samples": [
+              0.7568755012111702,
+              0.60493212233584,
+              0.6979608337547616,
+              0.7780759914124642,
+              0.8190262929263807
+            ]
+          },
+          "pairedCpuRatio": {
+            "min": 0.6005821895890024,
+            "median": 0.7573415538771058,
+            "max": 0.8146701166027803,
+            "samples": [
+              0.7573415538771058,
+              0.6005821895890024,
+              0.6979559578122452,
+              0.7744901623542308,
+              0.8146701166027803
+            ]
+          },
+          "totals": {
+            "commits": 129992,
+            "operations": 392578
+          },
+          "excluded": {
+            "beforeWindow": 112501,
+            "future": 5000,
+            "malformed": 2507
+          },
+          "ledgerCommits": 250000,
+          "validatedReads": 14,
+          "pairwiseExactMatches": 5,
+          "queryPlans": {
+            "baseline": [
+              {
+                "sqlSha256": "9cdb454635e9ce923414db0884de90c7f3f526e2e542c276631cfbdc3cf06d56",
+                "bindings": [
+                  "2026-11-28T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 96,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 116,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 121,
+                    "parent": 116,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              },
+              {
+                "sqlSha256": "2f1dd235fe7eb8f992345cf57d594fb30a5f96a678955f49111e24b927c8a517",
+                "bindings": [],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  }
+                ]
+              }
+            ],
+            "candidate": [
+              {
+                "sqlSha256": "cd9de0c7ef009cd8d71cd19b3193815d9740f96848ae678cc15e7e13bf5530c8",
+                "bindings": [
+                  "2026-11-28T00:00:00.000Z",
+                  "2026-12-27T15:37:19.123Z"
+                ],
+                "plan": [
+                  {
+                    "id": 3,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "MATERIALIZE classified"
+                  },
+                  {
+                    "id": 6,
+                    "parent": 3,
+                    "notused": 216,
+                    "detail": "SCAN memory_commits"
+                  },
+                  {
+                    "id": 84,
+                    "parent": 0,
+                    "notused": 216,
+                    "detail": "SCAN c"
+                  },
+                  {
+                    "id": 98,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "USE TEMP B-TREE FOR GROUP BY"
+                  },
+                  {
+                    "id": 125,
+                    "parent": 0,
+                    "notused": 0,
+                    "detail": "CORRELATED SCALAR SUBQUERY 2"
+                  },
+                  {
+                    "id": 130,
+                    "parent": 125,
+                    "notused": 52,
+                    "detail": "SEARCH o USING COVERING INDEX idx_ops_commit (commit_id=?)"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -76,7 +76,7 @@ cortexdb doctor --target codex --db "./memory.db" --json --probe
 
 ## 六、打开 Inspector 界面
 
-入口为 `cortexdb ui --db "./memory.db"`。首次安装后的实际启动会在本机编译界面，应预留一两分钟以上并看终端进度；后续使用同一构建时无需再次编译，启动更快。实际耗时因硬件、依赖和安装缓存而变。独立 Linux 缓存安装后的已装包测试：首次到 HTTP 就绪约 99.6 秒；复用同一构建后两次分别 1.67 秒和 1.24 秒；完整浏览器验收见 [安装版界面实测](experiments/installed-inspector-browser-2026-12-27.md)。
+入口为 `cortexdb ui --db "./memory.db"`。首次安装后的实际启动会在本机编译界面，应预留一两分钟以上并看终端进度；后续使用同一构建时无需再次编译，启动更快。实际耗时因硬件、依赖和安装缓存而变。独立 Linux 缓存安装后的已装包测试：首次到 HTTP 就绪约 99.6 秒；复用同一构建后两次分别 1.67 秒和 1.24 秒；完整浏览器验收见 [安装版界面实测](experiments/installed-inspector-browser-2026-12-27.md)。含时区辅助显示的另一全新包，在并行测试负载下冷启动 136.3 秒、复用构建后 1.77 秒，精确跨日验收见 [最终时区安装版实测](experiments/installed-inspector-shanghai-2026-12-27.md)。
 
 ## 七、现在实际验证到哪里
 

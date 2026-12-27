@@ -19,6 +19,7 @@ markdown_extensions:
 nav:
   - Overview: index.md
   - Quick start: quick-start.md
+  - Sprint acceptance (中文): sprint-2026-12-27.zh-CN.md
   - Project isolation: project-isolation.md
   - Plugin development: plugins.md
   - MCP compatibility: mcp-compatibility.md
@@ -28,6 +29,7 @@ nav:
   - Agent setup (中文): agent-quickstart.zh-CN.md
   - Agent-only experimental local package: experiments/agent-only-local-pack.md
   - Installed Inspector browser: experiments/installed-inspector-browser-2026-12-27.md
+  - Installed Inspector local timezone: experiments/installed-inspector-shanghai-2026-12-27.md
   - Shared installed-agent soak: experiments/shared-memory-soak-eb8fe8e/README.md
   - Concurrent agent correction race: experiments/strict-correction-race-eb8fe8e/README.md
   - Inspector UX principles: inspector-ux-principles.md
@@ -35,6 +37,8 @@ nav:
       - Operational recovery: benchmarks/operational-recovery-2026-12-27.md
       - Independent durability: benchmarks/independent-durability-2026-12-27.md
       - Independent temporal retrieval: benchmarks/retrieval-independent-2026-12-27.md
+      - Ledger reader scale: benchmarks/ledger-reader-scale-2026-12-27.md
+      - Paired ledger reader optimization: benchmarks/ledger-reader-paired-2026-12-27.md
       - Experimental auto redirect (rejected): benchmarks/auto-redirect-experiment-2026-12-27.md
       - Paired sprint retrieval: benchmarks/retrieval-sprint-2026-12-27.md
       - Routed retrieval: benchmarks/routed-retrieval-2026-12-10.md

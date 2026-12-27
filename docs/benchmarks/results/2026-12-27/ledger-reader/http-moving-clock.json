@@ -1,0 +1,558 @@
+{
+  "synthetic": "250,000 ledger-only commits, 1,007,500 ops, zero business nodes; two disposable database copies",
+  "scope": "actual local HTTP GET, separate production Next processes, alternating request order, 3 warm pairs, shared host, real moving UTC response clocks, no production SLA",
+  "results": [
+    {
+      "route": "activity-heatmap",
+      "days": 7,
+      "firstRequests": [
+        {
+          "role": "baseline",
+          "ms": 2127.091,
+          "asOf": "2026-12-27T14:10:22.503Z",
+          "counts": {
+            "commits": 54488,
+            "operations": 287296,
+            "unplaced": 2507
+          }
+        },
+        {
+          "role": "hourly",
+          "ms": 946.186,
+          "asOf": "2026-12-27T14:10:24.700Z",
+          "counts": {
+            "commits": 54488,
+            "operations": 287296,
+            "unplaced": 2507
+          }
+        }
+      ],
+      "pairs": [
+        {
+          "order": [
+            "baseline",
+            "hourly"
+          ],
+          "results": {
+            "baseline": {
+              "role": "baseline",
+              "ms": 1446.26,
+              "asOf": "2026-12-27T14:10:25.531Z",
+              "counts": {
+                "commits": 54488,
+                "operations": 287296,
+                "unplaced": 2507
+              }
+            },
+            "hourly": {
+              "role": "hourly",
+              "ms": 747.293,
+              "asOf": "2026-12-27T14:10:26.978Z",
+              "counts": {
+                "commits": 54488,
+                "operations": 287296,
+                "unplaced": 2507
+              }
+            }
+          },
+          "equalExcludingAsOf": true
+        },
+        {
+          "order": [
+            "hourly",
+            "baseline"
+          ],
+          "results": {
+            "hourly": {
+              "role": "hourly",
+              "ms": 1372.415,
+              "asOf": "2026-12-27T14:10:27.720Z",
+              "counts": {
+                "commits": 54488,
+                "operations": 287296,
+                "unplaced": 2507
+              }
+            },
+            "baseline": {
+              "role": "baseline",
+              "ms": 1245.853,
+              "asOf": "2026-12-27T14:10:29.119Z",
+              "counts": {
+                "commits": 54488,
+                "operations": 287296,
+                "unplaced": 2507
+              }
+            }
+          },
+          "equalExcludingAsOf": true
+        },
+        {
+          "order": [
+            "baseline",
+            "hourly"
+          ],
+          "results": {
+            "baseline": {
+              "role": "baseline",
+              "ms": 1620.384,
+              "asOf": "2026-12-27T14:10:30.340Z",
+              "counts": {
+                "commits": 54488,
+                "operations": 287296,
+                "unplaced": 2507
+              }
+            },
+            "hourly": {
+              "role": "hourly",
+              "ms": 1500.496,
+              "asOf": "2026-12-27T14:10:31.986Z",
+              "counts": {
+                "commits": 54488,
+                "operations": 287296,
+                "unplaced": 2507
+              }
+            }
+          },
+          "equalExcludingAsOf": true
+        }
+      ],
+      "pairedEqual": 3,
+      "baselineMedianMs": 1446.26,
+      "candidateMedianMs": 1372.415
+    },
+    {
+      "route": "activity-heatmap",
+      "days": 30,
+      "firstRequests": [
+        {
+          "role": "baseline",
+          "ms": 1444.466,
+          "asOf": "2026-12-27T14:10:33.506Z",
+          "counts": {
+            "commits": 129490,
+            "operations": 389830,
+            "unplaced": 2507
+          }
+        },
+        {
+          "role": "hourly",
+          "ms": 1366.089,
+          "asOf": "2026-12-27T14:10:34.915Z",
+          "counts": {
+            "commits": 129490,
+            "operations": 389830,
+            "unplaced": 2507
+          }
+        }
+      ],
+      "pairs": [
+        {
+          "order": [
+            "baseline",
+            "hourly"
+          ],
+          "results": {
+            "baseline": {
+              "role": "baseline",
+              "ms": 2035.996,
+              "asOf": "2026-12-27T14:10:36.289Z",
+              "counts": {
+                "commits": 129490,
+                "operations": 389830,
+                "unplaced": 2507
+              }
+            },
+            "hourly": {
+              "role": "hourly",
+              "ms": 1234.798,
+              "asOf": "2026-12-27T14:10:38.326Z",
+              "counts": {
+                "commits": 129491,
+                "operations": 389832,
+                "unplaced": 2507
+              }
+            }
+          },
+          "equalExcludingAsOf": false
+        },
+        {
+          "order": [
+            "hourly",
+            "baseline"
+          ],
+          "results": {
+            "hourly": {
+              "role": "hourly",
+              "ms": 1757.391,
+              "asOf": "2026-12-27T14:10:39.546Z",
+              "counts": {
+                "commits": 129491,
+                "operations": 389832,
+                "unplaced": 2507
+              }
+            },
+            "baseline": {
+              "role": "baseline",
+              "ms": 1690.48,
+              "asOf": "2026-12-27T14:10:41.334Z",
+              "counts": {
+                "commits": 129491,
+                "operations": 389832,
+                "unplaced": 2507
+              }
+            }
+          },
+          "equalExcludingAsOf": true
+        },
+        {
+          "order": [
+            "baseline",
+            "hourly"
+          ],
+          "results": {
+            "baseline": {
+              "role": "baseline",
+              "ms": 1890.686,
+              "asOf": "2026-12-27T14:10:43.003Z",
+              "counts": {
+                "commits": 129491,
+                "operations": 389832,
+                "unplaced": 2507
+              }
+            },
+            "hourly": {
+              "role": "hourly",
+              "ms": 2163.252,
+              "asOf": "2026-12-27T14:10:44.892Z",
+              "counts": {
+                "commits": 129491,
+                "operations": 389832,
+                "unplaced": 2507
+              }
+            }
+          },
+          "equalExcludingAsOf": true
+        }
+      ],
+      "pairedEqual": 2,
+      "baselineMedianMs": 1890.686,
+      "candidateMedianMs": 1757.391
+    },
+    {
+      "route": "activity-distribution",
+      "days": 7,
+      "firstRequests": [
+        {
+          "role": "baseline",
+          "ms": 1454.621,
+          "asOf": "2026-12-27T14:10:47.138Z",
+          "counts": {
+            "commits": 54489,
+            "operations": 287298,
+            "excluded": {
+              "beforeWindow": 187503,
+              "future": 5501,
+              "malformed": 2507
+            },
+            "ledgerCommits": 250000
+          }
+        },
+        {
+          "role": "hourly",
+          "ms": 1075.224,
+          "asOf": "2026-12-27T14:10:48.528Z",
+          "counts": {
+            "commits": 54489,
+            "operations": 287298,
+            "excluded": {
+              "beforeWindow": 187503,
+              "future": 5501,
+              "malformed": 2507
+            },
+            "ledgerCommits": 250000
+          }
+        }
+      ],
+      "pairs": [
+        {
+          "order": [
+            "baseline",
+            "hourly"
+          ],
+          "results": {
+            "baseline": {
+              "role": "baseline",
+              "ms": 1342.668,
+              "asOf": "2026-12-27T14:10:49.581Z",
+              "counts": {
+                "commits": 54489,
+                "operations": 287298,
+                "excluded": {
+                  "beforeWindow": 187503,
+                  "future": 5501,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            },
+            "hourly": {
+              "role": "hourly",
+              "ms": 927.561,
+              "asOf": "2026-12-27T14:10:50.924Z",
+              "counts": {
+                "commits": 54490,
+                "operations": 287300,
+                "excluded": {
+                  "beforeWindow": 187503,
+                  "future": 5500,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            }
+          },
+          "equalExcludingAsOf": false
+        },
+        {
+          "order": [
+            "hourly",
+            "baseline"
+          ],
+          "results": {
+            "hourly": {
+              "role": "hourly",
+              "ms": 889.256,
+              "asOf": "2026-12-27T14:10:51.848Z",
+              "counts": {
+                "commits": 54490,
+                "operations": 287300,
+                "excluded": {
+                  "beforeWindow": 187503,
+                  "future": 5500,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            },
+            "baseline": {
+              "role": "baseline",
+              "ms": 998.957,
+              "asOf": "2026-12-27T14:10:52.742Z",
+              "counts": {
+                "commits": 54490,
+                "operations": 287300,
+                "excluded": {
+                  "beforeWindow": 187503,
+                  "future": 5500,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            }
+          },
+          "equalExcludingAsOf": true
+        },
+        {
+          "order": [
+            "baseline",
+            "hourly"
+          ],
+          "results": {
+            "baseline": {
+              "role": "baseline",
+              "ms": 1151.759,
+              "asOf": "2026-12-27T14:10:53.736Z",
+              "counts": {
+                "commits": 54491,
+                "operations": 287302,
+                "excluded": {
+                  "beforeWindow": 187503,
+                  "future": 5499,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            },
+            "hourly": {
+              "role": "hourly",
+              "ms": 1118.886,
+              "asOf": "2026-12-27T14:10:54.907Z",
+              "counts": {
+                "commits": 54491,
+                "operations": 287302,
+                "excluded": {
+                  "beforeWindow": 187503,
+                  "future": 5499,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            }
+          },
+          "equalExcludingAsOf": true
+        }
+      ],
+      "pairedEqual": 2,
+      "baselineMedianMs": 1151.759,
+      "candidateMedianMs": 927.561
+    },
+    {
+      "route": "activity-distribution",
+      "days": 30,
+      "firstRequests": [
+        {
+          "role": "baseline",
+          "ms": 1290.408,
+          "asOf": "2026-12-27T14:10:56.045Z",
+          "counts": {
+            "commits": 129493,
+            "operations": 389836,
+            "excluded": {
+              "beforeWindow": 112501,
+              "future": 5499,
+              "malformed": 2507
+            },
+            "ledgerCommits": 250000
+          }
+        },
+        {
+          "role": "hourly",
+          "ms": 1487.331,
+          "asOf": "2026-12-27T14:10:57.298Z",
+          "counts": {
+            "commits": 129493,
+            "operations": 389836,
+            "excluded": {
+              "beforeWindow": 112501,
+              "future": 5499,
+              "malformed": 2507
+            },
+            "ledgerCommits": 250000
+          }
+        }
+      ],
+      "pairs": [
+        {
+          "order": [
+            "baseline",
+            "hourly"
+          ],
+          "results": {
+            "baseline": {
+              "role": "baseline",
+              "ms": 1568.438,
+              "asOf": "2026-12-27T14:10:58.792Z",
+              "counts": {
+                "commits": 129493,
+                "operations": 389836,
+                "excluded": {
+                  "beforeWindow": 112501,
+                  "future": 5499,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            },
+            "hourly": {
+              "role": "hourly",
+              "ms": 1279.123,
+              "asOf": "2026-12-27T14:11:00.357Z",
+              "counts": {
+                "commits": 129494,
+                "operations": 389840,
+                "excluded": {
+                  "beforeWindow": 112501,
+                  "future": 5498,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            }
+          },
+          "equalExcludingAsOf": false
+        },
+        {
+          "order": [
+            "hourly",
+            "baseline"
+          ],
+          "results": {
+            "hourly": {
+              "role": "hourly",
+              "ms": 1556.081,
+              "asOf": "2026-12-27T14:11:01.637Z",
+              "counts": {
+                "commits": 129494,
+                "operations": 389840,
+                "excluded": {
+                  "beforeWindow": 112501,
+                  "future": 5498,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            },
+            "baseline": {
+              "role": "baseline",
+              "ms": 1669.525,
+              "asOf": "2026-12-27T14:11:03.192Z",
+              "counts": {
+                "commits": 129495,
+                "operations": 389844,
+                "excluded": {
+                  "beforeWindow": 112501,
+                  "future": 5497,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            }
+          },
+          "equalExcludingAsOf": false
+        },
+        {
+          "order": [
+            "baseline",
+            "hourly"
+          ],
+          "results": {
+            "baseline": {
+              "role": "baseline",
+              "ms": 1793.839,
+              "asOf": "2026-12-27T14:11:04.863Z",
+              "counts": {
+                "commits": 129495,
+                "operations": 389844,
+                "excluded": {
+                  "beforeWindow": 112501,
+                  "future": 5497,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            },
+            "hourly": {
+              "role": "hourly",
+              "ms": 1402.983,
+              "asOf": "2026-12-27T14:11:06.663Z",
+              "counts": {
+                "commits": 129496,
+                "operations": 389848,
+                "excluded": {
+                  "beforeWindow": 112501,
+                  "future": 5496,
+                  "malformed": 2507
+                },
+                "ledgerCommits": 250000
+              }
+            }
+          },
+          "equalExcludingAsOf": false
+        }
+      ],
+      "pairedEqual": 0,
+      "baselineMedianMs": 1669.525,
+      "candidateMedianMs": 1402.983
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+diff --git a/app/lib/activity-distribution.ts b/app/lib/activity-distribution.ts
+index 476611d..b35b59a 100644
+--- a/app/lib/activity-distribution.ts
++++ b/app/lib/activity-distribution.ts
+@@ -72,11 +72,14 @@ export function readActivityDistribution(db: Database.Database, days: Distributi
+   const totals = {commits: 0, operations: 0};
+   const excluded = {beforeWindow: 0, future: 0, malformed: 0};
+   // Scans ledger timestamps (offset-safe classification cannot use a plain text range);
+-  // only in-window rows probe idx_ops_commit. At most 7*30+3 grouped rows return to JS.
++  // only in-window rows probe idx_ops_commit. Keep measured materialized so the
++  // correlated operation count is evaluated once; the intermediate placement
++  // classification can be inlined instead of copied into a separate temporary table.
++  // At most 7*30+3 grouped rows return to JS.
+   const entries = db.prepare(`
+     WITH classified AS MATERIALIZED (
+       SELECT id, ${LEDGER_TIMESTAMP_JD} AS jd FROM memory_commits
+-    ), placed AS MATERIALIZED (
++    ), placed AS NOT MATERIALIZED (
+       SELECT id, jd, CASE
+           WHEN jd IS NULL THEN 'malformed'
+           WHEN jd > julianday(?) THEN 'future'

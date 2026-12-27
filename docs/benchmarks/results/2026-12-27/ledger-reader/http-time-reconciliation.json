@@ -1,0 +1,113 @@
+{
+  "synthetic": true,
+  "countChecks": 32,
+  "pairChecks": 12,
+  "reference": "pinned pre-optimization actual baseline reader, evaluated separately at each HTTP response's own asOf",
+  "originalFileSha256": "ca2fafd8e9fc09991b214203c71df1560e7382725334e3b35093f7e2ca5218a7",
+  "outputs": [
+    {
+      "route": "activity-heatmap",
+      "days": 7,
+      "countsReconciled": true,
+      "comparisonFlagsMatched": true,
+      "pairs": [
+        {
+          "movingTimeExpectedEqual": true,
+          "actualPairedEqual": true,
+          "baselineAsOf": "2026-12-27T14:10:25.531Z",
+          "candidateAsOf": "2026-12-27T14:10:26.978Z"
+        },
+        {
+          "movingTimeExpectedEqual": true,
+          "actualPairedEqual": true,
+          "baselineAsOf": "2026-12-27T14:10:29.119Z",
+          "candidateAsOf": "2026-12-27T14:10:27.720Z"
+        },
+        {
+          "movingTimeExpectedEqual": true,
+          "actualPairedEqual": true,
+          "baselineAsOf": "2026-12-27T14:10:30.340Z",
+          "candidateAsOf": "2026-12-27T14:10:31.986Z"
+        }
+      ]
+    },
+    {
+      "route": "activity-heatmap",
+      "days": 30,
+      "countsReconciled": true,
+      "comparisonFlagsMatched": true,
+      "pairs": [
+        {
+          "movingTimeExpectedEqual": false,
+          "actualPairedEqual": false,
+          "baselineAsOf": "2026-12-27T14:10:36.289Z",
+          "candidateAsOf": "2026-12-27T14:10:38.326Z"
+        },
+        {
+          "movingTimeExpectedEqual": true,
+          "actualPairedEqual": true,
+          "baselineAsOf": "2026-12-27T14:10:41.334Z",
+          "candidateAsOf": "2026-12-27T14:10:39.546Z"
+        },
+        {
+          "movingTimeExpectedEqual": true,
+          "actualPairedEqual": true,
+          "baselineAsOf": "2026-12-27T14:10:43.003Z",
+          "candidateAsOf": "2026-12-27T14:10:44.892Z"
+        }
+      ]
+    },
+    {
+      "route": "activity-distribution",
+      "days": 7,
+      "countsReconciled": true,
+      "comparisonFlagsMatched": true,
+      "pairs": [
+        {
+          "movingTimeExpectedEqual": false,
+          "actualPairedEqual": false,
+          "baselineAsOf": "2026-12-27T14:10:49.581Z",
+          "candidateAsOf": "2026-12-27T14:10:50.924Z"
+        },
+        {
+          "movingTimeExpectedEqual": true,
+          "actualPairedEqual": true,
+          "baselineAsOf": "2026-12-27T14:10:52.742Z",
+          "candidateAsOf": "2026-12-27T14:10:51.848Z"
+        },
+        {
+          "movingTimeExpectedEqual": true,
+          "actualPairedEqual": true,
+          "baselineAsOf": "2026-12-27T14:10:53.736Z",
+          "candidateAsOf": "2026-12-27T14:10:54.907Z"
+        }
+      ]
+    },
+    {
+      "route": "activity-distribution",
+      "days": 30,
+      "countsReconciled": true,
+      "comparisonFlagsMatched": true,
+      "pairs": [
+        {
+          "movingTimeExpectedEqual": false,
+          "actualPairedEqual": false,
+          "baselineAsOf": "2026-12-27T14:10:58.792Z",
+          "candidateAsOf": "2026-12-27T14:11:00.357Z"
+        },
+        {
+          "movingTimeExpectedEqual": false,
+          "actualPairedEqual": false,
+          "baselineAsOf": "2026-12-27T14:11:03.192Z",
+          "candidateAsOf": "2026-12-27T14:11:01.637Z"
+        },
+        {
+          "movingTimeExpectedEqual": false,
+          "actualPairedEqual": false,
+          "baselineAsOf": "2026-12-27T14:11:04.863Z",
+          "candidateAsOf": "2026-12-27T14:11:06.663Z"
+        }
+      ]
+    }
+  ]
+}

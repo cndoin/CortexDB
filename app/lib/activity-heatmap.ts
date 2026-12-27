@@ -25,20 +25,21 @@ export function readActivityHeatmap(db: Database.Database, days: HeatmapDays, no
   const start = windowStart(now, days);
   const asOf = new Date(now).toISOString();
   const startIso = new Date(start).toISOString();
-  // The two reads run against a single snapshot. Counts never read memory content,
-  // and never apply the recent-commit list's 40-row cap.
+  // One classified snapshot counts in-window activity and malformed rows in the
+  // same aggregation. Never count operations belonging to malformed timestamps.
   return db.transaction(() => {
     const rows = db.prepare(`
       WITH classified AS MATERIALIZED (SELECT id, ${LEDGER_TIMESTAMP_JD} AS jd FROM memory_commits)
-      SELECT strftime('%Y-%m-%dT%H:00:00.000Z', c.jd) AS hour,
+      SELECT c.jd IS NULL AS malformed,
+             strftime('%Y-%m-%dT%H:00:00.000Z', c.jd) AS hour,
              COUNT(*) AS commits,
-             SUM((SELECT COUNT(*) FROM commit_ops o WHERE o.commit_id = c.id)) AS operations
+             SUM(CASE WHEN c.jd IS NOT NULL THEN (SELECT COUNT(*) FROM commit_ops o WHERE o.commit_id = c.id) ELSE 0 END) AS operations
       FROM classified c
-      WHERE c.jd >= julianday(?) AND c.jd <= julianday(?)
-      GROUP BY hour
-    `).all(startIso, asOf) as (ActivityCell & { hour: string })[];
-    const counts = new Map(rows.map(({hour, commits, operations}) => [hour, {commits, operations}]));
-    const unplaced = db.prepare(`SELECT COUNT(*) FROM memory_commits WHERE (${LEDGER_TIMESTAMP_JD}) IS NULL`).pluck().get() as number;
+      WHERE c.jd IS NULL OR (c.jd >= julianday(?) AND c.jd <= julianday(?))
+      GROUP BY malformed, hour
+    `).all(startIso, asOf) as (ActivityCell & { hour: string | null; malformed: number })[];
+    const counts = new Map(rows.filter(row => !row.malformed).map(({hour, commits, operations}) => [hour, {commits, operations}]));
+    const unplaced = rows.find(row => row.malformed)?.commits ?? 0;
     const cells = Array.from({length: days * 24}, (_, i) => {
       const at = start + i * HOUR;
       return at > now ? null : counts.get(new Date(at).toISOString()) ?? {commits: 0, operations: 0};

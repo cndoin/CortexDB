@@ -67,3 +67,25 @@ test("linear and logarithmic bands truthfully describe every integer color, incl
   const bands=heatmapBands(Number.MAX_SAFE_INTEGER,"log");
   assert.equal(bands[7]?.[1],Number.MAX_SAFE_INTEGER);
 });
+
+test("malformed-only aggregation counts commits but never attributes their operations to an hour",()=>{
+  const svc=new MemoryService({dbPath:":memory:"});
+  try {
+    const db=svc.store.db;
+    const add=db.prepare("INSERT INTO memory_commits(hash,message,created_at) VALUES (?, ?, ?)");
+    const op=db.prepare("INSERT INTO commit_ops(commit_id,seq,op,target_kind,target_id) VALUES (?, ?, 'test','node','synthetic')");
+    const timestamps=["now","2026-02-30T00:00:00Z","2026-12-27T02:00:00","2026-12-27T11:00:00.001+08:00"];
+    timestamps.forEach((date,i)=>{
+      const id=add.run("malformed-only-"+i,"synthetic",date).lastInsertRowid;
+      op.run(id,0);op.run(id,1);
+    });
+    const now=Date.parse("2026-12-27T03:00:00.000Z");
+    for(const days of [7,30] as const){
+      const h=readActivityHeatmap(db,days,now);
+      assert.equal(h.unplaced,3);
+      assert.equal(h.cells.every(cell=>cell===null||(cell.commits===0&&cell.operations===0)),true);
+      assert.equal(h.cells.filter(cell=>cell!==null).length,(days-1)*24+4);
+      assert.deepEqual(parseActivityHeatmap(h,days),h);
+    }
+  } finally {svc.close();}
+});

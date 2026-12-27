@@ -69,7 +69,7 @@ The real local production build was exercised with the deterministic synthetic g
 | Neutral paper light mode | [Light, seven days](images/inspector-showcase-2026-12-27/light.png) |
 | Dense activity window | [Thirty days, with daily trends and distribution](images/inspector-showcase-2026-12-27/thirty-days.png) |
 | Color-only analytical view | [Numbers hidden, exact details remain accessible](images/inspector-showcase-2026-12-27/color-only.png) |
-| Narrow touch view | [390px mobile](images/inspector-showcase-2026-12-27/mobile.png) |
+| Narrow touch view | [390px mobile](images/inspector-showcase-2026-12-27/mobile.png) · [Selected hour and local time](images/inspector-showcase-2026-12-27/mobile-detail.png) |
 
 ![Dark Inspector, simulated ledger](images/inspector-showcase-2026-12-27/dark.png)
 
