@@ -112,6 +112,13 @@ jobs:
           "$RUNNER_TEMP/cortex-frameworks/bin/python" -m pip install -r sdk/python/requirements-langchain.txt
           "$RUNNER_TEMP/cortex-frameworks/bin/python" -B sdk/python/check_langchain.py
 
+      - name: Exercise OpenAI Agents SDK over stdio and authenticated HTTP
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cortex-openai-agents"
+          "$RUNNER_TEMP/cortex-openai-agents/bin/python" -m pip install -r sdk/python/requirements-openai-agents.txt
+          "$RUNNER_TEMP/cortex-openai-agents/bin/python" -B sdk/python/check_openai_agents.py
+
       - name: Select a supported interpreter for Hermes Agent
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         id: hermes-python
@@ -159,6 +166,12 @@ jobs:
           # detection degrades to "skipped" rather than creating files.
           node dist/cli.js install --dry-run
           test -f dist/mcp/server.js
+
+      # Test the actual npm artifact and all direct Agent launch formats.
+      - name: Fresh packed Agent install and MCP discovery
+        if: matrix.node == '22'
+        run: npm run smoke:installed-agents -- ${{ (matrix.os == 'windows-latest' || matrix.os == 'macos-latest') && '--with-ui' || '' }}
+        timeout-minutes: 15
 
       - name: README matches BENCHMARK_RESULTS.json
         run: npx tsx scripts/verify-readme.ts

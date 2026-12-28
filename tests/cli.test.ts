@@ -14,7 +14,7 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, chmodSync, statSync, symlinkSync, lstatSync, copyFileSync, linkSync, accessSync, constants } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
@@ -731,7 +731,7 @@ describe("agent registry", () => {
 
     assert.deepEqual(ids.sort(), [
       "claude-code", "claude-desktop", "cline", "codex", "continue",
-      "copilot", "cursor", "devin", "gemini", "opencode", "roo-code", "windsurf",
+      "copilot", "cursor", "devin", "gemini", "kiro", "opencode", "qwen-code", "roo-code", "windsurf",
     ]);
   });
 
@@ -750,7 +750,7 @@ describe("agent registry", () => {
     );
 
     assert.equal(formats.codex, "toml");
-    for (const id of ["claude-code", "cursor", "windsurf", "devin", "cline", "roo-code", "copilot", "continue", "claude-desktop", "gemini", "opencode"]) {
+    for (const id of ["claude-code", "cursor", "windsurf", "devin", "cline", "roo-code", "copilot", "continue", "claude-desktop", "gemini", "opencode", "qwen-code", "kiro"]) {
       assert.equal(formats[id], "json", `${id} should be JSON`);
     }
   });
@@ -972,6 +972,18 @@ describe("cortexdb ui options", () => {
     assert.ok(result.dbPath.endsWith("x.db"));
   });
 
+  it("anchors inherited relative paths before the Inspector changes directories", () => {
+    const relative = join("nested memory", "fixture 数据.db");
+    const result = resolveUiOptions(flags(), [], { CORTEXDB_PATH: relative });
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.dbPath, resolve(relative));
+    // SQLite uses this exact sentinel rather than a file called ":memory:".
+    const memory = resolveUiOptions(flags(), [], { CORTEXDB_PATH: ":memory:" });
+    assert.equal(memory.ok, true);
+    if (memory.ok) assert.equal(memory.dbPath, ":memory:");
+  });
+
   it("expands a leading ~ in --db", () => {
     const result = resolveUiOptions(flags({ db: "~/custom/mem.db" }), [], {});
 
@@ -1000,7 +1012,7 @@ describe("CLI installer arguments fail closed", () => {
     ], {
       cwd, encoding: "utf8",
       env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData"),
-        XDG_CONFIG_HOME: join(home, ".config"), COPILOT_HOME: join(home, ".copilot"), CODEX_HOME: "", GEMINI_CLI_HOME: home, CLINE_DIR: join(home,".cline"), CLINE_MCP_SETTINGS_PATH: "", NO_COLOR: "1", ...envOverride },
+        XDG_CONFIG_HOME: join(home, ".config"), COPILOT_HOME: join(home, ".copilot"), CODEX_HOME: "", GEMINI_CLI_HOME: home, QWEN_HOME: "", KIRO_HOME: "", CLINE_DIR: join(home,".cline"), CLINE_MCP_SETTINGS_PATH: "", NO_COLOR: "1", ...envOverride },
     });
   }
 
@@ -1073,7 +1085,7 @@ describe("CLI installer arguments fail closed", () => {
     const global = write("home/.claude.json", '{"mcpServers":{}}');
     const paths = {
       "claude-code":".mcp.json", cursor:".cursor/mcp.json", codex:".codex/config.toml",
-      gemini:".gemini/settings.json", opencode:".opencode/opencode.json", continue:".continue/mcpServers/cortexdb.json",
+      gemini:".gemini/settings.json", "qwen-code":".qwen/settings.json", kiro:".kiro/settings/mcp.json", opencode:".opencode/opencode.json", continue:".continue/mcpServers/cortexdb.json",
     } as const;
     for (const [target,path] of Object.entries(paths)) {
       const preview = runCli(["install","--target",target,"--project-only","--dry-run"]);
@@ -1088,6 +1100,8 @@ describe("CLI installer arguments fail closed", () => {
     assert.equal(readFileSync(global,"utf8"),'{"mcpServers":{}}');
     assert.equal(existsSync(file("home/.cursor")),false);
     assert.equal(existsSync(file("home/.gemini")),false);
+    assert.equal(existsSync(file("home/.qwen")),false);
+    assert.equal(existsSync(file("home/.kiro")),false);
     assert.equal(runCli(["install","--project-only"]).status,1);
     assert.equal(runCli(["install","--project-only","--target","claude-desktop"]).status,1);
   });
@@ -1109,6 +1123,68 @@ describe("CLI installer arguments fail closed", () => {
     const codex=runCli(["mcp-config","--target","codex"]);
     assert.equal(codex.status,0,codex.stderr);
     assert.match(codex.stdout,/\[mcp_servers.cortexdb\]/);
+  });
+
+  it("pins inherited relative database paths in exported and installed Agent configs", () => {
+    const relative = join("memory folder", "fixture 数据.db");
+    const target = file("workspace/.mcp.json");
+    const expected = file("workspace/" + relative);
+    const env = { CORTEXDB_PATH: relative, CORTEXDB_NAMESPACE: "invalid!ignored" };
+    const args = ["--target", "claude-code", "--core-tools"];
+    const exported = runCli(["mcp-config", ...args], env);
+    assert.equal(exported.status, 0, exported.stderr);
+    assert.equal(JSON.parse(exported.stdout).mcpServers.cortexdb.env.CORTEXDB_PATH, expected);
+    const preview = runCli(["install", ...args, "--project-only", "--dry-run"], env);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.equal(existsSync(target), false);
+    const installed = runCli(["install", ...args, "--project-only"], env);
+    assert.equal(installed.status, 0, installed.stderr);
+    const before = readFileSync(target, "utf8");
+    assert.equal(JSON.parse(before).mcpServers.cortexdb.env.CORTEXDB_PATH, expected);
+    const doctor = runCli(["doctor", ...args, "--project-only"], env);
+    assert.equal(doctor.status, 0, doctor.stderr);
+    assert.match(doctor.stdout, /matches current CortexDB launcher/);
+    assert.equal(readFileSync(target, "utf8"), before);
+    assert.equal(existsSync(expected), false);
+    const overridden = runCli(["mcp-config", ...args, "--db", "explicit.db"], env);
+    assert.equal(overridden.status, 0, overridden.stderr);
+    assert.equal(JSON.parse(overridden.stdout).mcpServers.cortexdb.env.CORTEXDB_PATH, file("workspace/explicit.db"));
+  });
+
+  it("resolves Qwen Code and Kiro profile overrides, preserves siblings and leaves approvals unchanged", () => {
+    const qwen = write("workspace/custom qwen/settings.json", '{"mcpServers":{"other":{"command":"other"}},"theme":"dark"}');
+    const kiro = write("workspace/custom kiro/settings/mcp.json", '{"mcpServers":{"cortexdb":{"command":"old","args":[],"disabled":true,"autoApprove":[]},"other":{"command":"other"}}}');
+    const env = {QWEN_HOME:"custom qwen", KIRO_HOME:file("workspace/custom kiro")};
+    for(const [target,config] of [["qwen",qwen],["kiro-cli",kiro]]) {
+      const before=readFileSync(config,"utf8");
+      assert.equal(runCli(["install","--target",target,"--dry-run"],env).status,0);
+      assert.equal(readFileSync(config,"utf8"),before);
+      const result=runCli(["install","--target",target],env);
+      assert.equal(result.status,0,result.stdout+result.stderr);
+      const json=JSON.parse(readFileSync(config,"utf8"));
+      assert.equal(json.mcpServers.other.command,"other");
+      assert.ok(json.mcpServers.cortexdb.env.CORTEXDB_PATH);
+      const after=readFileSync(config,"utf8");
+      assert.equal(runCli(["install","--target",target],env).status,0);
+      assert.equal(readFileSync(config,"utf8"),after);
+    }
+    assert.equal(JSON.parse(readFileSync(qwen,"utf8")).theme,"dark");
+    const cfg=JSON.parse(readFileSync(kiro,"utf8")).mcpServers.cortexdb;
+    assert.equal(cfg.disabled,true);
+    assert.deepEqual(cfg.autoApprove,[]);
+    assert.equal(existsSync(file("home/.qwen")),false);
+    assert.equal(existsSync(file("home/.kiro")),false);
+  });
+
+  it("rejects invalid explicit KIRO_HOME instead of changing the default profile", () => {
+    const original='{"mcpServers":{}}';
+    const fallback=write("home/.kiro/settings/mcp.json",original);
+    for(const override of ["relative",file("home"),file(".")]) {
+      const result=runCli(["install","--target","kiro","--force","--create"],{KIRO_HOME:override});
+      assert.notEqual(result.status,0,result.stdout+result.stderr);
+      assert.match(result.stdout+result.stderr,/Invalid KIRO_HOME/);
+      assert.equal(readFileSync(fallback,"utf8"),original);
+    }
   });
 
   it("real no-op install fails without printing restart guidance, but dry-run succeeds", () => {

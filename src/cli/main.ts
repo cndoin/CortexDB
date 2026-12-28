@@ -188,11 +188,19 @@ export function defaultDatabasePath(): string {
   return globalDatabasePath();
 }
 
+/** Anchor an inherited database file to the CLI's launch directory before handing
+ * it to an agent/Inspector that can run with a different working directory.
+ * Keep SQLite's explicit in-memory sentinel; do not change storage-level selection. */
+function selectedCliDatabasePath(env: Record<string, string | undefined> = process.env): string {
+  const selected = databasePath(defaultDatabasePath(), env);
+  return selected === ":memory:" ? selected : resolve(selected);
+}
+
 function resolvedDbPath(flags: Map<string, string | true>): string {
   const override = flagString(flags, "db");
   if (flags.has("db") && !override?.trim()) fail("--db requires a path");
   if (override !== undefined) return resolve(override.replace(/^~(?=$|[\\/])/, homedir()));
-  return databasePath(defaultDatabasePath());
+  return selectedCliDatabasePath();
 }
 
 /**
@@ -1296,7 +1304,7 @@ export function resolveUiOptions(
   const dbFlag = flagString(flags, "db");
   if (flags.has("db") && !dbFlag?.trim()) return { ok: false, problem: "--db requires a path" };
   try {
-    const dbPath = dbFlag === undefined ? databasePath(defaultDatabasePath(), env) :
+    const dbPath = dbFlag === undefined ? selectedCliDatabasePath(env) :
       resolve(dbFlag.replace(/^~(?=$|[\\/])/, homedir()));
     return { ok: true, port, dbPath };
   } catch (error) {
@@ -1377,6 +1385,8 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
       env: { ...process.env, NODE_ENV: "production", CORTEXDB_PATH: dbPath },
     }
   );
+
+  if (started.error) fail(`could not launch the inspector: ${started.error.message}`);
 
   if (started.status !== 0 && started.status !== null) {
     fail(`the inspector exited with code ${started.status}. Is port ${port} already in use?`);

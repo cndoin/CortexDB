@@ -138,3 +138,36 @@ Set `CORTEXDB_TOOL_PROFILE=core` in the MCP server environment or the project st
 This setting reduces the schemas sent to the model. It does not grant or revoke access. Cached legacy calls still pass through the same permission checks. In proxy mode the local filter can only narrow the upstream list.
 
 Use `cortexdb mcp-config --target hermes --core-tools` to print a compact configuration or `cortexdb install --target cursor --core-tools --dry-run` to preview installation.
+
+## Qwen Code and Kiro (local configuration)
+
+Both accept the `mcpServers` map with a local executable, arguments and environment. Install with `--target qwen-code` or `--target kiro`; aliases `qwen` and `kiro-cli` resolve to the same targets. Start with `--dry-run`. Use `--project-only` to avoid changing global configuration. Global Qwen profiles follow `QWEN_HOME`, including relative paths. For Kiro CLI V3, use a valid absolute `KIRO_HOME` that is neither the home directory nor its ancestor; invalid explicit values are refused instead of silently changing the default profile. IDE and other CLI versions should use their actual default or explicit config file.
+
+A registration does not confer trust or automatic approvals. Existing per-server policy is preserved, and the user must review the client's own security prompts. The direct SDK launch check is:
+
+```sh
+npm run build:cli
+node scripts/check-agent-configs.mjs qwen-code kiro
+```
+
+This opens the exact generated command and checks discovery plus isolated database statistics. It is not a native Qwen/Kiro GUI session, trust-dialog check, signed-in agent session or cloud/mobile deployment. Official configuration references: [Qwen settings](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/), [Qwen MCP](https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/), [Kiro MCP](https://kiro.dev/docs/mcp/configuration/), [Kiro CLI settings](https://kiro.dev/docs/cli/reference/settings/).
+
+### Real Qwen Code CLI discovery
+
+On Linux, Qwen Code 0.32.0 independently loaded both CortexDB's global and
+workspace registrations. The global server reported Connected and opened the
+synthetic database; the workspace server reported Pending approval without
+creating a database or changing the global registration. No approval was
+granted, and no model was invoked. This is native configuration and discovery
+evidence, not model-driven tool execution or a Windows/macOS result.
+
+To reproduce with a separately installed Qwen CLI (the published JavaScript
+entry file), build CortexDB and run:
+
+```sh
+npm run build:cli
+node scripts/check-native-qwen-registration.mjs /absolute/path/to/qwen-code/cli-entry.js
+```
+
+The helper creates disposable profiles, disables telemetry where supported,
+and removes the temporary databases. It does not approve the workspace.

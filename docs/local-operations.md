@@ -367,7 +367,7 @@ the configuration after moving Node or CortexDB.
 current launcher and database, and settings requiring review. It does not launch
 external Agents or bypass their approvals. An existing config alone is not a verified
 connection. Gemini/OpenCode support in this change is schema/fixture-tested;
-live native clients must be verified separately. For real Codex CLI config discovery in a disposable profile, run `node scripts/check-native-codex-registration.mjs /path/to/codex` after building. It verifies the alternate CODEX_HOME and preserves a separate default config sentinel. No cloud model login is required. For a local stdio protocol check of the exact generated launch commands, run `npm run build:cli` then `node scripts/check-agent-configs.mjs`: it exercises 17 native/export shapes through the MCP SDK with isolated database files, without requiring a model account.
+live native clients must be verified separately. For real Codex CLI config discovery in a disposable profile, run `node scripts/check-native-codex-registration.mjs /path/to/codex` after building. It verifies the alternate CODEX_HOME and preserves a separate default config sentinel. No cloud model login is required. For a local stdio protocol check of the exact generated launch commands, run `npm run build:cli` then `node scripts/check-agent-configs.mjs`: it exercises 19 native/export shapes through the MCP SDK with isolated database files, without requiring a model account.
 
 [Gemini MCP](https://geminicli.com/docs/tools/mcp-server/) ·
 [Gemini configuration](https://geminicli.com/docs/reference/configuration/) ·

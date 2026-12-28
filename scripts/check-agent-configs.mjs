@@ -13,7 +13,7 @@ import {StdioClientTransport} from "@modelcontextprotocol/sdk/client/stdio.js";
 const root=mkdtempSync(join(tmpdir(),"cortex-agent-exports-"));
 const cli=fileURLToPath(new URL("../dist/cli.js",import.meta.url));
 if(!existsSync(cli)) throw new Error("Run npm run build:cli first");
-const targets=["claude-code","codex","cursor","windsurf","devin","cline","roo-code","copilot","continue","claude-desktop","gemini","opencode","opencode-v1","openclaw","hermes","continue-cli","langchain"];
+const targets=["claude-code","codex","cursor","windsurf","devin","cline","roo-code","copilot","continue","claude-desktop","gemini","qwen-code","kiro","opencode","opencode-v1","openclaw","hermes","continue-cli","langchain"];
 const selected=process.argv.length>2?process.argv.slice(2):targets;
 function decode(target,stdout){
   if(target==="codex"){

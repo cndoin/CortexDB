@@ -31,10 +31,13 @@ cortexdb doctor --target codex --db "./memory.db" --json
 
 | 类别 | target | 接入方式 |
 |---|---|---|
-| CLI / 编辑器 | `claude-code`, `codex`, `cursor`, `gemini` | 自动注册；支持仅当前项目配置 |
+| CLI / 编辑器 | `claude-code`, `codex`, `cursor`, `gemini`, `qwen-code`, `kiro` | 自动注册；支持仅当前项目配置 |
 | 编辑器 / 工作流 | `copilot`, `continue`, `opencode` | 自动注册；支持仅当前项目的对应原生格式 |
 | 其他原生配置 | `windsurf`, `devin`, `cline`, `roo-code`, `claude-desktop` | 自动注册已存在/确认创建的配置路径，先预览 |
 | 仅导出 | `opencode-v1`, `openclaw`, `hermes`, `continue-cli`, `langchain` | 生成配置片段，按各客户端文档手工合并；不自动覆盖 |
+
+Qwen Code 读取 `~/.qwen/settings.json` 或 `QWEN_HOME` 指定的目录；项目配置位于 `.qwen/settings.json`。
+Kiro 读取 `~/.kiro/settings/mcp.json` 或项目 `.kiro/settings/mcp.json`；CLI V3 可使用合法的绝对 `KIRO_HOME` 路径。安装器对不合法的显式 Kiro 路径拒绝写入，不自动退回默认配置。两者均不会设置工具自动批准；客户端自己的信任、审批和禁用状态仍然有效。下一次启动后在客户端检查 MCP 列表。[Qwen 官方 MCP 文档](https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/) · [Kiro 官方 MCP 文档](https://kiro.dev/docs/mcp/configuration/)。
 
 仅当前工作区注册，避免修改其他项目的用户级配置：
 

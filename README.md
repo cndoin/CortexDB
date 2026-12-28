@@ -55,6 +55,8 @@ the second run reports `unchanged`.
 | **Continue** | `.continue/mcpServers/cortexdb.json` in the current workspace | JSON | `cortexdb install --target continue --create` |
 | **Claude Desktop** | `claude_desktop_config.json` (OS-specific, below) | JSON | `cortexdb install --target claude-desktop` |
 | **Gemini CLI** | `~/.gemini/settings.json` | JSON | `cortexdb install --target gemini` |
+| **Qwen Code** | `~/.qwen/settings.json` or `$QWEN_HOME/settings.json` | JSON | `cortexdb install --target qwen-code` |
+| **Kiro IDE / CLI** | `~/.kiro/settings/mcp.json` (CLI V3 profile can override with `KIRO_HOME`) | JSON | `cortexdb install --target kiro` |
 | **OpenCode V2** | existing native user config | JSON | `cortexdb install --target opencode` |
 | **Hermes / any other MCP client** | you edit it | JSON | see the snippet below |
 

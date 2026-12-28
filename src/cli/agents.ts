@@ -14,7 +14,7 @@
  */
 
 import { homedir, platform } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { existsSync, mkdirSync, statSync, realpathSync } from "node:fs";
 
 export type AgentId =
@@ -29,6 +29,8 @@ export type AgentId =
   | "continue"
   | "claude-desktop"
   | "gemini"
+  | "qwen-code"
+  | "kiro"
   | "opencode";
 
 export type ConfigFormat = "json" | "toml";
@@ -132,6 +134,30 @@ function codexProfile(): Pick<AgentDefinition,"candidates"|"resolutionError"> {
   }
 }
 
+// Kiro's CLI V3 ignores invalid profile roots and falls back to ~/.kiro.
+// Refuse explicit invalid overrides instead of accidentally writing a different profile.
+function kiroProfile(): Pick<AgentDefinition, "candidates" | "resolutionError"> {
+  const fallback = join(homedir(), ".kiro", "settings", "mcp.json");
+  const override = process.env.KIRO_HOME;
+  if (override === undefined || override === "") return { candidates: [fallback] };
+  const requested = resolve(override);
+  const forbidden = (path: string, home: string) => {
+    const fromPath = relative(path, home);
+    return path === parse(path).root || fromPath === "" ||
+      (!isAbsolute(fromPath) && fromPath !== ".." && !fromPath.startsWith(".." + sep));
+  };
+  const reject = { candidates: [join(requested, "settings", "mcp.json")],
+    resolutionError: "Invalid KIRO_HOME: expected an absolute non-ancestor profile directory; refusing fallback" };
+  if (!isAbsolute(override) || forbidden(requested, homedir())) return reject;
+  if (existsSync(requested)) {
+    try {
+      if (!statSync(requested).isDirectory() ||
+          forbidden(realpathSync(requested), realpathSync(homedir()))) return reject;
+    } catch { return reject; }
+  }
+  return { candidates: [join(requested, "settings", "mcp.json")] };
+}
+
 export function agentDefinitions(): AgentDefinition[] {
   return [
     {
@@ -215,6 +241,20 @@ export function agentDefinitions(): AgentDefinition[] {
       hint: "Open Gemini CLI once or pass --create; preview with --dry-run.",
     },
     {
+      id: "qwen-code",
+      label: "Qwen Code",
+      format: "json",
+      candidates: [join(process.env.QWEN_HOME ? expandPath(process.env.QWEN_HOME) : join(homedir(), ".qwen"), "settings.json")],
+      hint: "Run Qwen Code once, or use --project-only for a workspace MCP server.",
+    },
+    {
+      id: "kiro",
+      label: "Kiro IDE / CLI",
+      format: "json",
+      ...kiroProfile(),
+      hint: "Open Kiro once, or use --project-only for a workspace MCP server.",
+    },
+    {
       id: "opencode",
       label: "OpenCode V2",
       format: "json",
@@ -238,6 +278,7 @@ export function projectAgentDefinition(definition: AgentDefinition, cwd = proces
     "claude-code": [".mcp.json"], copilot: [".mcp.json"], cursor: [".cursor/mcp.json"],
     codex: [".codex/config.toml"], gemini: [".gemini/settings.json"],
     continue: [".continue/mcpServers/cortexdb.json"],
+    "qwen-code": [".qwen/settings.json"], kiro: [".kiro/settings/mcp.json"],
     opencode: [".opencode/opencode.json", ".opencode/opencode.jsonc", "opencode.json", "opencode.jsonc"],
   };
   const candidates = paths[definition.id];
@@ -302,6 +343,11 @@ export function normaliseAgentId(input: string): AgentId | "all" | null {
     continue: "continue",
     gemini: "gemini",
     "gemini-cli": "gemini",
+    qwen: "qwen-code",
+    "qwen-code": "qwen-code",
+    kiro: "kiro",
+    "kiro-cli": "kiro",
+    "kiro-ide": "kiro",
     opencode: "opencode",
     "open-code": "opencode",
     copilot: "copilot",

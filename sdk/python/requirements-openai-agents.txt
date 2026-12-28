@@ -1,0 +1,2 @@
+openai-agents==0.30.0
+mcp==2.4.1

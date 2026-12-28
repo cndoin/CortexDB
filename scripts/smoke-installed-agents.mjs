@@ -8,7 +8,7 @@
  *   node scripts/smoke-installed-agents.mjs <temp-folder>/consumer/node_modules/@cndoin/cortexdb [absolute-codex-binary]
  *
  * Codex's actual local `mcp get` parser is exercised only if the binary is provided.
- * Other hosts are not claimed as native-tested: all seventeen configuration exports are
+ * Other hosts are not claimed as native-tested: all nineteen configuration exports are
  * launched and independently validated over newline-delimited JSON-RPC, without model calls.
  * The read-only doctor discovery also checks unchanged DB and registration bytes.
  */
@@ -246,7 +246,7 @@ try {
   // a source checkout or an SDK launcher chosen by the test. Only Codex below
   // has native host discovery evidence; these are direct stdio checks.
   const targets = ["claude-code","codex","cursor","windsurf","devin","cline","roo-code",
-    "copilot","continue","claude-desktop","gemini","opencode","opencode-v1","openclaw",
+    "copilot","continue","claude-desktop","gemini","qwen-code","kiro","opencode","opencode-v1","openclaw",
     "hermes","continue-cli","langchain"];
   function decodeExport(target, stdout) {
     if (target === "codex") {

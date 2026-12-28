@@ -41,7 +41,8 @@ const home = join(root, "home");
 const work = join(root, "workspace");
 const scratch = join(root, "tmp");
 for (const directory of [home, work, scratch]) mkdirSync(directory);
-const db = join(root, "fixture.db");
+const relativeDb = join("memory folder", "fixture 数据.db");
+const db = join(work, relativeDb);
 const fixture = "Synthetic CortexDB installed Inspector smoke fixture";
 const env = {
   // Do not inherit CORTEXDB_*, credentials, agent paths or custom Node loaders.
@@ -60,6 +61,7 @@ const env = {
   HF_HUB_OFFLINE: "1",
   TRANSFORMERS_OFFLINE: "1",
   CORTEXDB_DEMO: "0",
+  CORTEXDB_PATH: relativeDb,
   npm_config_offline: "true",
   NODE_OPTIONS: "--max-old-space-size=2048",
   UV_THREADPOOL_SIZE: "2",
@@ -76,6 +78,7 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
   });
 }
 try {
+  mkdirSync(join(work, "memory folder"));
   const seed = [
     "const {MemoryService}=await import(process.argv[1]);",
     "const service=new MemoryService({dbPath:process.argv[2]});",
@@ -100,7 +103,7 @@ try {
     });
   });
   const base = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, [cli, "ui", "--port", String(port), "--db", db], {
+  child = spawn(process.execPath, [cli, "ui", "--port", String(port)], {
     cwd: work, env, stdio: "inherit", detached: process.platform !== "win32",
   });
   child.once("exit", (code, signal) => { exited = { code, signal }; });
@@ -131,6 +134,7 @@ try {
   const inventory = await readJson("/api/memories");
   assert.equal(inventory.nodes.length, 1);
   assert.ok(inventory.nodes.some((node) => node.id === state.id && node.content === fixture));
+  assert.ok(!existsSync(join(packageRoot, relativeDb)), "Inspector wrote relative path into package directory");
   assert.ok(existsSync(join(packageRoot, ".next", "BUILD_ID")), "first-use build did not emit BUILD_ID");
   console.log("PASS: installed Inspector first-use build, loopback root, database-status and exact synthetic memory");
 } finally {

@@ -273,3 +273,67 @@ The token determines access. The IDs only assert which grant you expect.
 Upgrade the server first. Older single-store servers may ignore the scope headers.
 Current servers reject pinned data requests in single-store mode and reject mismatches with HTTP 403.
 Use the final endpoint directly as both SDKs disable redirects.
+
+## OpenAI Agents SDK (optional)
+
+Use the SDK's native MCP transports instead of translating CortexDB's responses
+into custom Python tools. Install the tested optional dependency in an isolated
+virtual environment:
+
+```sh
+python -m pip install -r sdk/python/requirements-openai-agents.txt
+npm run build:cli
+python -B sdk/python/check_openai_agents.py
+```
+
+The test creates temporary synthetic stores, verifies native Agent tool
+discovery and directly calls tools through the actual SDK, without a model or API
+key. Use the following in your Python app (with `sdk/python` on the import path):
+
+```python
+from pathlib import Path
+from agents import Agent
+from cortexdb_agents import stdio_memory
+
+async def setup_example():
+    async with stdio_memory(Path("dist/cli.js"), Path("demo.db"),
+                            read_only=False) as server:
+        agent = Agent(name="Local memory assistant", mcp_servers=[server])
+        # Run your agent here. This example intentionally does not invoke a model.
+```
+
+The default local connection is read-only and requires an existing file; writes
+must be explicitly enabled. The helper uses absolute launch and database paths,
+the core tool profile, no neural model, no tool-list caching, and zero automatic
+retry attempts. Advanced encryption or custom environment configurations require
+direct SDK configuration and separate verification.
+
+For a shared server use its actual MCP endpoint (`/mcp` by default), not the REST
+API. Supply a least-privilege project bearer credential, from a secret source at
+runtime rather than in a URL, config committed to Git, or an agent prompt.
+
+```python
+from cortexdb_agents import http_memory
+
+async def shared_example(token):
+    async with http_memory("https://memory.example.org/mcp", token=token) as server:
+        agent = Agent(name="Project memory assistant", mcp_servers=[server])
+        # Run the agent inside this context so the MCP connection stays open.
+```
+
+The project grant and review policy are enforced by CortexDB, not the Python
+wrapper. Configure approvals before enabling model-driven mutation and verify
+unknown operation outcomes rather than automatically replaying a write. Transport
+connections must remain open throughout the Agent run. Use TLS for non-loopback
+connections and do not share the token across unrelated projects.
+
+Reference: [OpenAI Agents SDK MCP documentation](https://openai.github.io/openai-agents-python/mcp/).
+
+Verified 2026-12-28: Linux x86-64, Python 3.12, OpenAI Agents SDK 0.30.0
+and MCP Python 2.4.1. The compiled CLI passed actual stdio Agent discovery,
+write, idempotent replay after reconnect, read-only tool filtering and denial,
+plus project-authenticated HTTP discovery, write/replay, same-project reader
+retrieval, distinct-project isolation, denied reader mutation and invalid-token
+rejection. No model or external API was called. Windows/macOS runtime,
+interactive approval behavior, TLS reverse-proxy behavior and a model-driven
+Agent run were not tested by this fixture.
