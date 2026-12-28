@@ -39,3 +39,11 @@ node scripts/check-native-qwen-registration.mjs /absolute/path/to/qwen/cli-entry
 ```
 
 离线情况下可给 packed smoke 添加 `--offline`（需先备有锁定依赖缓存）。框架独立验证命令见 Python README。所有探测使用合成数据及独立用户目录，不登录付费模型。未经全部远端验收不合并或发版。
+
+## 远端初轮失败及 npm 10 兼容修正
+
+远端 [CI 52199578357](https://github.com/cndoin/CortexDB/actions/runs/52199578357) 的首次结果为 6/10：Linux x64/ARM Node 22 各 1839 项测试全过，Windows 1832 通过、7 个 POSIX 专属跳过、0 失败；Ubuntu 的真实 OpenAI Agents SDK 通过；三平台随后在新 packed smoke 的 JSON 解析处失败。macOS 运行器被取消，日志不可用。Python、文档、Inspector E2E、独立安装版 Inspector 以及双架构容器的成功结果保留。
+
+原因：npm 10.9.9 在 `npm pack --ignore-scripts --json` 中仍执行 `prepare`，构建输出进入 stdout。npm 11 才将 pack 的 prepare 纳入该标记（[npm 官方变更日志](https://docs.npmjs.com/cli/v11/using-npm/changelog/#1100-pre0)）。修正只改验收脚本，不更改运行库、不提升 Node/npm 版本、不跳过测试：在空目录运行 pack、检查恰好一个普通 .tgz 文件，依真实 tarball 字节计算 SHA-512，锁定全新 consumer，并验证安装包名称、版本、bin 及三个编译入口；任何打包、安装或 MCP 检查异常仍使门槛失败。
+
+在 Linux x64 重新安装实际 Node 22.24.0 / npm 10.9.9（非模拟），原脚本重现 `SyntaxError: Unexpected token 'b'`、退出 1；修正后新 consumer 安装 221 包，19 个真实安装包 MCP 命令与 11 个 doctor 报告通过，安装版 Inspector 首次生产构建、HTTP 根页面、数据库状态与唯一合成记录精确通过，整套退出 0。Node 24.24.0 / npm 11.21.3 的独立 consumer 安装 218 包，19 配置及 11 报告同样通过。两次 tarball 完全相同（17,370,927 bytes，SHA256 `1beefede8b467a1617df50e5f69137bdf75dfcd8c320ad89f7d0dba2b48ea915`）。仍需修正提交的 Windows、macOS、ARM 远端实际验收。

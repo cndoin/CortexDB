@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const source = fileURLToPath(new URL("..", import.meta.url));
@@ -31,17 +31,20 @@ const runNpm = (argv, cwd, capture = false) => run(process.execPath, [npm, ...ar
 try {
   const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8"));
   assert.ok(existsSync(join(source, manifest.bin.cortexdb)), "build CLI first");
-  const artifacts = JSON.parse(runNpm(["pack", "--ignore-scripts", "--json", "--pack-destination", root], source, true));
-  assert.equal(artifacts.length, 1);
-  const packed = artifacts[0];
-  assert.equal(packed.name, manifest.name);
-  assert.equal(packed.version, manifest.version);
-  assert.equal(packed.filename, basename(packed.filename));
-  const bytes = readFileSync(join(root, packed.filename));
+  // npm 10 still runs prepare on pack even with --ignore-scripts; its build
+  // messages can mix with --json output. Do not parse stdout or silence a
+  // failing hook. Take the one regular artifact from an empty destination.
+  const packDir = join(root, "artifact");
+  mkdirSync(packDir);
+  runNpm(["pack", "--ignore-scripts", "--pack-destination", packDir], source);
+  const entries = readdirSync(packDir, {withFileTypes:true});
+  assert.equal(entries.length, 1, "expected exactly one packed artifact");
+  const artifact = entries[0];
+  assert.ok(artifact.isFile() && artifact.name.endsWith(".tgz"), "expected a regular tarball");
+  const bytes = readFileSync(join(packDir, artifact.name));
   const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
-  assert.equal(packed.integrity, integrity);
   mkdirSync(consumer);
-  const dependency = "file:../" + packed.filename;
+  const dependency = "file:../artifact/" + artifact.name;
   const consumerManifest = {name:"cortex-smoke-consumer", version:"1.0.0", private:true,
     dependencies:{[manifest.name]:dependency}};
   writeFileSync(join(consumer, "package.json"), JSON.stringify(consumerManifest));
@@ -59,7 +62,13 @@ try {
   writeFileSync(join(consumer, "package-lock.json"), JSON.stringify(lock));
   runNpm(["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", ...(offline ? ["--offline"] : [])], consumer);
   const installed = join(consumer, "node_modules", ...manifest.name.split("/"));
-  assert.ok(existsSync(join(installed, "dist", "cli.js")));
+  const installedManifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
+  assert.equal(installedManifest.name, manifest.name);
+  assert.equal(installedManifest.version, manifest.version);
+  assert.deepEqual(installedManifest.bin, manifest.bin);
+  for (const file of ["dist/cli.js", "dist/mcp/server.js", "dist/storage/service.js"]) {
+    assert.ok(existsSync(join(installed, file)), "missing compiled package entry: " + file);
+  }
   if (process.platform === "win32") {
     // Test the real npm .cmd shim, not merely node dist/cli.js. This path
     // comes from our disposable fixture; no caller argument is interpolated.
