@@ -15,7 +15,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
@@ -24,7 +24,9 @@ if (!installed || extra.length || (nativeCodex && !isAbsolute(nativeCodex))) {
   console.error("usage: node scripts/smoke-installed-agents.mjs <installed-package-root> [absolute-codex-binary]");
   process.exit(2);
 }
-const packageRoot = resolve(installed);
+// Node resolves ESM module paths through symlinks (e.g. macOS /var).
+// Compare the launcher against the existing package's actual directory.
+const packageRoot = realpathSync(resolve(installed));
 const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
 const headless = manifest.private === true && manifest.cortexdb_experiment?.profile === "agent-only";
 assert.equal(manifest.name, headless ? "@cndoin/cortexdb-agent-local-experiment" : "@cndoin/cortexdb");
@@ -184,7 +186,9 @@ try {
     assert.equal(readFileSync(auditFile, "utf8"), collisionContent, "audit alias mutated configuration");
   }
   const relativeDb = join("nested memory", "fixture 数据.db");
-  const db = join(workspace, relativeDb);
+  // The spawned child resolves a relative path against its physical cwd.
+  // Resolve only that existing directory, not the deliberately absent DB.
+  const db = join(realpathSync(workspace), relativeDb);
   const config = join(workspace, ".mcp.json");
   const configOptions = ["--target", "claude-code", "--project-only", "--create", "--db", relativeDb, "--core-tools"];
   cliRun("install", ...configOptions, "--dry-run");

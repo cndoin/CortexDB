@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,6 +20,7 @@ const binName = headless ? "cortexdb-agent-local-experiment" : "cortexdb";
 assert.ok(packageRoot.split(sep).includes("node_modules"), "not an installed package");
 const cli = join(packageRoot, manifest.bin[binName]);
 const root = mkdtempSync(join(tmpdir(), "cortexdb-doctor-json-"));
+const privateRoots = new Set([root, realpathSync(root)]);
 const home = join(root, "home"), work = join(root, "project"), scratch = join(root, "tmp");
 for (const dir of [home,work,scratch]) mkdirSync(dir);
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -45,7 +46,11 @@ function report(flags, status, exit, expectedChecks, overrides = {}) {
   const result = run(["doctor",...args,...flags,"--json"],overrides);
   assert.equal(result.status,exit,result.stderr+"\n"+result.stdout);
   assert.equal(result.stdout.trim().split(/\r?\n/).length,1,"machine-readable stdout must be exactly one line");
-  assert.ok(!result.stdout.includes(root),"doctor JSON exposed a private filesystem path");
+  for (const privateRoot of privateRoots) {
+    // JSON escapes Windows backslashes, so also reject the serialized spelling.
+    assert.ok(!result.stdout.includes(privateRoot) && !result.stdout.includes(JSON.stringify(privateRoot).slice(1,-1)),
+      "doctor JSON exposed a private filesystem path");
+  }
   if(overrides.CORTEXDB_ENCRYPTION_KEY) assert.ok(!(result.stdout+result.stderr).includes(overrides.CORTEXDB_ENCRYPTION_KEY),"probe exposed advanced environment sentinel");
   const value = JSON.parse(result.stdout);
   assert.equal(value.schema_version,1);
