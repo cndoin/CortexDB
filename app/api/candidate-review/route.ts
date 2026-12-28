@@ -31,8 +31,7 @@ export async function POST(request: Request) {
       ? { evidence: [{ kind: "user", ref: reference.trim() }] } : {};
     const service = getService();
     const now = Date.now();
-    service.pinClock(now);
-    return NextResponse.json(reviewCandidate(service, id, decision, input, now));
+    return service.withPinnedClock(now, () => NextResponse.json(reviewCandidate(service, id, decision, input, now)));
   } catch {
     return NextResponse.json({ error: "The candidate review could not be saved." }, { status: 409 });
   }

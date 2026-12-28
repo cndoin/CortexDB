@@ -80,6 +80,15 @@ export interface Embedder {
   readonly isNeural: boolean;
 }
 
+/** Dense paths assume a correctly sized, finite Float32 vector. Reject bad
+ * backend output before it reaches the cache, native index or scoring loop.
+ * Zero vectors remain valid (a backend may deliberately abstain). */
+export function isFiniteEmbeddingVector(value: unknown, dimensions: number): value is EmbeddingVector {
+  return Number.isSafeInteger(dimensions) && dimensions > 0 &&
+    value instanceof Float32Array && value.length === dimensions &&
+    value.every(Number.isFinite);
+}
+
 /** Content hash used as the cache key. Model id is included so a model change invalidates. */
 export function embeddingKey(model: string, content: string): string {
   return createHash("sha256").update(`${model}\u0000${content}`).digest("hex").slice(0, 32);

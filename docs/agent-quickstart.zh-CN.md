@@ -90,3 +90,6 @@ cortexdb doctor --target codex --db "./memory.db" --json --probe
 - 如需逐条追溯版本和命令，请查阅 [安装包实测](installed-agent-smoke.md) 和 [MCP compatibility](mcp-compatibility.md)。
 
 遇到问题先使用预览、诊断和本地测试库；不要为了“连接成功”删除其他 Agent 的原有配置或跳过授权。
+
+- TOML 安装采用保守的有限语法校验和文本修改；某些合法但无法安全识别的高级布局（例如复杂转义表名）会被拒绝，原文件不变。不要为了强制安装而删掉已有配置；先查看 dry-run 提示，必要时按配置导出结果手动调整。
+- Git 直装与锁定 tarball consumer 的验证不同，Git 指定提交也不自动冻结全部外部依赖。开发预览分支与未合并的草稿 PR 是不同代码；实际候选的验证和边界可参见[六线终审](final-audit-2026-12-28.zh-CN.md)。

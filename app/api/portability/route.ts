@@ -137,7 +137,7 @@ export async function POST(request: Request) {
     if (confirm !== receipt) {
       return NextResponse.json({ error: "The import plan changed. Preview the file again." }, { status: 409 });
     }
-    const report = service.importStore({ ...document, nodes, edges });
+    const report = service.withPinnedClock(Date.now(), () => service.importStore({ ...document, nodes, edges }));
     return NextResponse.json({ inserted: report.inserted, skipped: preview.skippedNodes, edges: report.edges, skippedEdges: preview.skippedEdges }, { headers: noCache });
   });
 

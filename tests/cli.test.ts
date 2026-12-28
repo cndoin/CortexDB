@@ -395,6 +395,55 @@ describe("TOML injection", () => {
     assert.equal(injectTomlServer(result.content, "cortexdb", ENTRY).changed, false);
   });
 
+  it("refuses escaped TOML table spellings without writing or backing up", () => {
+    const original = '["mcp\\u005fservers".cortexdb]\ncommand = "old"\nargs = ["old.js"]\n';
+    const path = write("escaped.toml", original);
+    for (const preview of [true, false]) {
+      assert.throws(() => writeAgentConfig(path, "toml", "cortexdb", ENTRY, { create: true, preview }), /manual review/);
+      assert.equal(readFileSync(path, "utf8"), original);
+      assert.equal(readdirSync(dir).filter(name => name.endsWith(".bak")).length, 0);
+    }
+  });
+
+  it("refuses malformed original TOML values before modifying anything", () => {
+    for (const original of ['foo = tru\n', 'foo = "unterminated\n', 'foo = [1,] junk\n', 'foo = { key = fals }\n']) {
+      const path = write("invalid.toml", original);
+      assert.throws(() => writeAgentConfig(path, "toml", "cortexdb", ENTRY), /refusing to write invalid TOML/);
+      assert.equal(readFileSync(path, "utf8"), original);
+      assert.equal(readdirSync(dir).filter(name => name.endsWith(".bak")).length, 0);
+    }
+  });
+
+  it("does not reveal malformed values or write escaped/dotted reserved assignments", () => {
+    const secret = "synthetic-secret-token";
+    for (const original of [
+      `password = ${secret}\n`,
+      '"mcp\\u005fservers".cortexdb.command = "old"\n',
+      '[mcp_servers]\n"cortex\\u0064b" = { command = "old", args = [] }\n',
+    ]) {
+      const path = write("refused.toml", original);
+      assert.throws(() => writeAgentConfig(path, "toml", "cortexdb", ENTRY), (error: Error) => {
+        assert.match(error.message, /refusing to write invalid TOML/);
+        assert.equal(error.message.includes(secret), false);
+        assert.equal(error.message.includes(original.trim()), false);
+        return true;
+      });
+      assert.equal(readFileSync(path, "utf8"), original);
+      assert.equal(readdirSync(dir).filter(name => name.endsWith(".bak")).length, 0);
+    }
+  });
+
+  it("keeps valid unrelated TOML comments and bounded values unchanged", () => {
+    const original = '# original comment\nmodel = "o3" # model\noptions = { enabled = true, ids = [1, 2,], label = \'hi\' }\n[unrelated]\nwhen = 1979-05-27T07:32:00Z\n';
+    const path = write("valid.toml", original);
+    const result = writeAgentConfig(path, "toml", "cortexdb", ENTRY);
+    assert.equal(result.action, "updated");
+    assert.ok(readFileSync(path, "utf8").startsWith(original));
+    assert.ok(result.backup);
+    assert.equal(readFileSync(result.backup!, "utf8"), original);
+    assert.equal(writeAgentConfig(path, "toml", "cortexdb", ENTRY).action, "unchanged");
+  });
+
   it("refuses a dotted or inline env representation rather than adding a duplicate", () => {
     for (const env of ['env = { CUSTOM = "keep" }', 'env.CUSTOM = "keep"']) {
       const source = '[mcp_servers.cortexdb]\ncommand = "old"\nargs = ["old"]\n' + env + "\n";

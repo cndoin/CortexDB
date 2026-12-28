@@ -68,3 +68,20 @@ ABLATION_RESULTS.*.json
 docs
 *.md
 !README.md
+
+# Local sidecars, backups and credentials at any depth.
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.db-journal
+**/*.db.bak
+**/*.sqlite
+**/*.sqlite3
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.token
+# Keep the bundled model license and provenance in shipped image layers.
+!models/Xenova/all-MiniLM-L6-v2/LICENSE
+!models/Xenova/all-MiniLM-L6-v2/ATTRIBUTION.md

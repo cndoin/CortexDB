@@ -70,3 +70,31 @@ describe("embedding model catalog & plugin registry", () => {
     await assert.rejects(() => failing.embed(["x"]), /HTTP 500/);
   });
 });
+
+it("requires complete unique response indexes when provided and preserves indexless input order", async () => {
+  const embed = (data: unknown) => createOpenAICompatibleEmbedder({
+    baseUrl: "http://127.0.0.1/v1", model: "synthetic", dimensions: 2,
+    fetchImpl: async () => new Response(JSON.stringify({data}), {status:200}),
+  }).embed(["alpha", "beta"]);
+  for (const data of [
+    [{index:0, embedding:[1,0]}, {index:0, embedding:[0,1]}],
+    [{index:0, embedding:[1,0]}, {embedding:[0,1]}],
+    [{index:0, embedding:[1,0]}, {index:2, embedding:[0,1]}],
+    [{index:0, embedding:[1,0]}, {index:0.5, embedding:[0,1]}],
+  ]) await assert.rejects(() => embed(data), /indexes/);
+  assert.deepEqual(await embed([{index:1,embedding:[0,2]}, {index:0,embedding:[3,0]}]),
+    [Float32Array.of(1,0), Float32Array.of(0,1)]);
+  assert.deepEqual(await embed([{embedding:[3,0]}, {embedding:[0,2]}]),
+    [Float32Array.of(1,0), Float32Array.of(0,1)]);
+});
+
+it("refuses values that overflow Float32 before normalization and warmup vectors that are non-finite", async () => {
+  const overflowing = createOpenAICompatibleEmbedder({
+    baseUrl:"http://127.0.0.1/v1", model:"synthetic", dimensions:2,
+    fetchImpl:async () => new Response(JSON.stringify({data:[{index:0,embedding:[1e40,1]}]}),{status:200}),
+  });
+  await assert.rejects(() => overflowing.embed(["alpha"]), /Float32/);
+  await assert.rejects(() => warmupEmbedder({
+    model:"broken",dimensions:2,isNeural:true,embed:async () => [Float32Array.of(NaN,1)],
+  }), /non-finite/);
+});

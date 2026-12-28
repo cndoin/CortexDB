@@ -42,7 +42,13 @@ function packedScale(data: Buffer, dimensions: number): number | undefined {
 }
 
 export function validEmbedding(data: Buffer, dimensions: number) {
-  return data.length === dimensions * 4 || packedScale(data, dimensions) !== undefined;
+  if (data.length !== dimensions * 4) return packedScale(data, dimensions) !== undefined;
+  // The tiered cache may hold legacy malformed Float32 bytes. Validate
+  // without allocating vectors or marking a non-finite row as a cache hit.
+  for (let offset = 0; offset < data.length; offset += 4) {
+    if (!Number.isFinite(data.readFloatLE(offset))) return false;
+  }
+  return true;
 }
 
 export function decodeEmbedding(data: Buffer, dimensions: number): Buffer {

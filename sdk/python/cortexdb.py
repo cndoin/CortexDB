@@ -346,8 +346,11 @@ class Client:
         except UnicodeDecodeError:
             raise _unknown_outcome("server returned invalid UTF-8") from None
         try:
+            # A successful keyed receipt is also evidence of a write. Do not
+            # let the decoder silently select the last duplicate field.
             parsed = json.loads(raw, parse_constant=_reject_json_constant,
-                                parse_float=_finite_json_float)
+                                parse_float=_finite_json_float,
+                                object_pairs_hook=_unique_json_object)
         except RecursionError:
             raise _unknown_outcome("server JSON response exceeded parser nesting limit") from None
         except ValueError:

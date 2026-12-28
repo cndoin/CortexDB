@@ -18,11 +18,13 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { MemoryService } from "../src/storage/service.js";
+import { copyDatabase, inspectDatabase } from "../src/storage/maintenance.js";
+import { parseExport } from "../src/storage/portability.js";
 
 const NOW = Date.parse("2026-12-01T00:00:00.000Z");
 
@@ -85,6 +87,96 @@ describe("archiving a fact", () => {
       );
       service.close();
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an archived same-ID guardrail write without changing history or consuming the key", () => {
+    const { dir, service } = build();
+    try {
+      service.upsert({ id: "rule", content: "ordinary memory" });
+      service.archive(["rule"]);
+      const before = service.store.getNode("rule");
+      const history = service.store.log();
+      const input = { id: "rule", content: "never delete production data", is_guardrail: true, request_id: "guardrail-archive" };
+      assert.throws(() => service.upsert(input), /Restore the memory before converting/);
+      assert.deepEqual(service.store.getNode("rule"), before);
+      assert.deepEqual(service.store.log(), history);
+      assert.equal(service.store.writeRequest(input.request_id), undefined);
+      assert.deepEqual(ranked(service, "delete production"), []);
+      assert.equal(service.archive(["rule"], { archived: false }).restored, 1);
+      const receipt = service.upsert(input);
+      assert.deepEqual(service.upsert(input), receipt);
+      assert.equal(service.store.getNode("rule")?.archived_at, null);
+      assert.equal(service.store.activeGuardrailRows().length, 1);
+      assert.ok(ranked(service, "delete production").includes("rule"));
+    } finally {
+      service.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back the entire bulk load if it would hide a new guardrail in the archive", () => {
+    const { dir, service } = build();
+    try {
+      service.upsert({ id: "rule", content: "ordinary memory" });
+      service.archive(["rule"]);
+      const before = service.store.getNode("rule");
+      const history = service.store.log();
+      assert.throws(() => service.bulkLoad([
+        { id: "new-unrelated", content: "must not survive a failed bulk load" },
+        { id: "rule", content: "never delete production data", is_guardrail: true },
+      ]), /Restore the memory before converting/);
+      assert.deepEqual(service.store.getNode("rule"), before);
+      assert.deepEqual(service.store.log(), history);
+      assert.equal(service.store.getNode("new-unrelated"), undefined);
+      assert.equal(service.store.hasAllocatedId("new-unrelated"), false);
+      assert.equal(service.archive(["rule"], { archived: false }).restored, 1);
+      assert.equal(service.bulkLoad([{ id: "rule", content: "never delete production data", is_guardrail: true, valid_from: new Date(NOW).toISOString() }]), 1);
+      assert.ok(ranked(service, "delete production").includes("rule"));
+    } finally {
+      service.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects an archived guardrail in both the export parser and a directly constructed import", () => {
+    const { dir, service } = build();
+    try {
+      service.upsert({ id: "rule", content: "ordinary memory" });
+      service.archive(["rule"]);
+      const document = service.exportStore();
+      document.nodes[0].is_guardrail = true;
+      assert.throws(() => parseExport(document), /invalid archive metadata/);
+      const before = service.store.getNode("rule");
+      assert.throws(() => service.importStore(document, { onCollision: "replace" }), /guardrail cannot be archived/i);
+      assert.deepEqual(service.store.getNode("rule"), before);
+    } finally {
+      service.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not bless a historically archived guardrail as a healthy snapshot", async () => {
+    const { dir, service } = build();
+    try {
+      const source = join(dir, "m.db"), destination = join(dir, "backup.db");
+      service.upsert({ id: "rule", content: "never delete production data", is_guardrail: true });
+      // Simulate a database produced by a previous version, before the same-ID
+      // write refusal above. The file remains structurally valid to SQLite.
+      service.store.setArchived("rule", new Date(NOW).toISOString());
+      assert.equal(service.store.db.pragma("quick_check", { simple: true }), "ok");
+      const inspect = inspectDatabase(source);
+      assert.equal(inspect.ok, false);
+      assert.ok(inspect.issues.includes("A guardrail is archived"));
+      await assert.rejects(copyDatabase(source, destination), /integrity/i);
+      assert.equal(existsSync(destination), false);
+      assert.equal(service.archive(["rule"], { archived: false }).restored, 1);
+      assert.equal(inspectDatabase(source).ok, true);
+      await copyDatabase(source, destination);
+      assert.equal(inspectDatabase(destination).ok, true);
+    } finally {
+      service.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });

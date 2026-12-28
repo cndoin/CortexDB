@@ -331,4 +331,4 @@ W_ij = φ_ij · C_ij · R_ij(q) · T_ij(t) · U_ij
 
 ## 许可
 
-MIT
+CortexDB 代码采用 MIT 许可证。随附的嵌入模型采用 Apache-2.0；见[模型归属说明](models/Xenova/all-MiniLM-L6-v2/ATTRIBUTION.md)与[模型许可证](models/Xenova/all-MiniLM-L6-v2/LICENSE)。

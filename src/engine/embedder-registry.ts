@@ -13,6 +13,7 @@ import {
   EMBEDDING_MODEL,
   MULTILINGUAL_EMBEDDING_MODEL,
   normalizeVector,
+  isFiniteEmbeddingVector,
   type Embedder,
   type EmbeddingDtype,
   type EmbeddingVector,
@@ -190,7 +191,7 @@ export function createOpenAICompatibleEmbedder(options: OpenAICompatibleEmbedder
   const baseUrl = validateHttpUrl(options.baseUrl);
   const model = options.model.trim();
   if (!model) throw new Error("Embedding model name must be non-empty.");
-  if (!Number.isInteger(options.dimensions) || options.dimensions <= 0) {
+  if (!Number.isSafeInteger(options.dimensions) || options.dimensions <= 0) {
     throw new Error(`Embedding dimensions must be a positive integer, got ${options.dimensions}`);
   }
   const batchSize = Math.min(256, Math.max(1, options.batchSize ?? 32));
@@ -238,7 +239,23 @@ export function createOpenAICompatibleEmbedder(options: OpenAICompatibleEmbedder
           );
         }
 
-        const ordered = [...payload.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+        // Some compatible endpoints omit every index and guarantee input
+        // order. Otherwise require a complete, unique permutation; sorting
+        // alone silently associates duplicate or missing indexes with the wrong text.
+        const hasAnyIndex = payload.data.some(row => row?.index !== undefined);
+        let ordered = payload.data;
+        if (hasAnyIndex) {
+          const indexes = new Set<number>();
+          for (const row of payload.data) {
+            const index = row?.index;
+            if (typeof index !== "number" || !Number.isInteger(index) ||
+                index < 0 || index >= batch.length || indexes.has(index)) {
+              throw new Error("Embedding API returned invalid or duplicate response indexes.");
+            }
+            indexes.add(index);
+          }
+          ordered = [...payload.data].sort((a, b) => a.index! - b.index!);
+        }
         for (let i = 0; i < ordered.length; i++) {
           const raw = ordered[i]?.embedding;
           if (!Array.isArray(raw) || raw.length !== options.dimensions) {
@@ -253,6 +270,9 @@ export function createOpenAICompatibleEmbedder(options: OpenAICompatibleEmbedder
               throw new Error(`Embedding vector ${i} contains non-finite value at dimension ${d}.`);
             }
             vector[d] = val;
+          }
+          if (!isFiniteEmbeddingVector(vector, options.dimensions)) {
+            throw new Error(`Embedding vector ${i} contains a value outside the finite Float32 range.`);
           }
           out.push(normalizeVector(vector));
         }
@@ -272,9 +292,9 @@ export async function warmupEmbedder(embedder: Embedder): Promise<{
   const started = performance.now();
   const vectors = await embedder.embed(["cortexdb warmup probe"]);
   const tookMs = performance.now() - started;
-  if (vectors.length !== 1 || vectors[0].length !== embedder.dimensions) {
+  if (vectors.length !== 1 || !isFiniteEmbeddingVector(vectors[0], embedder.dimensions)) {
     throw new Error(
-      `Embedder warmup dimension mismatch: expected ${embedder.dimensions}, got ${vectors[0]?.length ?? 0}.`,
+      `Embedder warmup invalid dimensions or non-finite vector: expected ${embedder.dimensions}, got ${vectors[0]?.length ?? 0}.`,
     );
   }
   return { model: embedder.model, dimensions: embedder.dimensions, tookMs };

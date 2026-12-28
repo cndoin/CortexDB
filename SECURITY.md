@@ -31,7 +31,8 @@ Three things follow from that, and they are deliberate:
 
 - The Inspector and the MCP process use the OS account's access to the chosen SQLite database. A
   project namespace selects a separate database at startup. Use OS permissions to enforce separation
-  between users or services — this is the only isolation mechanism, and it is the operating system's.
+  between local users or services. Project-scoped network authorization is a separate, opt-in layer
+  described below.
 - For integrations with read access, start MCP with `CORTEXDB_READ_ONLY=1` and an existing database.
   Read access includes stored content and its available history. Treat exported snapshots as
   sensitive data.
@@ -48,8 +49,8 @@ sharing one memory.
 
 Enabled by setting `CORTEXDB_HTTP_PORT`. What it does:
 
-- **Refuses a non-loopback bind without a token.** Binding `0.0.0.0` with no `CORTEXDB_HTTP_TOKEN`
-  throws at startup rather than serving an open memory database to the network.
+- **Refuses a non-loopback bind without authentication.** In legacy mode, binding `0.0.0.0` with no `CORTEXDB_HTTP_TOKEN`
+  throws at startup rather than serving an open memory database to the network. Project mode requires a project credential.
 - **Compares the token in constant time**, so a timing side channel cannot recover it byte by byte.
 - **Caps the request body** (1 MiB by default) and destroys the socket on overflow, rather than
   buffering whatever arrives.
@@ -57,10 +58,17 @@ Enabled by setting `CORTEXDB_HTTP_PORT`. What it does:
   guard the transport waits for a session that will never arrive. That was measured at 307 seconds
   before the guard existed.
 
-**What it is not.** The token is one shared secret, not an identity. There is no per-user
-attribution, no per-caller authorization, and no audit trail that distinguishes one caller from
-another. This is a local or single-team transport. Putting it on a multi-tenant network requires an
-authenticating proxy in front of it.
+**Legacy single-project mode.** The optional shared token is one secret, not an identity. It
+provides no per-caller authorization or attribution. Treat this mode as local or single-team only.
+
+**Opt-in project mode.** `CORTEXDB_TENANCY_FILE` instead binds each bearer credential to one
+tenant/project and one reader, writer or admin role, with role-specific tool allowlists. MCP sessions
+are bound to their initiating credential. An optional project audit log records actor-labelled
+mutations, not human or operating-system identity. The network endpoints exclude server-side file and
+Git ingestion and shared webhooks in this mode. Restrict filesystem access to the service account
+and trusted operators; terminate TLS at a reverse proxy for network clients. This is not an
+operating-system sandbox or a production multi-tenant security certification. See
+[project isolation](docs/project-isolation.md).
 
 ## Memory poisoning
 
@@ -121,16 +129,23 @@ Use `db-check` to inspect an existing database read-only. From a known healthy s
 always writes a **new** path and refuses to overwrite; a failed snapshot leaves no partial
 destination. Keep the affected original available for diagnosis.
 
-`inspectDatabase` reports seven distinct faults rather than a single "damaged" verdict — a missing
+`inspectDatabase` reports distinct faults rather than a single "damaged" verdict — a missing
 table, a memory with no full-text entry, an orphaned index row, a broken commit parent chain, an
 inconsistent operation sequence, invalid JSON in the audit ledger, and a foreign-key failure. Each
 corresponds to a way a restore can look successful and then fail on the first query.
 
-## Not implemented
+## Data protection, retention and limits
 
-- Encryption at rest and key management.
-- Configurable retention periods and archival.
-- Backup lifecycle: erasure does not reach into existing backup files.
-
-These are stated here rather than implied to exist. See
-[development status](DEVELOPMENT_STATUS.md) for the full list of what is and is not done.
+- Opt-in field, history and vector-cache encryption uses AES-256-GCM. It does not by itself hide
+  database metadata, and older plaintext copies or FTS entries may remain in a previously unencrypted
+  database. Inspect the actual database's protection before relying on it.
+- Whole-file encryption is independently available with the optional SQLite3 Multiple Ciphers
+  addon and a configured 32-byte file key. Migration and whole-file key rotation produce new
+  copies; operators must protect originals, keys and backups. Neither mode replaces OS access controls.
+- Retention decisions, explicit archival, opt-in consolidation archival and local backup count/age
+  retention are available. Consolidation never automatically erases data. Erasure does not reach
+  into existing backups, exports, filesystem snapshots or other copies.
+- These mechanisms do not establish forensic erasure, automatic external-key management, or
+  a production security certification. See [local operations](docs/local-operations.md) for
+  migration, key rotation, backup and recovery instructions, and
+  [development status](DEVELOPMENT_STATUS.md) for current implementation limits.

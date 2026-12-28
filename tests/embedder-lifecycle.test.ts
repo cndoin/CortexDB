@@ -181,3 +181,57 @@ it("reopens encrypted mixed-precision snapshots with identical neural rankings a
   assert.deepEqual(await run(0), tiered);
   assert.deepEqual(await run(), tiered);
 });
+
+
+it("rejects non-finite backends before model activation or any cache write", async () => {
+  const old = goodEmbedder(2);
+  await service.useEmbedder(old);
+  const bad = {model:"bad-nan",dimensions:2,isNeural:true,
+    embed:async (texts:string[]) => texts.map(() => Float32Array.of(NaN,1))} satisfies Embedder;
+  // The empty-corpus warmup must not falsely report success.
+  await assert.rejects(() => service.useEmbedder(bad), /warmup/);
+  assert.equal(service.activeEmbeddingModel, old.model);
+  service.upsert({ content:"synthetic alpha" });
+  service.upsert({ content:"synthetic beta" });
+  await assert.rejects(() => service.useEmbedder(bad), /non-finite/);
+  assert.equal(service.store.embeddingStats().by_model[bad.model], undefined);
+  assert.equal(service.activeEmbeddingModel, old.model);
+});
+
+it("rejects extra or non-finite query vectors instead of reporting a successful semantic path", async () => {
+  service.upsert({content:"synthetic alpha"});
+  let bad = false;
+  let extra = false;
+  await service.useEmbedder({
+    model:"query-probe", dimensions:2,isNeural:true,
+    embed:async (texts:string[]) => bad ? [Float32Array.of(Infinity,0)] :
+      extra ? [Float32Array.of(1,0),Float32Array.of(0,1)] : texts.map(() => Float32Array.of(1,0))
+  });
+  for (const mode of ["bad", "extra"]) {
+    bad = mode === "bad"; extra = mode === "extra";
+    await assert.rejects(() => service.queryAsync("synthetic alpha"), /Invalid query embedding/);
+    const routed = await service.executeRoute("synthetic alpha", {router:{force:"semantic"}});
+    assert.equal(routed.execution.find(x => x.path === "vector")?.status, "failed");
+    assert.deepEqual(routed.ranked, []);
+  }
+  bad = false; extra = false;
+  assert.ok((await service.queryAsync("synthetic alpha")).ranked.length);
+});
+
+it("regenerates malformed legacy cached vectors in normal and tiered modes", async () => {
+  for (const hotVectors of [undefined, 0, 1]) {
+    const db = new MemoryService({dbPath:":memory:", hotVectors});
+    try {
+      db.upsert({content:"synthetic alpha"});
+      const e = goodEmbedder(2);
+      await db.useEmbedder(e);
+      const corrupt = Buffer.alloc(8);
+      corrupt.writeFloatLE(NaN, 0);
+      db.store.db.prepare("UPDATE memory_embeddings SET vector=?").run(corrupt);
+      assert.deepEqual(await db.useEmbedder(e), {computed:1, cached:0});
+      const persisted = db.store.db.prepare("SELECT vector FROM memory_embeddings").pluck().get() as Buffer;
+      assert.ok(Number.isFinite(persisted.readFloatLE(0)));
+      assert.ok((await db.queryAsync("synthetic alpha")).ranked.length);
+    } finally {db.close();}
+  }
+});

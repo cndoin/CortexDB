@@ -29,6 +29,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { ProjectGrant, TenantAccess } from "./tenancy.js";
 import { RateLimiter, rateLimitFromEnv, type RateLimitOptions } from "./rate-limit.js";
 import { modernHttp, type ModernServerFactory } from "./modern-http.js";
+import { parseUniqueJson } from "../sdk/unique-json.js";
 
 export interface HttpTransportOptions {
   /** Port to listen on. 0 asks the OS for a free one, which is what the tests use. */
@@ -376,13 +377,11 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
     };
 
     const completed = () => {
-      const text = Buffer.concat(chunks).toString("utf8");
-      if (text.trim() === "") {
-        resolve(undefined);
-        return;
-      }
       try {
-        resolve(JSON.parse(text));
+        // Both stateful and stateless handlers receive this predecoded
+        // object. Do not discard ambiguous members or repair invalid UTF-8.
+        const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+        resolve(text.trim() === "" ? undefined : parseUniqueJson(text));
       } catch {
         reject(new Error("request body was not valid JSON"));
       }

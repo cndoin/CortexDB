@@ -349,6 +349,32 @@ class TestResponseIntegrity(unittest.TestCase):
             self.assertEqual(caught.exception.status, 0)
             self.assertEqual(len(received), 1)
 
+    def test_duplicate_success_receipt_is_unknown_not_success(self):
+        receipt = {"id": "new", "content": "Corrected fact",
+                   "valid_from": "2026-12-27T12:00:00Z", "memory_type": "SEMANTIC",
+                   "superseded": ["old"], "source": "AI_INFERRED",
+                   "replacement_outcomes": [{"id": "old", "status": "superseded"}],
+                   "commit": {"id": 4, "hash": "hash"}}
+        raw = json.dumps({"result": receipt}, separators=(",", ":")).encode()
+        cases = [
+            raw.replace(b'"id":"new"', b'"id":"false-id","id":"new"'),
+            raw.replace(b'"commit":{"id":4', b'"commit":{"id":7,"id":4'),
+            raw.replace(b'"status":"superseded"',
+                        b'"status":"historical_link","status":"superseded"'),
+            raw.replace(b'"id":"new"', br'"\u0069d":"false-id","id":"new"'),
+            b'{"result":null,' + raw[1:],
+        ]
+        for response in cases:
+            with self.subTest(response=response), response_server(response) as (client, received):
+                with self.assertRaises(CortexDBError) as caught:
+                    client.write("Corrected fact", replaces=["old"],
+                                 request_id="synthetic-key", strict_replaces=True)
+                self.assertEqual(caught.exception.status, 0)
+                self.assertEqual(caught.exception.outcome, "unknown")
+                self.assertEqual(caught.exception.recovery, "verify_outcome")
+                self.assertEqual(len(received), 1)
+                self.assertEqual(received[0][1]["request_id"], "synthetic-key")
+
     def test_keyed_write_accepts_complete_wrapped_and_unwrapped_receipts(self):
         receipt = {"id": "synthetic-id", "content": "synthetic fact",
                    "valid_from": "2026-01-01T00:00:00.123Z", "memory_type": "SEMANTIC",

@@ -39,6 +39,9 @@ jobs:
           cache: npm
 
       - run: npm ci --ignore-scripts
+      # Match the shipped dependency severity threshold enforced by PR CI.
+      - name: Audit shipped dependencies before publishing
+        run: npm audit --omit=dev --audit-level=high
       - run: npx tsc --noEmit
       - run: npm run build:cli
       - run: npm test

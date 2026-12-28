@@ -13,6 +13,7 @@ import { screenForStorage, type SensitivityFinding } from "../engine/redact.js";
 import { Store } from "../storage/store.js";
 import {
   embeddingKey,
+  isFiniteEmbeddingVector,
   packVector,
   unpackVector,
   type Embedder,
@@ -344,10 +345,22 @@ export class MemoryService {
 
   async useEmbedder(embedder: Embedder): Promise<{ computed: number; cached: number }> {
     if (this.lowMemory) throw new Error("Neural embeddings require CORTEXDB_MEMORY_MODE=normal.");
+    if (!Number.isSafeInteger(embedder.dimensions) || embedder.dimensions <= 0) {
+      throw new Error(`Invalid embedding dimensions from ${embedder.model}`);
+    }
     const pending = Symbol();
     this.pendingEmbedder = pending;
     try {
       const corpus = this.indexed;
+      // Empty stores otherwise appear to have loaded a backend without ever
+      // validating its output. Existing cache-only nonempty loads still avoid
+      // calling the backend until a real query needs it.
+      if (corpus.nodes.size === 0) {
+        const vectors = await embedder.embed(["cortexdb warmup probe"]);
+        if (vectors.length !== 1 || !isFiniteEmbeddingVector(vectors[0], embedder.dimensions)) {
+          throw new Error(`Invalid embedding warmup vector from ${embedder.model}`);
+        }
+      }
       const snapshot = this.embedSnapshot(corpus, embedder);
       const { computed, cached } = await snapshot;
       if (this.pendingEmbedder === pending) {
@@ -378,7 +391,8 @@ export class MemoryService {
       if (tiered) {
         if (!TieredVectors.valid(blob, embedder.dimensions)) cachedRows.delete(hash);
       } else if (blob.length === embedder.dimensions * Float32Array.BYTES_PER_ELEMENT) {
-        vectorsByHash.set(hash, unpackVector(blob));
+        const vector = unpackVector(blob);
+        if (isFiniteEmbeddingVector(vector, embedder.dimensions)) vectorsByHash.set(hash, vector);
       }
     }
 
@@ -386,8 +400,8 @@ export class MemoryService {
     if (missing.length > 0) {
       const texts = missing.map((key) => unique.get(key)!);
       const vectors = await embedder.embed(texts);
-      if (vectors.length !== texts.length || vectors.some((vector) => vector.length !== embedder.dimensions)) {
-        throw new Error(`Invalid embedding dimensions from ${embedder.model}`);
+      if (vectors.length !== texts.length || vectors.some((vector) => !isFiniteEmbeddingVector(vector, embedder.dimensions))) {
+        throw new Error(`Invalid embedding dimensions or non-finite vector from ${embedder.model}`);
       }
 
       const toPersist: {
@@ -479,8 +493,9 @@ export class MemoryService {
 
     const embedded = await snapshot;
     signal?.throwIfAborted();
-    const [queryEmbedding] = await neural.embedder.embed([text]);
-    if (queryEmbedding?.length !== neural.embedder.dimensions) {
+    const vectors = await neural.embedder.embed([text]);
+    const [queryEmbedding] = vectors;
+    if (vectors.length !== 1 || !isFiniteEmbeddingVector(queryEmbedding, neural.embedder.dimensions)) {
       throw new Error(`Invalid query embedding from ${neural.embedder.model}`);
     }
     return { corpus: embedded.corpus, queryEmbedding };
@@ -488,6 +503,20 @@ export class MemoryService {
 
   pinClock(now: number): void {
     this.fixedNow = now;
+  }
+
+  /** Temporarily pin one synchronous operation without freezing subsequent reads.
+   * Do not use an asynchronous callback: restore the caller's previous clock
+   * before control returns to the event loop, including on a rejected write.
+   */
+  withPinnedClock<T>(now: number, action: () => T): T {
+    const previous = this.fixedNow;
+    this.fixedNow = now;
+    try {
+      return action();
+    } finally {
+      this.fixedNow = previous;
+    }
   }
 
   refresh(now?: number): void {
@@ -586,7 +615,7 @@ export class MemoryService {
           if (previous.fingerprint !== fingerprint) throw new WriteRequestKeyConflict();
           if (previous.reverted) throw new Error("request_id belongs to a rolled-back write");
 
-          // THE NODE IS REBUILT FROM `memory_nodes`, NOT FROM THE LEDGER, when the ledger image is redacted.
+          // Only the missing content is recovered from `memory_nodes` when the ledger image is redacted.
           //
           // MEASURED, NOT ASSUMED: the ledger image and the live row have IDENTICAL key sets -- alpha, content,
           // created_commit, id, invalidated_at, is_guardrail, last_activated_at, memory_type, recorded_at, session_id,
@@ -613,8 +642,12 @@ export class MemoryService {
             throw new Error("privacy-erased write cannot be replayed; the fact has since been rewritten");
           }
 
+          // Later invalidation, reinforcement and other metadata changes can
+          // preserve created_commit. Prefer the original ledger metadata so
+          // the receipt describes the original write, not the present row.
+          // Legacy images missing fields retain their previous row fallback.
           const replayed = (restored !== undefined
-            ? nodeFromRow(restored as unknown as Record<string, unknown>)
+            ? nodeFromRow({ ...restored, ...image, content: restored.content } as unknown as Record<string, unknown>)
             : image) as MemoryNode;
           // Compare to the already-sanitized request in memory, never persist a
           // raw secret or its digest. This catches plausible but false content
@@ -644,6 +677,11 @@ export class MemoryService {
       if (input.replaces?.includes(id)) throw new Error("a memory cannot replace itself");
       const existing = this.store.getNode(id) as NodeRow | undefined;
       if (!existing && this.store.hasAllocatedId(id)) throw new Error(`Memory ID was already allocated: ${id}`);
+      // A same-ID edit preserves the archive marker. Turning an archived
+      // ordinary fact into a guardrail would otherwise silently hide that rule.
+      if (input.is_guardrail && existing?.archived_at !== null && existing?.archived_at !== undefined) {
+        throw new Error("A guardrail cannot be archived. Restore the memory before converting it to a guardrail.");
+      }
 
       // Both clocks are validated and canonicalised before anything is written. An inverted
       // valid interval is an empty interval: the row would be stored, indexed, and never
@@ -1032,6 +1070,9 @@ export class MemoryService {
       const now = new Date().toISOString();
       for (const row of rows) {
         const before = this.store.getNode(row.id);
+        if (row.is_guardrail && before?.archived_at !== null && before?.archived_at !== undefined) {
+          throw new Error("A guardrail cannot be archived. Restore the memory before converting it to a guardrail.");
+        }
         if (!before && this.store.hasAllocatedId(row.id)) {
           throw new Error(`Memory ID was already allocated: ${row.id}`);
         }
@@ -2102,6 +2143,9 @@ export class MemoryService {
       const blocked = readErasedIds(this.store.db);
 
       for (const node of document.nodes) {
+        // The external parser rejects this combination. Keep the invariant
+        // even for typed callers that construct an export directly.
+        if (node.is_guardrail && node.archived_at) throw new Error("A guardrail cannot be archived.");
         const existing = this.store.getNode(node.id);
         // A rollback reserves the original ID just like the ordinary write and
         // synchronization paths. Even explicit replace may not resurrect it.

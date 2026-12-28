@@ -166,6 +166,13 @@ export function inspectDatabase(
       if (issues.length > 0) return finish();
 
       if ((db.pragma("foreign_key_check") as unknown[]).length > 0) issues.push("Foreign key check failed");
+      // Older schemas may legitimately predate the archive column. Where
+      // present, an archived guardrail is a live policy hidden from retrieval.
+      const nodeColumns = new Set((db.pragma("table_info(memory_nodes)") as { name: string }[]).map(({ name }) => name));
+      if (nodeColumns.has("archived_at") && db.prepare(
+        "SELECT 1 FROM memory_nodes WHERE is_guardrail != 0 AND archived_at IS NOT NULL LIMIT 1"
+      ).get()) issues.push("A guardrail is archived");
+
       // A tombstone is legitimate history, but any live row carrying an erased
       // ID violates the irreversible privacy contract. Do not copy such data
       // into another "healthy" snapshot.

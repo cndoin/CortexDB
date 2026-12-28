@@ -417,8 +417,10 @@ export function injectTomlServer(
       const match = /^\s*(\[\[?)\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(lines[i]);
       if (!match) continue;
       const name = normalisePath(match[2]);
-      if (name === null && match[2].includes("mcp_servers")) {
-        throw new Error("TOML MCP table naming requires manual review before installing");
+      if (name === null) {
+        // Escape sequences can hide a reserved path (e.g. "mcp\\u005fservers").
+        // Do not infer a non-MCP table from an unrecognized spelling.
+        throw new Error("TOML table naming requires manual review before installing");
       }
       if (result.length) result[result.length - 1].end = i;
       if (match[1] === "[[" && (name === parentPath || name === envPath)) {
@@ -509,43 +511,103 @@ export function injectTomlServer(
 }
 
 /**
- * Minimal TOML sanity check for the block we are about to write.
- *
- * Not a parser. It exists because a splice that produces a syntactically broken file should
- * fail before it reaches disk, and because the braces-and-quotes mistakes are the ones that
- * actually happen: an unescaped backslash in a Windows path, or a key with no value.
+ * Bounded syntax check for the single-line TOML values this textual writer accepts.
+ * It is not a full TOML parser (e.g. it does not resolve all table collisions or
+ * calendar ranges). Unsupported layouts must be reviewed manually.
  */
+function validateTomlValue(source: string): boolean {
+  let at = 0;
+  const skip = () => { while (at < source.length && /[ \t]/.test(source[at])) at++; };
+  function string(): boolean {
+    const quote = source[at++];
+    while (at < source.length) {
+      const char = source[at++];
+      if (char === quote) return true;
+      if (/[\u0000-\u0008\u000A-\u001F\u007F]/.test(char)) return false;
+      if (quote === '"' && char === "\\") {
+        const escaped = source[at++];
+        if (!escaped) return false;
+        if (escaped === "u" || escaped === "U") {
+          const width = escaped === "u" ? 4 : 8;
+          const hex = source.slice(at, at + width);
+          if (hex.length !== width || !/^[0-9a-f]+$/i.test(hex)) return false;
+          const codepoint = Number.parseInt(hex, 16);
+          if (codepoint > 0x10FFFF || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) return false;
+          at += width;
+        } else if (!'btnfr"\\'.includes(escaped)) return false;
+      }
+    }
+    return false;
+  }
+  function key(): boolean {
+    skip();
+    if (source[at] === '"' || source[at] === "'") return string();
+    const match = /^[A-Za-z0-9_-]+/.exec(source.slice(at));
+    if (!match) return false;
+    at += match[0].length;
+    return true;
+  }
+  function value(depth = 0): boolean {
+    if (depth > 64) return false;
+    skip();
+    const char = source[at];
+    if (char === '"' || char === "'") return string();
+    if (char === "[" || char === "{") {
+      const array = char === "[", close = array ? "]" : "}";
+      at++; skip();
+      if (source[at] === close) { at++; return true; }
+      while (at < source.length) {
+        if (!array) {
+          if (!key()) return false;
+          skip();
+          while (source[at] === ".") { at++; if (!key()) return false; skip(); }
+          if (source[at++] !== "=") return false;
+        }
+        if (!value(depth + 1)) return false;
+        skip();
+        if (source[at] === close) { at++; return true; }
+        if (source[at++] !== ",") return false;
+        skip();
+        if (source[at] === close) { if (!array) return false; at++; return true; }
+      }
+      return false;
+    }
+    const match = /^[^\t,\]\}#]+/.exec(source.slice(at));
+    if (!match) return false;
+    const token = match[0].trimEnd();
+    at += match[0].length;
+    // TOML bare primitives; keep unsupported bare words out of a config write.
+    const digits = "(?:0|[1-9](?:_?[0-9])*)";
+    const fraction = "[0-9](?:_?[0-9])*";
+    const decimal = new RegExp(`^[+-]?${digits}(?:\\.${fraction})?(?:[eE][+-]?${fraction})?$`);
+    return /^(?:true|false|[+-]?(?:inf|nan))$/.test(token) || decimal.test(token) ||
+      /^0x[0-9a-fA-F](?:_?[0-9a-fA-F])*$/.test(token) || /^0o[0-7](?:_?[0-7])*$/.test(token) ||
+      /^0b[01](?:_?[01])*$/.test(token) ||
+      /^(?:\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?|\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/.test(token);
+  }
+  if (!value()) return false;
+  skip();
+  return at === source.length || source[at] === "#";
+}
+
+/** Minimal TOML sanity check; no claim to be a complete TOML parser. */
 export function validateTomlSnippet(source: string): { ok: boolean; problem?: string } {
   const lines = source.split(/\r?\n/);
-
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-
-    if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
-
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const table = /^\[(\[?)[^\]]+\](\]?)\s*(?:#.*)?$/.exec(trimmed);
     if (trimmed.startsWith("[")) {
-      if (!/^\[\[?[^\]]+\]\]?$/.test(trimmed.replace(/\s+#.*$/, ""))) {
-        return { ok: false, problem: `line ${i + 1}: malformed table header: ${trimmed}` };
+      if (!table || table[1] !== (table[2] ? "[" : "")) {
+        return { ok: false, problem: `line ${i + 1}: malformed table header` };
       }
       continue;
     }
-
-    if (!/^[A-Za-z0-9_.-]+\s*=\s*.+$/.test(trimmed)) {
-      return { ok: false, problem: `line ${i + 1}: not a key/value pair: ${trimmed}` };
-    }
-
-    // A basic string must not contain an unescaped backslash that we failed to double.
-    const value = trimmed.slice(trimmed.indexOf("=") + 1).trim();
-    if (value.startsWith('"') && value.endsWith('"')) {
-      const inner = value.slice(1, -1);
-      const unescaped = /(^|[^\\])(\\\\)*\\$/.test(inner);
-      if (unescaped) {
-        return { ok: false, problem: `line ${i + 1}: trailing backslash escapes the quote` };
-      }
+    const assignment = /^(?:[A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+'))*\s*=\s*(.+)$/.exec(trimmed);
+    if (!assignment || !validateTomlValue(assignment[1])) {
+      return { ok: false, problem: `line ${i + 1}: unsupported or malformed key/value pair` };
     }
   }
-
   return { ok: true };
 }
 
@@ -588,6 +650,8 @@ export function writeAgentConfig(
   let injected: { content: string; changed: boolean; notes: string[] };
 
   if (format === "toml") {
+    const originalCheck = validateTomlSnippet(original ?? "");
+    if (!originalCheck.ok) throw new Error(`refusing to write invalid TOML: ${originalCheck.problem}`);
     injected = injectTomlServer(original, serverName, entry);
 
     const check = validateTomlSnippet(injected.content);

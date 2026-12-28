@@ -41,56 +41,57 @@ export async function POST(req: Request) {
     const body = await req.json();
     const service = getService();
     const now = Date.now();
-    service.pinClock(now);
+    return service.withPinnedClock(now, () => {
 
-    if (body.action === "correct") {
-      const { id, original, content } = body;
-      if (typeof id !== "string" || typeof original !== "string" || typeof content !== "string" ||
-          !content.trim() || content.trim() === original || content.length > 64_000) {
-        return NextResponse.json({ error: "Enter a corrected memory of up to 64,000 characters." }, { status: 400 });
-      }
-      return service.store.db.transaction(() => {
-        const row = service.store.getNode(id);
-        if (!row || row.content !== original || row.invalidated_at !== null || row.archived_at ||
-            Number(row.is_guardrail) === 1 || row.valid_to !== null || Date.parse(String(row.valid_from)) >= now || Date.parse(String(row.recorded_at)) > now) {
-          return NextResponse.json({ error: "This memory is unavailable for correction. Refresh the timeline." }, { status: 409 });
+      if (body.action === "correct") {
+        const { id, original, content } = body;
+        if (typeof id !== "string" || typeof original !== "string" || typeof content !== "string" ||
+            !content.trim() || content.trim() === original || content.length > 64_000) {
+          return NextResponse.json({ error: "Enter a corrected memory of up to 64,000 characters." }, { status: 400 });
         }
-        const result = service.upsert({ content, source: "USER_STATED", topic: String(row.topic ?? ""), replaces: [id], strict_replaces:true });
-        if (!result.superseded.includes(id)) throw new Error("The replacement must begin after the original memory.");
-        return NextResponse.json({ id: result.node.id, superseded: result.superseded, replacement_outcomes:result.replacement_outcomes });
-      }).immediate();
-    }
-    if (body.action === "link") {
-      const result = service.recordCausal(
-        String(body.from),
-        String(body.to),
-        String(body.kind) as EdgeKind
-      );
-      return NextResponse.json(result);
-    }
+        return service.store.db.transaction(() => {
+          const row = service.store.getNode(id);
+          if (!row || row.content !== original || row.invalidated_at !== null || row.archived_at ||
+              Number(row.is_guardrail) === 1 || row.valid_to !== null || Date.parse(String(row.valid_from)) >= now || Date.parse(String(row.recorded_at)) > now) {
+            return NextResponse.json({ error: "This memory is unavailable for correction. Refresh the timeline." }, { status: 409 });
+          }
+          const result = service.upsert({ content, source: "USER_STATED", topic: String(row.topic ?? ""), replaces: [id], strict_replaces:true });
+          if (!result.superseded.includes(id)) throw new Error("The replacement must begin after the original memory.");
+          return NextResponse.json({ id: result.node.id, superseded: result.superseded, replacement_outcomes:result.replacement_outcomes });
+        }).immediate();
+      }
+      if (body.action === "link") {
+        const result = service.recordCausal(
+          String(body.from),
+          String(body.to),
+          String(body.kind) as EdgeKind
+        );
+        return NextResponse.json(result);
+      }
 
-    if (body.strict_replaces !== undefined && typeof body.strict_replaces !== "boolean") {
-      return NextResponse.json({error:"strict_replaces must be a boolean"}, {status:400});
-    }
-    if (body.strict_replaces && (!Array.isArray(body.replaces) ||
-        body.replaces.some((id:unknown)=>typeof id !== "string" || !id.trim()))) {
-      return NextResponse.json({error:"strict_replaces requires replacement ID strings"}, {status:400});
-    }
-    const result = service.upsert({
-      content: String(body.content ?? ""),
-      request_id: req.headers.get("Idempotency-Key") ?? undefined,
-      source: body.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED",
-      is_guardrail: Boolean(body.is_guardrail),
-      replaces: Array.isArray(body.replaces) ? body.replaces.map(String) : [],
-      strict_replaces: body.strict_replaces,
-      topic: String(body.topic ?? ""),
-    });
+      if (body.strict_replaces !== undefined && typeof body.strict_replaces !== "boolean") {
+        return NextResponse.json({error:"strict_replaces must be a boolean"}, {status:400});
+      }
+      if (body.strict_replaces && (!Array.isArray(body.replaces) ||
+          body.replaces.some((id:unknown)=>typeof id !== "string" || !id.trim()))) {
+        return NextResponse.json({error:"strict_replaces requires replacement ID strings"}, {status:400});
+      }
+      const result = service.upsert({
+        content: String(body.content ?? ""),
+        request_id: req.headers.get("Idempotency-Key") ?? undefined,
+        source: body.source === "USER_STATED" ? "USER_STATED" : "AI_INFERRED",
+        is_guardrail: Boolean(body.is_guardrail),
+        replaces: Array.isArray(body.replaces) ? body.replaces.map(String) : [],
+        strict_replaces: body.strict_replaces,
+        topic: String(body.topic ?? ""),
+      });
 
-    return NextResponse.json({
-      id: result.node.id,
-      superseded: result.superseded,
-      ...(result.replacement_outcomes && {replacement_outcomes:result.replacement_outcomes}),
-      commit: result.commit,
+      return NextResponse.json({
+        id: result.node.id,
+        superseded: result.superseded,
+        ...(result.replacement_outcomes && {replacement_outcomes:result.replacement_outcomes}),
+        commit: result.commit,
+      });
     });
   } catch (error) {
     return NextResponse.json(

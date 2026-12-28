@@ -42,6 +42,7 @@ import type { HandlerContext } from "./handlers.js";
 import { prepareTokenizer } from "../engine/local-tokenizer.js";
 import { knownRejection } from "./error-response.js";
 import { operationErrorInfoSchema, rejectionInfo } from "./error-contract.js";
+import { parseUniqueJson } from "../sdk/unique-json.js";
 
 /** Every route, in one place, so the OpenAPI document and the router cannot disagree. */
 export const REST_ROUTES = [
@@ -259,7 +260,7 @@ export interface RunningRestServer {
 
 
 /** Read a body with a hard ceiling, so a large upload cannot exhaust memory before it is rejected. */
-async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+async function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -271,7 +272,7 @@ async function readBody(req: IncomingMessage, maxBytes: number): Promise<string>
     }
     chunks.push(buffer);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 /**
@@ -523,7 +524,10 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     try {
       // An empty body is treated as an empty object rather than an error, because `memory_manage op=stats` needs no
       // arguments and a client sending `{}` is doing the right thing.
-      parsed = raw.trim().length === 0 ? {} : JSON.parse(raw);
+      // Refuse byte sequences and duplicate decoded fields instead of
+      // silently replacing text or accepting the last member of a write.
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw);
+      parsed = text.trim().length === 0 ? {} : parseUniqueJson(text);
     } catch {
       send(res, 400, { error: "request body is not valid JSON" });
       return;

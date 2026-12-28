@@ -290,7 +290,7 @@ jobs:
         continue-on-error: true
 
       - name: Software bill of materials
-        run: npx --yes @cyclonedx/cyclonedx-npm --output-file sbom.cdx.json
+        run: npm sbom --package-lock-only --sbom-format=cyclonedx > sbom.cdx.json
 
       - name: Upload SBOM
         uses: actions/upload-artifact@v4

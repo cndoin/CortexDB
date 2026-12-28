@@ -704,7 +704,7 @@ export default function Inspector() {
   }
 
   function beginCorrection(node: MemoryNode, trigger?: HTMLButtonElement) {
-    if (correctionRequest.current || !node.current || node.archived_at !== null || node.is_guardrail) return;
+    if (correctionRequest.current || !node.current || node.archived_at !== null || node.is_guardrail || node.valid_to !== null) return;
     setError(null);
     setCorrected(false);
     correctionTrigger.current = trigger ?? null;
@@ -727,7 +727,7 @@ export default function Inspector() {
 
   async function applyCorrection() {
     if (!correction || correctionRequest.current) return;
-    if (!nodes.some(node => node.id === correction.id && node.current && node.archived_at === null && !node.is_guardrail)) {
+    if (!nodes.some(node => node.id === correction.id && node.current && node.archived_at === null && !node.is_guardrail && node.valid_to === null)) {
       setCorrection(null);
       setError(isChinese ? "此记忆已不再是当前记录，请刷新时间线。" : "This memory is no longer current. Refresh the timeline.");
       return;
@@ -1458,9 +1458,11 @@ export default function Inspector() {
                       <span className="shrink-0 font-mono text-[12px] text-muted">
                         {node.activity.toFixed(3)}
                       </span>
-                      {!node.is_guardrail && <button disabled={correcting} onClick={(event) => beginCorrection(node, event.currentTarget)} className="min-h-[44px] shrink-0 rounded border border-line px-3 py-2 text-[14px] text-text hover:bg-panel disabled:opacity-50">
+                      {!node.is_guardrail && (node.valid_to === null ? <button disabled={correcting} onClick={(event) => beginCorrection(node, event.currentTarget)} className="min-h-[44px] shrink-0 rounded border border-line px-3 py-2 text-[14px] text-text hover:bg-panel disabled:opacity-50">
                         {isChinese ? "修正" : "Correct"}
-                      </button>}
+                      </button> : <span className="text-[12px] leading-relaxed text-muted" data-testid={`bounded-correction-${node.id}`}>
+                        {isChinese ? "已设定有效截止时间；无法直接修正。" : "Validity has an end date; direct correction is unavailable."}
+                      </span>)}
                     </li>
                   ))}
                 </ul>

@@ -40,3 +40,19 @@ dist/
 
 # Ablation per-query detail. The summary is tracked; this is the raw dump it was computed from.
 ABLATION_RAW*.json
+
+# Local databases, credentials and environment overrides must not enter Git.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.token
+*.db-journal
+*.db.bak
+*.sqlite
+*.sqlite3
+
+# Python SDK test/build artifacts.
+__pycache__/
+*.py[cod]

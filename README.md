@@ -1036,7 +1036,7 @@ claims over asserted ones.
 
 ## License
 
-MIT
+CortexDB code: MIT. The bundled embedding model is Apache-2.0; see [model attribution](models/Xenova/all-MiniLM-L6-v2/ATTRIBUTION.md) and [model license](models/Xenova/all-MiniLM-L6-v2/LICENSE).
 
 ## Encryption at rest
 

@@ -59,6 +59,18 @@ describe("HTTP JSON-RPC and write receipt integrity", () => {
     ["overflow receipt", id => JSON.stringify({ jsonrpc: "2.0", id, result: { structuredContent: receipt } }).replace('"id":1,"hash"', '"id":1e400,"hash"'), ProtocolError],
     ["correlated error", id => JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message: "refused" } }), ToolError],
     ["valid receipt", id => JSON.stringify({ jsonrpc: "2.0", id, result: { structuredContent: receipt } }), null],
+    ["matching JSON mirrors irrespective of field order", id => JSON.stringify({ jsonrpc: "2.0", id,
+      result: { structuredContent: receipt, content: [{ type: "text", text: JSON.stringify(Object.fromEntries(Object.entries(receipt).reverse())) }] } }), null],
+    ["structured receipt with explanatory prose", id => JSON.stringify({ jsonrpc: "2.0", id,
+      result: { structuredContent: receipt, content: [{ type: "text", text: "Write completed." }, { type: "text", text: '{"note":"explanation only"}' }] } }), null],
+    ["contradictory structured and text receipts", id => JSON.stringify({ jsonrpc: "2.0", id,
+      result: { structuredContent: receipt, content: [{ type: "text", text: JSON.stringify({ ...receipt, id: "wrong" }) }] } }), ProtocolError],
+    ["duplicate JSON field in text receipt alongside structured success", id => JSON.stringify({ jsonrpc: "2.0", id,
+      result: { structuredContent: receipt, content: [{ type: "text", text: JSON.stringify(receipt).replace('"id":1,"hash"', '"id":2,"id":1,"hash"') }] } }), ProtocolError],
+    ["escaped duplicate in text receipt alongside structured success", id => JSON.stringify({ jsonrpc: "2.0", id,
+      result: { structuredContent: receipt, content: [{ type: "text", text: JSON.stringify(receipt).replace('"id":"synthetic-id"', String.raw`"\u0069d":"wrong","id":"synthetic-id"`) }] } }), ProtocolError],
+    ["contradictory success text mirrors without structured result", id => JSON.stringify({ jsonrpc: "2.0", id,
+      result: { content: [{ type: "text", text: JSON.stringify(receipt) }, { type: "text", text: JSON.stringify({ ...receipt, commit: { id: 2, hash: "wrong" } }) }] } }), ProtocolError],
   ];
   for (const [label, answer, expectedError] of responses) {
     it(label, { timeout: 5000 }, async () => {
@@ -83,7 +95,12 @@ describe("HTTP JSON-RPC and write receipt integrity", () => {
       assert.ok(address && typeof address !== "string");
       const client = new CortexClient({ url: `http://127.0.0.1:${address.port}/mcp` });
       try {
-        if (expectedError) await assert.rejects(client.write({ content: receipt.content }), expectedError);
+        if (expectedError) await assert.rejects(client.write({ content: receipt.content }), (error: unknown) => {
+          assert.ok(error instanceof expectedError);
+          assert.equal(error.outcome, "unknown");
+          assert.equal(error.recovery, "verify_outcome");
+          return true;
+        });
         else assert.deepEqual(await client.write({ content: receipt.content }), receipt);
         assert.equal(writes, 1, "the SDK must not automatically retry an ambiguous write");
       } finally {

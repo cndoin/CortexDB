@@ -112,6 +112,40 @@ describe("the commit ledger", () => {
     });
   });
 
+  for (const encrypted of [false, true]) {
+    it(`replays the original receipt metadata after reinforcement, correction and restart (encrypted=${encrypted})`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "ledger-replay-"));
+      const options = {
+        dbPath: join(dir, "m.db"), redactLedgerContent: true, fullTextIndex: false,
+        ...(encrypted ? { encryptionKey: Buffer.alloc(32, 7) } : {}),
+      };
+      let service = new MemoryService(options);
+      try {
+        service.refresh(Date.parse("2026-01-01T00:00:00Z"));
+        const input = { id: "first", request_id: "original", content: "the region is Osaka" };
+        const first = service.upsert(input);
+        service.refresh(Date.parse("2026-01-02T00:00:00Z"));
+        service.reinforceNodes(["first"]);
+        service.upsert({ id: "next", content: "the region is Kyoto", replaces: ["first"], strict_replaces: true });
+        assert.notEqual(service.store.getNode("first")?.invalidated_at, first.node.invalidated_at);
+        assert.notEqual(service.store.getNode("first")?.validation_count, first.node.validation_count);
+        const log = service.store.log();
+        service.close();
+        service = new MemoryService(options);
+        assert.deepEqual(service.upsert(input), first);
+        assert.deepEqual(service.store.log(), log);
+        assert.notEqual(service.store.getNode("first")?.invalidated_at, null, "replay changed the actual history");
+        // An actual same-ID rewrite (even with identical content) changes its
+        // lineage; the missing original content must not be reconstructed.
+        service.upsert({ id: "first", content: input.content });
+        assert.throws(() => service.upsert(input), /since been rewritten/);
+      } finally {
+        service.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
   it("REFUSES to replay a write whose fact has since been rewritten, rather than returning stale text", () => {
     // Without the ledger copy there is no record of what that commit wrote. Returning the CURRENT text would be a quiet lie about
     // what the retried request did; raising is the honest answer.

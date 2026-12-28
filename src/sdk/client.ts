@@ -589,6 +589,16 @@ export class CortexClient {
       throw new ToolError(message, payload, info);
     }
 
+    // A successful write may carry both a structured receipt and a JSON
+    // text copy. Do not trust one while ignoring a contradictory second
+    // receipt. Ordinary human-readable text is not a receipt mirror.
+    if (name === "memory_write" && isWriteResult(payload)) {
+      const expected = result.structuredContent === undefined ? payload : result.structuredContent;
+      if (result.content?.some(item => item.type === "text" &&
+          !consistentWriteMirror(item.text!, expected))) {
+        throw new ProtocolError("contradictory or ambiguous write receipt; write outcome is unknown");
+      }
+    }
     return payload;
   }
 
@@ -849,6 +859,36 @@ function isWriteResult(value: unknown): value is WriteResult {
     && (receipt.source === "USER_STATED" || receipt.source === "AI_INFERRED")
     && !!receipt.commit && Number.isSafeInteger(receipt.commit.id) && receipt.commit.id > 0
     && typeof receipt.commit.hash === "string" && receipt.commit.hash.length > 0;
+}
+
+/** Compare decoded JSON values, ignoring object member order but not
+ * differing receipt fields. The text side has already passed the bounded
+ * strict parser, so recursion cannot follow a cyclic custom transport value. */
+function equalJsonMirror(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+      a.every((value, index) => equalJsonMirror(value, b[index]));
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length &&
+    keys.every(key => Object.hasOwn(right, key) && equalJsonMirror(left[key], right[key]));
+}
+
+function consistentWriteMirror(text: string, expected: unknown): boolean {
+  // Native parse is used only to recognize receipt-shaped JSON text. It is
+  // never trusted as the receipt: parseUniqueJson must still reject decoded
+  // duplicate fields, overflow and excessive nesting. Non-JSON prose and
+  // unrelated explanatory JSON are not representations of the write receipt.
+  let candidate: unknown;
+  try { candidate = JSON.parse(text); } catch { return true; }
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate) ||
+      !["id", "content", "valid_from", "memory_type", "superseded", "replacement_outcomes", "source", "commit", "error"]
+        .some(key => Object.hasOwn(candidate, key))) return true;
+  try { return equalJsonMirror(parseUniqueJson(text), expected); } catch { return false; }
 }
 
 /** JSON.stringify silently substitutes null for non-finite numbers. A

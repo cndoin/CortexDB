@@ -47,3 +47,7 @@ node scripts/check-native-qwen-registration.mjs /absolute/path/to/qwen/cli-entry
 原因：npm 10.9.9 在 `npm pack --ignore-scripts --json` 中仍执行 `prepare`，构建输出进入 stdout。npm 11 才将 pack 的 prepare 纳入该标记（[npm 官方变更日志](https://docs.npmjs.com/cli/v11/using-npm/changelog/#1100-pre0)）。修正只改验收脚本，不更改运行库、不提升 Node/npm 版本、不跳过测试：在空目录运行 pack、检查恰好一个普通 .tgz 文件，依真实 tarball 字节计算 SHA-512，锁定全新 consumer，并验证安装包名称、版本、bin 及三个编译入口；任何打包、安装或 MCP 检查异常仍使门槛失败。
 
 在 Linux x64 重新安装实际 Node 22.24.0 / npm 10.9.9（非模拟），原脚本重现 `SyntaxError: Unexpected token 'b'`、退出 1；修正后新 consumer 安装 221 包，19 个真实安装包 MCP 命令与 11 个 doctor 报告通过，安装版 Inspector 首次生产构建、HTTP 根页面、数据库状态与唯一合成记录精确通过，整套退出 0。Node 24.24.0 / npm 11.21.3 的独立 consumer 安装 218 包，19 配置及 11 报告同样通过。两次 tarball 完全相同（17,370,927 bytes，SHA256 `1beefede8b467a1617df50e5f69137bdf75dfcd8c320ad89f7d0dba2b48ea915`）。仍需修正提交的 Windows、macOS、ARM 远端实际验收。
+
+## 后续精确基线远端通过
+
+提交 `392ea1eb054dc4365b6f2ba7763e0c49c1833115` 的 [CI 52215971487](https://github.com/cndoin/CortexDB/actions/runs/52215971487) 最终 10/10，通过 Python SDK 和严格文档工作流。macOS ARM64 使用 Node 22.24 实际安装 223 个包、1839/1839 测试、19 配置、11 诊断、安装版 Inspector 通过；Linux x64/ARM64 同样通过 19 配置和 11 诊断。Windows 首次 consumer npm ci 在 300 秒超时；同一提交只重跑该作业，实际安装 222 包（约 3 分钟）、1832 测试通过、7 个 POSIX 适用性跳过，19 配置、7 诊断、Inspector 完整通过。首次超时不是运行库已确认缺陷，也不是 Linux Git-origin CUDA 下载失败。保留原失败与重跑日志，不把两次运行合并计作不同平台数量。后续代码修订另见[六线终审](final-audit-2026-12-28.zh-CN.md)。
