@@ -1,0 +1,45 @@
+[
+  {
+    "action": "approve",
+    "actual": {
+      "status": 200,
+      "body": {
+        "id": "02ea8a84-d3fa-4ab2-97ec-afb60af70652",
+        "state": "approved",
+        "created_at": "2026-12-28T06:04:38.915Z",
+        "reviewed_at": "2026-12-28T06:04:44.156Z",
+        "node_id": "mem_b9e52fa2-41de-48d8-9fd4-2ad8888d71cf",
+        "commit": {
+          "id": 4,
+          "hash": "000004-374f11f3"
+        }
+      }
+    },
+    "before": 60,
+    "after": 61,
+    "posts": 1,
+    "verified": true
+  },
+  {
+    "action": "reject",
+    "actual": {
+      "status": 200,
+      "body": {
+        "id": "02f2bee3-080e-462a-9d22-5f1649812726",
+        "state": "rejected",
+        "created_at": "2026-12-28T06:04:38.915Z",
+        "reviewed_at": "2026-12-28T06:04:45.358Z",
+        "node_id": null
+      }
+    },
+    "before": 61,
+    "after": 61,
+    "posts": 1,
+    "verified": true
+  },
+  {
+    "action": "markdown-import",
+    "id": "audit-md-f5feec93-68d3-43da-8403-e4db11ea71ad",
+    "verified": true
+  }
+]

@@ -1721,9 +1721,11 @@ export default function Inspector() {
                           <div className="text-[10px] text-muted">{side.authority}</div>
                           {(() => {
                             const memory = liveNodes.find((node) => node.id === side.nodeId && !node.is_guardrail);
-                            return memory && <button className="mt-1 rounded border border-line px-2 py-1 text-xs disabled:opacity-50" disabled={correcting} onClick={() => beginCorrection(memory)}>
+                            return memory && (memory.valid_to === null ? <button className="mt-1 rounded border border-line px-2 py-1 text-xs disabled:opacity-50" disabled={correcting} onClick={() => beginCorrection(memory)}>
                               {isChinese ? "查看原文并修正" : "Review evidence and correct"}
-                            </button>;
+                            </button> : <p data-testid={`bounded-conflict-correction-${memory.id}`} className="mt-1 text-xs text-muted">
+                              {isChinese ? "已设定有效截止时间；无法直接修正。" : "Validity has an end date; direct correction is unavailable."}
+                            </p>);
                           })()}
                         </div>
                       ))}

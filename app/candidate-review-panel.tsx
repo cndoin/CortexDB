@@ -65,7 +65,14 @@ export default function CandidateReviewPanel({ locale, onChanged }: { locale: Lo
       reload((value) => value + 1);
       onChanged();
     } catch {
-      setNotice(zh ? "审批没有保存。" : "The review could not be saved.");
+      // The server may have committed a decision before its acknowledgement
+      // was lost or malformed. Hide the old queue until an explicit read
+      // resolves the outcome; never automatically retry the mutation.
+      setPage(undefined);
+      setSelected("");
+      setReference("");
+      setNotice(zh ? "审批结果未知，请刷新队列确认后再操作。" : "Review outcome unknown. Refresh the queue before trying again.");
+      onChanged();
     } finally {
       setBusy(false);
     }

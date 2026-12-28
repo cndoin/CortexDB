@@ -70,7 +70,7 @@ cortexdb ui              # http://localhost:3333
 cortexdb ui --port 4000  # somewhere else
 ```
 
-[See dark/light, 30-day and mobile Inspector screenshots using a synthetic ledger.](docs/inspector-ux-principles.md#production-inspector-showcase-2026-12-27)
+[See the latest dark/light, 30-day and mobile Inspector screenshots using a synthetic ledger (2026-12-28).](docs/inspector-ux-principles.md#production-inspector-validation-captures-2026-12-28) · [Interaction acceptance report (Chinese)](docs/inspector-interaction-audit-2026-12-28.zh-CN.md)
 
 The memories Claude Code, Codex and Cursor write live in `~/.cortexdb/memory.db`. `ui` points
 the inspector at exactly that database and prints the URL, so you can watch the graph rather

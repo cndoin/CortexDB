@@ -1,0 +1,1296 @@
+{
+  "stats": {
+    "startTime": "2026-12-28T06:04:20.296Z",
+    "duration": 157424.37,
+    "expected": 107,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "tests": [
+    {
+      "file": "activity-distribution.spec.ts",
+      "title": "commit size distribution matches real ledger counts, supports roving keys and stays contained on mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 2737,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "activity-distribution.spec.ts",
+      "title": "distribution failure and malformed successful response never appear as empty activity",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1155,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "activity-heatmap.spec.ts",
+      "title": "real heatmap totals, metric and range selection with mobile containment",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1503,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "activity-heatmap.spec.ts",
+      "title": "activity errors do not masquerade as an empty heatmap and refresh recovers",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1037,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "activity-heatmap.spec.ts",
+      "title": "heatmap exact values remain keyboard and touch discoverable with both scales",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1701,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "bounded-correction.spec.ts",
+      "title": "a current memory with a bounded valid window offers no impossible strict correction",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1061,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "candidate-review-receipt.spec.ts",
+      "title": "candidate review does not acknowledge malformed success receipts or keep stale queue actionable",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1236,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "conflict-bounded-correction.spec.ts",
+      "title": "conflict entries offer correction only for open validity, with an explicit reason for bounded facts",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1347,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "diff-contrast.spec.ts",
+      "title": "version replacements are distinguishable and readable in light",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 823,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "diff-contrast.spec.ts",
+      "title": "version replacements are distinguishable and readable in dark",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 989,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "graph-inspector.spec.ts",
+      "title": "the graph browser reads the actual demo memory inventory and directed relationships",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1807,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "graph-inspector.spec.ts",
+      "title": "graph errors clear after reconnecting or repeating the same focus",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1514,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "graph-inspector.spec.ts",
+      "title": "failed retrieval and context compilation do not display an earlier query's output",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 2329,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "graph-inspector.spec.ts",
+      "title": "mobile header and keyboard graph navigation work without a theme hydration error",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1984,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "graph-inspector.spec.ts",
+      "title": "graph inventory filter, explicit clear, bounded zoom and map selection use real records",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 2305,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "graph-inspector.spec.ts",
+      "title": "graph offers direct recovery controls without hiding earlier errors",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1524,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "graph-operator-safety.spec.ts",
+      "title": "malformed graph successes are retryable, not empty or misleading graphs",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 2021,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "graph-operator-safety.spec.ts",
+      "title": "small-screen graph keeps touch controls large and offers a keyboard scroll region",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1273,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "heatmap-local-hour.spec.ts",
+      "title": "local display supplements the selected UTC start without changing bins or tab stops",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1609,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "heatmap-local-hour.spec.ts",
+      "title": "local display supplements the selected UTC start without changing bins or tab stops",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1430,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "heatmap-local-hour.spec.ts",
+      "title": "local display supplements the selected UTC start without changing bins or tab stops",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1472,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "heatmap-palette-accessibility.spec.ts",
+      "title": "synthetic all-band heatmap color, names, keyboard and narrow screen AA in light",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 2046,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "heatmap-palette-accessibility.spec.ts",
+      "title": "synthetic all-band heatmap color, names, keyboard and narrow screen AA in dark",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 2792,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "heatmap-palette-accessibility.spec.ts",
+      "title": "synthetic 30-day distribution on a desktop keeps opaque row labels over scrolled columns",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1970,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-analysis-sprint.spec.ts",
+      "title": "editing a conflict draft removes the earlier report; preview never claims it was saved",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1214,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-analysis-sprint.spec.ts",
+      "title": "malformed successful HTTP verification and comparison responses do not render decisions",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1198,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-analysis-sprint.spec.ts",
+      "title": "a lost alias-save acknowledgement is reported as unknown, not as a failed or confirmed write",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1126,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-failure.spec.ts",
+      "title": "Guardrail does not keep an old PASS after the action or scope changes or the next verification fails",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1546,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-failure.spec.ts",
+      "title": "failed version comparison does not retain a previous range result",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1062,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-human-factors.spec.ts",
+      "title": "keyboard focus is a solid contrasting outline in both themes on actual Inspector controls",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 2333,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-human-factors.spec.ts",
+      "title": "small coarse-pointer viewports fit primary controls and page contents without global overflow",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 5132,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-human-factors.spec.ts",
+      "title": "reduced motion eliminates long transitions without removing Inspector controls",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1012,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-human-factors.spec.ts",
+      "title": "guardrail verdict is legible and distinct by text in both themes",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 2316,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-inventory.spec.ts",
+      "title": "unavailable memory and commit reads are not mistaken for empty data, and each can retry",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 959,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-inventory.spec.ts",
+      "title": "a successful empty response can accurately display empty inventories",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 915,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-mutation.spec.ts",
+      "title": "every Inspector memory write and link requires same-origin JSON and rejects requests without side effects",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 627,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-mutation.spec.ts",
+      "title": "the other explicit Inspector mutation routes still reject foreign origins and wrong media types",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 650,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-request.spec.ts",
+      "title": "local Inspector rejects nonlocal Host and invalid request types without accounting side effects",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 90,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector-request.spec.ts",
+      "title": "incomplete constraint response blocks clipboard and warns when telemetry is unavailable",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 952,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "compares real retrieval runs and offers the translated Inspector controls",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1098,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "loads and reports the corpus in the header",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 769,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "the theme toggle repaints the page, and both palettes stay readable",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1681,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "the language toggle switches the whole surface, not just one label",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 920,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "a stale-vocabulary query resolves to the CURRENT fact, not the dead one",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 955,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "shows the REPLACED_BY redirect that carried the mass",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 741,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "renders the power iteration with a residual curve",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1028,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "finds a multi-hop answer that shares no vocabulary with the question",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 826,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "context compiler never exceeds its token budget",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 909,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "context compiler reports omissions instead of truncating silently",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 822,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "bi-temporal view separates live facts from superseded ones",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 761,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "shows causal edges with their phi weights",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 795,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "commit history lists commits with hashes",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 770,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "benchmark panel shows measured numbers or says they are missing",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 760,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "benchmark API reports a non-zero stale-leakage gap between tiers",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 213,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "guardrail verifier blocks a destructive command and explains why",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1049,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "guardrail verifier passes a safe command without claiming it is a proof",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 867,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "guardrail verifier warns without blocking on a soft violation",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1082,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "guardrail API reports which rules are actually enforceable",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 31,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "guardrail API rejects a malformed request instead of returning a false PASS",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 33,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "ambiguous aliases can be corrected without reloading",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1802,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "opens from the tab bar and reports what it examined",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 782,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "the API distinguishes a conflict from an overlap",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 38,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "a malformed instant is refused rather than silently ignored",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 58,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "pairs a supersession instead of reporting two unrelated events",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 846,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "refuses a reversed range instead of returning an empty diff",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 17,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "inspector.spec.ts",
+      "title": "refuses an unparsable instant rather than falling back to now",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 8,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "management.spec.ts",
+      "title": "shows actual database counters and corrects a fact with a confirmed, reversible commit",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1721,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "management.spec.ts",
+      "title": "downloads JSON and JSONL and imports edges without overwriting existing IDs",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1311,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "management.spec.ts",
+      "title": "previews Markdown import and preserves multiline memory on export",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1155,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "management.spec.ts",
+      "title": "rejects cross-origin or stale import confirmations without modifying the database",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 79,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "management.spec.ts",
+      "title": "live policies can be created, edited, verified and disabled",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 2273,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "management.spec.ts",
+      "title": "disabling another policy during an edit targets the confirmed row",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1143,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "management.spec.ts",
+      "title": "activates the actual local ONNX model for Inspector retrieval",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 4599,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "management.spec.ts",
+      "title": "reports persistent tokens and budget from two actual context compilations",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1503,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "operations-usability.spec.ts",
+      "title": "benchmark distinguishes unavailable and malformed evidence, then reloads the real archived report in a scrollable mobile panel",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1635,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "operations-usability.spec.ts",
+      "title": "database, model and token panels distinguish failed reads from current or empty data and retry real endpoints",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1418,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "operations-usability.spec.ts",
+      "title": "failed model change and token reset leave the outcome unknown until refresh",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1424,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "operations-usability.spec.ts",
+      "title": "token usage reset requires explicit confirmation and supports cancel and Escape without a write",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1450,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "operations-usability.spec.ts",
+      "title": "selected local model stays distinguishable from active model and long identifiers wrap on mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 933,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "operations-usability.spec.ts",
+      "title": "archived benchmark outcome labels retain readable contrast in both themes",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 929,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "retrieval distinguishes pending, draft edits and an empty question",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1110,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "context validates its budget, labels previous output, and reports copy outcome",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 973,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "timeline separates current, scheduled, expired, and invalidated versions on a narrow screen",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 735,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "a correction callback invalidates even an earlier in-flight retrieval and locks other correction buttons",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1413,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "actual archived inventory is retained as history but cannot be corrected in the timeline",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1110,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "malformed successful retrieval and compilation payloads fail without crashing or displaying stale results",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 986,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "a correction HTTP 200 without a valid receipt is an unknown outcome, never a success",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1318,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "mobile retrieval keeps long content readable and diagnostics keyboard-expandable",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1005,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "context reports estimated budget use and all omitted evidence without a horizontal overflow",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1196,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "query-context-history.spec.ts",
+      "title": "memory history correction and rollback preview move focus and restore it on cancellation",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1438,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "quick-navigation.spec.ts",
+      "title": "quick navigation opens via shortcut, searches bilingual keywords and restores focus",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 894,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "quick-navigation.spec.ts",
+      "title": "mobile Chinese quick navigation fits viewport and moves by arrows",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 912,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "quick-navigation.spec.ts",
+      "title": "skip navigation reaches scrollable main and new destinations reset scroll",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1182,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "quick-navigation.spec.ts",
+      "title": "overview keeps total count sourced from inventory separate from unavailable recent history",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1048,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "retrieval-comparison-integrity.spec.ts",
+      "title": "retrieval comparison invalidates edited drafts and rejects malformed successful responses",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 944,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "retrieval-comparison-integrity.spec.ts",
+      "title": "an edited comparison ignores a late response from its previous request",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1038,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "scoped-clock.spec.ts",
+      "title": "Inspector writes and rejected decisions cannot freeze the singleton clock for newer memory reads and retrieval",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 259,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "strict-correction-receipt.spec.ts",
+      "title": "correction with incomplete strict receipt refreshes without claiming success",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 959,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "workspace-error-contrast.spec.ts",
+      "title": "the actual error banner remains readable in both themes and announces a recoverable error",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1249,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "workspace-shell.spec.ts",
+      "title": "Overview uses current inventory and offers actual destinations while preserving Graph as the default",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 768,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "workspace-shell.spec.ts",
+      "title": "mobile uses discoverable keyboard navigation, not a clipped horizontal tab strip",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 811,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "workspace-shell.spec.ts",
+      "title": "workspace language and theme choices survive reload without hydration errors",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1815,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "workspace-shell.spec.ts",
+      "title": "Overview distinguishes an unavailable inventory from an empty one and routes onboarding to import",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 1576,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "workspace-visual-acceptance.spec.ts",
+      "title": "gallery 1440 light: all 16 surfaces",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 6073,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "workspace-visual-acceptance.spec.ts",
+      "title": "gallery 1440 dark: all 16 surfaces",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 6263,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "workspace-visual-acceptance.spec.ts",
+      "title": "gallery 390 light: all 16 surfaces",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 6170,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "workspace-visual-acceptance.spec.ts",
+      "title": "gallery 390 dark: all 16 surfaces",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration_ms": 6623,
+          "retry": 0
+        }
+      ]
+    }
+  ]
+}

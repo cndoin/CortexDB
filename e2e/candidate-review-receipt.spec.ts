@@ -17,8 +17,13 @@ test("candidate review does not acknowledge malformed success receipts or keep s
   await expect(page.getByText(candidate.content)).toBeVisible();
   await page.getByRole("button",{name:"Review",exact:true}).click();
   await page.getByRole("button",{name:"Approve and save"}).click();
-  await expect(page.getByRole("alert").filter({hasText:"The review could not be saved."})).toBeVisible();
+  await expect(page.getByRole("alert").filter({hasText:"Review outcome unknown. Refresh the queue before trying again."})).toBeVisible();
+  await expect(page.getByText(candidate.content)).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Approve and save"})).toHaveCount(0);
+  expect(postCount).toBe(1);
+  await page.getByRole("button",{name:"Refresh",exact:true}).click();
   await expect(page.getByText(candidate.content)).toBeVisible();
+  await page.getByRole("button",{name:"Review",exact:true}).click();
   await page.getByRole("button",{name:"Approve and save"}).click();
   await expect(page.getByRole("alert").filter({hasText:"Fresh confirmation required"})).toBeVisible();
   await expect(page.getByText(candidate.content)).toBeVisible();

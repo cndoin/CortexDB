@@ -1,0 +1,150 @@
+{
+  "manifest": [
+    {
+      "id": "overview",
+      "file": "1440-dark-overview.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 236
+    },
+    {
+      "id": "graph",
+      "file": "1440-dark-graph.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 5
+    },
+    {
+      "id": "context",
+      "file": "1440-dark-context.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 4
+    },
+    {
+      "id": "comparison",
+      "file": "1440-dark-comparison.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 4
+    },
+    {
+      "id": "timeline",
+      "file": "1440-dark-timeline.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 20
+    },
+    {
+      "id": "commits",
+      "file": "1440-dark-commits.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 22
+    },
+    {
+      "id": "diff",
+      "file": "1440-dark-diff.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 3
+    },
+    {
+      "id": "conflicts",
+      "file": "1440-dark-conflicts.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 5
+    },
+    {
+      "id": "verify",
+      "file": "1440-dark-verify.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 12
+    },
+    {
+      "id": "benchmark",
+      "file": "1440-dark-benchmark.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 1
+    },
+    {
+      "id": "management-portability",
+      "file": "1440-dark-management-portability.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 12
+    },
+    {
+      "id": "management-policies",
+      "file": "1440-dark-management-policies.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 19
+    },
+    {
+      "id": "management-candidates",
+      "file": "1440-dark-management-candidates.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 10
+    },
+    {
+      "id": "management-models",
+      "file": "1440-dark-management-models.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 9
+    },
+    {
+      "id": "management-tokens",
+      "file": "1440-dark-management-tokens.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 8
+    },
+    {
+      "id": "management-database",
+      "file": "1440-dark-management-database.png",
+      "documentWidth": 1440,
+      "innerWidth": 1440,
+      "mainScroll": 1271,
+      "mainWidth": 1271,
+      "controls": 8
+    }
+  ],
+  "errors": [],
+  "consoleErrors": []
+}

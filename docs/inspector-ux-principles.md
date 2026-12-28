@@ -74,3 +74,17 @@ The real local production build was exercised with the deterministic synthetic g
 ![Dark Inspector, simulated ledger](images/inspector-showcase-2026-12-27/dark.png)
 
 Computed contrast (Chromium, controlled synthetic all-band fixture) for eight heat colors was at least **5.049:1** in both themes; the worst future hatch stripe was 7.328:1 in light and 8.162:1 in dark. The full accessible names preserve exact counts even if cell text is hidden; keyboard movement, touch-size targets and 320/390px containment were checked. Desktop 30-day horizontal scrolling keeps the first-column labels opaque. The combined production browser suite passed 100/100 at the final timezone-display runtime and corresponding source test snapshot; this does not imply conformance for every accessibility technology or a production load guarantee.
+
+## Production Inspector validation captures, 2026-12-28
+
+The same deterministic synthetic-ledger generator was rerun on baseline commit `0e83b8fe65f7cfd622b75ebab632fbce2c2dade9`, with anchor `2026-12-28T05:59:18.552Z`: **751 actual SQLite commits, 9,303 synthetic record operations**, and `quick_check=ok`. No personal data or real model usage. Chromium 158 rendered the real production build. The 7-day total (232 commits) matched the real API data; 7- and 30-day grids held 168 and 720 cells; a touch selection matched its API cell; the local hour uses Asia/Shanghai. The capture run recorded no page exceptions. This is a demonstration workload, not a production performance benchmark.
+
+| View | Actual screenshot |
+|---|---|
+| Dark | [7 days](images/inspector-showcase-2026-12-28/dark.png) |
+| Light | [7 days](images/inspector-showcase-2026-12-28/light.png) |
+| Dense | [30 days](images/inspector-showcase-2026-12-28/thirty-days.png) |
+| Colors only | [Hide numbers](images/inspector-showcase-2026-12-28/color-only.png) |
+| Touch | [390px overview](images/inspector-showcase-2026-12-28/mobile.png) · [Exact hour details](images/inspector-showcase-2026-12-28/mobile-detail.png) |
+
+[SHA-256 checksums](images/inspector-showcase-2026-12-28/SHA256SUMS.txt) · [Seven refreshed feature screenshots](https://github.com/cndoin/CortexDB/blob/fix/python-response-integrity-20261227/screenshots/README.md). Earlier screenshots are retained in the 2026-12-27 gallery as historical evidence.
