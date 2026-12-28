@@ -59,7 +59,9 @@ jobs:
           # Node 22 is the documented floor. 24 is what the engine is developed against and what
           # better-sqlite3 ships prebuilt binaries for; testing both catches an accidental Node 24+ API in
           # code that claims to support 22.
-          - os: macos-latest
+          # Pin a standard ARM64 image: latest was repeatedly cancelled while queued,
+          # before any step ran. Retain the full installed Inspector gate below.
+          - os: macos-15
             node: "22"
           - os: windows-latest
             node: "22"
@@ -170,7 +172,7 @@ jobs:
       # Test the actual npm artifact and all direct Agent launch formats.
       - name: Fresh packed Agent install and MCP discovery
         if: matrix.node == '22'
-        run: npm run smoke:installed-agents -- ${{ (matrix.os == 'windows-latest' || matrix.os == 'macos-latest') && '--with-ui' || '' }}
+        run: npm run smoke:installed-agents -- ${{ (matrix.os == 'windows-latest' || matrix.os == 'macos-15') && '--with-ui' || '' }}
         timeout-minutes: 15
 
       - name: README matches BENCHMARK_RESULTS.json

@@ -68,3 +68,8 @@
 RSS Linux 采样 596 次，REST 峰值约 256.2 MiB、MCP 峰值约 100 MiB。跨进程重启且数据库在增长，不能据此断言不存在内存泄漏；检索延迟 p50/p95/max 108.8/540.73/2169.37 ms。本机合成小负载、并行其他测试，非生产性能承诺。
 
 [精确原始结果](experiments/release-beta2-acceptance/soak-result.json) · [过程记录](experiments/release-beta2-acceptance/soak-progress.txt) · [独立复现方法](experiments/release-beta2-acceptance/soak-reproduce.md) · [复现脚本](experiments/release-beta2-acceptance/soak.mjs) · [SHA256](experiments/release-beta2-acceptance/SHA256SUMS.txt)
+
+
+## 发布平台门禁复检
+
+首次 9a58a6e 的远端 CI 中，Windows 新鲜消费者安装在 300 秒超时后未完成门禁；独立重验 1855/1862（7 项平台跳过，0 失败），19 配置、doctor 和实际已装 Inspector 启动均成功。macos-latest 三次排队后取消，均无步骤或测试日志，未把取消算通过，也未跳过平台。GitHub [官方运行器文档](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)列出 macos-15 为标准 ARM64 运行器；固定这个受支持的镜像重新运行完整 CI，保留原有安装版 Inspector 测试，不改变任何产品运行代码。
