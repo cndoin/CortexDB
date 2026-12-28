@@ -1,0 +1,51 @@
+{
+  "elapsedMs": 605257,
+  "writes": 1156,
+  "corrections": 1152,
+  "conflicts": 1152,
+  "replays": 1200,
+  "currentReads": 1152,
+  "restarts": 24,
+  "health": 288,
+  "failed": 0,
+  "peakRssKiB": {
+    "rest": 262312,
+    "mcp": 102384
+  },
+  "rssSamples": 596,
+  "modelCalls": 0,
+  "latenciesMs": {
+    "write": {
+      "n": 1419,
+      "p50": 59.67,
+      "p95": 343.99,
+      "max": 1123.07
+    },
+    "mcp_write": {
+      "n": 2041,
+      "p50": 63.95,
+      "p95": 338.58,
+      "max": 1090.22
+    },
+    "search": {
+      "n": 1152,
+      "p50": 108.8,
+      "p95": 540.73,
+      "max": 2169.37
+    }
+  },
+  "integrity": {
+    "quick_check": [
+      [
+        "ok"
+      ]
+    ],
+    "foreign_key_check": [],
+    "memory_nodes": 1156,
+    "memory_commits": 1156,
+    "memory_write_requests": 1156,
+    "memory_edges": 1152,
+    "current_nodes": 4
+  },
+  "success": true
+}

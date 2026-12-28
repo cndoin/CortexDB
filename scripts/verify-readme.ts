@@ -51,6 +51,7 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
 {
   const packageJson = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
     name: string;
+    version: string;
     bin?: Record<string, string>;
     files?: string[];
     scripts?: Record<string, string>;
@@ -65,7 +66,7 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
     "package.json has no build:cli script, so the bin entry cannot be produced"
   );
 
-  // The six agents the README table advertises.
+  // The native agents the README table advertises.
   const advertised: [string, string][] = [
     ["Claude Code", "~/.claude.json"],
     ["OpenAI Codex CLI", "~/.codex/config.toml"],
@@ -97,10 +98,17 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
     "the README does not show `cortexdb init-rules`"
   );
 
+  // The distribution channel is a version-pinned GitHub release, not the mutable
+  // development branch or unrelated unscoped package. Its filename must match
+  // the version the release workflow verifies in the tarball.
+  const releaseTarball = "https://github.com/cndoin/CortexDB/releases/download/v" +
+    packageJson.version + "/cndoin-cortexdb-" + packageJson.version + ".tgz";
+  must(/^2\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(packageJson.version), "invalid V2 release version");
   for (const document of [readme, readFileSync(join(root, "README.zh-CN.md"), "utf8")]) {
-    must(!/\bnpx cortexdb\b|npm install -g cortexdb\b/.test(document), "unscoped package belongs to another project");
-    must(document.includes('npm install -g "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"'),
-      "installation must select the V2 preview branch");
+    must(!/\bnpx cortexdb\b|npm install -g(?: --ignore-scripts)? cortexdb\b/.test(document),
+      "unscoped package belongs to another project");
+    must(document.includes("npm install -g --ignore-scripts " + releaseTarball),
+      "installation must use the exact versioned GitHub release tarball");
   }
   must(packageJson.name === "@cndoin/cortexdb", "unexpected npm package identity");
   // Zero-clone support is a claim about the repository, not about the local checkout: it only
@@ -128,11 +136,9 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
     );
   }
 
-  // The README must point at the GitHub form, since that is the path that needs no clone.
-  must(
-    readme.includes('git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2'),
-    "the README must select the V2 preview branch"
-  );
+  // Both the CLI and SDK must resolve to the same reviewed distribution.
+  must(readme.includes("npm install --ignore-scripts " + releaseTarball),
+    "SDK install must use the same versioned release tarball");
 
   // `cortexdb ui` is advertised in the commands table and the prose.
   must(readme.includes("cortexdb ui"), "the README does not document `cortexdb ui`");

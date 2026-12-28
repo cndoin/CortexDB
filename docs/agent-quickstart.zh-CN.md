@@ -4,8 +4,8 @@
 
 ## 一、准备工作
 
-- Windows、macOS 或 Linux 上安装 Node.js 22 及以上、Git。
-- 安装已审查的版本/提交。如果从源码开始，执行仓库的 [Quick start](quick-start.md)；本开发分支不是已发布的 npm 正式版本。
+- Windows、macOS 或 Linux 上安装 Node.js 22 及以上。
+- 安装固定 GitHub 发行包：`npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.2/cndoin-cortexdb-2.0.0-beta.2.tgz`。从源码开始则见 [Quick start](quick-start.md)。不依赖 npm 上的无作用域同名包。
 - 下面的命令在 PowerShell 和常用 POSIX shell 中都可以执行。路径包含空格时使用引号。
 - 完整安装包含 Inspector 界面、神经模型等依赖，独立 Linux 缓存安装实测依赖占用约 1.05 GiB，不代表所有平台或版本的安装大小。[实测记录](installed-agent-smoke.md)
 
@@ -83,7 +83,7 @@ cortexdb doctor --target codex --db "./memory.db" --json --probe
 
 ## 七、现在实际验证到哪里
 
-- 17 种配置导出形态都通过了真实 stdio 连接测试，并选择各自的独立 SQLite 数据库；这不是 17 个原生 AI 客户端实际会话。
+- beta.2 实际全局安装的 19 种配置导出形态都通过了真实 stdio 连接测试及数据库选择；这不是 19 个原生 AI 客户端实际会话。Codex、Claude Code、Hermes 原生工具调用及 Gemini/Qwen 原生 discovery 的精确版本和测试边界见 [beta.2 发行验收](release-beta2-acceptance.zh-CN.md)。
 - 本次独立 Linux 验收的真实 Codex CLI 原生 App Server，协议握手后发现 8 个核心工具并完成 9 次真实工具调用，未调用外部模型。
 - 三种生成配置对应的真实 MCP stdio 服务共用同一个合成 SQLite 数据库，完成了独立 12 分钟读写、严格修正、重启及日志对账。[共享记忆实测](experiments/shared-memory-soak-eb8fe8e/README.md)。另有 79 组三服务同前驱并发竞争测试，每组只有一个成功，158 个失败请求没有留下回执。[并发修正实测](experiments/strict-correction-race-eb8fe8e/README.md)；这仍不是三个登录 AI 会话。
 - 当前完整包测试验证了本地只读诊断、重复注册、配置文件安全、有效权限及机器可读状态；其他客户端的新原生版本、真实 Windows 桌面交互、权限弹窗与云端模型行为仍需各自验收。

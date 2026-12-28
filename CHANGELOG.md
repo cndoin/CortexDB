@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+## [2.0.0-beta.2] - 2026-12-28 (Beta Pre-release / 测试版)
+
+A GitHub-distributed preview of the CortexDB 2.0 memory engine. This is **not a general-availability release**. Legacy V1, the previous beta tag and stable latest release are preserved.
+
+### Memory reliability and protection / 核心可靠性
+
+- Idempotent keyed writes and exact replay receipts across REST, MCP, TypeScript and Python, including lost acknowledgements and subsequent corrections. Strict replacements reject conflicting or stale targets without partial writes.
+- Improved transaction, backup/restore, ledger, archive, encryption and project-isolation checks. The optional embedding client validates dimensions, finite values and response indices before caching.
+- Reject malformed HTTP/stdio payloads and mismatched structured/text receipts rather than interpreting uncertain outcomes as success.
+
+### Agent and installation / 接入与安装
+
+- A pinned GitHub tarball with compiled CLI and bundled licensed local MiniLM model; install with Node 22+ and the documented lifecycle-script-disabled command. Dependency resolution may require a network or populated cache.
+- 19 configuration profiles exercised by real direct MCP connections. Native Codex, Claude Code and Hermes tool-call fixtures and Gemini/Qwen native configuration/discovery fixtures are separate from logged-in model sessions. No external model requests. See the [Chinese release acceptance](docs/release-beta2-acceptance.zh-CN.md) and [Agent quickstart](docs/agent-quickstart.zh-CN.md) for exact scope.
+- Safer configuration modification, conservative TOML handling, user-selected database paths, project-only registration and machine-readable doctor results. Unsupported or uncertain layouts fail closed.
+
+### Inspector / 界面
+
+- Responsive bilingual workspace, 16 functional views, real activity heatmaps and exact cell details, mobile and light/dark presentation, search and version history.
+- Bounded facts no longer offer impossible direct correction actions; an uncertain candidate-review response hides stale write controls and requires a fresh queue read. Real production browser evidence and current/historical screenshot provenance are recorded in the [interaction audit](docs/inspector-interaction-audit-2026-12-28.zh-CN.md).
+
+### Distribution / 发行
+
+Install the attached package with the Node 22+ runtime:
+
+    npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.2/cndoin-cortexdb-2.0.0-beta.2.tgz
+    cortexdb --version
+    cortexdb install --target codex --dry-run
+    cortexdb install --target codex
+    cortexdb doctor --target codex
+
+Replace codex with your selected client profile. Verify SHA256SUMS before installing a downloaded local tarball.
+
+- Publication is gated on the exact release tag's repeatable tests, native container checks, packed installation checks, and VSIX packaging. GitHub assets include a complete SHA-256 manifest; publication uses an independent post-upload byte comparison. Registry publishes require a specific tag opt-in; beta never moves the stable latest.
+- The project remains a beta. Synthetic local stability checks are not a production SLA or proof of every third-party GUI, GPU, external model, all possible user workloads or long-duration real-world operations. See the release acceptance report for observed results and remaining gaps.
+
 ## [2.0.0-beta.1] - 2026-12-14 (Beta Pre-release / 测试版)
 
 > **Beta Notice / 测试版说明**: `v2.0.0-beta.1` is a public beta pre-release published from branch `next/cortexdb-v2` (now the GitHub default branch; legacy V1 is preserved on `main`). Core engineering capabilities across all 20 modules are implemented; unified public end-to-end benchmarks, multi-model embedding comparisons, long-duration stability soak testing, and GA release gates are pending.

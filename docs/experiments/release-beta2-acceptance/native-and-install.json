@@ -1,0 +1,292 @@
+{
+  "source_baseline": "371c891e65e8225be834f3fdc3430f17b6dd65cc",
+  "candidate_package_version": "2.0.0-beta.2",
+  "data": "synthetic only",
+  "external_model_calls": 0,
+  "native": {
+    "codex_registration": {
+      "clientVersion": "codex-cli 0.172.0-alpha.2",
+      "configured": true,
+      "transport": "stdio",
+      "isolatedProfile": true,
+      "defaultPreserved": true,
+      "secondInstallIdentical": true,
+      "scope": "native config discovery, not agent model tool execution"
+    },
+    "codex_mcp": {
+      "client": "codex",
+      "version": "codex-cli 0.172.0-alpha.2",
+      "modelRequests": 0,
+      "executionEnvironment": "disabled",
+      "wireClient": "codex-mcp-client",
+      "protocol": "2025-06-18",
+      "handshake": "initialize",
+      "tools": 8,
+      "databaseIntegrity": true,
+      "calls": [
+        "memory_write",
+        "memory_write",
+        "memory_link",
+        "memory_search",
+        "memory_context",
+        "memory_history",
+        "memory_feedback",
+        "memory_verify",
+        "memory_manage"
+      ]
+    },
+    "claude_mcp": {
+      "client": "claude",
+      "version": "2.1.358 (Claude Code)",
+      "wireClient": "claude-code",
+      "protocol": "2026-07-28",
+      "handshake": "server/discover",
+      "tools": 8,
+      "databaseIntegrity": true,
+      "calls": [
+        "memory_write",
+        "memory_write",
+        "memory_link",
+        "memory_search",
+        "memory_context",
+        "memory_history",
+        "memory_feedback",
+        "memory_verify",
+        "memory_manage"
+      ]
+    },
+    "gemini": {
+      "version": "0.74.1",
+      "untrusted": "Disabled",
+      "untrustedDatabaseCreated": false,
+      "trusted": "Connected",
+      "selectedDatabase": true,
+      "databaseIntegrity": true,
+      "isolatedProfile": true,
+      "defaultPreserved": true,
+      "secondInstallIdentical": true,
+      "modelCalls": 0
+    },
+    "qwen": {
+      "version": "0.33.1",
+      "global": "Connected",
+      "project": "Pending approval",
+      "projectDatabaseCreated": false,
+      "modelCalls": 0
+    },
+    "hermes": {
+      "version": "0.19.0",
+      "mcp_version": "1.26.0",
+      "tools_discovered": 23,
+      "tools_exercised": 8,
+      "calls": 9,
+      "result": "passed"
+    }
+  },
+  "known_initial_gemini_attempt": {
+    "result": "failed assertion: target DB absent, initial matcher could mistake Disconnected for Connected",
+    "resolved_test_bug": "strict exact status and database integrity assertion",
+    "cause_of_disconnection": "not established",
+    "independent_strict_retests": "passed"
+  },
+  "local_tarball": {
+    "sha256": "cfdf1d81ea3fc1eff6459925d61835b6234442e302fc9ace0868e81e69964b2d",
+    "bytes": 17383739,
+    "global_install": "fresh isolated prefix via --ignore-scripts, registry resolution not lockfile seeded",
+    "dependencies": 220,
+    "agent_smoke": {
+      "version": "2.0.0-beta.2",
+      "binLinked": true,
+      "coreTools": 8,
+      "dryRunClean": true,
+      "missingTargetFails": true,
+      "auditCollisionRefused": true,
+      "projectOnly": true,
+      "stableReinstall": true,
+      "doctor": true,
+      "exactCommandWithoutPath": true,
+      "selectedDb": true,
+      "restartReplay": true,
+      "search": true,
+      "readOnlyProbeTools": 5,
+      "readOnlyProbeDbBytesUnchanged": true,
+      "advancedProbeRefused": true,
+      "configExports": [
+        "claude-code",
+        "codex",
+        "cursor",
+        "windsurf",
+        "devin",
+        "cline",
+        "roo-code",
+        "copilot",
+        "continue",
+        "claude-desktop",
+        "gemini",
+        "qwen-code",
+        "kiro",
+        "opencode",
+        "opencode-v1",
+        "openclaw",
+        "hermes",
+        "continue-cli",
+        "langchain"
+      ],
+      "nativeCodex": null,
+      "modelCalls": 0,
+      "scope": "installed package CLI + raw stdio and optional Codex native config discovery"
+    },
+    "doctor": {
+      "version": "2.0.0-beta.2",
+      "readinessReports": [
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "agent:claude-code",
+              "status": "not_ready",
+              "reason": "config_missing"
+            }
+          ]
+        },
+        {
+          "status": "first_use",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "database",
+              "status": "first_use",
+              "reason": "database_parent_not_created"
+            },
+            {
+              "id": "agent:claude-code",
+              "status": "ready",
+              "reason": "registration_matches"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_database_missing_or_unsafe"
+            }
+          ]
+        },
+        {
+          "status": "ready",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "database",
+              "status": "ready",
+              "reason": "database_path_accessible"
+            }
+          ]
+        },
+        {
+          "status": "ready",
+          "exit": 0,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "ready",
+              "reason": "probe_discovered",
+              "tool_count": 5
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_advanced_environment"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "agent:claude-code",
+              "status": "not_ready",
+              "reason": "registration_disabled"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            },
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_prerequisites_not_ready"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            }
+          ]
+        },
+        {
+          "status": "not_ready",
+          "exit": 1,
+          "checks": [
+            {
+              "id": "database",
+              "status": "not_ready",
+              "reason": "database_file_inaccessible"
+            },
+            {
+              "id": "mcp_probe",
+              "status": "not_ready",
+              "reason": "probe_prerequisites_not_ready"
+            }
+          ]
+        }
+      ],
+      "permissions": "effective_posix_read_and_write_denial_verified",
+      "dbBytesUnchanged": true,
+      "configBytesUnchanged": true,
+      "modelCalls": 0
+    }
+  },
+  "limits": [
+    "no native GUI",
+    "no authenticated external model",
+    "Linux x64 test environment; cross-platform CI tested separately",
+    "registry dependency versions may change"
+  ]
+}

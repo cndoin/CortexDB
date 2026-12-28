@@ -1,4 +1,5 @@
 # Release: tag-driven, with every gate re-run before anything is published.
+# GitHub is the default release channel. Registry publishing is opt-in for a specific tag only.
 #
 # WHY THE GATES ARE RE-RUN RATHER THAN TRUSTED. CI already ran on the commit that produced this tag, but a tag
 # can be pushed to a commit CI never saw, and a published npm version cannot be withdrawn. Re-running the suite
@@ -32,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -76,7 +79,7 @@ jobs:
       - name: Packed tarball is importable
         run: |
           set -euo pipefail
-          npm pack --silent > /tmp/tarball.txt
+          npm pack --ignore-scripts --silent > /tmp/tarball.txt
           TARBALL="$(cat /tmp/tarball.txt | tail -1)"
           npm sbom --package-lock-only --omit=dev --sbom-format=cyclonedx > cortexdb-npm-sbom.cdx.json
           mkdir -p release-artifacts
@@ -105,6 +108,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -127,8 +132,8 @@ jobs:
 
   publish-npm:
     name: Publish to npm
-    needs: [verify, container, package-vscode]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [github-release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.CORTEXDB_PUBLISH_NPM_TAG == github.ref_name
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -149,20 +154,24 @@ jobs:
 
       # `--provenance` publishes a signed attestation linking the tarball to this workflow run and commit. It is
       # the difference between "the maintainer says this is the source" and "a third party can check".
-      - run: npm publish release-artifacts/*.tgz --provenance --access public
+      - run: npm publish release-artifacts/*.tgz --provenance --access public --tag "$NPM_DIST_TAG"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # Never move npm latest to a prerelease.
+          NPM_DIST_TAG: ${{ contains(github.ref_name, '-') && 'beta' || 'latest' }}
 
   publish-image:
     name: Publish container image
-    needs: [verify, container, package-vscode]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [github-release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.CORTEXDB_PUBLISH_GHCR_TAG == github.ref_name
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: docker/setup-qemu-action@v3
         with:
@@ -181,9 +190,10 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
             type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
@@ -214,7 +224,8 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: [publish-npm, publish-image, package-vscode]
+    needs: [verify, container, package-vscode]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -222,21 +233,42 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      # The notes come from CHANGELOG.md rather than from a list of commits: a release note that says "17
-      # commits" tells a user nothing, and the changelog is where the reasoning already is.
+      # Refuse to reuse a release (including a draft) or a mismatched checkout.
+      # A failed upload/readback must be investigated, not blindly rerun over an existing release.
+      - name: Check exact tag and release absence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_REF^{commit}")"
+          VERSION="${GITHUB_REF_NAME#v}"
+          test "$VERSION" = "$(node -p "require('./package.json').version")"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > /tmp/existing-release-tags.txt
+          if grep -Fxq "$GITHUB_REF_NAME" /tmp/existing-release-tags.txt; then
+            echo "Release already exists for $GITHUB_REF_NAME; refusing to overwrite"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            # CortexDB already has a stable release. Fail closed if it cannot be identified.
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name > /tmp/previous-stable-latest.txt
+            test -s /tmp/previous-stable-latest.txt
+          fi
+
+      # Require notes for precisely this release rather than silently using an older heading.
       - name: Extract release notes
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           awk -v ver="$VERSION" '
-            $0 ~ "^## \\[" ver "\\]" || $0 ~ "^## " ver { found=1; next }
-            found && /^## \[/ { exit }
+            index($0, "## [" ver "]") == 1 { found=1; next }
+            found && /^## / { exit }
             found { print }
           ' CHANGELOG.md > /tmp/notes.md
           if [ ! -s /tmp/notes.md ]; then
-            echo "no changelog section for $VERSION; using the top of the file"
-            sed -n '1,60p' CHANGELOG.md > /tmp/notes.md
+            echo "No changelog section for $VERSION"
+            exit 1
           fi
           cat /tmp/notes.md
 
@@ -247,17 +279,67 @@ jobs:
         with:
           name: cortexdb-npm-package
           path: release-artifacts
-      - name: Create release
-        uses: softprops/action-gh-release@v2
-        with:
-          body_path: /tmp/notes.md
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            BENCHMARK_RESULTS.md
-            BENCHMARK_RESULTS.json
-            ABLATION_RESULTS.json
-            cortexdb-editor.vsix
-            release-artifacts/*.tgz
-            release-artifacts/cortexdb-npm-sbom.cdx.json
-            release-artifacts/SHA256SUMS
+
+      - name: Verify and collect every release asset
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tarballs=(release-artifacts/*.tgz)
+          test "${#tarballs[@]}" = 1
+          test "$(basename "${tarballs[0]}")" = "cndoin-cortexdb-${GITHUB_REF_NAME#v}.tgz"
+          version="${GITHUB_REF_NAME#v}"
+          tar -xOf "${tarballs[0]}" package/package.json | jq -e --arg version "$version" '
+            .name == "@cndoin/cortexdb" and .version == $version
+          '
+          (cd release-artifacts && sha256sum --strict --check SHA256SUMS)
+          mkdir release-files
+          cp "${tarballs[0]}" release-artifacts/cortexdb-npm-sbom.cdx.json \
+            cortexdb-editor.vsix BENCHMARK_RESULTS.md BENCHMARK_RESULTS.json \
+            ABLATION_RESULTS.json release-files/
+          (
+            cd release-files
+            for asset in *; do test -s "$asset"; done
+            sha256sum -- *.tgz cortexdb-npm-sbom.cdx.json cortexdb-editor.vsix \
+              BENCHMARK_RESULTS.md BENCHMARK_RESULTS.json ABLATION_RESULTS.json > SHA256SUMS
+            sha256sum --strict --check SHA256SUMS
+          )
+
+      # gh creates a draft while uploading assets and publishes only once uploads complete.
+      # --verify-tag prohibits implicit tag creation; --latest=false protects the stable release.
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          options=()
+          title="CortexDB $GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            options+=(--prerelease --latest=false)
+            title+=" (Pre-release)"
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$title" --notes-file /tmp/notes.md \
+            "${options[@]}" release-files/*
+
+      - name: Read the published GitHub release back
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          downloaded="$(mktemp -d)"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*' --dir "$downloaded"
+          for asset in release-files/*; do
+            cmp -- "$asset" "$downloaded/$(basename "$asset")"
+          done
+          test "$(find "$downloaded" -maxdepth 1 -type f | wc -l)" = "$(find release-files -maxdepth 1 -type f | wc -l)"
+          (cd "$downloaded" && sha256sum --strict --check SHA256SUMS)
+          release_json="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease)"
+          expected_pre=false
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then expected_pre=true; fi
+          jq -e --arg tag "$GITHUB_REF_NAME" --argjson pre "$expected_pre" \
+            '.tagName == $tag and .isDraft == false and .isPrerelease == $pre' <<< "$release_json"
+          if [[ "$expected_pre" == true ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name > /tmp/actual-stable-latest.txt
+            cmp /tmp/previous-stable-latest.txt /tmp/actual-stable-latest.txt
+          fi

@@ -1,12 +1,12 @@
 # CortexDB
 
 [![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.0.0--beta.1%20(Beta)-orange)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0-beta.1)
+[![Release](https://img.shields.io/badge/release-v2.0.0--beta.2%20(Beta)-orange)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0-beta.2)
 [![Node 22+](https://img.shields.io/badge/node-22%2B-3c873a)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-8%20tools-6e56cf)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> **Beta Pre-release (`v2.0.0-beta.1` · default branch `next/cortexdb-v2`)**: This is a public **beta / test release** of CortexDB 2.0. GitHub's default branch is now `next/cortexdb-v2` (legacy V1 remains preserved on `main`). Core features across all 20 roadmap modules are implemented; unified end-to-end benchmarks, multi-model comparisons, long-duration stability soak testing, and GA release gates are still in progress.
+> **Beta Pre-release (`v2.0.0-beta.2` · default branch `next/cortexdb-v2`)**: This is a public **beta / test release** of CortexDB 2.0. GitHub's default branch is now `next/cortexdb-v2` (legacy V1 remains preserved on `main`). Core features across all 20 roadmap modules are implemented; unified end-to-end benchmarks, multi-model comparisons, long-duration stability soak testing, and GA release gates are still in progress.
 
 **A deterministic AI memory engine, powered by TC-SynPPR (Temporal-Causal Synaptic Personalized PageRank).**
 
@@ -25,17 +25,17 @@ An agent's memory is not a document store. Facts get *corrected*, vocabularies *
 
 ## Install the V2 preview
 
-Use Node.js 22 or later and Git. The unscoped npm name belongs to a different project. This preview installs from the development branch and keeps a stable path for MCP clients.
+Use Node.js 22 or later. Install the **pinned GitHub Release tarball**, rather than a changing development branch or the unrelated unscoped npm package. A local/registry dependency installation still requires network access or a populated package cache. No model API account is required by CortexDB itself. The release tarball already contains the compiled CLI; the install command disables lifecycle scripts, including optional accelerator downloads. This path depends on supported platform prebuilt binaries.
 
 ```bash
-npm install -g "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.2/cndoin-cortexdb-2.0.0-beta.2.tgz
 cortexdb install --target codex --dry-run # choose your agent
 cortexdb install --target codex
 cortexdb doctor --target codex
 cortexdb init-rules
 ```
 
-For a local SDK dependency run `npm install "git+https://github.com/cndoin/CortexDB.git#next/cortexdb-v2"` in your Node project. Import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. The scoped package is a preview name. Registry publication is pending.
+For a local SDK dependency, run `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.2/cndoin-cortexdb-2.0.0-beta.2.tgz` in your Node project. Import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. Verify downloaded files against the release SHA-256 manifest; GitHub Release is the distribution channel. For development only, clone the V2 branch and use the locked source install.
 
 `install` finds your agents by their standard config paths, backs up each file it touches as
 `<name>.<timestamp>.bak`, and prints what it changed. `init-rules` appends a fenced protocol
@@ -58,7 +58,8 @@ the second run reports `unchanged`.
 | **Qwen Code** | `~/.qwen/settings.json` or `$QWEN_HOME/settings.json` | JSON | `cortexdb install --target qwen-code` |
 | **Kiro IDE / CLI** | `~/.kiro/settings/mcp.json` (CLI V3 profile can override with `KIRO_HOME`) | JSON | `cortexdb install --target kiro` |
 | **OpenCode V2** | existing native user config | JSON | `cortexdb install --target opencode` |
-| **Hermes / any other MCP client** | you edit it | JSON | see the snippet below |
+| **Hermes** | `~/.hermes/config.yaml` | YAML (exported JSON shape is valid YAML) | `cortexdb mcp-config --target hermes --core-tools` then merge the fragment |
+| **Other MCP clients** | client-specific | client-specific | `cortexdb mcp-config --target <profile>` |
 
 Run `cortexdb install --dry-run` to see what it would do, and `cortexdb doctor` to
 check the server path, database and matching registration. Use `--project-only` for a supported workspace-local target or `--config /path/to/file` with a single target. After the selected database exists, `cortexdb doctor --target codex --probe` optionally checks read-only local tool discovery; it does not log in to Codex or invoke a model. Automating setup? Add `--json` for a versioned, path-free readiness report (`ready`, `first_use`, or `not_ready`); inspect status, not just the exit code. [Setup and verification →](docs/local-operations.md#install-in-a-single-project-or-print-a-configuration) · [Installed-package evidence →](docs/installed-agent-smoke.md)
@@ -94,7 +95,7 @@ Every client below uses the same entry, with two absolute paths substituted. The
 `dist/mcp/server.js`; the database defaults to `~/.cortexdb/memory.db` and is created on
 first use.
 
-**JSON clients** (Claude Code, Cursor, Windsurf, Cline, Roo Code, Claude Desktop, Hermes):
+**JSON clients** (Claude Code, Cursor, Windsurf, Cline, Roo Code, Claude Desktop, Gemini CLI):
 
 ```json
 {
@@ -110,6 +111,10 @@ first use.
 
 Merge that `cortexdb` key into any existing `mcpServers` object. Do not replace the object:
 the other servers in it are how the rest of your setup works.
+
+**Hermes Agent** (`~/.hermes/config.yaml`, manual export only):
+
+Run `cortexdb mcp-config --target hermes --core-tools` and merge the generated `mcp_servers.cortexdb` mapping into the existing YAML configuration. Do not replace the entire file. The native client must accept the workspace and tool permissions according to its own policy.
 
 **OpenAI Codex CLI** (`~/.codex/config.toml`):
 
