@@ -13,7 +13,7 @@
 
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, chmodSync, statSync, symlinkSync, lstatSync, copyFileSync, linkSync, accessSync, constants } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, chmodSync, statSync, symlinkSync, lstatSync, copyFileSync, linkSync, accessSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1128,7 +1128,10 @@ describe("CLI installer arguments fail closed", () => {
   it("pins inherited relative database paths in exported and installed Agent configs", () => {
     const relative = join("memory folder", "fixture 数据.db");
     const target = file("workspace/.mcp.json");
-    const expected = file("workspace/" + relative);
+    // The spawned process resolves symlinked cwd components (e.g. macOS /var).
+    mkdirSync(file("workspace"), { recursive: true });
+    const cwd = realpathSync(file("workspace"));
+    const expected = join(cwd, relative);
     const env = { CORTEXDB_PATH: relative, CORTEXDB_NAMESPACE: "invalid!ignored" };
     const args = ["--target", "claude-code", "--core-tools"];
     const exported = runCli(["mcp-config", ...args], env);
@@ -1148,7 +1151,7 @@ describe("CLI installer arguments fail closed", () => {
     assert.equal(existsSync(expected), false);
     const overridden = runCli(["mcp-config", ...args, "--db", "explicit.db"], env);
     assert.equal(overridden.status, 0, overridden.stderr);
-    assert.equal(JSON.parse(overridden.stdout).mcpServers.cortexdb.env.CORTEXDB_PATH, file("workspace/explicit.db"));
+    assert.equal(JSON.parse(overridden.stdout).mcpServers.cortexdb.env.CORTEXDB_PATH, join(cwd, "explicit.db"));
   });
 
   it("resolves Qwen Code and Kiro profile overrides, preserves siblings and leaves approvals unchanged", () => {
