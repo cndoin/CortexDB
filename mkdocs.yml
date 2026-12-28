@@ -25,6 +25,8 @@ nav:
   - Final project audit (中文): final-audit-2026-12-28.zh-CN.md
   - Inspector interaction acceptance (中文): inspector-interaction-audit-2026-12-28.zh-CN.md
   - Beta 2 release acceptance (中文): release-beta2-acceptance.zh-CN.md
+  - Beta 3 release acceptance (中文): release-beta3-acceptance.zh-CN.md
+  - Installed runtime stability probe: runtime-stability-probe.md
   - Project isolation: project-isolation.md
   - Plugin development: plugins.md
   - MCP compatibility: mcp-compatibility.md

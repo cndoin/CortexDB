@@ -5,7 +5,7 @@
 ## 一、准备工作
 
 - Windows、macOS 或 Linux 上安装 Node.js 22 及以上。
-- 安装固定 GitHub 发行包：`npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.2/cndoin-cortexdb-2.0.0-beta.2.tgz`。从源码开始则见 [Quick start](quick-start.md)。不依赖 npm 上的无作用域同名包。
+- 安装固定 GitHub 发行包：`npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz`。从源码开始则见 [Quick start](quick-start.md)。不依赖 npm 上的无作用域同名包。
 - 下面的命令在 PowerShell 和常用 POSIX shell 中都可以执行。路径包含空格时使用引号。
 - 完整安装包含 Inspector 界面、神经模型等依赖，独立 Linux 缓存安装实测依赖占用约 1.05 GiB，不代表所有平台或版本的安装大小。[实测记录](installed-agent-smoke.md)
 
@@ -34,7 +34,9 @@ cortexdb doctor --target codex --db "./memory.db" --json
 | CLI / 编辑器 | `claude-code`, `codex`, `cursor`, `gemini`, `qwen-code`, `kiro` | 自动注册；支持仅当前项目配置 |
 | 编辑器 / 工作流 | `copilot`, `continue`, `opencode` | 自动注册；支持仅当前项目的对应原生格式 |
 | 其他原生配置 | `windsurf`, `devin`, `cline`, `roo-code`, `claude-desktop` | 自动注册已存在/确认创建的配置路径，先预览 |
-| 仅导出 | `opencode-v1`, `openclaw`, `hermes`, `continue-cli`, `langchain` | 生成配置片段，按各客户端文档手工合并；不自动覆盖 |
+| 仅导出 | `opencode-v1`, `openclaw`, `hermes`, `continue-cli`, `langchain`, `deepseek-harness`（别名 `dsh`） | 生成配置片段，按各客户端文档手工合并；不自动覆盖 |
+
+Claude Code 默认读取 `~/.claude.json`，非空 `CLAUDE_CONFIG_DIR` 则使用其指定目录的 `.claude.json`（相对路径以当前工作目录解析）；非法路径拒绝回退，用户原有配置保持不变。Codex 尊重 `CODEX_HOME`，支持常见多行数组、引号包裹的项目路径；复杂或无法无歧义处理的 TOML 仍拒绝写入。两者均保持应用自身信任及工具授权。
 
 Qwen Code 读取 `~/.qwen/settings.json` 或 `QWEN_HOME` 指定的目录；项目配置位于 `.qwen/settings.json`。
 Kiro 读取 `~/.kiro/settings/mcp.json` 或项目 `.kiro/settings/mcp.json`；CLI V3 可使用合法的绝对 `KIRO_HOME` 路径。安装器对不合法的显式 Kiro 路径拒绝写入，不自动退回默认配置。两者均不会设置工具自动批准；客户端自己的信任、审批和禁用状态仍然有效。下一次启动后在客户端检查 MCP 列表。[Qwen 官方 MCP 文档](https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/) · [Kiro 官方 MCP 文档](https://kiro.dev/docs/mcp/configuration/)。
@@ -54,6 +56,22 @@ cortexdb mcp-config --target hermes --db "./memory.db"
 ```
 
 将输出合并到客户端原生配置中的正确位置，不替换整个文件。参阅 [各客户端原生路径和格式](local-operations.md#install-in-a-single-project-or-print-a-configuration)。
+
+### DeepSeek Harness（DSH）
+
+CortexDB 为 DSH 提供独立 Cordis overlay，使用 DSH 原生 MCP 客户端。**不会自动改写 DSH 的用户或 profile patch，更不会改变信任/批准策略。** 建议先使用临时数据库、紧凑核心工具：
+
+```powershell
+# PowerShell 5/7：显式使用 UTF-8 文本写入
+cortexdb mcp-config --target deepseek-harness --db "./dsh-test.db" --core-tools |
+  Set-Content -Encoding utf8 ./cortexdb.cordis.yml
+dsh web --patch "$PWD/cortexdb.cordis.yml" --dump-config
+dsh web --patch "$PWD/cortexdb.cordis.yml"
+```
+
+Linux/macOS 上可用普通重定向：`cortexdb mcp-config --target dsh --db ./dsh-test.db --core-tools > cortexdb.cordis.yml`。输出是可被 DSH YAML 加载器读取的普通 JSON 数据，不需要执行 YAML 表达式。若 Windows PowerShell 5，不要使用其默认 UTF-16 重定向；使用 `Set-Content -Encoding utf8`。
+
+在启动的 DSH 里等待出现 `mcp__cortexdb__memory_write` / `mcp__cortexdb__memory_search`，写入虚构测试事实，修正后重启并检查当前与历史值。长期启用时按 [DSH 官方记忆 MCP 指南](https://deepseek-harness.github.io/deepseek-harness/guide/mcp-memory) 合并唯一 `insert` patch，或在支持 MCP 设置的 Web/Desktop 版本中按导出的 `command`、`args`、`env`、`cwd` 注册。不应覆盖已有 patch 或同时重复挂载同名服务器。已用官方 DSH CLI 及原生 MCP 客户端 0.3.0-rc.5 和 0.4.0-rc.1（后者要求 Node ^24.22.3 或 >=26.13.1）分别验证配置组成、发现八个工具、写入修正、重启检索与历史保留（无模型调用）；并非 Desktop 界面、真实账户或模型行为验证。
 
 ## 四、诊断与实际连接是两回事
 

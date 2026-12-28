@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## [2.0.0-beta.3] - 2026-12-28 (Beta Pre-release / 测试版)
+
+A GitHub-distributed preview focused on safer native-agent setup and exact-package runtime acceptance. The previous beta and stable V1 remain available unchanged.
+
+### Agent setup / Agent 接入
+
+- Codex: recognize common native TOML configurations with quoted project paths, comments and multiline arrays; preserve unrelated settings while refusing ambiguous or malformed layouts. Read-only Doctor remains distinct from the client's own trust/approval status.
+- Claude Code: honor the selected `CLAUDE_CONFIG_DIR` profile (including a relative directory), retain unrelated settings, refuse invalid profiles rather than silently writing the default, and preserve project-only scope.
+- DeepSeek Harness: export a standalone native Cordis overlay with `cortexdb mcp-config --target deepseek-harness --core-tools` (alias `dsh`). The installer does not replace DSH's existing profile or approve tools on the user's behalf. Refer to [DSH setup](docs/agent-quickstart.zh-CN.md#deepseek-harnessdsh). DSH CLI/Web and native MCP client testing is distinct from the Desktop GUI.
+- Reject duplicate/ambiguous JSON config keys before writing or probing. Preserving existing user configuration is more important than forcing registration.
+
+### Release acceptance / 发行门禁
+
+- Test the very tarball assembled for GitHub Release: installed agent launch and diagnostics, Inspector first-use build, and a sustained synthetic REST/MCP correction, restart, authorization and backup/restore probe. See [runtime stability probe](docs/runtime-stability-probe.md) and [beta.3 acceptance](docs/release-beta3-acceptance.zh-CN.md).
+- Keep the cross-platform CI, Python, browser, dependency, dual-architecture container, VSIX and independent post-upload checksum gates. No external registry publication is enabled by default.
+
+Install with Node.js 22+:
+
+    npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz
+    cortexdb --version
+    cortexdb install --target codex --dry-run
+    cortexdb install --target codex
+    cortexdb doctor --target codex
+
+Use the correct client target and review its configuration before writing. If the client has not initialized its own profile, create it only after confirming the path. DSH uses the documented export/overlay rather than automatic registration. Node requirements of individual host clients can be higher than CortexDB's.
+
+This is not a guarantee of defect-free operation, every native GUI or real model/account behavior, production availability or long-duration load. No paid model calls are required in the synthetic release gates.
+
+
 ## [2.0.0-beta.2] - 2026-12-28 (Beta Pre-release / 测试版)
 
 A GitHub-distributed preview of the CortexDB 2.0 memory engine. This is **not a general-availability release**. Legacy V1, the previous beta tag and stable latest release are preserved.

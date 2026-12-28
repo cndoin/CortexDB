@@ -7,7 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 import { isAbsolute } from "node:path";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { findTomlTable, injectJsonServer, injectTomlServer, type ServerEntry } from "./config-writer.js";
+import { parseUniqueJson } from "../sdk/unique-json.js";
+import { tomlServerMatchesGenerated, injectJsonServer, type ServerEntry } from "./config-writer.js";
 
 const SERVER_NAME = "cortexdb";
 const READ_TOOLS = ["memory_search", "memory_context", "memory_history", "memory_verify", "memory_manage"];
@@ -21,21 +22,16 @@ const WRITE_TOOLS = ["memory_write", "memory_link", "memory_feedback", "memory_u
  */
 export function probeSupportsRegistration(content: string, format: "json" | "toml", entry: ServerEntry): boolean {
   if (format === "toml") {
-    const expected = injectTomlServer(null, SERVER_NAME, entry).content;
-    const table = findTomlTable(content, `mcp_servers.${SERVER_NAME}`);
-    if (!table) return false;
-    const clean = (source: string) => source.split(/\r?\n/).map(line => line.trim())
-      .filter(line => line && !line.startsWith("#")).join("\n");
-    // Intentionally bounded to our generated table (comments and blank lines
-    // outside assignments are fine). Customized TOML needs native host review.
-    return clean(content.split(/\r?\n/).slice(table.start, table.end).join("\n")) === clean(expected);
+    return tomlServerMatchesGenerated(content, SERVER_NAME, entry);
   }
   const expected = JSON.parse(injectJsonServer(null, SERVER_NAME, entry).content);
-  const actual = JSON.parse(content);
   type NativeConfig = {mcp?: {servers?: Record<string,unknown>}; mcpServers?: Record<string,unknown>};
   const registration = (config: NativeConfig) => entry.nativeOpenCode
     ? config.mcp?.servers?.[SERVER_NAME] : config.mcpServers?.[SERVER_NAME];
-  return isDeepStrictEqual(registration(actual), registration(expected));
+  try {
+    const actual = parseUniqueJson(content) as NativeConfig;
+    return isDeepStrictEqual(registration(actual), registration(expected));
+  } catch { return false; }
 }
 
 type ProbeResult = { ok: true; tools: number; reason: "probe_discovered" } | { ok: false; reason: string; detail: string };

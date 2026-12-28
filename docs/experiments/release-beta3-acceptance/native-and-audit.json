@@ -1,0 +1,94 @@
+{
+  "beta3-codex-native": {
+    "clientVersion": "codex-cli 0.172.0-alpha.2",
+    "configured": true,
+    "transport": "stdio",
+    "isolatedProfile": true,
+    "defaultPreserved": true,
+    "unrelatedNativeSettingsPreserved": true,
+    "secondInstallIdentical": true,
+    "scope": "native config discovery, not agent model tool execution"
+  },
+  "beta3-codex-memory": {
+    "clientVersion": "codex-cli 0.172.0-alpha.2",
+    "tools": 8,
+    "invocations": 7,
+    "clientProcesses": 2,
+    "correctionRestart": true,
+    "asOf": true,
+    "history": true,
+    "exactRetry": true,
+    "configPreserved": true,
+    "providerCalls": 0,
+    "integrity": {
+      "ok": true,
+      "schemaVersion": 4,
+      "issues": []
+    }
+  },
+  "beta3-claude-native": {
+    "version": "2.1.358 (Claude Code)",
+    "nativeUserScope": true,
+    "isolatedProfile": true,
+    "defaultPreserved": true,
+    "secondInstallIdentical": true,
+    "untrusted": "Not checked",
+    "untrustedDatabaseCreated": false,
+    "trusted": "Connected",
+    "secondProcessOtherWorkspace": "Connected",
+    "selectedDatabase": true,
+    "databaseIntegrity": true,
+    "doctorReadOnlyDiscovery": true,
+    "modelCalls": 0,
+    "nativeModelToolCalls": "not exercised by this registration fixture"
+  },
+  "beta3-claude-tool-calls": {
+    "client": "claude",
+    "version": "2.1.358 (Claude Code)",
+    "wireClient": "claude-code",
+    "protocol": "2026-07-28",
+    "handshake": "server/discover",
+    "tools": 8,
+    "databaseIntegrity": true,
+    "calls": [
+      "memory_write",
+      "memory_write",
+      "memory_link",
+      "memory_search",
+      "memory_context",
+      "memory_history",
+      "memory_feedback",
+      "memory_verify",
+      "memory_manage"
+    ]
+  },
+  "beta3-dsh-host": {
+    "nativeDSH": "0.4.0-rc.1",
+    "nativeMcpClient": "0.4.0-rc.1",
+    "configDump": true,
+    "toolDiscovery": 8,
+    "writeCorrectionRestartSearchHistory": true,
+    "modelCalls": 0,
+    "profilePreserved": true,
+    "scope": "DSH CLI config composition and native MCP client/registry, not Desktop GUI or model invocation"
+  },
+  "beta3-dsh-host-rc5": {
+    "nativeDSH": "0.3.0-rc.5",
+    "nativeMcpClient": "0.3.0-rc.5",
+    "configDump": true,
+    "toolDiscovery": 8,
+    "writeCorrectionRestartSearchHistory": true,
+    "modelCalls": 0,
+    "profilePreserved": true,
+    "scope": "DSH CLI config composition and native MCP client/registry, not Desktop GUI or model invocation"
+  },
+  "dependencyAudit": {
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "critical": 0,
+    "total": 0
+  },
+  "scope": "Integrated beta.3 source CLI build; synthetic profiles and local protocol fixtures, no external model API calls; not Desktop GUI or logged-in model accounts."
+}

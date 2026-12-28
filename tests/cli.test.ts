@@ -1061,7 +1061,7 @@ describe("CLI installer arguments fail closed", () => {
     ], {
       cwd, encoding: "utf8",
       env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData"),
-        XDG_CONFIG_HOME: join(home, ".config"), COPILOT_HOME: join(home, ".copilot"), CODEX_HOME: "", GEMINI_CLI_HOME: home, QWEN_HOME: "", KIRO_HOME: "", CLINE_DIR: join(home,".cline"), CLINE_MCP_SETTINGS_PATH: "", NO_COLOR: "1", ...envOverride },
+        XDG_CONFIG_HOME: join(home, ".config"), COPILOT_HOME: join(home, ".copilot"), CLAUDE_CONFIG_DIR: "", CODEX_HOME: "", GEMINI_CLI_HOME: home, QWEN_HOME: "", KIRO_HOME: "", CLINE_DIR: join(home,".cline"), CLINE_MCP_SETTINGS_PATH: "", NO_COLOR: "1", ...envOverride },
     });
   }
 
@@ -1153,6 +1153,20 @@ describe("CLI installer arguments fail closed", () => {
     assert.equal(existsSync(file("home/.kiro")),false);
     assert.equal(runCli(["install","--project-only"]).status,1);
     assert.equal(runCli(["install","--project-only","--target","claude-desktop"]).status,1);
+  });
+
+  it("DSH installation and doctor refuse unverified profile operations", () => {
+    const original = "# unrelated user overlay\n[]\n";
+    const patch = write("home/.dsh/cordis.patch.yml", original);
+    const env = { DSH_HOME: file("home/.dsh") };
+    for (const target of ["deepseek-harness", "dsh"]) {
+      for (const args of [["install", "--target", target, "--create"], ["doctor", "--target", target]]) {
+        const result = runCli(args, env);
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stderr, /export-only/);
+        assert.equal(readFileSync(patch, "utf8"), original);
+      }
+    }
   });
 
   it("prints native configuration fragments and installs Gemini/OpenCode in disposable profile", () => {

@@ -97,6 +97,12 @@ jobs:
           node check-stdio-sdk.mjs
           # And the CLI the package advertises must exist and answer.
           ./node_modules/.bin/cortexdb --version
+          # Verify the exact tarball that will be published, not just a separate CI build.
+          INSTALLED="$PWD/node_modules/@cndoin/cortexdb"
+          node "$GITHUB_WORKSPACE/scripts/smoke-installed-agents.mjs" "$INSTALLED"
+          node "$GITHUB_WORKSPACE/scripts/smoke-installed-doctor-json.mjs" "$INSTALLED"
+          node "$GITHUB_WORKSPACE/scripts/verify-runtime-stability.mjs" "$INSTALLED" "$RUNNER_TEMP/cortex-release-stability" "$(node -p "require('./node_modules/@cndoin/cortexdb/package.json').version")" 120
+          node "$GITHUB_WORKSPACE/scripts/smoke-installed-ui.mjs" "$INSTALLED"
       - uses: actions/upload-artifact@v4
         with:
           name: cortexdb-npm-package

@@ -120,6 +120,31 @@ function editorExtensionCandidates(extension: string, file: string): string[] {
 }
 
 
+/**
+ * Claude Code stores the user MCP registry in .claude.json under CLAUDE_CONFIG_DIR
+ * when that override is nonempty. A path may be relative to the current directory;
+ * a missing directory can be created with explicit --create --force. Never fall back to
+ * the user's default profile for an invalid override.
+ */
+function claudeCodeProfile(): Pick<AgentDefinition, "candidates" | "resolutionError"> {
+  const override = process.env.CLAUDE_CONFIG_DIR;
+  if (override === undefined || override === "") {
+    return { candidates: [join(homedir(), ".claude.json")] };
+  }
+  const requested = resolve(override);
+  const invalid = { candidates: [join(requested, ".claude.json")],
+    resolutionError: "Invalid CLAUDE_CONFIG_DIR: expected an accessible profile directory; refusing fallback" };
+  try {
+    if (!statSync(requested).isDirectory()) return invalid;
+    return { candidates: [join(realpathSync(requested), ".claude.json")] };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { candidates: [join(requested, ".claude.json")] };
+    }
+    return invalid;
+  }
+}
+
 function codexProfile(): Pick<AgentDefinition,"candidates"|"resolutionError"> {
   const override = process.env.CODEX_HOME;
   if (override === undefined || override === "") return {candidates:[join(homedir(),".codex","config.toml")]};
@@ -164,8 +189,8 @@ export function agentDefinitions(): AgentDefinition[] {
       id: "claude-code",
       label: "Claude Code",
       format: "json",
-      candidates: [join(homedir(), ".claude.json")],
-      hint: "Run `claude` once to create ~/.claude.json, or pass --create to write it now.",
+      ...claudeCodeProfile(),
+      hint: "Run `claude` once to create the selected profile .claude.json, or pass --create to write it now.",
     },
     {
       id: "codex",

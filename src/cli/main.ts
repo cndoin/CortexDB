@@ -38,7 +38,7 @@ import {
   writeAgentConfig,
   injectJsonServer,
   injectTomlServer,
-  findTomlTable,
+  tomlServerDisabled,
   type ServerEntry,
   type WriteResult,
 } from "./config-writer.js";
@@ -259,14 +259,20 @@ export function buildServerEntry(
   };
 }
 
+/** DSH consumes Cordis patch-list overlays, not a general mcpServers JSON map. */
+function isDeepSeekHarnessTarget(input: string): boolean {
+  const key = input.trim().toLowerCase();
+  return key === "deepseek-harness" || key === "dsh";
+}
+
 function mcpConfigCommand(args: ParsedArgs): void {
   validateInstallerFlags(args, ["core-tools"], ["target", "db"]);
   const raw = flagString(args.flags, "target") ?? "";
-  const target = normaliseAgentId(raw) ?? raw;
+  const target = isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? raw;
   const definition = agentDefinitions().find(agent => agent.id === target);
-  const exports = ["openclaw","hermes","langchain","continue-cli","opencode-v1"];
+  const exports = ["openclaw","hermes","langchain","continue-cli","opencode-v1","deepseek-harness"];
   if (args.positionals.length || (!definition && !exports.includes(target))) {
-    fail("usage: cortexdb mcp-config --target <agent|openclaw|hermes|langchain|continue-cli|opencode-v1> [--db <file>] [--core-tools]");
+    fail("usage: cortexdb mcp-config --target <agent|openclaw|hermes|langchain|continue-cli|opencode-v1|deepseek-harness> [--db <file>] [--core-tools]");
   }
   const server = resolveMcpServerPath();
   if (!existsSync(server.path)) fail("MCP server entry point missing; run npm run build:cli");
@@ -281,6 +287,27 @@ function mcpConfigCommand(args: ParsedArgs): void {
       ? injectTomlServer(null, SERVER_NAME, adapted).content
       : injectJsonServer(null, SERVER_NAME, adapted).content;
     process.stdout.write(config);
+    return;
+  }
+  if (target === "deepseek-harness") {
+    // Do not emit a launcher that invokes a package manager at host startup. A
+    // compiled, absolute Node entry point works even if DSH scrubs ambient PATH.
+    if (server.runner !== "node") fail("DeepSeek Harness requires the compiled MCP server; run npm run build:cli");
+    // JSON is a plain YAML 1.2 data subset. It avoids YAML tag evaluation and
+    // preserves literal spaces, unicode and Windows backslashes in paths.
+    // DSH's documented patch-list is supplied as an opt-in standalone overlay;
+    // never overwrite the profile/global patch files or change approvals.
+    line(JSON.stringify([{ insert: [{
+      id: "memory-cortexdb",
+      name: "@deepseek-ai/dsh-mcp-client",
+      config: {
+        serverName: SERVER_NAME,
+        transport: "stdio",
+        ...entry,
+        cwd: dirname(server.path),
+        expandTemplates: false,
+      },
+    }] }], null, 2));
     return;
   }
   const configs: Record<string, unknown> = {
@@ -340,6 +367,9 @@ function installCommand(args: ParsedArgs): void {
   const dryRun = args.flags.get("dry-run") === true;
   const auditPath = flagString(args.flags, "audit-log");
   if (args.flags.has("audit-log") && !auditPath?.trim()) fail("--audit-log requires a JSON Lines file path");
+  if (isDeepSeekHarnessTarget(targetSpec)) {
+    fail("DeepSeek Harness is export-only; run cortexdb mcp-config --target deepseek-harness --core-tools and use the DSH --patch overlay or Settings");
+  }
   const normalised = normaliseAgentId(targetSpec);
   if (normalised === null) {
     fail(
@@ -727,6 +757,9 @@ async function doctorCommand(args: ParsedArgs): Promise<void> {
   validateInstallerFlags(args, ["core-tools","project-only","probe","json"], ["target","db","config"]);
   if (args.positionals.length) fail("doctor accepts --target, not positional arguments");
   const raw = flagString(args.flags,"target") ?? "all";
+  if (isDeepSeekHarnessTarget(raw)) {
+    fail("DeepSeek Harness is export-only; verify the overlay with dsh web --patch <file> --dump-config and check native MCP tool discovery (no automatic profile inspection)");
+  }
   const selectedTarget = normaliseAgentId(raw);
   if (!selectedTarget) fail("unknown doctor target");
   const projectOnly = args.flags.get("project-only") === true;
@@ -804,8 +837,7 @@ async function doctorCommand(args: ParsedArgs): Promise<void> {
         const content = readFileSync(agent.configPath,"utf8");
         let disabled = false;
         if (agent.definition.format === "toml") {
-          const section = findTomlTable(content,`mcp_servers.${SERVER_NAME}`);
-          if (section) disabled = /^\s*enabled\s*=\s*false\s*(?:#.*)?$/m.test(content.split(/\r?\n/).slice(section.start,section.end).join("\n"));
+          disabled = tomlServerDisabled(content, SERVER_NAME);
         } else {
           const config = JSON.parse(content);
           const stored = agent.definition.nativeOpenCode ? config.mcp?.servers?.[SERVER_NAME] : config.mcpServers?.[SERVER_NAME];
@@ -1843,7 +1875,7 @@ function helpCommand(): void {
   line(`  hooks             Preview project hooks --agent codex|claude --db <file> [--guard] [--remove] [--apply]`);
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);
   line(`  hook-guard        Check project rules before supported Agent shell actions`);
-  line(`  mcp-config        Print a native agent configuration (JSON or Codex TOML) without writing`);
+  line(`  mcp-config        Print a native agent configuration (JSON, Codex TOML or DSH overlay) without writing`);
   line(`  project-token     List, issue, rotate or revoke credentials (--dir, --tenant, --project, --role or --actor)`);
   line(`  project-init      Create private project credentials (--dir, --tenant, --project, --require-review, --systemd)`);
   line(`  mcp-proxy         Use a shared CortexDB from a stdio client without opening SQLite`);

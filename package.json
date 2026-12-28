@@ -1,6 +1,6 @@
 {
   "name": "@cndoin/cortexdb",
-  "version": "2.0.0-beta.2",
+  "version": "2.0.0-beta.3",
   "engines": {
     "node": ">=22"
   },
@@ -49,6 +49,7 @@
     "postcss": "^8.5.6",
     "react": "19.1.0",
     "react-dom": "19.1.0",
+    "smol-toml": "1.9.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3"
   },

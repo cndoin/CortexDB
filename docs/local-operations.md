@@ -367,7 +367,7 @@ the configuration after moving Node or CortexDB.
 current launcher and database, and settings requiring review. It does not launch
 external Agents or bypass their approvals. An existing config alone is not a verified
 connection. Gemini/OpenCode support in this change is schema/fixture-tested;
-live native clients must be verified separately. For real Codex CLI config discovery in a disposable profile, run `node scripts/check-native-codex-registration.mjs /path/to/codex` after building. It verifies the alternate CODEX_HOME and preserves a separate default config sentinel. No cloud model login is required. For a local stdio protocol check of the exact generated launch commands, run `npm run build:cli` then `node scripts/check-agent-configs.mjs`: it exercises 19 native/export shapes through the MCP SDK with isolated database files, without requiring a model account.
+live native clients must be verified separately. For real Codex CLI config discovery in a disposable profile, run `node scripts/check-native-codex-registration.mjs /path/to/codex` after building. It verifies the alternate CODEX_HOME and preserves a separate default config sentinel. No cloud model login is required. For a local stdio protocol check of the exact generated launch commands, run `npm run build:cli` then `node scripts/check-agent-configs.mjs`: it exercises 20 native/export shapes through the MCP SDK with isolated database files, without requiring a model account.
 
 [Gemini MCP](https://geminicli.com/docs/tools/mcp-server/) ·
 [Gemini configuration](https://geminicli.com/docs/reference/configuration/) ·
@@ -376,13 +376,15 @@ live native clients must be verified separately. For real Codex CLI config disco
 [Cursor MCP](https://cursor.com/guides/coding-agent-mcp) ·
 [Copilot CLI MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
 
-## Use CortexDB in Continue, OpenClaw, Hermes or LangChain
+## Use CortexDB in Continue, OpenClaw, Hermes, DeepSeek Harness or LangChain
 
 From a Continue workspace, run `cortexdb install --target continue --create --db ./memory.db`. The installer writes only CortexDB’s dedicated workspace file. [Continue MCP setup](https://docs.continue.dev/customize/deep-dives/mcp)
 
 For direct Python retrieval and LangGraph review nodes see the [Python SDK](https://github.com/cndoin/CortexDB/blob/next/cortexdb-v2/sdk/python/README.md).
 
 For the other clients, run `cortexdb mcp-config --target <client> --db ./memory.db`. The output includes the absolute MCP entry point and database path for this machine. For Continue CLI, use `--target continue-cli` and append the named entries from the generated `mcpServers` array to your assistant configuration. The `continue` target emits a workspace JSON map for the editor. For OpenClaw, merge the generated server entry into `mcp.servers`. For Hermes, merge it into the `mcp_servers` mapping in the selected profile’s `config.yaml`. For LangChain or LangGraph, load the JSON object and pass it to the MCP client constructor. The command only prints configuration. [OpenClaw MCP](https://docs.openclaw.ai/tools/mcp) · [Hermes MCP](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/mcp.md) · [LangChain MCP adapter](https://github.com/langchain-ai/langchain-mcp-adapters)
+
+DeepSeek Harness is export-only: `cortexdb mcp-config --target deepseek-harness --db ./memory.db --core-tools > cortexdb.cordis.yml` emits a standalone Cordis patch-list overlay using the documented `@deepseek-ai/dsh-mcp-client` plugin. Preview with `dsh web --patch ./cortexdb.cordis.yml --dump-config` then launch with `dsh web --patch ./cortexdb.cordis.yml`. On Windows PowerShell 5 use an explicit UTF-8 text writer, not its default UTF-16 redirection. Merge one `insert` patch into the appropriate existing profile only after review; do not add a duplicate `serverName` or overwrite other plugins. `install` and `doctor` reject this export-only target rather than infer a host config path. [DSH memory MCP guide](https://deepseek-harness.github.io/deepseek-harness/guide/mcp-memory). The keyless optional check `node scripts/check-native-dsh-registration.mjs /absolute/path/to/@deepseek-ai/dsh/lib/bin.js` exercises actual DSH CLI config composition and the published native client/registry, not Desktop GUI or model calls.
 
 ## Audit Agent configuration installs
 

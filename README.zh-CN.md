@@ -1,6 +1,6 @@
 # CortexDB
 
-> **测试版说明（Beta Pre-release · `v2.0.0-beta.2` · 当前默认分支 `next/cortexdb-v2`）**：当前为 CortexDB 2.0 **公开测试版（Beta）**。GitHub 默认分支已切换为 `next/cortexdb-v2`（旧版 V1 保留在 `main` 分支）。20 个规划模块的核心功能已基本实现，统一公开集端到端评测、多语言新模型横评、长时稳定性压测与正式版（GA）验收仍在进行中。
+> **测试版说明（Beta Pre-release · `v2.0.0-beta.3` · 当前默认分支 `next/cortexdb-v2`）**：当前为 CortexDB 2.0 **公开测试版（Beta）**。GitHub 默认分支已切换为 `next/cortexdb-v2`（旧版 V1 保留在 `main` 分支）。20 个规划模块的核心功能已基本实现，统一公开集端到端评测、多语言新模型横评、长时稳定性压测与正式版（GA）验收仍在进行中。
 
 **面向 AI Agent 的本地优先、跨智能体共享、时间感知、可验证的开源记忆引擎。**
 
@@ -10,7 +10,7 @@ CortexDB 用 SQLite + MCP 给 AI Agent 提供长期记忆：事实有有效期�
 使用 Node.js 22 及以上版本。优先安装 GitHub Release 的固定版本安装包，而不是不断变化的开发分支或 npm 上的无作用域同名项目；命令名仍为 `cortexdb`。首次安装需要能访问依赖 registry 或已有依赖缓存。CortexDB 自身无需模型 API 账号。发行包已包含编译后的 CLI；下方安装方式关闭生命周期脚本（包括可选加速器下载），使用受支持平台的预编译依赖。
 
 ```bash
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.2/cndoin-cortexdb-2.0.0-beta.2.tgz
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz
 cortexdb install     # 写入 Agent 配置
 cortexdb mcp         # 启动 MCP 服务器（stdio）
 ```
@@ -130,13 +130,13 @@ const check = await cortex.verify("reorder the imports in main.ts");
 需要 Node.js **22 或更新版本**。
 
 ```bash
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.2/cndoin-cortexdb-2.0.0-beta.2.tgz
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz
 cortexdb install --target codex --dry-run # 先预览，换成实际使用的 Agent
 cortexdb install --target codex           # 确认配置位置后安装
 cortexdb doctor --target codex            # 检查实际注册是否一致
 ```
 
-支持 Claude Code、Codex CLI、Cursor、Windsurf、Cline/Roo Code、Claude Desktop、Copilot CLI、Gemini CLI、OpenCode V2 等原生配置格式；部分目标支持 `--project-only`（只修改当前工作区）及单目标自定义 `--config`。旧 OpenCode V1、Hermes、OpenClaw 等仅导出配置，不自动覆盖。Hermes 用 `cortexdb mcp-config --target hermes --core-tools` 输出片段，按原生 YAML 配置合并 `mcp_servers`，不要替换整个文件。
+支持 Claude Code、Codex CLI、Cursor、Windsurf、Cline/Roo Code、Claude Desktop、Copilot CLI、Gemini CLI、OpenCode V2 等原生配置格式；部分目标支持 `--project-only`（只修改当前工作区）及单目标自定义 `--config`。旧 OpenCode V1、Hermes、OpenClaw 等仅导出配置，不自动覆盖。Hermes 用 `cortexdb mcp-config --target hermes --core-tools` 输出片段，按原生 YAML 配置合并 `mcp_servers`，不要替换整个文件。 DeepSeek Harness（DSH）支持独立 Cordis overlay 导出，`cortexdb mcp-config --target dsh --core-tools`；按 [DSH 安装说明](docs/agent-quickstart.zh-CN.md#deepseek-harnessdsh) 启动，不改用户已有 patch。Codex 支持常见多行数组与带引号路径的 TOML 配置；Claude Code 尊重 `CLAUDE_CONFIG_DIR`。
 每个目标都会先读取现有配置再合并，遇到无法解析的配置会**拒绝覆盖**而不是破坏它。数据库已存在后，可用 `cortexdb doctor --target codex --probe` 进行限时、只读的本地 MCP 工具发现，不登录 Agent、不调用模型。给其他 Agent 自动接入时可加 `--json` 获取版本化、无配置路径的状态报告（`ready`／`first_use`／`not_ready`），不应只看退出码判断是否就绪。详见[中文 Agent 快速接入指南](docs/agent-quickstart.zh-CN.md)・[安装与适配](docs/local-operations.md#install-in-a-single-project-or-print-a-configuration)和[安装包实测记录](docs/installed-agent-smoke.md)。
 
 ### 跨 Agent 共享一份记忆
@@ -152,7 +152,7 @@ CORTEXDB_HTTP_PORT=7777 CORTEXDB_HTTP_TOKEN=your-secret cortexdb mcp
 ### 嵌入到代码里
 
 ```ts
-// npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.2/cndoin-cortexdb-2.0.0-beta.2.tgz
+// npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz
 import { CortexClient, ToolError } from "@cndoin/cortexdb";
 
 const cortex = new CortexClient({ url: "http://127.0.0.1:7777/mcp", token: "your-secret" });

@@ -1,0 +1,578 @@
+{
+  "scope": "Independent Python tomllib oracle on integrated source, synthetic TOML fixtures only.",
+  "total": 72,
+  "validAccepted": 34,
+  "validSafelyRefused": 7,
+  "invalidRefused": 31,
+  "acceptedInvalid": 0,
+  "cases": [
+    {
+      "name": "bareParent",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "quotedParent",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "whitespaceParent",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "quotedCommentBracket",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "quotedEscapedQuote",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "quotedLongEscapeUnrelated",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "escapedBackslash",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "mixedCRLF",
+      "accepted": false,
+      "originValid": true,
+      "error": "Error: refusing to write invalid TOML: mixed newline styles require manual review"
+    },
+    {
+      "name": "envBeforeParent",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": false,
+      "disabled": false
+    },
+    {
+      "name": "childBeforeParent",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": false,
+      "disabled": false
+    },
+    {
+      "name": "rootSiblingDotted",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "parentSiblingDotted",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "inlineSibling",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "arrayOfTablesSiblings",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "tableAfterDottedEnv",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": false,
+      "disabled": false
+    },
+    {
+      "name": "multilineValueComments",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "unownedArrayInlineNested",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "unownedMultilineNested",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "unownedMultilineString",
+      "accepted": false,
+      "originValid": true,
+      "error": "Error: refusing to write invalid TOML: line 1: unsupported or malformed key/value pair"
+    },
+    {
+      "name": "singleLineMultilineString",
+      "accepted": false,
+      "originValid": true,
+      "error": "Error: refusing to write invalid TOML: line 1: unsupported or malformed key/value pair"
+    },
+    {
+      "name": "quoteInLiteralKey",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "tabsInQuotedValues",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "emptyKey",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "longEscapeAlias",
+      "accepted": false,
+      "originValid": true,
+      "error": "Error: TOML table naming requires manual review before installing"
+    },
+    {
+      "name": "shortEscapeAlias",
+      "accepted": false,
+      "originValid": true,
+      "error": "Error: TOML table naming requires manual review before installing"
+    },
+    {
+      "name": "subtableDottedCollision",
+      "accepted": false,
+      "originValid": true,
+      "error": "Error: TOML inline or dotted MCP settings require manual review before installing"
+    },
+    {
+      "name": "rawMalformedString",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key"
+    },
+    {
+      "name": "badControlInComment",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: invalid control character"
+    },
+    {
+      "name": "arrayBeforeTable",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 2: malformed TOML or unsafe key"
+    },
+    {
+      "name": "duplicateInlineTable",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key"
+    },
+    {
+      "name": "duplicateUnknown",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 3: malformed TOML or unsafe key"
+    },
+    {
+      "name": "duplicateTop",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 2: malformed TOML or unsafe key"
+    },
+    {
+      "name": "dottedTableGlobal",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 2: malformed TOML or unsafe key"
+    },
+    {
+      "name": "scalarToTableGlobal",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 2: malformed TOML or unsafe key"
+    },
+    {
+      "name": "duplicateArrayOfTablesAllowed",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "duplicateTableInvalid",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 3: malformed TOML or unsafe key"
+    },
+    {
+      "name": "duplicateKeyWithinArrayTable",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 3: malformed TOML or unsafe key"
+    },
+    {
+      "name": "conflictingEnabled",
+      "accepted": false,
+      "originValid": false,
+      "error": "Error: refusing to write invalid TOML: line 5: malformed TOML or unsafe key"
+    },
+    {
+      "name": "escapedFalseEnable",
+      "accepted": false,
+      "originValid": true,
+      "error": "Error: refusing to write invalid TOML: line 4: unsupported or malformed key/value pair"
+    },
+    {
+      "name": "quotedFalseEnable",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": false,
+      "disabled": true
+    },
+    {
+      "name": "envDisabledOnly",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": false,
+      "disabled": false
+    },
+    {
+      "name": "emptyOriginal",
+      "accepted": true,
+      "originValid": true,
+      "outputValid": true,
+      "preserved": true,
+      "validator": true,
+      "probe": true,
+      "disabled": false
+    },
+    {
+      "name": "validChildrenThenParent",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "validDottedSibling",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "validNestedArray",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "validArrayDotted",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "validInlineDotted",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "validInlineNested",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "invalidInlineNestedConflict",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidInlineScalarConflict",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidDottedScalarConflict",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 2: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidTableScalar",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 3: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidImplicitArray",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 3: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidArrayTableHeader",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 3: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidTableToArray",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 3: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidStaticArrayToTable",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 2: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidTableReopen",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 4: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidDate",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidDate2",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: unsupported or malformed key/value pair",
+      "status": "ok"
+    },
+    {
+      "name": "invalidOffset",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidUnicode",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "validControlEscapes",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "arrayHeaderWithSpace",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "arrayHeaderSpacedBracket",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "validDottedEmpty",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "invalidEscapedAliasGlobal",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 3: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidEscapedAliasDot",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 3: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "validNestedInlineArray",
+      "valid": true,
+      "accepted": true,
+      "outputValid": true,
+      "doctor": true,
+      "status": "ok"
+    },
+    {
+      "name": "invalidNestedInlineArrayDup",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidScalarWithNbsp",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidHeaderWithNbsp",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: line 1: malformed TOML or unsafe key",
+      "status": "ok"
+    },
+    {
+      "name": "invalidCommentControl",
+      "valid": false,
+      "accepted": false,
+      "error": "Error: refusing to write invalid TOML: invalid control character",
+      "status": "ok"
+    }
+  ]
+}

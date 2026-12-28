@@ -39,6 +39,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { parse as parseToml } from "smol-toml";
+import { parseUniqueJson } from "../sdk/unique-json.js";
 
 export interface ServerEntry {
   /** Command the agent should run. */
@@ -165,17 +167,16 @@ export function injectJsonServer(
 
   if (original !== null && original.trim().length > 0) {
     try {
-      parsed = JSON.parse(original) as Record<string, unknown>;
-    } catch (error) {
+      parsed = parseUniqueJson(original) as Record<string, unknown>;
+    } catch {
       // REFUSE rather than overwrite. A config we cannot parse may hold the user's entire
       // agent history, and "reformat it for them" is how that gets deleted.
-      const detail = error instanceof Error ? error.message : String(error);
       const hint = hasComments
         ? " The file contains // comments; JSON does not allow them, so remove the comments or edit the file by hand."
         : "";
 
       throw new Error(
-        `existing file is not valid JSON (${detail}); refusing to overwrite it.${hint}`
+        `existing file is not valid JSON or contains ambiguous duplicate keys; refusing to overwrite it.${hint}`
       );
     }
 
@@ -307,52 +308,210 @@ export function injectJsonServer(
 
 // ---------------------------------------------------------------------------- TOML
 
+/** Find comment start without mistaking hashes inside quoted keys/values. */
+function tomlUnquotedOffset(line: string, sought: string): number {
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (quote === '"' && char === "\\") { i++; continue; }
+    if (quote && char === quote) quote = "";
+    else if (!quote && (char === '"' || char === "'")) quote = char;
+    else if (!quote && char === sought) return i;
+  }
+  return line.length;
+}
+
+/** A canonical path distinguishes a literal dotted key from multiple path segments. */
+function tomlKeyPath(source: string): { name: string; escaped: boolean } | null {
+  let at = 0;
+  const keys: string[] = [];
+  let escaped = false;
+  const skip = () => { while (at < source.length && /[ \t]/.test(source[at])) at++; };
+  do {
+    skip();
+    const start = at;
+    let key: string;
+    if (source[at] === '"' || source[at] === "'") {
+      const quote = source[at++];
+      while (at < source.length && source[at] !== quote) {
+        if (quote === '"' && source[at] === "\\") { escaped = true; at++; }
+        at++;
+      }
+      if (source[at++] !== quote) return null;
+      const raw = source.slice(start, at);
+      if (!validateTomlValue(raw)) return null;
+      // Decode the quoted key with the same spec parser used for whole-document
+      // validation. In particular, \uXXXX and \UXXXXXXXX must not be conflated.
+      try {
+        const parsed = parseToml(`${raw} = true`, TOML_PARSE_OPTIONS);
+        const names = Object.keys(parsed);
+        if (names.length !== 1) return null;
+        key = names[0];
+      } catch { return null; }
+    } else {
+      const match = /^[A-Za-z0-9_-]+/.exec(source.slice(at));
+      if (!match) return null;
+      key = match[0];
+      at += key.length;
+    }
+    keys.push(key.replace(/%/g, "%25").replace(/\./g, "%2E"));
+    skip();
+    if (at === source.length) return { name: keys.join("."), escaped };
+    if (source[at++] !== ".") return null;
+  } while (at < source.length);
+  return null;
+}
+
+type TomlStatement = {
+  kind: "table" | "assignment";
+  name: string;
+  escaped: boolean;
+  start: number;
+  end: number;
+  arrayTable?: boolean;
+  value?: string;
+};
+
 /**
- * Find the extent of `[mcp_servers.<name>]` and any nested tables under it.
- *
- * Returns null when the table is absent. The end is the first line that starts a table which
- * is not a child of ours -- that is what makes the splice safe: we replace exactly the lines
- * the table owns and leave every other line, including comments between tables, untouched.
+ * Bounded statement scanner. Trust section keys often contain quoted absolute paths,
+ * including dots, spaces, brackets and escaped Windows separators. Array values can
+ * span several lines with comments. Neither may be confused with a new table header.
+ * Multiline strings and inline tables crossing lines remain explicitly unsupported.
  */
-export function findTomlTable(
-  source: string,
-  tablePath: string
-): { start: number; end: number } | null {
-  const lines = source.split(/\r?\n/);
-
-  // A table is ended by any other `[...]` header that is not nested under ours.
-  const headerPattern = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/;
-
-  let start = -1;
-
+function scanTomlStatements(lines: string[]): { statements: TomlStatement[]; problem?: string } {
+  const statements: TomlStatement[] = [];
+  function problem(index: number, message: string) {
+    // Never include original configuration values in a diagnostic.
+    return { statements: [], problem: `line ${index + 1}: ${message}` };
+  }
+  function clean(line: string) { return line.slice(0, tomlUnquotedOffset(line, "#")).trim(); }
+  function balance(value: string, stack: string[]): { continuation: boolean; bad: boolean } {
+    let quote = "";
+    for (let at = 0; at < value.length; at++) {
+      const char = value[at];
+      if (quote) {
+        if (quote === '"' && char === "\\") { at++; continue; }
+        if (char === quote) quote = "";
+        continue;
+      }
+      if (char === '"' || char === "'") {
+        if (value.slice(at, at + 3) === char.repeat(3)) return { continuation: false, bad: true };
+        quote = char;
+      } else if (char === "[" || char === "{") stack.push(char);
+      else if (char === "]" || char === "}") {
+        if (stack.pop() !== (char === "]" ? "[" : "{")) return { continuation: false, bad: true };
+      }
+    }
+    return { continuation: stack.length !== 0, bad: !!quote || stack.includes("{") };
+  }
   for (let i = 0; i < lines.length; i++) {
-    const match = headerPattern.exec(lines[i]);
-    if (!match) continue;
-
-    const header = match[1].replace(/\s+/g, "");
-
-    if (header === tablePath) {
-      start = i;
+    const trimmed = clean(lines[i]);
+    if (!trimmed) continue;
+    if (trimmed.startsWith("[")) {
+      const arrayTable = trimmed.startsWith("[[");
+      const width = arrayTable ? 2 : 1;
+      const close = arrayTable ? "]]" : "]";
+      const key = trimmed.endsWith(close) ? tomlKeyPath(trimmed.slice(width, -width).trim()) : null;
+      if (!key) return problem(i, "malformed table header");
+      statements.push({ kind: "table", ...key, start: i, end: i + 1, arrayTable });
       continue;
     }
+    const equals = tomlUnquotedOffset(trimmed, "=");
+    const key = equals < trimmed.length ? tomlKeyPath(trimmed.slice(0, equals).trim()) : null;
+    // Escaped assignment keys remain unsupported: they may alias a reserved MCP setting.
+    if (!key || key.escaped) return problem(i, "unsupported or malformed key/value pair");
+    const start = i;
+    const chunks = [trimmed.slice(equals + 1).trimStart()];
+    const stack: string[] = [];
+    let state = balance(chunks[0], stack);
+    while (!state.bad && state.continuation && chunks[0].startsWith("[") && i + 1 < lines.length) {
+      // A fresh bracket-looking line is array content until its delimiter is closed.
+      const chunk = clean(lines[++i]);
+      chunks.push(chunk);
+      state = balance(chunk, stack);
+    }
+    const value = chunks.join(" ");
+    if (state.bad || state.continuation || !validateTomlValue(value)) {
+      return problem(start, "unsupported or malformed key/value pair");
+    }
+    statements.push({ kind: "assignment", ...key, start, end: i + 1, value });
+  }
+  return { statements };
+}
 
-    if (start !== -1) {
-      // Any later table at all ends ours, including a subtable like
-      // [mcp_servers.cortexdb.env] -- but a subtable should be part of the block we replace,
-      // so keep going while it is prefixed by ours.
-      if (header.startsWith(`${tablePath}.`)) continue;
-      return { start, end: i };
+/** Find the extent of a table and contiguous child tables, not fake headers in arrays. */
+export function findTomlTable(source: string, tablePath: string): { start: number; end: number } | null {
+  const lines = source.split(/\r?\n/);
+  const scan = scanTomlStatements(lines);
+  if (scan.problem) return null;
+  const path = tomlKeyPath(tablePath)?.name;
+  if (path === undefined) return null;
+  let start = -1;
+  for (const statement of scan.statements) {
+    if (statement.kind !== "table") continue;
+    if (statement.name === path) {
+      if (statement.arrayTable || statement.escaped || start !== -1) return null;
+      start = statement.start;
+    } else if (start !== -1 && !statement.name.startsWith(`${path}.`)) {
+      return { start, end: statement.start };
     }
   }
-
   if (start === -1) return null;
-
-  // Ran to the end of the file: the table owns everything after its header.
   let end = lines.length;
-  // Do not swallow trailing blank lines, which belong to the file's final layout.
   while (end > start + 1 && lines[end - 1].trim() === "") end--;
-
   return { start, end };
+}
+
+/** Disabled is a property of the server table only, not a nested env variable. */
+export function tomlServerDisabled(source: string, serverName: string): boolean {
+  const parent = `mcp_servers.${serverName}`;
+  const scan = scanTomlStatements(source.split(/\r?\n/));
+  if (scan.problem) return false;
+  let section = "";
+  for (const statement of scan.statements) {
+    if (statement.kind === "table") section = statement.name;
+    else if (section === parent && statement.name === "enabled" && statement.value === "false") return true;
+  }
+  return false;
+}
+
+/** The read-only probe launches generated settings, never stored client commands/env.
+ * Accept quoted table headers, comments and non-adjacent env sections, but decline
+ * custom fields or nested tables; those still require the native client to test. */
+export function tomlServerMatchesGenerated(source: string, serverName: string, entry: ServerEntry): boolean {
+  const parent = `mcp_servers.${serverName}`;
+  function ownStatements(content: string): string[] | null {
+    const scan = scanTomlStatements(content.split(/\r?\n/));
+    if (scan.problem) return null;
+    let section = "";
+    const result: string[] = [];
+    const seenTables = new Set<string>();
+    const seenKeys = new Set<string>();
+    for (const statement of scan.statements) {
+      if (statement.kind === "table") {
+        section = statement.name;
+        if (section !== parent && !section.startsWith(`${parent}.`)) continue;
+        if (statement.escaped || statement.arrayTable || seenTables.has(section)) return null;
+        if (section !== parent && section !== `${parent}.env`) return null;
+        seenTables.add(section);
+        result.push(`[${section}]`);
+      } else if (section === parent || section.startsWith(`${parent}.`)) {
+        const full = `${section}.${statement.name}`;
+        if (seenKeys.has(full)) return null;
+        seenKeys.add(full);
+        result.push(`${full}=${statement.value}`);
+      }
+    }
+    return result.sort();
+  }
+  // Validate the entire document's target layout (including aliases/dotted settings)
+  // before a structural comparison. This does not read files or invoke any command.
+  try {
+    if (injectTomlServer(source, serverName, entry).changed) return false;
+  } catch { return false; }
+  const actual = ownStatements(source);
+  const expected = ownStatements(injectTomlServer(null, serverName, entry).content);
+  return actual !== null && expected !== null && JSON.stringify(actual) === JSON.stringify(expected);
 }
 
 /** Render the TOML block for our server. */
@@ -390,43 +549,37 @@ export function injectTomlServer(
 ): { content: string; changed: boolean; notes: string[] } {
   const notes: string[] = [];
   const source = original ?? "";
-  // This is intentionally a bounded textual editor, not a TOML parser. Never reinterpret
-  // multiline strings as table headers, or split an inline/dotted definition into a table.
-  // Unsupported layouts fail before the original bytes are backed up or written.
-  if (/"""|'''/.test(source)) {
-    throw new Error("TOML multiline strings require manual review before installing");
-  }
+  const originalCheck = validateTomlSnippet(source);
+  if (!originalCheck.ok) throw new Error(`refusing to write invalid TOML: ${originalCheck.problem}`);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const lines = source.split(/\r?\n/);
   if (lines.at(-1) === "") lines.pop();
   const parentPath = `mcp_servers.${serverName}`;
   const envPath = `${parentPath}.env`;
 
-  // Accept simple quoted keys as well as bare keys, but not escaped/dotted quoted names.
-  // An unfamiliar key may refer to our table, so refuse instead of appending a duplicate.
-  const keyPattern = /^(?:[A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')$/;
-  function normalisePath(path: string): string | null {
-    const keys = path.split(".").map((key) => key.trim());
-    return keys.every((key) => keyPattern.test(key))
-      ? keys.map((key) => key.replace(/^["']|["']$/g, "")).join(".")
-      : null;
+  function statements() {
+    const scan = scanTomlStatements(lines);
+    if (scan.problem) throw new Error(`refusing to write invalid TOML: ${scan.problem}`);
+    return scan.statements;
   }
   function tables() {
     const result: { name: string; start: number; end: number }[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const match = /^\s*(\[\[?)\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(lines[i]);
-      if (!match) continue;
-      const name = normalisePath(match[2]);
-      if (name === null) {
-        // Escape sequences can hide a reserved path (e.g. "mcp\\u005fservers").
-        // Do not infer a non-MCP table from an unrecognized spelling.
+    for (const statement of statements()) {
+      if (statement.kind !== "table") continue;
+      const { name, start, escaped, arrayTable } = statement;
+      if (escaped && (name === "mcp_servers" || name.startsWith("mcp_servers."))) {
         throw new Error("TOML table naming requires manual review before installing");
       }
-      if (result.length) result[result.length - 1].end = i;
-      if (match[1] === "[[" && (name === parentPath || name === envPath)) {
+      if (arrayTable && (name === "mcp_servers" || name === parentPath || name.startsWith(`${parentPath}.`))) {
         throw new Error("TOML arrays of MCP tables require manual review before installing");
       }
-      result.push({ name: name ?? "", start: i, end: lines.length });
+      // A table under a managed scalar/env key collides with a new assignment.
+      if (["command", "args", "env", "url", "bearer_token_env_var", "http_headers", "env_http_headers"]
+        .some(key => (name === `${parentPath}.${key}` && name !== envPath) || name.startsWith(`${parentPath}.${key}.`))) {
+        throw new Error("TOML nested MCP settings require manual review before installing");
+      }
+      if (result.length) result[result.length - 1].end = start;
+      result.push({ name, start, end: lines.length });
     }
     return result;
   }
@@ -437,23 +590,24 @@ export function injectTomlServer(
     }
   }
 
-  // A dotted assignment or inline table could define our table without a header.
-  // Bare command/args in the parent and single-key env assignments are the supported form.
+  // Dotted or inline settings may define the target without a header. Do not reinterpret.
   let section = "";
-  for (let i = 0; i < lines.length; i++) {
-    const header = sections.find((item) => item.start === i);
-    if (header) { section = header.name; continue; }
-    const assignment = /^\s*([^=]+?)\s*=/.exec(lines[i]);
-    if (!assignment || lines[i].trimStart().startsWith("#")) continue;
-    const name = normalisePath(assignment[1]);
+  for (const statement of statements()) {
+    if (statement.kind === "table") { section = statement.name; continue; }
+    const name = statement.name;
     const full = section ? `${section}.${name}` : name;
     if ((section === "" || section === "mcp_servers") &&
-        (full === parentPath || full?.startsWith(`${parentPath}.`) || full === "mcp_servers")) {
+        (full === parentPath || full.startsWith(`${parentPath}.`) || full === "mcp_servers")) {
       throw new Error("TOML inline or dotted MCP settings require manual review before installing");
     }
-    if (section === parentPath && ["url","bearer_token_env_var","http_headers","env_http_headers"].includes(name ?? "")) throw new Error("existing TOML server is not a local stdio configuration; review manually");
-    if (section === parentPath && (name === "env" || name?.startsWith("env.") || name?.startsWith("command.") || name?.startsWith("args."))) {
+    if (section === parentPath && ["url", "bearer_token_env_var", "http_headers", "env_http_headers"].includes(name)) {
+      throw new Error("existing TOML server is not a local stdio configuration; review manually");
+    }
+    if (section === parentPath && (name === "env" || name.startsWith("env.") || name.startsWith("command.") || name.startsWith("args."))) {
       throw new Error("TOML inline or dotted MCP settings require manual review before installing");
+    }
+    if (section === envPath && Object.keys(entry.env ?? {}).some(key => name.startsWith(`${key}.`))) {
+      throw new Error("TOML dotted MCP environment settings require manual review before installing");
     }
   }
 
@@ -468,32 +622,31 @@ export function injectTomlServer(
     const { start, end } = matches[0];
     const remaining = new Map(Object.entries(desired));
     const seen = new Set<string>();
-    // Preserve comments after our assignments, including a hash inside quoted strings.
-    const commentOffset = (line: string): number => {
-      let quote = "";
-      for (let i = 0; i < line.length; i++) {
-        const char = line[i];
-        if (quote === '"' && char === "\\") { i++; continue; }
-        if (quote && char === quote) quote = "";
-        else if (!quote && (char === '"' || char === "'")) quote = char;
-        else if (!quote && char === "#") return i;
-      }
-      return line.length;
-    };
-    for (let i = start + 1; i < end; i++) {
-      const match = /^(\s*)([A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')\s*=/.exec(lines[i]);
-      const key = match ? normalisePath(match[2]) : null;
-      if (!match || !key || !Object.hasOwn(desired, key)) continue;
+    // Replace only complete managed statements. For a multiline args array, keep
+    // its comments as standalone lines and retain the final inline comment.
+    const assignments = statements().filter(statement => statement.kind === "assignment" &&
+      statement.start > start && statement.start < end && Object.hasOwn(desired, statement.name));
+    let delta = 0;
+    for (const statement of assignments) {
+      const key = statement.name;
       if (seen.has(key)) throw new Error("Duplicate TOML MCP settings require manual review before installing");
       seen.add(key);
-      const offset = commentOffset(lines[i]);
-      const suffix = lines[i].slice(offset);
-      const replacement = `${match[1]}${key} = ${desired[key]}${suffix ? " " + suffix : ""}`;
-      lines[i] = replacement;
+      const first = statement.start + delta;
+      const last = statement.end + delta - 1;
+      const indent = /^\s*/.exec(lines[first])![0];
+      const earlierComments = lines.slice(first, last).flatMap(line => {
+        const offset = tomlUnquotedOffset(line, "#");
+        return offset < line.length ? [indent + line.slice(offset)] : [];
+      });
+      const offset = tomlUnquotedOffset(lines[last], "#");
+      const suffix = lines[last].slice(offset);
+      const replacement = `${indent}${key} = ${desired[key]}${suffix ? " " + suffix : ""}`;
+      lines.splice(first, last - first + 1, ...earlierComments, replacement);
+      delta += earlierComments.length + 1 - (last - first + 1);
       remaining.delete(key);
     }
     // New keys precede trailing comments/blanks that commonly introduce the next table.
-    let insertion = end;
+    let insertion = end + delta;
     while (insertion > start + 1 &&
       (lines[insertion - 1].trim() === "" || lines[insertion - 1].trimStart().startsWith("#"))) insertion--;
     lines.splice(insertion, 0, ...Array.from(remaining, ([key, value]) => `${key} = ${value}`));
@@ -507,6 +660,8 @@ export function injectTomlServer(
     updateSection(envPath, Object.fromEntries(Object.entries(entry.env).map(([key, value]) => [key, quoted(value)])));
   }
   const content = lines.join(newline) + newline;
+  const resultCheck = validateTomlSnippet(content);
+  if (!resultCheck.ok) throw new Error(`refusing to write invalid TOML: ${resultCheck.problem}`);
   return { content, changed: content !== source, notes };
 }
 
@@ -580,35 +735,53 @@ function validateTomlValue(source: string): boolean {
     const digits = "(?:0|[1-9](?:_?[0-9])*)";
     const fraction = "[0-9](?:_?[0-9])*";
     const decimal = new RegExp(`^[+-]?${digits}(?:\\.${fraction})?(?:[eE][+-]?${fraction})?$`);
-    return /^(?:true|false|[+-]?(?:inf|nan))$/.test(token) || decimal.test(token) ||
+    if (/^(?:true|false|[+-]?(?:inf|nan))$/.test(token) || decimal.test(token) ||
       /^0x[0-9a-fA-F](?:_?[0-9a-fA-F])*$/.test(token) || /^0o[0-7](?:_?[0-7])*$/.test(token) ||
-      /^0b[01](?:_?[01])*$/.test(token) ||
-      /^(?:\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?|\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/.test(token);
+      /^0b[01](?:_?[01])*$/.test(token)) return true;
+    // A legacy Date parser can normalize 2026-02-30 into March. Only accept an
+    // actual calendar date/time with bounded components in the editable subset.
+    const date = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](.+))?$/.exec(token);
+    let time = token;
+    if (date) {
+      const year = Number(date[1]), month = Number(date[2]), day = Number(date[3]);
+      const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+      if (year < 1 || month < 1 || month > 12 || day < 1 || day > days[month - 1]) return false;
+      if (date[4] === undefined) return true;
+      time = date[4];
+    }
+    const clock = /^(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:([Zz])|[+-](\d{2}):(\d{2}))?$/.exec(time);
+    return !!clock && Number(clock[1]) <= 23 && Number(clock[2]) <= 59 && Number(clock[3]) <= 59 &&
+      (!clock[4] || !!date) && (!clock[5] || !!date && Number(clock[5]) <= 23 && Number(clock[6]) <= 59);
   }
   if (!value()) return false;
   skip();
   return at === source.length || source[at] === "#";
 }
 
-/** Minimal TOML sanity check; no claim to be a complete TOML parser. */
+const TOML_PARSE_OPTIONS = { integersAsBigInt: true, unsafeKeyBehaviour: "throw", maxDepth: 64 } as const;
+
+/** Validate complete TOML before and after a splice. The parser's object is never
+ * reserialized or merged into configuration; original bytes remain authoritative.
+ * A valid document outside our bounded editable subset still needs manual review. */
 export function validateTomlSnippet(source: string): { ok: boolean; problem?: string } {
-  const lines = source.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const table = /^\[(\[?)[^\]]+\](\]?)\s*(?:#.*)?$/.exec(trimmed);
-    if (trimmed.startsWith("[")) {
-      if (!table || table[1] !== (table[2] ? "[" : "")) {
-        return { ok: false, problem: `line ${i + 1}: malformed table header` };
-      }
-      continue;
-    }
-    const assignment = /^(?:[A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+'))*\s*=\s*(.+)$/.exec(trimmed);
-    if (!assignment || !validateTomlValue(assignment[1])) {
-      return { ok: false, problem: `line ${i + 1}: unsupported or malformed key/value pair` };
-    }
+  // Comments are syntax too. Reject bare CR/control characters before stripping comments.
+  if (/[\u0000-\u0008\u000B-\u001F\u007F]/.test(source.replace(/\r\n/g, "\n"))) {
+    return { ok: false, problem: "invalid control character" };
   }
-  return { ok: true };
+  if (source.includes("\r\n") && /(?<!\r)\n/.test(source)) {
+    return { ok: false, problem: "mixed newline styles require manual review" };
+  }
+  try { parseToml(source, TOML_PARSE_OPTIONS); }
+  catch (error) {
+    // Parser errors may embed the input line and secrets in a codeblock. Report only
+    // a bounded numeric line, never the parser's message or raw configuration.
+    const line = error && typeof error === "object" && "line" in error ? error.line : null;
+    return { ok: false, problem: typeof line === "number" && Number.isSafeInteger(line) && line > 0
+      ? `line ${line}: malformed TOML or unsafe key` : "malformed TOML or unsafe key" };
+  }
+  const scan = scanTomlStatements(source.split(/\r?\n/));
+  return scan.problem ? { ok: false, problem: scan.problem } : { ok: true };
 }
 
 // ---------------------------------------------------------------------------- driver
@@ -650,16 +823,8 @@ export function writeAgentConfig(
   let injected: { content: string; changed: boolean; notes: string[] };
 
   if (format === "toml") {
-    const originalCheck = validateTomlSnippet(original ?? "");
-    if (!originalCheck.ok) throw new Error(`refusing to write invalid TOML: ${originalCheck.problem}`);
+    // injectTomlServer validates both complete documents before returning.
     injected = injectTomlServer(original, serverName, entry);
-
-    const check = validateTomlSnippet(injected.content);
-    if (!check.ok) {
-      // Fail before writing. A broken TOML file stops the agent from starting at all, which
-      // is a much worse outcome than a failed install.
-      throw new Error(`refusing to write invalid TOML: ${check.problem}`);
-    }
   } else {
     injected = injectJsonServer(original, serverName, entry);
   }

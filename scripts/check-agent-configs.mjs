@@ -13,7 +13,7 @@ import {StdioClientTransport} from "@modelcontextprotocol/sdk/client/stdio.js";
 const root=mkdtempSync(join(tmpdir(),"cortex-agent-exports-"));
 const cli=fileURLToPath(new URL("../dist/cli.js",import.meta.url));
 if(!existsSync(cli)) throw new Error("Run npm run build:cli first");
-const targets=["claude-code","codex","cursor","windsurf","devin","cline","roo-code","copilot","continue","claude-desktop","gemini","qwen-code","kiro","opencode","opencode-v1","openclaw","hermes","continue-cli","langchain"];
+const targets=["claude-code","codex","cursor","windsurf","devin","cline","roo-code","copilot","continue","claude-desktop","gemini","qwen-code","kiro","opencode","opencode-v1","openclaw","hermes","continue-cli","langchain","deepseek-harness"];
 const selected=process.argv.length>2?process.argv.slice(2):targets;
 function decode(target,stdout){
   if(target==="codex"){
@@ -34,6 +34,18 @@ function decode(target,stdout){
   }
   if(target==="openclaw") return data.mcp.servers.cortexdb;
   if(target==="hermes") return data.mcp_servers.cortexdb;
+  if (target === "deepseek-harness") {
+    assert.equal(data.length, 1);
+    const [plugin] = data[0].insert;
+    assert.equal(data[0].insert.length, 1);
+    assert.equal(plugin.id, "memory-cortexdb");
+    assert.equal(plugin.name, "@deepseek-ai/dsh-mcp-client");
+    assert.equal(plugin.config.serverName, "cortexdb");
+    assert.equal(plugin.config.transport, "stdio");
+    assert.equal(plugin.config.expandTemplates, false);
+    assert.ok(isAbsolute(plugin.config.cwd));
+    return plugin.config;
+  }
   if(target==="langchain") return data.cortexdb;
   if(target==="continue-cli") return data.mcpServers[0];
   if(target==="cline") return data.mcpServers.cortexdb.transport;
@@ -53,7 +65,7 @@ try{
     const client=new Client({name:"config-export-fixture",version:"1"});
     const transport=new StdioClientTransport({
       command:entry.command,args:entry.args,env:{...entry.env,HOME:root,USERPROFILE:root,CORTEXDB_NEURAL:"0"},
-      cwd:root,stderr:"ignore",
+      cwd:entry.cwd ?? root,stderr:"ignore",
     });
     try{
       await client.connect(transport);
