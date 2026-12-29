@@ -3,6 +3,8 @@
 CortexDB is a local-first memory engine for AI agents. It tracks when a fact was true and when it was recorded, follows relationships between facts, and compiles context within a token budget.
 
 - [Quick start](quick-start.md) to build the development preview and connect a client.
+- [Named Agent memory groups (development candidate, Chinese)](agent-group-management.zh-CN.md) to manage independent private stores, overlapping groups, explicit local preview/apply, and manual exports. Not included in beta.3.
+- [Current installed Inspector screenshots](experiments/readme-refresh-2026-12-29.md) document the synthetic UI capture and its provenance.
 - [Project isolation](project-isolation.md) to run REST and MCP with project-scoped credentials.
 - [Plugin development](plugins.md) for local stdio, project credentials and transport contracts.
 - [MCP version compatibility](mcp-compatibility.md) for the supported handshake and the July 2026 protocol check.
