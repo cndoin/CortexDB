@@ -10,7 +10,7 @@
   "license": "MIT",
   "scripts": {
     "benchmark": "tsx src/benchmark/cli.ts",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test --test-concurrency=3 tests/*.test.ts",
     "mcp": "tsx src/mcp/server.ts",
     "typecheck": "tsc --noEmit",
     "measure:scan": "tsx scripts/measure-exact-scan.ts",
@@ -19,7 +19,7 @@
     "smoke:installed-agents": "node scripts/verify-packed-agents.mjs",
     "test:python": "python sdk/python/test_client.py && python sdk/python/test_rate_limit.py && python sdk/python/test_transport.py",
     "measure:budget": "tsx scripts/measure-budget.ts",
-    "coverage": "tsx --test --experimental-test-coverage --test-coverage-include=\"src/engine/*.ts\" --test-coverage-include=\"src/storage/*.ts\" --test-coverage-include=\"src/mcp/*.ts\" --test-coverage-include=\"src/sdk/*.ts\" tests/*.test.ts",
+    "coverage": "tsx --test --test-concurrency=3 --experimental-test-coverage --test-coverage-include=\"src/engine/*.ts\" --test-coverage-include=\"src/storage/*.ts\" --test-coverage-include=\"src/mcp/*.ts\" --test-coverage-include=\"src/sdk/*.ts\" tests/*.test.ts",
     "dev": "next dev --webpack -p 3100",
     "build": "npm run build:cli && next build --webpack",
     "start": "next start -p 3100",

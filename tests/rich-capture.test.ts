@@ -43,6 +43,7 @@ test("compiled CLI extracts PDF and DOCX facts locally and reports malformed fil
     encoding: "utf8",
     timeout: 25_000,
   });
+  assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);
   const report = JSON.parse(run.stdout);
   assert.deepEqual(report.read.sort(), ["report.pdf", "system.docx"], JSON.stringify(report.skipped));
@@ -52,6 +53,7 @@ test("compiled CLI extracts PDF and DOCX facts locally and reports malformed fil
   assert.equal(existsSync(join(dir, "data")), false);
   const queued = spawnSync(process.execPath, [resolve("dist/cli.js"), "capture-file", "report.pdf", "system.docx",
     "--queue", "--db", "review.db"], { cwd: dir, encoding: "utf8", timeout: 25000 });
+  assert.ifError(queued.error);
   assert.equal(queued.status, 0, queued.stderr);
   assert.doesNotMatch(queued.stdout, /silver index|ivory queue/);
   assert.equal(JSON.parse(queued.stdout).review.created, report.candidates.length);
