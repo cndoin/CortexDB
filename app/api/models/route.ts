@@ -5,7 +5,7 @@ import { isLocalWrite } from "@/app/lib/local-write";
 import { getService } from "@/app/lib/service";
 import {
   EMBEDDING_MODEL, LOCAL_EMBEDDING_MODELS, MULTILINGUAL_EMBEDDING_MODEL, embeddingDevice,
-  embeddingModelFiles, embeddingModelKey, isLocalEmbeddingModel, loadNeuralEmbedder,
+  embeddingModelFiles, embeddingModelKey, isLocalEmbeddingModel, loadNeuralEmbedder, supportsNativeNeuralRuntime,
   type EmbeddingDtype, type LocalEmbeddingModel,
 } from "@/src/engine/embedder";
 
@@ -41,6 +41,7 @@ function modelStatus() {
     models,
     activeModel,
     active: activeModel !== null,
+    runtimeSupported: supportsNativeNeuralRuntime(),
     busy: Boolean(runtime.__cortexModelLoading),
     cached: service.store.embeddingStats().by_model,
   };
@@ -64,6 +65,9 @@ export async function POST(request: Request) {
   const dtype = body.dtype ?? "q8";
   if (body.action === "enable" && !isLocalEmbeddingModel(model)) {
     return NextResponse.json({ error: "Choose a supported local model." }, { status: 400 });
+  }
+  if (body.action === "enable" && !supportsNativeNeuralRuntime()) {
+    return NextResponse.json({ error: "The bundled ONNX runtime does not support Intel macOS. Lexical retrieval remains available.", runtimeSupported: false }, { status: 409 });
   }
   if (runtime.__cortexModelLoading) {
     return NextResponse.json({ error: "The model is warming up. Refresh its status shortly." }, { status: 409 });

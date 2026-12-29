@@ -129,6 +129,8 @@ In the policy editor, enter any applicable projects, environments, action words,
 
 ## Select a local embedding model
 
+**Intel macOS (x64):** the bundled ONNX Runtime Node 1.30.0 lacks the Intel macOS binding, so local neural embeddings are unavailable. Use the default lexical retrieval (leave `CORTEXDB_NEURAL` unset); exact token budgeting still works with `CORTEXDB_TOKENIZER_PATH` and local `tokenizer.json` / `tokenizer_config.json`. The optional USearch 2.26.5 index is also disabled before native loading because Intel CI observed process crashes; HNSW requests use exact scoped scoring instead. The Inspector displays this limitation and disables neural activation rather than asking users to reinstall existing model files. These limitations do not apply automatically to Apple Silicon. Recheck real native support before restoring either backend.
+
 The default is `Xenova/all-MiniLM-L6-v2`, bundled with CortexDB. Install the optional multilingual encoder into a model root outside the npm package directory. The installer verifies the fixed-revision SHA-256 of every file and reuses existing verified files. Add `--mirror` to fetch from HF-Mirror if the primary host is unreachable. The same checksums apply. Copy the bundled `Xenova/all-MiniLM-L6-v2` directory into the same root to switch between both encoders. [Pinned multilingual ONNX repository](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900)
 
 ```sh

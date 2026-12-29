@@ -3,14 +3,18 @@ import { test } from "node:test";
 import { createRequire } from "node:module";
 import { searchApproximate } from "../src/engine/dense-index.js";
 import { cosineSimilarity, normalizeVector } from "../src/engine/embedder.js";
-import { HNSW_EXACT_MAX } from "../src/engine/hnsw-index.js";
+import { HNSW_EXACT_MAX, supportsNativeHnsw } from "../src/engine/hnsw-index.js";
 
 function deterministicVector(i: number, dimensions: number): Float32Array {
   return normalizeVector(Float32Array.from({length:dimensions}, (_,d)=>Math.sin(i*1.37+d*.99)+Math.cos(i*.07+d*.3)));
 }
 
 test("native HNSW cache separates query dimensions on the same corpus snapshot", (t)=>{
-  try { createRequire(import.meta.url)("usearch"); } catch { t.skip("optional native usearch unavailable"); return; }
+  // Intel macOS has a proven fatal crash in the pinned binding. Exercise the
+  // production fallback without requiring/importing that binding.
+  if (supportsNativeHnsw()) {
+    try { createRequire(import.meta.url)("usearch"); } catch { t.skip("optional native usearch unavailable"); return; }
+  }
   const vectors = new Map<string,Float32Array>();
   for (const dimensions of [3,6]) for (let i=0;i<400;i++) vectors.set(`${dimensions}-${i}`,deterministicVector(i,dimensions));
   // Reuse the SAME map; only the query dimensions change. Wrong-dimension IDs cannot be valid native hits.
@@ -21,6 +25,10 @@ test("native HNSW cache separates query dimensions on the same corpus snapshot",
     const hits=searchApproximate("hnsw",vectors,query,eligible,5);
     // A native graph may legitimately signal exact fallback if its filtered
     // candidate pool is too small, but the available native path must execute.
+    if (!supportsNativeHnsw()) {
+      assert.equal(hits, undefined, "unsafe native HNSW must yield exact fallback");
+      continue;
+    }
     if (!hits) continue;
     native.add(dimensions);
     assert.ok(hits.length);
@@ -31,7 +39,7 @@ test("native HNSW cache separates query dimensions on the same corpus snapshot",
     }
     assert.equal(new Set(hits.map(h=>h.id)).size,hits.length);
   }
-  assert.deepEqual([...native].sort(),[3,6]);
+  assert.deepEqual([...native].sort(),supportsNativeHnsw() ? [3,6] : []);
 });
 
 test("HNSW exact fallback boundary is inclusive; above it candidate scope can still require exact",()=>{

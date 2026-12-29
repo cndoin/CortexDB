@@ -30,6 +30,7 @@
     "prepublishOnly": "npm run build:cli"
   },
   "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
     "@huggingface/transformers": "^4.3.2",
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/sdk": "^1.29.0",

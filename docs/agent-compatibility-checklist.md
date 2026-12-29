@@ -42,6 +42,7 @@ Reviewed 2026-12-29. These are official product documentation, not third-party e
 
 ## Verification boundaries
 
+- Intel macOS native compatibility: CortexDB uses exact scoped retrieval instead of the currently unsafe optional USearch HNSW binding; local neural embeddings are unavailable with the locked ONNX Runtime. Local exact tokenizer, default lexical retrieval and Agent groups do not require ONNX. See [local operations](local-operations.md#select-a-local-embedding-model).
 - Unit shape matrix: 24 targets, each checked against POSIX and Windows-style Unicode paths with spaces/backslashes. TOML/JSON parsing reconstructs the launcher; named entries preserve private and other group entries.
 - Protocol fixture: local MCP SDK launches separate processes from the actual exported configuration. Shared clients retrieve the same synthetic result, independent group clients cannot retrieve it. No real accounts or third-party model invocation.
 - Native Codex CLI 0.172.0-alpha.2: disposable profile with one private registration and two named groups; native `mcp list --json` and individual `mcp get --json` returned three distinct exact names and database paths including Unicode/space paths. Native App Server opened all three MCP registrations, discovered eight core tools per registration (24 total), performed seven actual tool invocations across two independent App Server processes, and verified that alpha-only synthetic memory remained isolated from beta/private and persisted after restart. Configuration unchanged; loopback provider guard saw zero requests.

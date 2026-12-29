@@ -23,11 +23,19 @@ let addon: Native | null | undefined;
  * eligible neighbour due to stochastic native graph construction. */
 export const HNSW_EXACT_MAX = 512;
 
+/** The pinned USearch 2.26.5 native index is known to terminate Intel macOS
+ * processes in native HNSW tests (SIGSEGV). Never load that binding there:
+ * catch cannot contain a native signal. The existing exact scoped search is
+ * the non-lossy fallback until a replacement passes the Intel native suite. */
+export function supportsNativeHnsw(platform: string = process.platform, arch: string = process.arch): boolean {
+  return !(platform === "darwin" && arch === "x64");
+}
+
 export function searchHnsw(
   vectors: Embeddings, query: Float32Array, eligible: (id: string) => boolean, limit: number,
 ): { id: string; score: number }[] | undefined {
   // Undefined is the documented signal that the caller must run exact search.
-  if (vectors.size <= HNSW_EXACT_MAX) return;
+  if (!supportsNativeHnsw() || vectors.size <= HNSW_EXACT_MAX) return;
   if (addon === undefined) {
     try {
       addon = require("usearch") as Native;

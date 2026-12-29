@@ -16,6 +16,7 @@ interface ModelStatus {
   models: ModelChoice[];
   activeModel: string | null;
   busy: boolean;
+  runtimeSupported?: boolean;
   cached: Record<string, number>;
 }
 
@@ -26,6 +27,7 @@ function validStatus(value: unknown): value is ModelStatus {
     [choice.model, choice.dtype, choice.device, choice.key].every(field => typeof field === "string") &&
     Number.isSafeInteger(choice.dimensions) && choice.dimensions > 0 && typeof choice.available === "boolean") &&
     (data.activeModel === null || typeof data.activeModel === "string") && typeof data.busy === "boolean" &&
+    (data.runtimeSupported === undefined || typeof data.runtimeSupported === "boolean") &&
     !!data.cached && typeof data.cached === "object" && !Array.isArray(data.cached) &&
     Object.values(data.cached).every(n => Number.isSafeInteger(n) && n >= 0);
 }
@@ -67,8 +69,10 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
     ?? status?.models.find(({ key }) => key === status.activeModel)
     ?? status?.models[0];
 
+  const unsupported = status?.runtimeSupported === false;
+
   async function change(action: "enable" | "disable") {
-    if (busy || loading || !status || status.busy) return;
+    if (busy || loading || !status || status.busy || (action === "enable" && unsupported)) return;
     setBusy(true);
     setError(null);
     try {
@@ -101,6 +105,9 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
         ? "启用后，本次 Inspector 进程使用本地模型执行检索。首次启用会生成缓存，服务器重启后需重新启用。"
         : "Enabling uses the local model for Inspector retrieval in this server process. The first run builds the cache. Enable again after restarting the server."}</p>
       {loading && <p role="status" className="text-sm text-muted">{zh ? "正在读取模型状态…" : "Loading model status…"}</p>}
+      {unsupported && <p data-testid="model-runtime-unavailable" className="rounded border border-line bg-ink p-3 text-sm">
+        {zh ? "当前内置 ONNX Runtime 不支持 Intel Mac（macOS x64），即使模型文件已安装也无法启用神经向量检索。词法检索和图检索仍然可用，无需重新下载模型。" : "The bundled ONNX Runtime does not support Intel Macs (macOS x64). Neural vector retrieval cannot be enabled even with installed model files. Lexical and graph retrieval remain available; there is no need to re-download the model."}
+      </p>}
       {status && !selected && <p className="text-sm text-muted">{zh ? "没有可选的本地模型。" : "No local model choices reported."}</p>}
       {status && selected && <>
         <label className="grid min-w-0 gap-1 text-sm">
@@ -120,6 +127,7 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
         {status.activeModel && <p className="break-all text-sm">{zh ? "运行中" : "Active"} · {status.activeModel}</p>}
         <p role="status" data-testid="model-status" className="text-sm">{busy || status.busy
           ? (zh ? "正在切换模型…" : "Changing model…")
+          : unsupported ? (zh ? "当前运行时不支持神经向量检索" : "Neural retrieval unsupported by this runtime")
           : status.activeModel ? (zh ? "已启用神经模型" : "Neural model enabled")
           : selected.available ? (zh ? "已安装，未启用" : "Installed, disabled") : (zh ? "找不到本地模型文件" : "Local model files unavailable")}</p>
         <dl className="text-sm text-muted">
@@ -129,7 +137,7 @@ export default function ModelPanel({ locale }: { locale: Locale }) {
         </dl>
         <div className="flex flex-wrap gap-2">
           {selected.key !== status.activeModel && <button className={button}
-            disabled={busy || status.busy || !selected.available} onClick={() => void change("enable")}>
+            disabled={busy || status.busy || !selected.available || unsupported} onClick={() => void change("enable")}>
             {status.activeModel ? (zh ? "切换模型" : "Switch model") : (zh ? "启用神经模型" : "Enable neural model")}
           </button>}
           {status.activeModel && <button className={button} disabled={busy || status.busy} onClick={() => void change("disable")}>
