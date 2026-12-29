@@ -3,7 +3,12 @@ import {randomUUID} from "node:crypto";
 import assert from "node:assert/strict";
 
 const samples=[
- ["","灵感收集 · 一周回顾",["me","保留项目切换时的上下文，下周优先处理。"],["mcp","把重要的结论置顶，再按空间分类归档。"]],
+ ["","灵感收集 · 一周回顾",
+   ["me","切换项目后经常要重新交代进度。"],
+   ["mcp","可以把重要结论置顶，方便下次接着聊。"],
+   ["me","下周优先优化项目切换，让每个空间保留各自的上下文。"],
+   ["mcp","切换空间时只显示当前项目的记忆。"],
+   ["me","验收时检查切回原项目后能否继续上次的讨论。"]],
  ["research","文献检索与证据核对",["kimi-code","整理了这一轮的研究主题。"],["hermes","按研究方法、数据来源和可复现性归类。"]],
  ["product","终端接入与安装体验",["codex","可以从一条安装命令开始。"],["gemini","补充 Windows 和 macOS 的操作差异。"]],
  ["atelier","图标与色彩探索",["deepseek-harness","使用同一色相的明暗对比区分层级。"],["minimax-code","试试清透的蓝紫色，配合低饱和的背景。"]],
@@ -27,6 +32,19 @@ export async function seedSample(port){
     const id="098ed07b-479a-47fd-877f-"+String(index+1).padStart(12,"0");
     if((await call({action:"list",group})).threads.some(item=>item.id===id))continue;
     await call({action:"start",id,title,request:randomUUID(),group,lines:turns.map(([author,text])=>({author,text}))});
+    // Give the first newly created tutorial thread a real neighbourhood.
+    // Never infer links from existing messages or copy across spaces.
+    if(index===0){
+      const {messages}=await call({action:"read",id,group});
+      assert.equal(messages.length,turns.length);
+      assert(messages.every((m,i)=>m.text===turns[i][1]));
+      for(const [source,target,kind] of [[2,0,"CAUSED_BY"],[1,2,"SUPPORTS"],[2,3,"CONSTRAINED_BY"],[4,2,"SUPPORTS"]]){
+        const response=await fetch(base+"/api/memories",{method:"POST",headers:{"Content-Type":"application/json",origin:base},
+          body:JSON.stringify({action:"link",from:messages[source].id,to:messages[target].id,kind}),
+          redirect:"error",signal:AbortSignal.timeout(10000)});
+        assert(response.ok && (await response.json()).created,"Sample relationships failed");
+      }
+    }
     if(index>=samples.length-2)await call({action:"edit",id,group,pinned:true,version:0});
   }
 }

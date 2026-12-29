@@ -1,0 +1,77 @@
+/* Map, inventory drawer and keyboard-accessible connection list */
+.ix-explorer{--incoming:#087565;--outgoing:var(--blue-text);container:explorer / inline-size;margin-bottom:18px}
+.inspector[data-night=true] .ix-explorer{--incoming:#55dac4}
+.ix-explore-bar,.ix-trail,.ix-browse,.ix-query-jump,.ix-lookup,.ix-lookup label,.ix-map-tools,.ix-key,.ix-key span,.ix-map-zoom,.ix-edge-pages{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ix-explore-bar{margin-bottom:14px}
+.ix-explore-bar button,.ix-map-zoom button{display:flex;align-items:center;justify-content:center;min-height:40px;min-width:40px;font-size:13px;font-weight:560;border-radius:11px;padding:0 13px}
+.ix-explore-bar .ix-browse{color:var(--blue-text);background:var(--tint);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 13%,transparent)}
+.ix-browse[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.ix-explore-bar button:not(:disabled):hover,.ix-map-tools button:not(:disabled):hover{background:var(--active-line);color:var(--blue-text)}
+.ix-query-jump,.ix-trail,.ix-map-zoom{border:1px solid var(--ix-seam);background:var(--panel);color:var(--muted);border-radius:12px;box-shadow:var(--raise)}
+.ix-trail{margin-left:auto;gap:0}
+.ix-trail button{padding:0;min-height:38px}
+.ix-lookup{margin-bottom:14px}
+.ix-lookup label{flex:1 1 205px;min-width:0;font-size:13px;color:var(--sub);gap:12px}
+.ix-lookup input{flex:1 1 150px}
+.ix-explorer-grid,.ix-detail{display:grid;min-width:0;gap:16px;align-items:start;grid-template-columns:minmax(0,1fr)}
+.ix-explorer-grid[data-browser=true]{grid-template-columns:minmax(235px,24%) minmax(0,1fr)}
+.ix-inventory,.ix-map,.ix-connections,.ix-map-message{border:1px solid var(--ix-seam);background:var(--panel);border-radius:var(--ix-round);min-width:0;box-shadow:var(--raise);overflow-wrap:anywhere}
+.ix-inventory{padding:16px}
+.ix-inventory ul{padding:3px}
+.inspector main .ix-inventory li button{border:1px solid transparent;background:var(--soft);padding:12px;border-radius:12px}
+.inspector main .ix-inventory li button:hover,.inspector main .ix-inventory li button[aria-pressed=true]{background:var(--tint);border-color:var(--blue)}
+.ix-inventory>div:last-child{justify-content:center}
+.ix-detail{grid-template-columns:minmax(0,1fr) minmax(294px,29%);align-items:stretch}
+.ix-map-message{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:var(--wash),var(--panel);padding:58px 18px;color:var(--muted);text-align:center}
+.ix-map-message svg{color:var(--blue)}
+.ix-map-message:only-child{grid-column:1/-1}
+.ix-map{align-self:start;overflow:hidden;background:var(--wash),var(--panel)}
+.ix-map-tools{padding:12px 16px 0;justify-content:space-between}
+.ix-key{font-size:12px;font-weight:600;gap:14px;color:var(--incoming)}
+.ix-key span{gap:4px}
+.ix-key span:last-child{color:var(--outgoing)}
+.ix-map-zoom{gap:0;font-size:13px;font-weight:550;font-variant-numeric:tabular-nums}
+.ix-map-zoom span{min-width:40px;text-align:center}
+.ix-map-zoom button{min-width:44px;min-height:44px;padding:0}
+.ix-map-viewport{overflow:auto;min-width:0;max-height:550px;overscroll-behavior:contain;background:radial-gradient(var(--dots) 1px,transparent 1.25px) center center / 19px 19px;mask-image:linear-gradient(to bottom,transparent 0%,black 6%,black 94%,transparent 100%)}
+.inspector .ix-map-viewport:focus-visible{outline-offset:-3px;mask-image:none;border-radius:12px}
+.ix-map canvas{max-width:none;display:block}
+.ix-map>p{color:var(--muted);font-size:12px;line-height:1.5;padding:5px 20px 17px;text-align:center}
+.ix-connections{display:flex;flex-direction:column;padding:18px;--link:var(--incoming)}
+.ix-selected{color:var(--muted);font-size:12px}
+.ix-selected>div:first-child,.ix-connections li>div,.ix-connections-label{display:flex;align-items:center;gap:5px 9px;flex-wrap:wrap;font-size:12px}
+.ix-selected>div:first-child{color:var(--blue-text);font-weight:630;justify-content:space-between}
+.ix-selected>div:first-child>span:last-child{font-weight:500;border:0;background:var(--soft)}
+.ix-selected h3,.ix-preview{font-size:16px;letter-spacing:-.02em;font-weight:610;line-height:1.45;margin:8px 0;color:var(--fg);max-height:154px;overflow:auto}
+.ix-selected code{margin-right:8px}
+.ix-connections-label{font-size:14px;font-weight:620;margin:16px 0 4px;padding-top:12px;border-top:1px solid var(--border)}
+.ix-connections-label>span{font-size:12px;color:var(--accent);background:var(--tint);border-radius:7px;padding:1px 7px}
+.ix-connections ul{margin-inline:-8px;overflow-y:auto;max-height:345px}
+.ix-connections li{position:relative;border-radius:10px;padding:8px}
+.ix-connections li[data-active=true]{background:var(--soft)}
+.ix-connections li[data-flow=out]{--link:var(--outgoing)}
+.ix-connections li>div{font-weight:580;color:var(--link);gap:6px}
+.ix-connections li b{background:color-mix(in srgb,var(--link) 12%,transparent);width:19px;height:19px;text-align:center;border-radius:50%;font-weight:650;flex:none}
+.ix-connections li span:nth-child(n+3){color:var(--sub);font-weight:460}
+.ix-connections li button{display:block;width:100%;text-align:left;line-height:1.47;padding:5px 0 0 25px;font-size:13px;overflow-wrap:anywhere}
+.ix-connections li button::after{position:absolute;content:"";inset:0}
+.ix-edge-pages{font-size:12px;color:var(--muted);margin-top:10px}
+@container explorer (max-width:1120px){
+ .ix-explorer-grid[data-browser=true] .ix-detail{grid-template-columns:minmax(0,1fr)}
+}
+@container explorer (max-width:875px){
+ .ix-detail,.ix-explorer-grid[data-browser=true]{grid-template-columns:minmax(0,1fr)}
+ .ix-explorer-grid[data-focus=true] .ix-detail{order:-1}
+ .ix-inventory ul{max-height:300px}
+}
+@container explorer (max-width:510px){
+ .ix-explore-bar{gap:7px}
+ .ix-explore-bar button{padding-inline:9px;gap:4px;font-size:12px}
+ .ix-lookup label{flex-basis:100%}
+ .ix-map-tools{padding-inline:10px;justify-content:center;gap:7px 13px}
+ .ix-key{gap:9px}
+ .ix-map>p{padding-inline:12px}
+ .ix-connections,.ix-inventory{padding:14px}
+ .ix-trail:has(button:disabled+button:disabled){display:none}
+ .ix-trail button{padding-inline:0}
+}

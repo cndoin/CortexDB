@@ -1,6 +1,6 @@
 # Named Agent memory group exports
 
-[Studio 2.0.0](studio.zh-CN.md) · [Release checks](experiments/release-2.0.0.zh-CN.md) · [Device migration](device-migration.md)
+[Studio 2.1.0](studio.zh-CN.md) · [Release checks](experiments/release-2.1.0.zh-CN.md) · [Device migration](device-migration.md)
 
 A named group registration is **additive**: its MCP server name is `cortexdb-group-<slug>`, separate from the private `cortexdb` server and from every other group. The slug must be a portable 1–17-character lowercase ASCII letter/digit/hyphen name; no underscore, path separators or reserved Windows device names.
 
@@ -8,7 +8,7 @@ The group exporter prints a fragment, not a complete replacement for the custome
 
 ## Existing and additional export shapes
 
-Studio 2.0.0 has 33 choices for named spaces, including one generic MCP JSON shape. Fifteen offer automatic configuration and eighteen use manual export. [Studio setup, sources and paths (中文)](studio.zh-CN.md).
+Studio 2.1.0 has 33 choices for named spaces, including one generic MCP JSON shape. Fifteen offer automatic configuration and eighteen use manual export. [Studio setup, sources and paths (中文)](studio.zh-CN.md).
 
 | Target | Destination in client configuration | Operation |
 | --- | --- | --- |

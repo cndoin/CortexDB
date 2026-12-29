@@ -6,7 +6,7 @@
  * #f8fafc and at 3.86:1 on #e2e8f0, which fails. Tailwind class names cannot be conditional on a palette without editing
  * 150 call sites, so the palette lives in CSS custom properties and the classes reference the properties.
  *
- * EVERY VALUE BELOW WAS MEASURED WITH the WCAG relative-luminance formula, not chosen by eye. The ratios are quoted beside each colour so
+ * EVERY VALUE BELOW WAS MEASURED WITH the WCAG relative-luminance formula, not chosen by eye. The ratios are checked by tests so
  * that a future change to any of them can be checked against the number it has to beat, and the ratios are asserted in
  * `tests/theme.test.ts` -- so a colour edited without re-measuring fails the build rather than shipping.
  *
@@ -41,28 +41,30 @@ export interface Palette {
   readonly thumb: string;
 }
 
-/** Neutral graphite monitoring palette: purposeful contrast for text, focus and controls. */
+/** Studio dark surfaces with distinct controls and visible keyboard focus. */
+// Measured contrast on ink/panel: text 15.85/15.23, muted 8.92/8.57, faint 7.36/7.07, accent 8.52/8.19, line 4.20/4.04, thumb 4.43/4.25.
 export const DARK: Palette = {
-  ink: "#0c0d0f",
-  panel: "#161719",
-  line: "#6d7177", // 3.96:1 on ink, 3.65:1 on panel
-  text: "#d8dce1", // 14.11:1 on ink, 13.02:1 on panel
-  muted: "#adb3ba", // 9.20:1 on ink, 8.49:1 on panel
-  faint: "#a0a6ad", // 7.92:1 on ink, 7.31:1 on panel
-  accent: "#58b9ee", // 8.88:1 on ink, 8.19:1 on panel
-  thumb: "#777d86", // 4.69:1 on ink, 4.32:1 on panel
+  ink: "#17181e",
+  panel: "#1a1c23",
+  line: "#747b91",
+  text: "#f0f2fb",
+  muted: "#b1b8ca",
+  faint: "#9fa7bc",
+  accent: "#a9adff",
+  thumb: "#777f94",
 };
 
-/** Neutral paper surface: avoid an overall blue cast while keeping chart colors distinct. */
+/** Studio light surfaces. Decorative lines use a separate token. */
+// Measured contrast on ink/panel: text 14.92/15.84, muted 5.80/6.15, faint 4.99/5.30, accent 6.01/6.38, line 3.62/3.85, thumb 3.62/3.85.
 export const LIGHT: Palette = {
-  ink: "#f4f5f6",
+  ink: "#f7f8fc",
   panel: "#ffffff",
-  line: "#7b8087", // 3.64:1 on ink, 3.98:1 on panel
-  text: "#20262d", // 13.98:1 on ink, 15.26:1 on panel
-  muted: "#50565e", // 6.79:1 on ink, 7.41:1 on panel
-  faint: "#60666d", // 5.32:1 on ink, 5.80:1 on panel
-  accent: "#225abd", // 5.89:1 on ink, 6.43:1 on panel
-  thumb: "#7b818a", // 3.60:1 on ink, 3.93:1 on panel
+  line: "#798298",
+  text: "#1a2236",
+  muted: "#566278",
+  faint: "#606c82",
+  accent: "#494ed1",
+  thumb: "#798298",
 };
 
 const PALETTES: Record<ThemeMode, Palette> = { dark: DARK, light: LIGHT };

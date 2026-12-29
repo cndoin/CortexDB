@@ -20,7 +20,9 @@ nav:
   - Overview: index.md
   - Studio and conversations (中文): studio.zh-CN.md
   - Device migration / 设备迁移: device-migration.md
-  - Release 2.0.0 checks (中文): experiments/release-2.0.0.zh-CN.md
+  - Inspector / 高级检查器: inspector-ux-principles.md
+  - Release 2.1.0 checks (中文): experiments/release-2.1.0.zh-CN.md
+  - Archived release 2.0.0 checks (中文): experiments/release-2.0.0.zh-CN.md
   - Archived Studio beta.4 checks (中文): experiments/studio-beta4-validation.zh-CN.md
   - Quick start: quick-start.md
   - Sprint acceptance (中文): sprint-2026-12-27.zh-CN.md
@@ -51,7 +53,6 @@ nav:
   - Concurrent agent correction race: experiments/strict-correction-race-eb8fe8e/README.md
   - Replacement graph lifecycle races: experiments/redirect-lifecycle-c8d0a53-f9b21b/README.md
   - Final replacement lifecycle (exact candidate): experiments/redirect-lifecycle-final-3e271a2/README.md
-  - Inspector UX principles: inspector-ux-principles.md
   - Evaluation:
       - Core hardening verification gate: benchmarks/next-hardening-gate-2026-12-27.md
       - Privacy audit and durability: benchmarks/privacy-audit-2026-12-27.md

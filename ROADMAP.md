@@ -1,4 +1,10 @@
-# CortexDB 2.0 路线图
+# CortexDB 2 路线图
+
+## 2026-12-30 · CortexDB 2.1.0
+
+[高级检查器](docs/inspector-ux-principles.md)与 Studio 统一了外观和导航。图谱提供起点、方向、编号卡片和访问历史。时间线与提交支持筛选，所有管理子页都做了窄屏和明暗主题检查。[版本验收记录](docs/experiments/release-2.1.0.zh-CN.md)
+
+后续重点是更多语言的检查器、实体手机与不同浏览器的交互验证。以下按原日期保留历史计划。
 
 ## 2026-12-30 · CortexDB 2.0.0
 

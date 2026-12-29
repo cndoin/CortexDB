@@ -1,5 +1,7 @@
 "use client";
 
+import { ChartNoAxesColumn } from "lucide-react";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleDot } from "lucide-react";
 import type { Locale } from "./i18n";
@@ -109,7 +111,7 @@ export default function BenchmarkPanel({ locale }: { locale: Locale }) {
           <section data-testid="benchmark-panel" className="mx-auto min-w-0 w-full max-w-5xl space-y-4">
             <header className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-text">{zh ? "已记录的基准报告" : "Recorded benchmark report"}</h2>
+                <h2 className="ix-form-title"><ChartNoAxesColumn aria-hidden="true"/>{zh ? "已记录的基准报告" : "Recorded benchmark report"}</h2>
                 <p className="mt-1 max-w-2xl text-xs text-muted">{zh ? "这是已归档的测量结果，不是当前数据库或设备的实时性能。" : "Archived measurements, not live performance for this database or device."}</p>
               </div>
               <button type="button" data-testid="benchmark-refresh" disabled={state === "loading"} onClick={() => void refresh()} className="min-h-11 rounded border border-line px-3 py-2 text-sm disabled:opacity-50">{zh ? "刷新报告" : "Refresh report"}</button>

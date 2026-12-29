@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Locale } from "./i18n";
 import type { ResourceSample } from "./lib/resource-history";
+import { useInspectorAccess } from "./inspector-access";
 
 interface DatabaseStatus {
   schema: number;
@@ -26,37 +27,42 @@ interface DatabaseStatus {
 function validStatus(value: unknown): value is DatabaseStatus {
   if (!value || typeof value !== "object") return false;
   const data = value as Partial<DatabaseStatus>;
-  const count = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
   return typeof data.journal === "string" &&
     [data.schema, data.logicalBytes, data.reusableBytes, data.walBytes, data.rssBytes,
       data.heapUsedBytes, data.uptimeSeconds, data.archived, data.embeddingCacheRows,
       data.counts?.nodes, data.counts?.edges, data.counts?.commits].every(count) &&
     Array.isArray(data.resourceHistory) && data.resourceHistory.every(sample =>
-      sample && [sample.at, sample.rss, sample.heap, sample.wal].every(count)) &&
+      sample && [sample.at, sample.rss, sample.heap, sample.wal].every(count) && Number.isFinite(new Date(sample.at).getTime())) &&
     !!data.projectActivity && ["ready", "unavailable", "unconfigured"].includes(data.projectActivity.status) &&
     (data.projectActivity.status !== "ready" || Array.isArray(data.projectActivity.events)) &&
     (data.projectActivity.events === undefined || (Array.isArray(data.projectActivity.events) &&
-      data.projectActivity.events.every(event => event && typeof event.at === "string" &&
+      data.projectActivity.events.every(event => event && typeof event.at === "string" && Number.isFinite(Date.parse(event.at)) &&
+        (event.request === undefined || typeof event.request === "string") &&
+        (event.commit === undefined || (event.commit && count(event.commit.id) && typeof event.commit.hash === "string")) &&
         typeof event.transport === "string" && typeof event.operation === "string" &&
         typeof event.role === "string" && typeof event.stage === "string" && typeof event.actor === "string")));
 }
 
 export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
   const zh = locale === "zh";
+  const { checking, canWrite, notice } = useInspectorAccess(zh);
   const [status, setStatus] = useState<DatabaseStatus | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const sequence = useRef(0);
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  const refresh = useCallback(async (signal?: AbortSignal, background = false) => {
     const attempt = ++sequence.current;
     setLoading(true);
     setError(false);
-    setStatus(null);
+    if (!background) setStatus(null);
     try {
-      const response = await fetch("/api/database-status", {
-        method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", signal,
-      });
+      const timeout = AbortSignal.timeout(30_000);
+      const options = { cache: "no-store", signal: signal ? AbortSignal.any([signal, timeout]) : timeout } as const;
+      const response = await fetch("/api/database-status", canWrite ? {
+        ...options, method: "POST", headers: { "Content-Type": "application/json" },
+      } : options);
       if (!response.ok) throw new Error();
       const data: unknown = await response.json();
       if (!validStatus(data)) throw new Error("Invalid status");
@@ -65,19 +71,20 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
         setCheckedAt(Date.now());
       }
     } catch {
-      if (!signal?.aborted && sequence.current === attempt) setError(true);
+      if (!signal?.aborted && sequence.current === attempt) { setStatus(null); setError(true); }
     } finally {
       if (!signal?.aborted && sequence.current === attempt) setLoading(false);
     }
-  }, []);
+  }, [canWrite]);
   useEffect(() => {
+    if (checking) return;
     const controller = new AbortController();
     void refresh(controller.signal);
     const timer = setInterval(() => {
-      if (!document.hidden) void refresh(controller.signal);
+      if (!document.hidden) void refresh(controller.signal, true);
     }, 60_000);
     return () => { clearInterval(timer); controller.abort(); sequence.current++; };
-  }, [refresh]);
+  }, [checking, refresh]);
 
   const integer = new Intl.NumberFormat(locale);
   const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
@@ -107,12 +114,13 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
   return <section data-testid="database-status-panel" className="space-y-3 rounded-lg border border-line bg-panel p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="font-semibold">{zh ? "数据库与进程状态" : "Database and process status"}</h2>
-      <button type="button" disabled={loading} onClick={() => void refresh()} className="min-h-11 rounded border border-line px-3 py-2 text-sm disabled:opacity-50">{zh ? "刷新" : "Refresh"}</button>
+      <button type="button" disabled={loading || checking} onClick={() => void refresh()} className="min-h-11 rounded border border-line px-3 py-2 text-sm disabled:opacity-50">{zh ? "刷新" : "Refresh"}</button>
     </div>
     <p className="text-xs text-muted">{zh ? "当前 Inspector 进程与选定数据库；不是整台主机的资源用量。" : "Selected database and this Inspector process, not whole-machine resource usage."}</p>
-    {loading && <p role="status" className="text-sm text-muted">{zh ? "正在读取数据库状态…" : "Loading database status…"}</p>}
+    {notice}
+    {loading && !checking && !status && <p role="status" className="text-sm text-muted">{zh ? "正在读取数据库状态…" : "Loading database status…"}</p>}
     {status && checkedAt !== null && <p className="text-xs text-muted">{zh ? "检查时间" : "Checked at"} · {new Date(checkedAt).toLocaleString(locale)}</p>}
-    {status && <div className="grid gap-4 lg:grid-cols-3" aria-label={zh ? "数据库状态指标" : "Database status metrics"}>
+    {status && <div className="ix-db-stats grid gap-4 lg:grid-cols-3" aria-label={zh ? "数据库状态指标" : "Database status metrics"}>
       {groups.map(group => <section key={group.label} className="min-w-0 rounded-lg border border-line bg-ink p-3">
         <h3 className="text-sm font-semibold text-text">{group.label}</h3>
         <dl className="mt-2 divide-y divide-line/40">
@@ -123,6 +131,7 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
         </dl>
       </section>)}
     </div>}
+    {status && !history.length && <p className="ix-empty">{zh ? "暂无历史采样。" : "No historical samples yet."}</p>}
     {history.length > 0 && <section className="space-y-2 border-t border-line pt-3" data-testid="resource-history">
       <h3 className="font-semibold">{zh ? "Inspector 进程内存历史" : "Inspector process memory history"}</h3>
       <p className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted">
@@ -130,7 +139,7 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
         <span>{zh ? "本图最高 RSS" : "Peak RSS in chart"} <strong className="font-mono text-text">{size(peak)}</strong></span>
         <span>{history.length} {zh ? "次采样" : "samples"}</span>
       </p>
-      <div className="relative flex h-28 items-end gap-px rounded border border-line bg-ink p-2" aria-hidden="true">
+      <div className="ix-memory-chart relative flex h-28 items-end gap-px rounded border border-line bg-ink p-2" aria-hidden="true">
         {history.map((sample) => <div key={sample.at} className="min-w-0 flex-1 rounded-t bg-accent"
           title={new Date(sample.at).toLocaleString(locale) + " · " + size(sample.rss)}
           style={{ height: Math.max(0, sample.rss / peak * 100) + "%" }} />)}
@@ -139,7 +148,8 @@ export default function DatabaseStatusPanel({ locale }: { locale: Locale }) {
         <span>{sampleTime.format(firstSample!.at)}</span><span>{sampleTime.format(latestSample!.at)}</span>
       </div>
       <p className="text-xs text-muted">{zh ? "柱高按本图最高采样值缩放；不是全时段峰值。" : "Bars are scaled to the highest sampled value in this chart, not a lifetime peak."}</p>
-      <p className="text-xs text-muted">{zh ? "仅在此面板打开时采样，每五分钟保留最近一次数据。" : "Samples are collected while this panel is open. The latest sample in each five-minute interval is retained."}</p>
+      <p className="text-xs text-muted">{!canWrite ? (zh ? "已暂停保存历史采样。" : "Saving history samples is paused.")
+        : zh ? "仅在此面板打开时采样，每五分钟保留最近一次数据。" : "Samples are collected while this panel is open. The latest sample in each five-minute interval is retained."}</p>
       <details className="text-sm">
         <summary>{zh ? "最近采样明细" : "Recent samples"}</summary>
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={zh ? "资源采样明细" : "Resource sample table"}>

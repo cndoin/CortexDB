@@ -1,8 +1,8 @@
 # CortexDB Studio · 对话与交叉记忆
 
-**[下载 Studio 2.0.0](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip)** · [设备迁移](device-migration.md) · [正式版验收](experiments/release-2.0.0.zh-CN.md)
+**[下载 Studio 2.1.0](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip)** · [设备迁移](device-migration.md) · [正式版验收](experiments/release-2.1.0.zh-CN.md)
 
-下面的界面来自 Windows 生产构建，图中的会话和角色是隔离示例数据。旧版高级检查器仍可从侧栏打开。
+下面的界面来自 Windows 生产构建，图中的会话和角色是隔离示例数据。在侧栏选择[高级检查器](inspector-ux-principles.md)可查看当前库的关系、时间线和提交历史。
 
 ![对话管理](images/studio/studio-chats.png)
 
@@ -10,14 +10,14 @@
 
 1. 安装 Node.js 22 或更高版本及 npm。将发行 ZIP 解压到可写、长期保留的目录，避免在压缩包预览中直接运行。
 2. 想先体验，可双击 `Try Demo.cmd`，macOS 上使用 `Try Demo.command`，或在 `runtime` 目录运行 `npm run demo`，示例库与客户端配置隔离。正式使用时，Windows 双击 `Open Studio.cmd`，macOS 上使用 `Open Studio.command`。其他平台在解压后的 `runtime` 目录运行 `npm run studio`。首次启动通过 npm 安装锁定的依赖，并在本地构建界面。没有缓存时需联网。启动器使用自己的目录，保留全局安装。
-3. 保持终端开启。若浏览器未自动打开，点击终端中以 `/studio#network` 结尾的地址。端口占用时，在 `runtime` 目录运行 `npm run studio -- --port 3390`。按 Ctrl+C 停止。
-4. 选择左下角「连接本机」，粘贴本次终端的连接码。在本页断开连接或刷新即可清除页面中的连接码。不要把连接码发到聊天中。仅保存草稿不会改动任何客户端配置。
+3. 保持终端开启。若浏览器未自动打开，请点击终端里的本机地址。Try Demo 进入 `/studio`，Open Studio 进入 `/studio#network`。端口占用时，在 `runtime` 目录运行 `npm run studio -- --port 3390`。按 Ctrl+C 停止。
+4. 在 Open Studio 中选择左下角「连接本机」，粘贴本次终端的连接码。在本页断开连接或刷新即可清除页面中的连接码。不要把连接码发到聊天中。仅保存草稿不会改动任何客户端配置。
 5. 选定角色后检查变更预览，确认时再写入。每份客户端配置独立备份与替换，跨文件操作可能部分完成。遇到错误先刷新核对。手动接入需要自行合并导出的配置项。完全重启相关客户端后检查 MCP 工具列表。
 
 安装器生成的注册引用绝对路径。移动安装目录前，先保留原目录并查看已接入的客户端。运行目录中的命令可用 `npm run --silent cli -- --version` 核对。已有 CLI 安装的用户也可以在本地 tarball 所在目录执行以下命令。全局安装会更新同名命令。
 
 ```sh
-npm install -g --ignore-scripts ./cndoin-cortexdb-2.0.0.tgz
+npm install -g --ignore-scripts ./cndoin-cortexdb-2.1.0.tgz
 cortexdb studio
 cortexdb studio --manage-agents
 ```
@@ -81,8 +81,16 @@ cortexdb studio --manage-agents
 
 ## 外观与语言
 
-Studio 按窗口宽度在多栏和逐级返回之间切换。支持浅色、深色、减少动态效果以及简体中文、英语、日语、韩语、德语、法语、西班牙语、巴西葡萄牙语。旧高级检查器维持中英文。布局参考 [Apple 分栏设计指南](https://developer.apple.com/design/human-interface-guidelines/split-views)。
+Studio 按窗口宽度在多栏和逐级返回之间切换。支持浅色、深色、减少动态效果以及简体中文、英语、日语、韩语、德语、法语、西班牙语、巴西葡萄牙语。高级检查器支持中英文。两边共用明暗主题和中英文偏好。使用其他六种语言时，检查器默认显示英文。布局参考 [Apple 分栏设计指南](https://developer.apple.com/design/human-interface-guidelines/split-views)。
 
 ![深色模式](images/studio/studio-night.png)
+
+## 追踪一条记忆
+
+将 2.1.0 解压到新目录，首次打开 **Try Demo** 后，从侧栏进入**高级检查器**。图谱会展示“项目切换”这条决定和四条直接关联。点编号卡片或关系列表切换中心，用前进、后退按钮在看过的记忆之间切换。**返回 Studio** 回到对话。检查器只展示本次启动选中的数据库。更换 Studio 中的共享空间不会合并各库的关系。
+
+下图使用另一份合成数据库，展示替代关系与已失效的旧版本。[完整界面和操作说明](inspector-ux-principles.md)
+
+![高级检查器图谱](images/inspector/graph-zh.png)
 
 [手机列表](images/studio/studio-list.png) · [手机对话](images/studio/studio-mobile.png) · [权限和回滚](agent-group-management.zh-CN.md)

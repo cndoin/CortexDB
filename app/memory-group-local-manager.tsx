@@ -189,8 +189,12 @@ export default function MemoryGroupLocalManager({locale,plan,manualJoins,blocked
     </>}
     {!token?<form className="grid gap-2" onSubmit={event=>{event.preventDefault();void connect();}}>
       <label className="min-w-0 flex-1 text-sm">{zh?"本机连接码 · 仅本次会话":"Connection code · this session"}
-        <input data-testid="memory-local-token" type="password" value={secret} onChange={e=>setSecret(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={64} className="mt-1 block w-full rounded border border-line bg-panel p-2"/>
+        <input data-testid="memory-local-token" type="password" value={secret} disabled={!!busy}
+          onChange={e=>setSecret(e.target.value.trim())} autoComplete="off" autoCapitalize="none" spellCheck={false}
+          maxLength={256} aria-invalid={!!secret&&!tokenPattern.test(secret)} aria-describedby="ix-token-hint"
+          className="mt-1 block w-full rounded border border-line bg-panel p-2"/>
       </label>
+      <p id="ix-token-hint" className="mg-hint">{zh?"复制终端显示的完整 64 位连接码，只包含数字和小写字母 a–f。":"Paste the full 64-character code from the terminal, using digits and lowercase a–f."}</p>
       <button type="submit" className={buttonClass+" mg-primary"} disabled={!!busy||!tokenPattern.test(secret)}><Lock aria-hidden="true" size={16}/>{busy==="connect"?(zh?"连接中…":"Connecting…"):(zh?"连接并读取状态":"Connect and read status")}</button>
     </form>:<>
       <p data-testid="memory-local-connected" className="text-sm font-semibold">{zh?"已连接（当前页面会话）":"Connected (current page session)"}</p>
@@ -201,7 +205,7 @@ export default function MemoryGroupLocalManager({locale,plan,manualJoins,blocked
       <p className="text-sm text-muted">{zh?`可预览 ${plan.operations.length} 项。手动接入与独立库单独处理。`:`${plan.operations.length} native group operations. Manual targets still require export/import; private servers are outside this batch.`}</p>
       <button type="button" data-testid="memory-local-preview" className={buttonClass+" mg-primary"} disabled={!!busy||!validPlan} onClick={()=>void preview()}>{busy==="preview"?(zh?"预览中…":"Previewing…"):(zh?"预览本机配置":"Preview local configuration")}</button>
       {receipt?.key===key&&receipt.revision===revision.current&&validPlan&&<ul className="mg-review">
-        {plan.operations.map(op=><li key={op.group+op.target}>{op.group} · {agentLabel(op.target)} → <b>{op.action==="leave"?(zh?"退出":"Leave"):op.access==="read-only"?(zh?"只读":"Read only"):(zh?"读写":"Read & write")}</b></li>)}
+        {plan.operations.map(op=><li key={op.group+":"+op.target}>{op.group} · {agentLabel(op.target)} → <b>{op.action==="leave"?(zh?"退出":"Leave"):op.access==="read-only"?(zh?"只读":"Read only"):(zh?"读写":"Read & write")}</b></li>)}
       </ul>}
       {receipt?.key===key&&receipt.revision===revision.current&&validPlan&&<label className="flex min-h-11 items-start gap-2 rounded-lg border border-line p-3">
         <input type="checkbox" data-testid="memory-local-confirm" checked={confirmed} disabled={!!busy} onChange={event=>setConfirmed(event.target.checked)}/>

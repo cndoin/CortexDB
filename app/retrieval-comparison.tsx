@@ -1,5 +1,7 @@
 "use client";
 
+import { Columns2 } from "lucide-react";
+
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Locale } from "./i18n";
 import { COMPARISON_MODES, validRetrievalComparison, type ComparisonMode, type ComparisonResult } from "./lib/retrieval-comparison";
@@ -69,7 +71,7 @@ export default function RetrievalComparison({ locale }: { locale: Locale }) {
 
   return (
     <section className="mx-auto max-w-6xl space-y-4">
-      <h1 className="text-base font-semibold text-text">{t.heading}</h1>
+      <h2 className="ix-form-title"><Columns2 aria-hidden="true"/>{t.heading}</h2>
       <form onSubmit={compare} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]">
         <label className="space-y-1 text-xs text-muted">
           <span>{t.query}</span>

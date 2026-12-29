@@ -1,6 +1,69 @@
-# Inspector interaction and usability principles
+# Inspector 2.1.0 · 高级检查器
 
-This is a design rationale for the local CortexDB Inspector, not a claim that the product conforms to all accessibility standards. References below inform decisions; the Inspector uses its existing native HTML, React and CSS implementation. No third-party component code was copied or new UI dependency introduced for this pass.
+[Studio](studio.zh-CN.md) · [Quick start](quick-start.md) · [设备迁移](device-migration.md) · [本版验收记录](experiments/release-2.1.0.zh-CN.md)
+
+Open **Inspector** from the Studio sidebar. The command `cortexdb ui --port 4000` starts both views. The printed link opens `/studio`. At the same address, `/` inspects the database selected at startup. Choose **Back to Studio** to return to your conversations.
+
+从 Studio 侧栏选择**高级检查器**。检查器针对本次启动时选定的库。要检查另一份库，启动时显式传入 `--db`、`--target` 或 `--share-group`。切换 Studio 中的空间不会把多个项目合并到图谱中。
+
+![Graph with four directly connected memories](images/inspector/graph-en.png)
+
+## Follow a decision · 追踪一条决定
+
+1. **Start with a connected memory.** The graph prefers a current record with many direct links. If no connected record exists, use **Browse memory relationships** or **Search memories**. No sample edges are added to your library.
+2. **Follow a link.** The solid center is the selected memory. Green arrows point in and blue arrows point out. Select a card or the matching number in the list. The arrows above the map move back and forward through visited records.
+3. **Check the evidence.** A dashed border means an invalidation or archive flag. A record with neither flag can still be scheduled or expired. Open **Timeline** to check validity.
+4. **Find another starting point.** The inventory filter covers the current page of up to 50 records. Use the full ID field to look beyond the page. Each relationship page contains at most 40 edges. Larger groups switch to numbered nodes and a text list.
+5. **Use a keyboard.** Press Ctrl or ⌘ with K to jump to a tool. Tab to a connection and press Enter to follow it. Zoom to 150% or 200% and use the arrow keys in the scrollable region. Reset to return to 100%.
+
+![同一份数据库中的中文版图谱](images/inspector/graph-zh.png)
+
+上图中，较早的账单超时设置被新版本替代，旧记录仍可查看。点编号 **1** 或关系列表里的旧记录，就能追到前一版。虚线表示已失效或归档。绿色箭头指向中心，蓝紫色箭头从中心指向其他记忆。点击**检索记忆**可以跳到问题输入框，向下查看排名、种子和历史重定向。
+
+将 ZIP 解压到新目录后，选择 **Try Demo** 打开独立的中文示例。原目录升级会保留原有示例对话。“项目切换”这条决定连接了四条相关记忆。这个例子使用本地合成对话。文档中的账单示例使用另一份独立的测试库。
+
+[深色图谱](images/inspector/graph-dark.png) · [手机图谱](images/inspector/graph-mobile.png) · [检索过程](images/inspector/retrieval-zh.png)
+
+## Workspace and history · 工作台与历史
+
+| View | What to check | 操作提示 |
+| --- | --- | --- |
+| [Overview · 概览](images/inspector/overview-zh.png) | Inspect database counts and the activity heatmap. | 选择小时查看提交与操作数。热力图按 UTC 汇总。 |
+| [Graph · 图谱](images/inspector/graph-zh.png) | Trace direct relationships or retrieve by question. | 展开清单筛选本页，输入完整 ID 可跨页定位。 |
+| [Context · 上下文](images/inspector/context-zh.png) | Set a token budget and review included and omitted evidence. | 核对预算、约束和被省略的内容，再复制输出。 |
+| [Retrieval · 检索对比](images/inspector/comparison-zh.png) | Run two modes with the same query and reference time. | 比较返回顺序、重合项及实际执行路径。 |
+| [Timeline · 时间线](images/inspector/timeline-zh.png) | Filter by ID, text or topic and inspect validity. | 核对当前、已失效、待生效、已过期和归档状态。 |
+| [Commits · 提交](images/inspector/commits-zh.png) | Search loaded commits by message, hash or timestamp. | 可粘贴页面显示时间或 ISO 时间。预览回滚影响后再决定。 |
+| [Diff · 对比](images/inspector/diff-zh.png) | Compare effective validity at two times. | 版本配对依赖已记录的替代关系。 |
+| [Conflicts · 冲突](images/inspector/conflicts-zh.png) | Preview conflicts before changing aliases. | 修改草稿后重新扫描。预览与保存分开。 |
+| [Guardrail · 规则检查](images/inspector/verify-zh.png) | Check a proposed command against configured rules. | 只匹配规则，命令不会执行。通过仅代表本次规则检查的结果。 |
+| [Benchmark · 基准](images/inspector/benchmark-zh.png) | Read archived measurements and scope. | 当前机器的实际性能需要另行测量。 |
+
+## Management · 管理
+
+![Two named group drafts with one shared member](images/inspector/matrix-zh.png)
+
+The draft above puts MiniMax Code and DeepSeek Harness in `design`, and DeepSeek Harness and Codex in `build`. The two libraries stay separate. Manually configured clients need their own configuration import. Review the plan before applying it. [Member access and verification](agent-group-management.zh-CN.md)
+
+图中是离线草稿。DeepSeek Harness 在两个组中，两个项目各自保存记忆。MiniMax Code 与 Codex 没有因此获得对方项目的访问权。加入共享组也不会自动搬运历史对话。
+
+| Panel | Purpose | 操作提示 |
+| --- | --- | --- |
+| [Import & export · 导入导出](images/inspector/portability-zh.png) | Work with the selected library and preview imports. | 带密码的跨设备多库迁移请使用 [Studio 迁移](device-migration.md)。 |
+| [Policies · 策略](images/inspector/policies-zh.png) | Edit a rule and review its scope. | 停用其他规则会保留正在编辑的草稿。 |
+| [Candidate review · 候选审批](images/inspector/candidates-zh.png) | Review pending entries and confirm irreversible actions. | 切换状态，逐条核对候选记忆。 |
+| [Models · 模型](images/inspector/models-zh.png) | Check local files, runtime support and active model. | 选择模型后核对是否已启用。 |
+| [Token usage · Token 统计](images/inspector/tokens-zh.png) | Review locally compiled context and budgets. | 统计口径是本机编译，外部模型账单以服务商为准。 |
+| [Database status · 数据库状态](images/inspector/database-zh.png) | Inspect storage, process and project activity. | 只读库仅查询，停用写入历史采样。 |
+| [Agent memory sharing · Agent 记忆互通](images/inspector/sharing-zh.png) | Start private or [draft overlapping groups](images/inspector/matrix-zh.png). | 预览、应用、核对分开执行。手动项目需导入配置。 |
+
+## Appearance and capture · 外观与截图
+
+Studio supports eight languages. The Inspector supports English and Simplified Chinese. Switching between English and Chinese or changing the theme updates both surfaces. When another Studio language is selected, the Inspector uses English and preserves that Studio preference until you explicitly switch languages.
+
+桌面侧栏可折叠。窄屏使用顶部导航，图表和长表格在各自区域滚动。手机图来自 Chromium 的 390 像素视口。
+
+The [Inspector manifest](images/inspector/manifest.json) and [Studio manifest](images/studio/manifest.json) record file dimensions, SHA-256 and package version. For a fresh capture on a development checkout with Playwright Chromium installed, run `npm run build` followed by `node scripts/capture-inspector.mjs`. For Studio use `node scripts/capture-studio.mjs 3334` with a disposable **Try Demo** instance of the same release. Run `node --import tsx scripts/verify-readme.ts` to check both galleries. Keep personal databases and client configuration out of captures.
 
 ## Information hierarchy
 
@@ -44,47 +107,12 @@ The hourly chart additionally supports a relative-to-window-peak scale (explicit
 
 Hourly cells default to a logarithmic, relative-to-window-peak scale so low activity remains legible beside rare bursts. Linear peak and fixed integer bands remain available. The legend displays the actual inclusive integer ranges, including unused levels; colors never substitute for a count. The optional value toggle hides cell text in both heatmaps without removing the accessible name, exact selection details, and future-hour hatch. The selected hour retains its UTC start as the primary timestamp and optionally shows the same instant in the viewer’s local time zone with its numeric UTC offset, including days that cross midnight or offsets that include minutes. Charts and daily totals remain grouped in UTC. Theme and metric changes update fill and contrast-safe text together. Commit-size distributions intentionally use a stable fixed count scale so the same counts retain the same colors across dates. These charts reflect persisted ledger events, not fabricated service calls or AI token usage.
 
-### Reproduce the showcase with synthetic data
-
-The activity screenshots use an intentionally simulated workload in a separate fileset, not real user memories, model requests, or production throughput. The script runs the genuine database bulk-write path with a controlled clock and verifies ledger totals and SQLite integrity.
-
-From a source checkout, create a disposable directory, then choose a **new** database path:
-
-```sh
-mkdir -p /tmp/cortexdb-showcase
-npx tsx scripts/create-inspector-activity-demo.ts /tmp/cortexdb-showcase/activity.db 30
-npm run build
-node dist/cli.js ui --db /tmp/cortexdb-showcase/activity.db
-```
-
-Use a different directory or filename for every run. This script refuses existing files (including dangling links and SQLite sidecars); it does not use your default memory database. A UTC anchor such as `2026-12-27T13:21:16Z` is optional, for comparing ledger events from repeated runs with the same time. The Inspector defaults to seven days and can switch to 30 days, log/linear/fixed scale, and numeric or pure-color cells. All displayed counts are derived from the simulated ledger rather than hardcoded chart values.
+## Archived evidence
 
 ### Production Inspector showcase, 2026-12-27
 
-The real local production build was exercised with the deterministic synthetic generator above (30-day ledger with 657 commits and 7,962 recorded operations at the chosen anchor); no user records or external model activity are represented. The images are browser captures of the implemented interface, not design mockups. Seven-day views show their own window totals; the top inventory covers the full database. The production capture context uses Asia/Shanghai to demonstrate the secondary local hour-start label while UTC dates and grouping stay unchanged. [Image checksums](images/inspector-showcase-2026-12-27/SHA256SUMS.txt).
+[Historical measurements and captures](https://github.com/cndoin/CortexDB/blob/v2.0.0/docs/inspector-ux-principles.md#production-inspector-showcase-2026-12-27) belong to the original test revision.
 
-| Preview | Open |
-|---|---|
-| Graphite dark mode | [Dark, seven days](images/inspector-showcase-2026-12-27/dark.png) |
-| Neutral paper light mode | [Light, seven days](images/inspector-showcase-2026-12-27/light.png) |
-| Dense activity window | [Thirty days, with daily trends and distribution](images/inspector-showcase-2026-12-27/thirty-days.png) |
-| Color-only analytical view | [Numbers hidden, exact details remain accessible](images/inspector-showcase-2026-12-27/color-only.png) |
-| Narrow touch view | [390px mobile](images/inspector-showcase-2026-12-27/mobile.png) · [Selected hour and local time](images/inspector-showcase-2026-12-27/mobile-detail.png) |
+### Production Inspector validation captures, 2026-12-28
 
-![Dark Inspector, simulated ledger](images/inspector-showcase-2026-12-27/dark.png)
-
-Computed contrast (Chromium, controlled synthetic all-band fixture) for eight heat colors was at least **5.049:1** in both themes; the worst future hatch stripe was 7.328:1 in light and 8.162:1 in dark. The full accessible names preserve exact counts even if cell text is hidden; keyboard movement, touch-size targets and 320/390px containment were checked. Desktop 30-day horizontal scrolling keeps the first-column labels opaque. The combined production browser suite passed 100/100 at the final timezone-display runtime and corresponding source test snapshot; this does not imply conformance for every accessibility technology or a production load guarantee.
-
-## Production Inspector validation captures, 2026-12-28
-
-The same deterministic synthetic-ledger generator was rerun on baseline commit `0e83b8fe65f7cfd622b75ebab632fbce2c2dade9`, with anchor `2026-12-28T05:59:18.552Z`: **751 actual SQLite commits, 9,303 synthetic record operations**, and `quick_check=ok`. No personal data or real model usage. Chromium 158 rendered the real production build. The 7-day total (232 commits) matched the real API data; 7- and 30-day grids held 168 and 720 cells; a touch selection matched its API cell; the local hour uses Asia/Shanghai. The capture run recorded no page exceptions. This is a demonstration workload, not a production performance benchmark.
-
-| View | Actual screenshot |
-|---|---|
-| Dark | [7 days](images/inspector-showcase-2026-12-28/dark.png) |
-| Light | [7 days](images/inspector-showcase-2026-12-28/light.png) |
-| Dense | [30 days](images/inspector-showcase-2026-12-28/thirty-days.png) |
-| Colors only | [Hide numbers](images/inspector-showcase-2026-12-28/color-only.png) |
-| Touch | [390px overview](images/inspector-showcase-2026-12-28/mobile.png) · [Exact hour details](images/inspector-showcase-2026-12-28/mobile-detail.png) |
-
-[SHA-256 checksums](images/inspector-showcase-2026-12-28/SHA256SUMS.txt) · [Seven refreshed feature screenshots](https://github.com/cndoin/CortexDB/blob/fix/python-response-integrity-20261227/screenshots/README.md). Earlier screenshots are retained in the 2026-12-27 gallery as historical evidence.
+[Archived gallery and original checksums](https://github.com/cndoin/CortexDB/blob/v2.0.0/docs/inspector-ux-principles.md#production-inspector-validation-captures-2026-12-28) remain available with the earlier build.

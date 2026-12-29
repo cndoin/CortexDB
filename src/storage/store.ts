@@ -411,7 +411,12 @@ export class Store {
           if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         }
       }
-      this.db = openDatabase(resolved, { fileMustExist: options.migrate === false }, this.wholeFileKey);
+      // Several local agents can contend for one writer. Wait out short
+      // stalls in SQLite itself, without resubmitting an uncertain write.
+      this.db = openDatabase(resolved, {
+        fileMustExist: options.migrate === false,
+        timeout: 10_000,
+      }, this.wholeFileKey);
     } else {
       this.db = openDatabase(":memory:", {}, options.fileKey ?? null);
     }

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown, ChevronUp, Search, X, Users, Undo2 } from "lucide-react";
+import { findAgent } from "./studio/spaces";
 import { agentLabel, choiceFor, groupOperations, memoryManual, memoryTargets,
   type GroupDraft, type MemoryGroupStatus, type AgentId, type MemberChoice } from "./memory-group-model";
 
@@ -32,7 +33,7 @@ export function MemoryGroupMatrix({zh,groups,active,status,select,remove,change,
   const visible=single?[current]:groups.slice(page*3,page*3+3);
   const filtered=memoryTargets.filter(([id,label])=>
     (!relevant||visible.some(g=>choiceFor(g,id)!=="none"||match(g,id)))&&
-    (id+" "+label).toLowerCase().includes(query.trim().toLowerCase()));
+    findAgent([id,label],query));
   const reset=()=>{setQuery("");setRelevant(false);setExpanded(true);};
   return <>
     <div className="mg-tabs">
@@ -63,7 +64,8 @@ export function MemoryGroupMatrix({zh,groups,active,status,select,remove,change,
         {expanded?<ChevronUp size={16}/>:<ChevronDown size={16}/>}
       </button>
     </div>
-    <div id="memory-group-agent-list" hidden={!expanded} className="mg-table-container">
+    <div id="memory-group-agent-list" hidden={!expanded} className="mg-table-container" tabIndex={0}
+      role="region" aria-label={zh?"共享组权限表":"Group permissions table"}>
       <table className="mg-table">
         <caption className="sr-only">{zh?"按 Agent 和项目选择记忆权限，选项只更新草稿":"Agent permissions by project. Selections edit the draft."}</caption>
         <thead><tr>
@@ -87,18 +89,19 @@ export function MemoryGroupMatrix({zh,groups,active,status,select,remove,change,
                 conflict?(zh?"待核对":"Check profile"):status?(zh?"未列出":"Not listed"):(zh?"未核验":"Unknown");
               const changed=choice!=="none";
               const promote=reader||choice==="writer";
-              const unchanged=zh?"不变":"Keep";
               return <td key={g.name} data-active={g===current} data-role={choice}>
                 <label>
                   <select aria-label={zh?g.name+" "+label+" 操作":g.name+" "+label+" action"} value={choice}
+                    aria-description={(zh?"原状态 · ":"Prior · ")+currentLabel}
+                    title={(zh?"原状态 · ":"Prior · ")+currentLabel}
                     onChange={event=>change(g.name,id,event.target.value as MemberChoice)}>
-                    <option value="none">{unchanged+" · "+currentLabel}</option>
+                    <option value="none">{zh?"保持不变":"No change"}</option>
                     <option value="reader">{zh?"只读":"Read only"}</option>
                     {(!promote||choice==="join")&&<option value="join">{zh?"读写":"Read & write"}</option>}
-                    {promote&&<option value="writer">{zh?"显式改为读写":"Grant write access"}</option>}
+                    {promote&&<option value="writer">{zh?"允许写入":"Grant write"}</option>}
                     <option value="leave">{zh?"退出组":"Leave group"}</option>
                   </select>
-                  {changed&&<span className="mg-from">{zh?"原状态 · ":"Prior · "}{currentLabel}</span>}
+                  {(changed||actual)&&<span className="mg-from">{changed?(zh?"原状态 · ":"Prior · "):(zh?"当前 · ":"Current · ")}{currentLabel}</span>}
                 </label>
               </td>;
             })}

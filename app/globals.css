@@ -6,7 +6,7 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --ink: #0c0d0f; --panel: #161719; --line: #6d7177; --text: #d8dce1; --muted: #adb3ba; --faint: #a0a6ad; --accent: #58b9ee; --thumb: #777d86;
+  --ink: #17181e; --panel: #1a1c23; --line: #747b91; --text: #f0f2fb; --muted: #b1b8ca; --faint: #9fa7bc; --accent: #a9adff; --thumb: #777f94;
   --surface-glow: none;
   --card-shadow: none;
   --card-border: color-mix(in srgb, var(--line) 38%, transparent);
@@ -15,7 +15,7 @@
 
 [data-theme="light"] {
   color-scheme: light;
-  --ink: #f4f5f6; --panel: #ffffff; --line: #7b8087; --text: #20262d; --muted: #50565e; --faint: #60666d; --accent: #225abd; --thumb: #7b818a;
+  --ink: #f7f8fc; --panel: #ffffff; --line: #798298; --text: #1a2236; --muted: #566278; --faint: #606c82; --accent: #494ed1; --thumb: #798298;
   --surface-glow: none;
   --card-shadow: none;
   --card-border: color-mix(in srgb, var(--line) 32%, transparent);
@@ -156,7 +156,7 @@ a[download] {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-property: none !important;
     scroll-behavior: auto !important;
   }
 }
@@ -224,16 +224,6 @@ button.activity-heatmap-cell { transition: box-shadow 100ms ease; }
   .activity-heatmap-cell[data-level="future"] { border-style: dashed; }
 }
 
-/* Compact, flat observability dashboard rather than decorative hero cards. */
-.cortex-dashboard section, .cortex-dashboard .dashboard-tile {
-  border-radius: 4px;
-  /* Decorative separators do not replace full-contrast interactive borders. */
-  border-color: color-mix(in srgb, var(--line) 48%, var(--panel));
-  box-shadow: none;
-}
-.cortex-dashboard .dashboard-tile { background: var(--panel); }
-.cortex-dashboard button.dashboard-tile { border-color: var(--line); }
-.cortex-dashboard button.dashboard-tile:hover { border-color: var(--accent); }
 .cortex-dashboard .dashboard-metric {
   font-size: clamp(1.8rem, 2.6vw, 2.6rem);
   line-height: 1.1;

@@ -16,8 +16,20 @@ type Mode={manager:boolean;sample:boolean;group:string|null;portable?:boolean;re
 const nav=[["inbox",MessagesSquare],["pinned",Pin],["archive",Archive],["trash",Trash2]] as const;
 const views=["inbox","pinned","archive","trash","network","agents"];
 const key="cortex.studio.";
-function get(name:string){try{return localStorage.getItem(key+name);}catch{return null;}}
-function set(name:string,value:string){try{localStorage.setItem(key+name,value);return true;}catch{return false;}}
+function get(name:string){
+  try{
+    const saved=localStorage.getItem(key+name);
+    if(name==="appearance")return saved??localStorage.getItem("cortexdb.theme");
+    if(name==="language"&&!saved&&localStorage.getItem("cortexdb.locale")==="zh")return "zh-CN";
+    return saved;
+  }catch{return null;}
+}
+function set(name:string,value:string){try{
+  localStorage.setItem(key+name,value);
+  if(name==="appearance")localStorage.setItem("cortexdb.theme",value);
+  if(name==="language")localStorage.setItem("cortexdb.locale",value==="zh-CN"?"zh":"en");
+  return true;
+}catch{return false;}}
 
 export default function Studio(){
   const [mode,setMode]=useState<Mode|null>(null);

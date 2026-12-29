@@ -1,13 +1,13 @@
 # Agent 接入：从第一次安装到可核验的共享记忆
 
-[Studio 2.0.0 安装与导入](studio.zh-CN.md) · [设备迁移](device-migration.md) · [交叉记忆管理](agent-group-management.zh-CN.md)
+[Studio 2.1.0 安装与导入](studio.zh-CN.md) · [设备迁移](device-migration.md) · [交叉记忆管理](agent-group-management.zh-CN.md)
 
 配置保存、MCP 握手、Agent 实际调用是三个独立检查点。先用独立测试库走通流程，再连接真实项目。
 
 ## 一、准备工作
 
 - Windows、macOS 或 Linux 上安装 Node.js 22 及以上。
-- 安装固定 GitHub 发行包：`npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz`。从源码开始则见 [Quick start](quick-start.md)。不依赖 npm 上的无作用域同名包。
+- 安装固定 GitHub 发行包：`npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz`。从源码开始则见 [Quick start](quick-start.md)。不依赖 npm 上的无作用域同名包。
 - 下面的命令在 PowerShell 和常用 POSIX shell 中都可以执行。路径包含空格时使用引号。
 - 完整安装包含 Inspector 界面、神经模型等依赖，独立 Linux 缓存安装实测依赖占用约 1.05 GiB，不代表所有平台或版本的安装大小。[实测记录](installed-agent-smoke.md)
 
@@ -93,11 +93,11 @@ cortexdb doctor --target codex --db "./memory.db" --json --probe
 
 ## 五、如何让多个 Agent 共用一份记忆
 
-运行 `cortexdb studio --manage-agents` 并连接本机，选择共享组，逐个选择 Agent 的读写权限。可用 `memory-group join studio --target claude-code --access read-only --dry-run` 预览只读加入。新组先由读写成员初始化。应用后彻底重启客户端。详见[交叉记忆项目管理](agent-group-management.zh-CN.md)。
+运行 `cortexdb studio --manage-agents` 并连接本机，选择共享组，逐个选择 Agent 的读写权限。可用 `cortexdb memory-group join studio --target claude-code --access read-only --dry-run` 预览只读加入。新组先由读写成员初始化。应用后彻底重启客户端。详见[交叉记忆项目管理](agent-group-management.zh-CN.md)。
 
 ### 兼容模式 · 切换单个默认库
 
-**2.0.0 的默认路径**随 Agent 类型区分。没有指定数据库时，每种 Agent 使用 `~/.cortexdb/agents/<agent>/memory.db`，默认互不读取。对于已安装的 beta.3，更新程序本身不会覆盖注册或迁移 `~/.cortexdb/memory.db`，旧库仍保留。先备份，停止有关 Agent，检查每份配置，然后选择下列方案。
+**2.1.0 的默认路径**随 Agent 类型区分。没有指定数据库时，每种 Agent 使用 `~/.cortexdb/agents/<agent>/memory.db`，默认互不读取。对于已安装的 beta.3，更新程序本身不会覆盖注册或迁移 `~/.cortexdb/memory.db`，旧库仍保留。先备份，停止有关 Agent，检查每份配置，然后选择下列方案。
 
 | 选择 | 操作 |
 |---|---|
@@ -111,20 +111,24 @@ cortexdb doctor --target codex --db "./memory.db" --json --probe
 
 普通 Inspector 可以编辑离线草稿。已显式启用并连接的本机管理会话还支持读取配置、预览、确认和应用后核对。DSH 和 Hermes 需手动导入。旧进程可能沿用旧配置，重启后再做连接自检。
 
-如确实希望融合既有记忆，先备份每个私有库，用现有 `db-export` 导出需要分享的内容，确认授权后使用 `db-import --dry-run` 预审，再明确导入目标共享库。不要直接复制运行中的 DB 文件，不要盲目合并私密内容；共享组开关本身不执行导入。不同账号或不同工作区使用显式独立 `--db` 路径，默认隔离是按 Agent 类型，不按账号或实例。已有 `CORTEXDB_PATH` / `CORTEXDB_NAMESPACE` 环境变量继续作为显式兼容覆盖，`--isolated` 忽略它们；`--db` 与 `--share-group` 不能同时使用。通用 `.mcp.json` 可被多个客户端读取，必须选择显式路径或共享组，不能自动暴露某个 Agent 的私有库。
+只分享部分对话时，在 Studio 中选择消息并转发到目标空间。迁移整库前先备份。命令 `cortexdb db-export export.json --db ./source.db` 会把该库的可导出记录写入明文 JSON 文件，使用 `.jsonl` 后缀可导出 JSONL。请在私有目录中使用新的文件名，核对所有记录是否适合共享。先运行 `cortexdb db-import export.json --db ./destination.db --dry-run`，检查目标路径、数量和冲突，确认后再去掉 `--dry-run`。共享组开关本身不会执行导入。设备迁移请优先使用 [Studio 的加密迁移包](device-migration.md)。
+
+不同账号或不同工作区使用显式独立 `--db` 路径，默认隔离是按 Agent 类型，不按账号或实例。已有 `CORTEXDB_PATH` / `CORTEXDB_NAMESPACE` 环境变量继续作为显式兼容覆盖，`--isolated` 忽略它们；`--db` 与 `--share-group` 不能同时使用。通用 `.mcp.json` 可被多个客户端读取，必须选择显式路径或共享组，不能自动暴露某个 Agent 的私有库。
 
 启动前对每个目标分别预览和验证。多个进程共用本地 SQLite 不等于分布式数据库；跨项目、租户、角色或网络访问请使用 [project isolation](project-isolation.md)，不要公开暴露本地 Inspector 或绕过 Agent 的授权机制。
 
 ## 六、打开 Inspector 界面
 
-入口为 `cortexdb ui --db "./memory.db"`。首次安装后的实际启动会在本机编译界面，应预留一两分钟以上并看终端进度；后续使用同一构建时无需再次编译，启动更快。实际耗时因硬件、依赖和安装缓存而变。独立 Linux 缓存安装后的已装包测试：首次到 HTTP 就绪约 99.6 秒；复用同一构建后两次分别 1.67 秒和 1.24 秒；完整浏览器验收见 [安装版界面实测](experiments/installed-inspector-browser-2026-12-27.md)。含时区辅助显示的另一全新包，在并行测试负载下冷启动 136.3 秒、复用构建后 1.77 秒，精确跨日验收见 [最终时区安装版实测](experiments/installed-inspector-shanghai-2026-12-27.md)。
+运行 `cortexdb ui --db "./memory.db"`，打开终端显示的 Studio 地址。选择侧栏的**高级检查器**，或在同一端口打开根路径 `/`。[图谱、检索和管理页操作说明](inspector-ux-principles.md)
+
+首次安装后的实际启动会在本机编译界面，应预留一两分钟以上并看终端进度；后续使用同一构建时无需再次编译，启动更快。实际耗时因硬件、依赖和安装缓存而变。独立 Linux 缓存安装后的已装包测试：首次到 HTTP 就绪约 99.6 秒；复用同一构建后两次分别 1.67 秒和 1.24 秒；完整浏览器验收见 [安装版界面实测](experiments/installed-inspector-browser-2026-12-27.md)。含时区辅助显示的另一全新包，在并行测试负载下冷启动 136.3 秒、复用构建后 1.77 秒，精确跨日验收见 [最终时区安装版实测](experiments/installed-inspector-shanghai-2026-12-27.md)。
 
 ## 七、现在实际验证到哪里
 
 - beta.2 实际全局安装的 19 种配置导出形态都通过了真实 stdio 连接测试及数据库选择；这不是 19 个原生 AI 客户端实际会话。Codex、Claude Code、Hermes 原生工具调用及 Gemini/Qwen 原生 discovery 的精确版本和测试边界见 [beta.2 发行验收](release-beta2-acceptance.zh-CN.md)。
-- 本次独立 Linux 验收的真实 Codex CLI 原生 App Server，协议握手后发现 8 个核心工具并完成 9 次真实工具调用，未调用外部模型。
+- 此前独立 Linux 验收的真实 Codex CLI 原生 App Server，协议握手后发现 8 个核心工具并完成 9 次真实工具调用，未调用外部模型。
 - 三种生成配置对应的真实 MCP stdio 服务共用同一个合成 SQLite 数据库，完成了独立 12 分钟读写、严格修正、重启及日志对账。[共享记忆实测](experiments/shared-memory-soak-eb8fe8e/README.md)。另有 79 组三服务同前驱并发竞争测试，每组只有一个成功，158 个失败请求没有留下回执。[并发修正实测](experiments/strict-correction-race-eb8fe8e/README.md)；这仍不是三个登录 AI 会话。
-- 当前完整包测试验证了本地只读诊断、重复注册、配置文件安全、有效权限及机器可读状态；其他客户端的新原生版本、真实 Windows 桌面交互、权限弹窗与云端模型行为仍需各自验收。
+- 此前完整包测试验证了本地只读诊断、重复注册、配置文件安全、有效权限及机器可读状态；其他客户端的新原生版本、真实 Windows 桌面交互、权限弹窗与云端模型行为仍需各自验收。
 - 如需逐条追溯版本和命令，请查阅 [安装包实测](installed-agent-smoke.md) 和 [MCP compatibility](mcp-compatibility.md)。
 
 遇到问题先使用预览、诊断和本地测试库；不要为了“连接成功”删除其他 Agent 的原有配置或跳过授权。

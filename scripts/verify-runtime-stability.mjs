@@ -158,7 +158,20 @@ async function round(i) {
   }));
   const outcomes = await Promise.allSettled([via(i, pair[0], 'rest'), via(i, pair[1], 'mcp')]);
   const winners = outcomes.map((x, j) => x.status === 'fulfilled' ? j : -1).filter(j => j >= 0);
-  assert.equal(winners.length, 1, JSON.stringify(outcomes));
+  if (winners.length !== 1) {
+    // JSON.stringify(Error) hides the cause of a failed transport. Keep
+    // diagnostics bounded and omit URLs, response bodies and credentials.
+    const attempts = outcomes.map((x, j) => {
+      const role = j ? "mcp" : "rest";
+      const child = live[role].child;
+      const e = x.status === "rejected" ? x.reason : undefined;
+      return { role, result:x.status, name:e?.name, status:e?.status, code:e?.code,
+        message:String(e?.message ?? "").slice(0,180),
+        cause:e?.cause?.code ?? e?.detail?.cause?.code ?? e?.detail?.code,
+        exit:child.exitCode, signal:child.signalCode };
+    });
+    assert.fail(JSON.stringify({chain:i,round:n,winners:winners.length,attempts}));
+  }
   const winner = winners[0], loser = outcomes[1 - winner];
   assert.equal(loser.status, 'rejected');
   assert.equal(loser.reason.code, 'strict_replacement_conflict', String(loser.reason));
