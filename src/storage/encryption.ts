@@ -38,6 +38,10 @@ import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 
+// Resolve profile paths only at runtime. A literal path.join(homedir(), …)
+// causes Next's dependency tracer to inventory the build user's private files.
+function runtimeHome() { return homedir(); }
+
 /** Ciphertext format version. Bumping this is how a key rotation or algorithm change is staged. */
 export const ENCRYPTION_VERSION = 1;
 
@@ -75,7 +79,7 @@ export class EncryptionFailure extends Error {
 export function defaultKeyPath(dbPath: string, env: Record<string, string | undefined> = process.env): string {
   if (env.CORTEXDB_KEY_FILE) return resolve(env.CORTEXDB_KEY_FILE);
   // A sibling directory of the database's, so that copying the database alone does not copy the key.
-  const base = env.CORTEXDB_HOME ? resolve(env.CORTEXDB_HOME) : join(homedir(), ".cortexdb");
+  const base = env.CORTEXDB_HOME ? resolve(env.CORTEXDB_HOME) : join(runtimeHome(), ".cortexdb");
   const stem = resolve(dbPath).replace(/[^a-zA-Z0-9]+/g, "_").slice(-80);
   return join(base, "keys", `${stem}.key`);
 }

@@ -1,0 +1,268 @@
+{
+  "baseline": "1ec878d6185ab06abdb3bd6b3f77367a1bb6db40",
+  "nativeCodex": {
+    "nativeCodex": "codex-cli 0.180.0-alpha.5.1",
+    "uniqueRegistrations": 3,
+    "nativeTools": 24,
+    "readerToolsAfterRestart": 5,
+    "mcpInvocations": 8,
+    "clientProcesses": 3,
+    "privateGroupIsolation": true,
+    "persistentGroupRetrieval": true,
+    "configPreserved": true,
+    "providerCalls": 0
+  },
+  "nativeDSH": {
+    "dshVersion": "0.3.0-rc.5",
+    "uniqueNativeRows": 3,
+    "nativeTools": 24,
+    "distinctPrivateAndGroupNamespaces": true,
+    "wroteOnlyAlphaAndIsolatedOtherTwo": true,
+    "repeatExportSameFile": true,
+    "profileUnchanged": true,
+    "modelCalls": 0
+  },
+  "packageCheck": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v26.13.1",
+    "version": "2.0.0-beta.4",
+    "tarballBytes": 17518546,
+    "sha256": "21c5c2ae5fa6221260a71ae103839497020eaa500fcd6189f4c8e02e8c77db52",
+    "installation": "fresh locked offline cache",
+    "installedAgentSmoke": true,
+    "doctorJsonSmoke": true,
+    "overlappingAgentGroupSmoke": true,
+    "installedInspector": "passed",
+    "localAgentManager": "passed",
+    "modelCalls": 0,
+    "nativeAgentGui": "not tested"
+  },
+  "zip_sha256": "dfa3305fc8f936c2cff64d3d636220150f68d4c24d306f4fe1bc5bafcafaae73",
+  "installed_stability": {
+    "schema_version": 1,
+    "successful": true,
+    "requested_seconds": 180,
+    "timed_seconds": 180.03362189999999,
+    "total_seconds": 186.4821891,
+    "acceptance_minimum_met": true,
+    "candidate": {
+      "version": "2.0.0-beta.4",
+      "installation": "installed-package",
+      "cli_sha256": "5415525744ac77a68d3b7fdc86e47e152f6ae57f80df1cec7a04cee35a698f5a",
+      "server_sha256": "056bcb108dacca52399d184daebfdbe5cd8c4b60cc8742850882ce8ba23d3530",
+      "dist_tree_sha256": "3f88cc845684424f6a2c4180c405047ae97db989276d39033bab9d5cfbb10977",
+      "manifest_sha256": "93aee99b58d51bb57efce902e1be0115d8f60c6dd54104a1a205a775f4c4590a"
+    },
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v26.13.1",
+    "source_evidence": {
+      "captured_at": "2026-12-29T17:55:12.549Z",
+      "probe_sha256": "cffe47194d76de7870ab8b37db60cebcc9a8de27ae860c90cf12178233414c20",
+      "core_files": {
+        "src/cli/main.ts": "a2a7cc1f34f3fa0c413ab328b142ff73c643adafb16c251eeca515958fd0e5f5",
+        "src/cli/agent-group-command.ts": "530104d922251d977a22cedf8333d68bf07de457be8b101c28d1d9fdc290e72f",
+        "src/cli/config-writer.ts": "4452aa4d7e2f21aa3628a3cef625e1e2110879a0ca7f4db1b13ec624a9eb1fb7",
+        "src/cli/group-export.ts": "4c9b2f2cb8ed594dd5538705f89f1a5d6a7efa80b14c6e16a71c8345016703c0",
+        "src/cli/memory-group-name.ts": "b1f114e6f01e7f80c9e368e3f315a40b238da7d9aeeb63c09f5ac2e6230fbec3",
+        "src/cli/memory-scope.ts": "e221883a1738d0cffd2d15502d008f0fab99a2cfddd3a670f076c3507a9c4bae",
+        "src/mcp/server.ts": "c853110d1feb293f079221920d1e8a7430e980c84d75524ce594a50424d71bf2",
+        "src/storage/location.ts": "af1a43d97492fdd40c9fe6d3244f2ac6ec16c40b1266376568249299108e33ef",
+        "src/storage/agent-group-location.ts": "76eee741110cf2abda19fdf0622f4c26a13f81591158f6ac1ae8f2c91b109d32"
+      }
+    },
+    "tally": {
+      "cliCalls": 42,
+      "launchConnections": 34,
+      "peakConcurrentConnections": 4,
+      "rounds": 660,
+      "seedWrites": 5,
+      "corrections": 1320,
+      "exactReplays": 1344,
+      "currentReads": 2976,
+      "historyReads": 55,
+      "expectedConflicts": 132,
+      "gracefulRestarts": 7,
+      "hardKillRestarts": 7,
+      "membershipCycles": 5,
+      "membershipPreviews": 13,
+      "membershipMutations": 13,
+      "inventoryChecks": 12,
+      "failed": 0,
+      "externalModelCallsRequested": 0
+    },
+    "events": [
+      {
+        "type": "hard_kill_reopen",
+        "group": "alpha",
+        "elapsed_s": 12.6684038
+      },
+      {
+        "type": "graceful_reopen",
+        "group": "beta",
+        "elapsed_s": 24.5203449
+      },
+      {
+        "type": "leave_rejoin",
+        "group": "alpha",
+        "elapsed_s": 31.6984836
+      },
+      {
+        "type": "hard_kill_reopen",
+        "group": "alpha",
+        "elapsed_s": 36.7079502
+      },
+      {
+        "type": "graceful_reopen",
+        "group": "beta",
+        "elapsed_s": 48.708818400000006
+      },
+      {
+        "type": "hard_kill_reopen",
+        "group": "alpha",
+        "elapsed_s": 60.771916
+      },
+      {
+        "type": "leave_rejoin",
+        "group": "alpha",
+        "elapsed_s": 62.70728209999999
+      },
+      {
+        "type": "graceful_reopen",
+        "group": "beta",
+        "elapsed_s": 72.5396882
+      },
+      {
+        "type": "hard_kill_reopen",
+        "group": "alpha",
+        "elapsed_s": 84.6210592
+      },
+      {
+        "type": "leave_rejoin",
+        "group": "alpha",
+        "elapsed_s": 91.8091405
+      },
+      {
+        "type": "graceful_reopen",
+        "group": "beta",
+        "elapsed_s": 96.9832066
+      },
+      {
+        "type": "hard_kill_reopen",
+        "group": "alpha",
+        "elapsed_s": 108.75165270000001
+      },
+      {
+        "type": "graceful_reopen",
+        "group": "beta",
+        "elapsed_s": 120.5988109
+      },
+      {
+        "type": "leave_rejoin",
+        "group": "alpha",
+        "elapsed_s": 122.1201923
+      },
+      {
+        "type": "hard_kill_reopen",
+        "group": "alpha",
+        "elapsed_s": 132.6209357
+      },
+      {
+        "type": "graceful_reopen",
+        "group": "beta",
+        "elapsed_s": 144.49556700000002
+      },
+      {
+        "type": "leave_rejoin",
+        "group": "alpha",
+        "elapsed_s": 151.59351039999999
+      },
+      {
+        "type": "hard_kill_reopen",
+        "group": "alpha",
+        "elapsed_s": 156.7442107
+      },
+      {
+        "type": "graceful_reopen",
+        "group": "beta",
+        "elapsed_s": 168.52602
+      }
+    ],
+    "integrity": {
+      "private-a": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 1,
+        "current_nodes": 1,
+        "memory_write_requests": 1,
+        "memory_commits": 1,
+        "memory_edges": 0
+      },
+      "private-b": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 1,
+        "current_nodes": 1,
+        "memory_write_requests": 1,
+        "memory_commits": 1,
+        "memory_edges": 0
+      },
+      "private-c": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 1,
+        "current_nodes": 1,
+        "memory_write_requests": 1,
+        "memory_commits": 1,
+        "memory_edges": 0
+      },
+      "alpha": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 661,
+        "current_nodes": 1,
+        "memory_write_requests": 661,
+        "memory_commits": 661,
+        "memory_edges": 660
+      },
+      "beta": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 661,
+        "current_nodes": 1,
+        "memory_write_requests": 661,
+        "memory_commits": 661,
+        "memory_edges": 660
+      }
+    },
+    "errors": [],
+    "boundaries": [
+      "synthetic disposable HOME only",
+      "actual compiled local stdio MCP with 4 independent concurrent sessions",
+      "native Codex/Claude configuration writes, DSH exported entry executed through MCP (not native app authenticated session)",
+      "concurrent group corrections and post-commit process termination/reopen, not power failure or mid-transaction kill",
+      "one machine/platform only, not throughput benchmark; local same-OS-account access is not a sandbox"
+    ]
+  }
+}

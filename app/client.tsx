@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import manifest from "../package.json";
 import {
   Network,
   Search,
@@ -39,6 +40,7 @@ import OverviewPanel from "./overview-panel";
 import { MAX_INSPECTOR_QUERY, MAX_INSPECTOR_BUDGET } from "./lib/inspector-request";
 import BenchmarkPanel from "./benchmark-panel";
 import QuickNavigation from "./quick-navigation";
+import MemoryScopePanel from "./memory-scope-panel";
 
 /** Short local time for a timeline label: date plus minute, no seconds. */
 function shortTime(iso: string): string {
@@ -53,7 +55,7 @@ function shortTime(iso: string): string {
 }
 
 type Tab = "overview" | "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff" | "comparison" | "management";
-type ManagementTab = "portability" | "policies" | "models" | "tokens" | "database" | "candidates";
+type ManagementTab = "portability" | "policies" | "models" | "tokens" | "database" | "candidates" | "memory-scope";
 
 interface RollbackPreview {
   commitId: number;
@@ -449,6 +451,13 @@ export default function Inspector() {
   const queryValid = query.trim().length > 0 && query.length <= MAX_INSPECTOR_QUERY;
   const contextDraftChanged = context !== null && (query.trim() !== compiledQuery || budgetValue !== context.max_tokens);
   const [managementTab, setManagementTab] = useState<ManagementTab>("portability");
+  useEffect(() => {
+    // Navigation only. No capability or implicit configuration reads.
+    if (window.location.hash === "#agent-memory") {
+      setTab("management");
+      setManagementTab("memory-scope");
+    }
+  }, []);
   useEffect(() => { mainRegion.current?.scrollTo({ top: 0, behavior: "instant" }); }, [tab, managementTab]);
 
   const [commitsState, setCommitsState] = useState<"loading" | "ready" | "error">("loading");
@@ -794,6 +803,7 @@ export default function Inspector() {
     ["models", isChinese ? "模型" : "Models"],
     ["tokens", isChinese ? "Token 统计" : "Token usage"],
     ["database", isChinese ? "数据库状态" : "Database status"],
+    ["memory-scope", isChinese ? "Agent 记忆互通" : "Agent memory sharing"],
   ] as const;
 
   const navigation = [
@@ -861,6 +871,7 @@ export default function Inspector() {
     models: "models embeddings 模型 嵌入",
     tokens: "token usage consumption 用量 统计",
     database: "database status health storage 数据库 状态 健康 存储",
+    "memory-scope": "agent private shared memory group isolation 互通 独立 共享 记忆",
   };
   const destinations = [
     ...navigation.flatMap(group => group.items.map(([key, label]) => ({
@@ -892,8 +903,9 @@ export default function Inspector() {
           <span className="text-sm font-bold tracking-tight text-text">CortexDB</span>
         </button>
         <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium tracking-wide text-accent">
-          TC-SynPPR · 2.0 Beta
+          TC-SynPPR · {manifest.version}
         </span>
+        <a href="/studio" className="studio-entry">{isChinese?"对话与共享":"Conversations"}</a>
         {/*
           The toggle shows the language it switches TO, not the current one -- a button labelled with what it already is
           reads as a status, and users click it expecting nothing to happen. The `lang` attribute is set so a screen
@@ -1025,6 +1037,7 @@ export default function Inspector() {
               {label}
             </button>)}
           </nav>
+          {managementTab === "memory-scope" && <MemoryScopePanel locale={locale} />}
           {managementTab === "portability" && <PortabilityPanel locale={locale} onImported={refreshManagementData} />}
           {managementTab === "policies" && <PolicyPanel locale={locale} onChanged={refreshManagementData} />}
           {managementTab === "candidates" && <CandidateReviewPanel locale={locale} onChanged={refreshManagementData} />}

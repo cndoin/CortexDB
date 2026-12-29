@@ -78,15 +78,18 @@ try {
       ["/d", "/s", "/c", `""${shim}" --version"`], consumer, true,
       {windowsVerbatimArguments:true}), manifest.version);
   }
-  for (const file of ["smoke-installed-agents.mjs", "smoke-installed-doctor-json.mjs"]) {
+  for (const file of ["smoke-installed-agents.mjs", "smoke-installed-doctor-json.mjs", "agent-group-platform-check.mjs"]) {
     run(process.execPath, [join(source, "scripts", file), installed], consumer);
   }
-  if (withUi) run(process.execPath, [join(source, "scripts", "smoke-installed-ui.mjs"), installed], consumer, false, {timeout:480_000});
+  if (withUi) {
+    run(process.execPath, [join(source, "scripts", "smoke-installed-ui.mjs"), installed], consumer, false, {timeout:480_000});
+    run(process.execPath, [join(source, "scripts", "smoke-installed-ui-manager.mjs"), installed], consumer, false, {timeout:180_000});
+  }
   console.log(JSON.stringify({platform:process.platform, arch:process.arch, node:process.version,
     version:manifest.version, tarballBytes:bytes.length,
     sha256:createHash("sha256").update(bytes).digest("hex"),
     installation:offline?"fresh locked offline cache":"fresh locked npm ci",
-    installedAgentSmoke:true, doctorJsonSmoke:true, installedInspector:withUi?"passed":"not requested", modelCalls:0, nativeAgentGui:"not tested"}));
+    installedAgentSmoke:true, doctorJsonSmoke:true, overlappingAgentGroupSmoke:true, installedInspector:withUi?"passed":"not requested", localAgentManager:withUi?"passed":"not requested", modelCalls:0, nativeAgentGui:"not tested"}));
 } finally {
   rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:200});
 }

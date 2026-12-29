@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "successful": true,
+  "requested_seconds": 180,
+  "timed_seconds": 180.036417976,
+  "total_seconds": 191.43847790599997,
+  "acceptance_minimum_met": true,
+  "candidate": {
+    "version": "2.0.0-beta.3",
+    "installation": "compiled-source",
+    "cli_sha256": "5415525744ac77a68d3b7fdc86e47e152f6ae57f80df1cec7a04cee35a698f5a",
+    "server_sha256": "2a19e49c5839afa83d13a0e3c268c01485b300ec3fcbfbfde5b602d42164f775",
+    "dist_tree_sha256": "e5fc0fc8b6b1bd9ccb3bd57f50702433ee447f4ab5b774bd056fc901b0df758e",
+    "manifest_sha256": "3d726664bd8ce9126725b3dd22fe005feda62a392ec8d8e4fc8df33c5c195172"
+  },
+  "platform": "linux",
+  "arch": "x64",
+  "node": "v24.24.0",
+  "source_evidence": {
+    "captured_at": "2026-12-29T05:09:46.536Z",
+    "probe_sha256": "927ea02060146a5d6f820bbf2b4e8043cc77548486eedf178860d81e64402a56",
+    "core_files": {
+      "src/cli/main.ts": "beac9f8b211ea8708d48a1085a75a0664a5fbae2aa7e76674fd7dc376a6174ad",
+      "src/cli/agent-group-command.ts": "711cad5a4f3b50e1a0899691af36c2acd35fd85090cec1f93f813dc6a5c4a593",
+      "src/cli/config-writer.ts": "9e79d0be809a944317d31db5beaa111e5fc721610243972941bc452a866d3c89",
+      "src/cli/group-export.ts": "152007dd9e70f0f2c1357b0ca3fb76353ba713415c23d6870471ed99910064c8",
+      "src/cli/memory-group-name.ts": "9c727f70ab061a2ac7e2452b0e03cf122a36539739d89736d03b3ed02ce087ae",
+      "src/cli/memory-scope.ts": "f8ffe3fc3864db8daf91e62074ac85abd181e193155fbac160e2b33fc3fd0446",
+      "src/mcp/server.ts": "698ea22501800e37f79dd57684755fb80b1f413ce5968b8b72dc46205086be2d",
+      "src/storage/location.ts": "3f940da5df7c93fb91c28c3e6b2d5148d3f9b4f5a2428dcd82bda36d38eed97e",
+      "src/storage/agent-group-location.ts": "f72f603959b40103910aa77b4667848a5370fb001f9fe92e330afae9971f1687"
+    }
+  },
+  "tally": {
+    "cliCalls": 42,
+    "launchConnections": 34,
+    "peakConcurrentConnections": 4,
+    "rounds": 492,
+    "seedWrites": 5,
+    "corrections": 984,
+    "exactReplays": 1008,
+    "currentReads": 2236,
+    "historyReads": 55,
+    "expectedConflicts": 98,
+    "gracefulRestarts": 7,
+    "hardKillRestarts": 7,
+    "membershipCycles": 5,
+    "membershipPreviews": 13,
+    "membershipMutations": 13,
+    "inventoryChecks": 12,
+    "failed": 0,
+    "externalModelCallsRequested": 0
+  },
+  "events": [
+    {
+      "type": "hard_kill_reopen",
+      "group": "alpha",
+      "elapsed_s": 13.110199373000002
+    },
+    {
+      "type": "graceful_reopen",
+      "group": "beta",
+      "elapsed_s": 25.132063313
+    },
+    {
+      "type": "leave_rejoin",
+      "group": "alpha",
+      "elapsed_s": 33.296143773999994
+    },
+    {
+      "type": "hard_kill_reopen",
+      "group": "alpha",
+      "elapsed_s": 36.776297748999994
+    },
+    {
+      "type": "graceful_reopen",
+      "group": "beta",
+      "elapsed_s": 48.81504522699999
+    },
+    {
+      "type": "hard_kill_reopen",
+      "group": "alpha",
+      "elapsed_s": 61.058730391
+    },
+    {
+      "type": "leave_rejoin",
+      "group": "alpha",
+      "elapsed_s": 63.543530416
+    },
+    {
+      "type": "graceful_reopen",
+      "group": "beta",
+      "elapsed_s": 73.053500853
+    },
+    {
+      "type": "hard_kill_reopen",
+      "group": "alpha",
+      "elapsed_s": 85.30801106100002
+    },
+    {
+      "type": "leave_rejoin",
+      "group": "alpha",
+      "elapsed_s": 93.824392684
+    },
+    {
+      "type": "graceful_reopen",
+      "group": "beta",
+      "elapsed_s": 97.393548909
+    },
+    {
+      "type": "hard_kill_reopen",
+      "group": "alpha",
+      "elapsed_s": 109.368950029
+    },
+    {
+      "type": "graceful_reopen",
+      "group": "beta",
+      "elapsed_s": 121.616852956
+    },
+    {
+      "type": "leave_rejoin",
+      "group": "alpha",
+      "elapsed_s": 125.97876368400001
+    },
+    {
+      "type": "hard_kill_reopen",
+      "group": "alpha",
+      "elapsed_s": 133.129694724
+    },
+    {
+      "type": "graceful_reopen",
+      "group": "beta",
+      "elapsed_s": 145.116348967
+    },
+    {
+      "type": "leave_rejoin",
+      "group": "alpha",
+      "elapsed_s": 153.037831645
+    },
+    {
+      "type": "hard_kill_reopen",
+      "group": "alpha",
+      "elapsed_s": 156.92708309999998
+    },
+    {
+      "type": "graceful_reopen",
+      "group": "beta",
+      "elapsed_s": 169.472274362
+    }
+  ],
+  "integrity": {
+    "private-a": {
+      "quick_check": [
+        {
+          "quick_check": "ok"
+        }
+      ],
+      "foreign_key_check": [],
+      "memory_nodes": 1,
+      "current_nodes": 1,
+      "memory_write_requests": 1,
+      "memory_commits": 1,
+      "memory_edges": 0
+    },
+    "private-b": {
+      "quick_check": [
+        {
+          "quick_check": "ok"
+        }
+      ],
+      "foreign_key_check": [],
+      "memory_nodes": 1,
+      "current_nodes": 1,
+      "memory_write_requests": 1,
+      "memory_commits": 1,
+      "memory_edges": 0
+    },
+    "private-c": {
+      "quick_check": [
+        {
+          "quick_check": "ok"
+        }
+      ],
+      "foreign_key_check": [],
+      "memory_nodes": 1,
+      "current_nodes": 1,
+      "memory_write_requests": 1,
+      "memory_commits": 1,
+      "memory_edges": 0
+    },
+    "alpha": {
+      "quick_check": [
+        {
+          "quick_check": "ok"
+        }
+      ],
+      "foreign_key_check": [],
+      "memory_nodes": 493,
+      "current_nodes": 1,
+      "memory_write_requests": 493,
+      "memory_commits": 493,
+      "memory_edges": 492
+    },
+    "beta": {
+      "quick_check": [
+        {
+          "quick_check": "ok"
+        }
+      ],
+      "foreign_key_check": [],
+      "memory_nodes": 493,
+      "current_nodes": 1,
+      "memory_write_requests": 493,
+      "memory_commits": 493,
+      "memory_edges": 492
+    }
+  },
+  "errors": [],
+  "boundaries": [
+    "synthetic disposable HOME only",
+    "actual compiled local stdio MCP with 4 independent concurrent sessions",
+    "native Codex/Claude configuration writes, DSH exported entry executed through MCP (not native app authenticated session)",
+    "concurrent group corrections and post-commit process termination/reopen, not power failure or mid-transaction kill",
+    "one machine/platform only, not throughput benchmark; local same-OS-account access is not a sandbox"
+  ]
+}

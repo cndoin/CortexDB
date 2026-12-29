@@ -1,9 +1,33 @@
-# Run the CortexDB 2.0 preview
+# Run CortexDB 2.0.0
 
-Use Node.js 22 or later and Git. These commands build the development branch.
+## Open Studio
+
+Install Node.js 22 or newer and npm. Extract the [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip) into a writable, permanent folder. First launch installs the locked dependencies and builds the web app. Keep the terminal open. The printed address points to a local browser tab.
+
+| Platform | Sample data | Your libraries |
+| --- | --- | --- |
+| Windows | Try Demo.cmd | Open Studio.cmd |
+| macOS | Try Demo.command | Open Studio.command |
+| Any platform, in `runtime` | `npm run demo` | `npm run studio` |
+
+Demo uses port 3334, regular Studio uses 3333. For a busy port use `npm run studio -- --port 3390`. Press Ctrl+C to stop. Run `npm run --silent cli -- --version` in `runtime` to check a portable install. [Studio guide (中文)](studio.zh-CN.md) · [Device migration](device-migration.md)
+
+## Install the CLI
 
 ```sh
-git clone --branch next/cortexdb-v2 https://github.com/cndoin/CortexDB.git
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
+cortexdb --version
+cortexdb studio --manage-agents
+```
+
+Choose **Connect locally** with the terminal code. Set per-agent access in Memory network, preview the changes, confirm automatic entries and import any manual fragments. Restart your agents. Use `cortexdb studio` without the manager for a single library. The advanced Inspector remains at `/`. [Group guide (中文)](agent-group-management.zh-CN.md) · [Compatibility](agent-compatibility-checklist.md)
+
+## Build the tagged source
+
+For the REST and MCP examples below, install Git and run the following commands.
+
+```sh
+git clone --branch v2.0.0 https://github.com/cndoin/CortexDB.git
 cd CortexDB
 npm ci --ignore-scripts
 npm run build:cli

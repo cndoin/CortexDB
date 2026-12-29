@@ -107,6 +107,12 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
   for (const document of [readme, readFileSync(join(root, "README.zh-CN.md"), "utf8")]) {
     must(!/\bnpx cortexdb\b|npm install -g(?: --ignore-scripts)? cortexdb\b/.test(document),
       "unscoped package belongs to another project");
+    const installer = releaseTarball.slice(0, releaseTarball.lastIndexOf("/") + 1) + "CortexDB-Studio-" + packageJson.version + ".zip";
+    must(document.includes(installer), "Studio download must use the current release");
+    for (const asset of ["docs/device-migration.md", "docs/images/studio/studio-transfer.png",
+      "docs/images/studio/studio-chats.png", document === readme ? "docs/images/studio/studio-en.png" : "docs/images/studio/studio-map.png"]) {
+      must(document.includes(asset) && existsSync(join(root, asset)), "missing Studio guide or screenshot: " + asset);
+    }
     must(document.includes("npm install -g --ignore-scripts " + releaseTarball),
       "installation must use the exact versioned GitHub release tarball");
   }

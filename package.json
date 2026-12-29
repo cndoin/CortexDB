@@ -1,6 +1,6 @@
 {
   "name": "@cndoin/cortexdb",
-  "version": "2.0.0-beta.3",
+  "version": "2.0.0",
   "engines": {
     "node": ">=22"
   },
@@ -30,6 +30,7 @@
     "prepublishOnly": "npm run build:cli"
   },
   "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
     "@huggingface/transformers": "^4.3.2",
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/sdk": "^1.29.0",

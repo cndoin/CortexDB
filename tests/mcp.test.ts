@@ -311,10 +311,15 @@ it("keeps unverified writes inferred and hides writes on a read-only MCP connect
 it("checks the full MCP tool result with an independent local tokenizer", async () => {
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
-  const { AutoTokenizer } = await import("@huggingface/transformers");
+  // Independently construct an oracle from the same tokenizer files, not
+  // from production prepareTokenizer or the inference bundle (Intel macOS
+  // lacks the pinned ONNX binding but exact token budgets remain supported).
+  const { Tokenizer } = await import("@huggingface/tokenizers");
+  const { readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const model = fileURLToPath(new URL("../models/Xenova/all-MiniLM-L6-v2/", import.meta.url));
-  const tokenizer = await AutoTokenizer.from_pretrained(model, { local_files_only: true });
+  const tokenizer = new Tokenizer(JSON.parse(readFileSync(new URL("../models/Xenova/all-MiniLM-L6-v2/tokenizer.json",import.meta.url),"utf8")),
+    JSON.parse(readFileSync(new URL("../models/Xenova/all-MiniLM-L6-v2/tokenizer_config.json",import.meta.url),"utf8")));
   const dir = mkdtempSync(join(tmpdir(), "cortexdb-budget-"));
   const client = new Client({ name: "budget", version: "1" });
   try {
@@ -329,7 +334,7 @@ it("checks the full MCP tool result with an independent local tokenizer", async 
     });
     const result = await request(5000);
     assert.ok(!result.isError);
-    const tokens = tokenizer.encode(JSON.stringify(result), { add_special_tokens: false }).length;
+    const tokens = tokenizer.encode(JSON.stringify(result), { add_special_tokens: false }).ids.length;
     assert.ok(!(await request(tokens)).isError);
     assert.equal((await request(tokens - 1)).isError, true);
   } finally {

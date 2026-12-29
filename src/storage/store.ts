@@ -373,6 +373,7 @@ const MIGRATE_V2_INDEXES = `
 export class Store {
   readonly db: Database.Database;
   private readonly embeddingSecurity: boolean;
+  private readonly omitSealedFtsText: boolean;
   readonly quantizedEmbeddings: boolean;
   readonly wholeFileKey: Buffer | null;
 
@@ -394,6 +395,7 @@ export class Store {
     }
   }
   constructor(options: StorageOptions) {
+    this.omitSealedFtsText = options.encryptionKey !== undefined && options.fullTextIndex === false;
     this.quantizedEmbeddings = options.embeddingStorage === "int8";
     this.wholeFileKey = options.path === ":memory:" ? null : options.fileKey === undefined ? databaseFileKey() : options.fileKey;
     if (options.readonly) {
@@ -445,9 +447,8 @@ export class Store {
           //
           // `CREATE VIRTUAL TABLE ... IF NOT EXISTS` above means a database that ALREADY has the table
           // keeps it. Dropping here would therefore delete real data on an existing file, so the drop is
-          // conditional on the table being empty as well as on the option. A database that once had the
-          // index and is opened with fullTextIndex:false keeps its rows; they simply stop being
-          // maintained, which is the conservative choice.
+          // conditional on the table being empty as well as on the option. Retain legacy rows in
+          // mixed databases. Encrypted writes with indexing disabled keep only an ID in this table.
           if (options.fullTextIndex === false) {
             const ftsCount = this.db
               .prepare("SELECT COUNT(*) AS n FROM memory_fts")
@@ -660,10 +661,20 @@ export class Store {
   get encryptionKeyForLedger(): Buffer | undefined {
     return this.encryptionKey;
   }
+
+  /** Call inside a write transaction before storing encrypted data outside memory_nodes. */
+  verifyCurrentKey(): void {
+    if (this.embeddingSecurity) verifyEmbeddingKey(this.db, this.encryptionKey);
+  }
   private ftsDelete?: Database.Statement;
   private ftsInsert?: Database.Statement;
 
   upsertNode(node: Record<string, unknown>, previous = this.getNode(String(node.id))): void {
+    // Unkeyed opens check this prefix using SQLite's case-insensitive LIKE.
+    // Accepting it as plaintext would make the whole store fail on its next open.
+    if (!this.encryptionKey && /^cdbe1:/i.test(String(node.content ?? ""))) {
+      throw new Error("Unencrypted memory content begins with a reserved ciphertext prefix");
+    }
     this.nodeUpsert ??= this.db.prepare(
       `INSERT INTO memory_nodes
          (id, content, valid_from, valid_to, recorded_at, invalidated_at, source_authority, alpha,
@@ -695,18 +706,20 @@ export class Store {
     // `fullTextIndex:false` and `redactLedgerContent:true` the exhaustive scan finds the text in exactly one column,
     // `memory_nodes.content`, so encrypting at this single write point covers the whole database -- no FTS copy, no
     // ledger copy. The value written is ciphertext with a version prefix; `decryptRow` reverses it on the way out.
-    if (this.embeddingSecurity) verifyEmbeddingKey(this.db, this.encryptionKey);
+    this.verifyCurrentKey();
     const row = this.encryptionKey === undefined ? node : { ...node, content: encryptText(String(node.content ?? ""), this.encryptionKey) };
     this.nodeUpsert.run({ memory_type: "", ...row });
 
     if (!this.ftsEnabled) return;
-    if (previous?.content === node.content) return;
+    if (previous?.content === node.content && !this.omitSealedFtsText) return;
     if (previous) {
       this.ftsDelete ??= this.db.prepare("DELETE FROM memory_fts WHERE id = ?");
       this.ftsDelete.run(node.id);
     }
     this.ftsInsert ??= this.db.prepare("INSERT INTO memory_fts (id, content) VALUES (?, ?)");
-    this.ftsInsert.run(node.id, ftsContent(String(node.content)));
+    // A legacy index must retain one entry per ID for db-check and backup.
+    // Never copy a newly sealed value to the plaintext FTS5 shadow tables.
+    this.ftsInsert.run(node.id, this.omitSealedFtsText ? "" : ftsContent(String(node.content)));
   }
 
   /**
@@ -1222,13 +1235,18 @@ export class Store {
     }
     this.ftsEnabled = true;
     return this.db.transaction(() => {
-      const nodes = this.allNodes();
+      // Inspect raw rows in a mixed database so rebuilding does not re-expose
+      // a sealed value. Existing plaintext facts retain searchable text.
+      const nodes = this.omitSealedFtsText
+        ? this.db.prepare("SELECT id, content FROM memory_nodes").all() as { id: string; content: string }[]
+        : this.allNodes();
       this.db.exec("DELETE FROM memory_fts");
       const insert = this.db.prepare(
         "INSERT INTO memory_fts (id, content) VALUES (?, ?)"
       );
       for (const node of nodes) {
-        insert.run(node.id, ftsContent(String(node.content)));
+        const text = String(node.content);
+        insert.run(node.id, this.omitSealedFtsText && isEncrypted(text) ? "" : ftsContent(text));
       }
       return nodes.length;
     }).immediate();

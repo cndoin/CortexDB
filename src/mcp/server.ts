@@ -50,6 +50,7 @@ const readOnly = readOnlyFromEnv(process.env);
 function openLegacyStore(): MemoryService {
   const encryption = resolveEncryption(DB_PATH, {
     requested: process.env.CORTEXDB_ENCRYPT === "1" || undefined,
+    create: !readOnly,
     env: process.env,
   });
   if (encryption.key !== undefined) {
@@ -261,20 +262,6 @@ const TOOLS = [
   },
 ];
 
-const writeTools = new Set([
-  "memory_write", "memory_link", "memory_feedback", "memory_manage",
-  "memory_upsert", "memory_record", "memory_record_causal", "memory_reinforce",
-  "memory_rollback", "memory_reinforce",
-]);
-
-// The management tool contains both reads and destructive operations.
-// Use the existing project-reader allowlist for local read-only connections
-// too. It forbids mutation, administration and host-file ingestion.
-
-
-
-
-
 /**
  * Translate a legacy payload into the core tool's shape.
  *
@@ -309,7 +296,8 @@ function remapLegacy(name: string, input: Record<string, unknown>): Record<strin
 
 type ServiceProvider = () => Promise<MemoryService>;
 type ProjectConnection = { tenancy: TenantAccess; grant: ProjectGrant };
-const serverInfo = { name: "cortexdb", version: "0.1.0" };
+const namedGroup = process.env.CORTEXDB_AGENT_GROUP;
+const serverInfo = { name: namedGroup ? "cortexdb-group-"+namedGroup : "cortexdb", version: "0.1.0" };
 const toolQueue = new WorkQueue(workQueueFromEnv());
 
 function listTools(project?: ProjectConnection) {
@@ -317,6 +305,18 @@ function listTools(project?: ProjectConnection) {
     if (!project) return !readOnly || !tool.writes;
     return tool.name === "memory_manage" ||
       permitsProjectTool(project.grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] }, project.grant.requireReview);
+  }).map(tool => {
+    const scope = namedGroup ? `Memory project "${namedGroup}" only. ` : "";
+    if (readOnly && tool.name === "memory_manage") {
+      const properties = tool.inputSchema.properties;
+      const operation = properties.op as {enum: string[]};
+      const allowed = operation.enum.filter(op => permitsProjectTool("reader", tool.name, {op}));
+      return {...tool, description: scope + "Read-only maintenance and previews. Allowed operations: " + allowed.join(", ") + ".",
+        inputSchema: {...tool.inputSchema, properties: {...properties, op: {...operation, enum: allowed}}}};
+    }
+    if (readOnly || namedGroup)
+      return {...tool, description: scope + (readOnly ? "Read-only. " : "") + tool.description};
+    return tool;
   }) };
 }
 
@@ -373,8 +373,8 @@ async function handleTool(
 
   try {
     const input = normaliseInput(payload);
-    if (readOnly && writeTools.has(name) &&
-        !(name === "memory_manage" && permitsProjectTool("reader", name, input))) {
+    // Enforce after alias expansion, even for direct calls to undiscovered tools.
+    if (readOnly && !permitsProjectTool("reader", name, input)) {
       return fail("This CortexDB connection is read-only");
     }
 
@@ -411,6 +411,12 @@ async function handleTool(
 async function main() {
   // HTTP IS OPT-IN AND STDIO IS THE DEFAULT. A stdio server is spawned per client, which is what a desktop
   // agent expects; the HTTP transport exists for the case stdio cannot serve -- several agents sharing one store.
+  if (namedGroup !== undefined) {
+    if (process.env.CORTEXDB_HTTP_PORT !== undefined || process.env.CORTEXDB_TENANCY_FILE !== undefined) {
+      throw new Error("Managed Agent memory groups require local stdio; HTTP and tenancy overrides are not permitted");
+    }
+    if (process.env.CORTEXDB_TOOL_PROFILE !== "core") throw new Error("Managed Agent groups require the core tool profile");
+  }
   const httpOptions = httpOptionsFromEnv();
   const tenancy = loadTenancy();
   if (tenancy && !httpOptions) throw new Error("CORTEXDB_TENANCY_FILE requires MCP HTTP via CORTEXDB_HTTP_PORT");

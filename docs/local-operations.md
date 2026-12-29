@@ -1,5 +1,7 @@
 # Local capture and consolidation
 
+For a new computer, follow [Device migration](device-migration.md) for password-protected Studio transfers, complete database backups, key handling and conflict recovery.
+
 ## Capture document changes
 
 ```sh
@@ -128,6 +130,8 @@ Upload a Markdown file up to 8 MiB and preview its additions, skipped IDs, rules
 In the policy editor, enter any applicable projects, environments, action words, and principals under **Scope**. Separate multiple values with commas. The verifier accepts a project, environment, and principal for a proposed action and reports how many scoped rules were skipped. A host hook uses the scope specified when it was installed.
 
 ## Select a local embedding model
+
+**Intel macOS (x64):** the bundled ONNX Runtime Node 1.30.0 lacks the Intel macOS binding, so local neural embeddings are unavailable. Use the default lexical retrieval (leave `CORTEXDB_NEURAL` unset); exact token budgeting still works with `CORTEXDB_TOKENIZER_PATH` and local `tokenizer.json` / `tokenizer_config.json`. The optional USearch 2.26.5 index is also disabled before native loading because Intel CI observed process crashes; HNSW requests use exact scoped scoring instead. The Inspector displays this limitation and disables neural activation rather than asking users to reinstall existing model files. These limitations do not apply automatically to Apple Silicon. Recheck real native support before restoring either backend.
 
 The default is `Xenova/all-MiniLM-L6-v2`, bundled with CortexDB. Install the optional multilingual encoder into a model root outside the npm package directory. The installer verifies the fixed-revision SHA-256 of every file and reuses existing verified files. Add `--mirror` to fetch from HF-Mirror if the primary host is unreachable. The same checksums apply. Copy the bundled `Xenova/all-MiniLM-L6-v2` directory into the same root to switch between both encoders. [Pinned multilingual ONNX repository](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900)
 
@@ -294,7 +298,7 @@ discovery without starting or signing into that Agent:
 cortexdb doctor --target codex --probe
 ```
 
-Repeat the same `--db`, `--project-only`, `--config`, or `--core-tools` arguments
+Repeat the same `--db`, `--share-group`, `--isolated`, `--project-only`, `--config`, or `--core-tools` arguments
 used during installation, if any. This checks the exact matching generated Node
 launcher and selected existing database, **with read-only and neural-disabled
 safety overrides**. It does not call memory tools, mutate memory contents, or
@@ -331,6 +335,8 @@ deciding readiness. Invalid command arguments return a nonzero exit with a
 diagnostic on stderr rather than a readiness report.
 
 ## Install in a single project or print a configuration
+
+For additive named membership and per-group roles, see [overlapping Agent group management](agent-group-management.zh-CN.md). With the development build, `memory-group join studio --target claude-code --access read-only --dry-run` previews a reader while retaining the private store. Initialize the group with a writer first. The following options configure a single default store. Native configurations default to independent per-Agent files. Use `--share-group <name>` to opt selected clients into a common database, or `--isolated` to restore the private store (ignores inherited database overrides). The generic `.mcp.json` is readable by several hosts, so `--project` and any resolved generic `.mcp.json` (including Claude Code / Copilot `--project-only`) require an explicit database/group selection. Stop and restart affected clients. No old data is automatically migrated. Inspect actual installed registrations with matching doctor flags; use `ui --target <agent> --isolated` or `ui --share-group <name>` to select a store. This is local file routing, not an OS security sandbox.
 
 Use `cortexdb install --target <agent> --project-only --dry-run` to preview a
 workspace-only registration without writing any user profile configuration. Remove

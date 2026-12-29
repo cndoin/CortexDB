@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRequire } from "node:module";
 import { searchApproximate } from "../src/engine/dense-index.js";
-import { HNSW_EXACT_MAX } from "../src/engine/hnsw-index.js";
+import { HNSW_EXACT_MAX, supportsNativeHnsw } from "../src/engine/hnsw-index.js";
 import { cosineSimilarity } from "../src/engine/embedder.js";
 import { makeNode } from "../src/engine/node.js";
 import { indexCorpus } from "../src/engine/tc-synppr.js";
@@ -65,6 +65,39 @@ test("routed HNSW small corpus performs exact scoring and keeps the live eligibl
   assert.equal(searchApproximate("hnsw", vectors, query, () => true, 5), undefined);
 });
 
+test("Intel macOS HNSW capability is explicit and large scoped fallback returns exact live neighbours", () => {
+  assert.equal(supportsNativeHnsw("darwin","x64"),false);
+  for(const [platform,arch] of [["darwin","arm64"],["linux","x64"],["win32","x64"]]) {
+    assert.equal(supportsNativeHnsw(platform,arch),true);
+  }
+  const count=HNSW_EXACT_MAX+32;
+  const vectors=new Map(Array.from({length:count},(_,i)=>{
+    const angle=i*Math.PI/count;
+    return [`item-${i}`,Float32Array.of(Math.cos(angle),Math.sin(angle),0.01)] as const;
+  }));
+  vectors.set("item-999",Float32Array.of(100));
+  const query=vectors.get("item-20")!;
+  const nodes=[...vectors.keys()].map((id,i)=>makeNode({
+    id,content:`synthetic numbered fact ${i}`,invalidated_at:Number(id.split("-")[1])%2
+      ? "2026-01-02T00:00:00.000Z" : null,
+  }));
+  const corpus=indexCorpus(nodes,[],vectors,"intel-fallback-fixture");
+  const plan:RoutePlan={intent:"entity",confidence:1,paths:[{path:"vector",weight:1,limit:5}],
+    nodeBudget:0,maxHops:0,local:false,reasons:[],version:1};
+  const config={...DEFAULT_CONFIG,now:Date.parse("2026-01-03T00:00:00.000Z"),topK:5};
+  const exact=[...vectors.entries()].filter(([id,vector])=>vector.length===query.length&&Number(id.split("-")[1])%2===0)
+    .map(([id,vector])=>({id,score:cosineSimilarity(query,vector)}))
+    .sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id)).slice(0,5);
+  // On Intel the actual HNSW route must bypass its unsafe binding. All other
+  // platforms test the same exact scoped scoring oracle; native recall retains
+  // its separate strict test below.
+  const out=executeRetrievalPlan(corpus,"synthetic query",plan,config,{historical:false,queryEmbedding:query,
+    vectorIndex:supportsNativeHnsw()?"exact":"hnsw"});
+  assert.deepEqual(out.paths[0].candidates.map(({id,score})=>({id,score})),exact);
+  assert.ok(plan.reasons.some(r=>r.includes("exact scan of the eligible scope")));
+  if(!supportsNativeHnsw())assert.ok(plan.reasons.some(r=>r.includes("unavailable on Intel macOS")));
+});
+
 test("IVF, IVF-PQ and available native HNSW achieve high top-10 recall on 600 clustered 64-d embeddings", () => {
   const dims = 64;
   const clusters = 8;
@@ -107,6 +140,10 @@ test("IVF, IVF-PQ and available native HNSW achieve high top-10 recall on 600 cl
     const hits = searchApproximate(mode, vectors, query, eligible, 10);
     assert.ok(hits);
     verify(mode, hits);
+  }
+  if (!supportsNativeHnsw()) {
+    assert.equal(searchApproximate("hnsw", vectors, query, eligible, 10), undefined);
+    return;
   }
   let installed: boolean;
   try {

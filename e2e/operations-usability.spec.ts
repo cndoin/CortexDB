@@ -211,3 +211,44 @@ test("archived benchmark outcome labels retain readable contrast in both themes"
     expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
   }
 });
+
+test("Intel macOS runtime limitation is explicit in both languages without sending enable requests", async ({page})=>{
+  const key="synthetic/model@q8";
+  const choices=[{model:"synthetic/model",dimensions:384,dtype:"q8",device:"cpu",available:true,key}];
+  let activeModel:string|null=null,runtimeSupported=false, posts:string[]=[];
+  await page.route("**/api/models",async route=>{
+    if(route.request().method()==="POST"){
+      const action=route.request().postDataJSON().action;posts.push(action);
+      activeModel=action==="disable"?null:key;
+    }
+    await route.fulfill({json:{models:choices,activeModel,busy:false,runtimeSupported,cached:{}}});
+  });
+  await page.goto("/");
+  await page.getByTestId("tab-management").click();
+  await page.getByTestId("management-models").click();
+  const panel=page.getByTestId("model-panel");
+  await expect(panel.getByTestId("model-runtime-unavailable")).toContainText("Intel Macs");
+  await expect(panel.getByTestId("model-runtime-unavailable")).toContainText("Lexical and graph retrieval");
+  await expect(panel.getByTestId("model-status")).toHaveText("Neural retrieval unsupported by this runtime");
+  await expect(panel.getByRole("button",{name:"Enable neural model"})).toBeDisabled();
+  await expect(panel).not.toContainText("Local model files unavailable");
+  expect(posts).toEqual([]);
+  await page.getByTestId("locale-toggle").click();
+  await expect(panel.getByTestId("model-runtime-unavailable")).toContainText("不支持 Intel Mac");
+  await expect(panel.getByTestId("model-status")).toHaveText("当前运行时不支持神经向量检索");
+  await expect(panel.getByRole("button",{name:"启用神经模型"})).toBeDisabled();
+  expect(posts).toEqual([]);
+  // An active status can still be disabled. The fixture does not simulate actual Intel execution.
+  activeModel=key;
+  await panel.getByRole("button",{name:"刷新状态"}).click();
+  await panel.getByRole("button",{name:"停用神经模型"}).click();
+  await expect(panel.getByRole("button",{name:"启用神经模型"})).toBeDisabled();
+  expect(posts).toEqual(["disable"]);
+  // Supported runtime follows the unchanged enable flow.
+  runtimeSupported=true;
+  await panel.getByRole("button",{name:"刷新状态"}).click();
+  await expect(panel.getByTestId("model-runtime-unavailable")).toHaveCount(0);
+  await panel.getByRole("button",{name:"启用神经模型"}).click();
+  await expect(panel.getByTestId("model-status")).toHaveText("已启用神经模型");
+  expect(posts).toEqual(["disable","enable"]);
+});

@@ -1,5 +1,5 @@
 /**
- * Safe, idempotent config injection for six different agents.
+ * Idempotent configuration updates for supported Agent profiles.
  *
  * THE WHOLE PROBLEM IS THAT SOMEONE ELSE OWNS THESE FILES.
  *
@@ -30,16 +30,19 @@ import {
   copyFileSync,
   existsSync,
   lstatSync,
+  linkSync,
   openSync,
-  readFileSync,
   renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { parse as parseToml } from "smol-toml";
+import { isDeepStrictEqual } from "node:util";
+import { isValidAgentGroupName } from "./memory-group-name.js";
+import { readBoundedFile } from "../ingest/bounded-file.js";
 import { parseUniqueJson } from "../sdk/unique-json.js";
 
 export interface ServerEntry {
@@ -146,9 +149,8 @@ export function atomicWrite(filePath: string, content: string): void {
  * The shape is `{ mcpServers: { <name>: { command, args, env? } } }`, which Claude Code,
  * Cursor, Windsurf, Cline and Claude Desktop all accept.
  *
- * Comments are NOT preserved: JSON.parse drops them, and these files are JSON rather than
- * JSONC by specification. That is a real limitation, and `notes` says so when it detects
- * that the source contained a comment, so the user is told rather than surprised.
+ * Validate the complete JSON and splice only changed settings. JSONC profiles
+ * with comments need a manual merge.
  */
 export function injectJsonServer(
   original: string | null,
@@ -184,22 +186,19 @@ export function injectJsonServer(
       throw new Error("existing file is valid JSON but not an object; refusing to overwrite it");
     }
 
-    if (hasComments) {
-      notes.push("the original contained comments, which JSON cannot round-trip; they were dropped");
-    }
   }
 
   const isRecord = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);
 
   if (entry.nativeOpenCode) {
-    const mcp = parsed.mcp ?? {};
+    const mcp = parsed.mcp === undefined ? {} : parsed.mcp;
     if (!isRecord(mcp)) throw new Error("existing OpenCode mcp is not an object; refusing to overwrite it");
     // V1 put names directly under mcp. Never silently migrate files or mix V1/V2.
     if (Object.entries(mcp).some(([key,value]) => key !== "servers" && isRecord(value) && (value.type === "local" || value.type === "remote" || Object.hasOwn(value,"command") || Object.hasOwn(value,"url")))) {
       throw new Error("existing OpenCode mcp layout may be V1; review manually or print mcp-config --target opencode-v1");
     }
-    const servers = mcp.servers ?? {};
+    const servers = mcp.servers === undefined ? {} : mcp.servers;
     if (!isRecord(servers)) throw new Error("existing OpenCode mcp.servers is not an object");
     const previous = servers[serverName];
     if (previous !== undefined && (!isRecord(previous) || previous.type !== "local" ||
@@ -211,7 +210,8 @@ export function injectJsonServer(
     const merged = { ...(isRecord(previous) ? previous : {}), type: "local",
       command: [entry.command, ...entry.args], environment: {...(previousEnv ?? {}), ...entry.env} };
     if (JSON.stringify(previous) === JSON.stringify(merged)) return {content: original ?? "", changed: false, notes};
-    return {content: JSON.stringify({...parsed, mcp:{...mcp, servers:{...servers,[serverName]:merged}}},null,2)+"\n",changed:true,notes};
+    const next = {...parsed, mcp:{...mcp, servers:{...servers,[serverName]:merged}}};
+    return {content: editJsonProfile(original,parsed,next),changed:true,notes};
   }
 
   const servers = parsed.mcpServers;
@@ -258,6 +258,10 @@ export function injectJsonServer(
     || (transport as Record<string, unknown>).type !== "stdio")) {
     throw new Error("Existing Cline transport is not stdio. Review it before installing CortexDB.");
   }
+  if (transport !== undefined && (["command","args","env"].some(key=>Object.hasOwn(previousRecord!,key))
+    || ["url","httpUrl","headers"].some(key=>Object.hasOwn(transport,key)))) {
+    throw new Error("Ambiguous Cline transport configuration. Review the local stdio entry before installing.");
+  }
   const launch = (transport as Record<string, unknown> | undefined) ?? previousRecord;
   if (launch && launch.env !== undefined && !isRecord(launch.env)) throw new Error("existing environment is not an object; review it manually");
   const previousEnv =
@@ -303,7 +307,7 @@ export function injectJsonServer(
     mcpServers: { ...existingServers, [serverName]: merged },
   };
 
-  return { content: `${JSON.stringify(next, null, 2)}\n`, changed: true, notes };
+  return { content: editJsonProfile(original,parsed,next), changed: true, notes };
 }
 
 // ---------------------------------------------------------------------------- TOML
@@ -804,7 +808,8 @@ export function writeAgentConfig(
   options: WriteOptions = {}
 ): WriteResult {
   const notes: string[] = [];
-  const existed = existingConfigMode(filePath) !== undefined;
+  const original = readGroupConfig(filePath);
+  const existed = original !== null;
 
   if (!existed && options.create !== true) {
     return {
@@ -815,8 +820,6 @@ export function writeAgentConfig(
       notes: ["config file does not exist; pass --create to write it"],
     };
   }
-
-  const original = existed ? readFileSync(filePath, "utf8") : null;
 
   let content: string;
   let changed: boolean;
@@ -841,12 +844,18 @@ export function writeAgentConfig(
     return { path: filePath, changed: true, backup: null, action: existed ? "updated" : "created", notes };
   }
 
-  let backup: string | null = null;
-  if (existed && options.noBackup !== true) {
-    backup = backupFile(filePath);
-  }
-
-  atomicWrite(filePath, content);
+  // Private and named registrations share one file and one lock. A concurrent
+  // group edit must never be lost during a private install or package upgrade.
+  const backup = withGroupConfigLock(filePath,()=>{
+    if (original === null) {
+      publishNewGroupConfig(filePath,content);
+      return null;
+    }
+    if (options.noBackup !== true) return publishExistingGroupConfig(filePath,original,content);
+    if (readGroupConfig(filePath)!==original) throw new Error("Configuration changed; inspect and retry");
+    atomicWrite(filePath,content);
+    return null;
+  });
 
   return {
     path: filePath,
@@ -875,4 +884,493 @@ export function fileSize(filePath: string): number {
 /** A sibling path used by the resolver when nothing exists yet. */
 export function siblingPath(filePath: string, name: string): string {
   return join(filePath, "..", name);
+}
+
+
+// ---------------------------------------------------------------------------- named group registration lifecycle
+
+export interface GroupRegistrationInspection {
+  state: "absent" | "matching" | "different" | "disabled" | "unreadable";
+  detail?: string;
+}
+
+type GroupPlan = GroupRegistrationInspection & { original?: string; content?: string };
+
+function isGroupRegistrationName(name: string): boolean {
+  const prefix="cortexdb-group-";
+  return name.startsWith(prefix) && isValidAgentGroupName(name.slice(prefix.length));
+}
+function requireGroupRegistrationName(name: string): void {
+  // A lifecycle command must never delete the legacy/private cortexdb entry
+  // or an arbitrary server name supplied by a caller.
+  if (!isGroupRegistrationName(name)) {
+    throw new Error("Expected a named CortexDB sharing-group registration");
+  }
+}
+function ownRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function groupRecord(value: unknown, key: string): Record<string, unknown> | undefined {
+  if (!ownRecord(value)) throw new Error("Unsupported configuration layout; review manually");
+  if (!Object.hasOwn(value, key)) return undefined;
+  const found = value[key];
+  if (!ownRecord(found)) throw new Error("Unsupported configuration layout; review manually");
+  return found;
+}
+function jsonGroupServers(parsed: unknown, entry: Pick<ServerEntry,"nativeOpenCode">): Record<string, unknown> | undefined {
+  if (entry.nativeOpenCode) {
+    const mcp = groupRecord(parsed, "mcp");
+    if (!mcp) return undefined;
+    // V1 mixed into V2 is ambiguous, even when the selected name is missing.
+    if (Object.entries(mcp).some(([key, value]) => key !== "servers" && ownRecord(value) &&
+        (value.type === "local" || value.type === "remote" || Object.hasOwn(value,"command") || Object.hasOwn(value,"url")))) {
+      throw new Error("Unsupported OpenCode configuration layout; review manually");
+    }
+    return groupRecord(mcp, "servers");
+  }
+  return groupRecord(parsed, "mcpServers");
+}
+function isGroupDisabled(value: unknown): boolean {
+  return ownRecord(value) && (value.disabled === true || value.enabled === false);
+}
+
+/** Remove one object member from already validated JSON without reserializing
+ * its siblings (which could round large integers or alter escaped strings). */
+function jsonLocations(source: string, target: string[]): {
+  range?: [number,number]; token?: [number,number]; objectEnd?: number; objectHasMembers?: boolean;
+} {
+  let at = 0;
+  let range: [number,number] | undefined;
+  let token: [number,number] | undefined;
+  let objectEnd: number | undefined, objectHasMembers: boolean | undefined;
+  const ws = () => { while (at < source.length && /\s/.test(source[at])) at++; };
+  function string(): string {
+    const start = at++;
+    while (at < source.length) {
+      const char = source[at++];
+      if (char === "\\") at++;
+      else if (char === '"') return JSON.parse(source.slice(start,at)) as string;
+    }
+    throw new Error("Unexpected JSON string");
+  }
+  function value(path:string[], depth:number) {
+    if (depth > 512) throw new Error("Unsupported JSON depth");
+    ws();
+    const next = source[at];
+    if (next === "{") {
+      at++;ws();
+      let precedingComma: number | undefined;
+      let hasMembers = false;
+      while (source[at] !== "}") {
+        ws();
+        hasMembers = true;
+        const start = at;
+        const key = string();
+        ws();if (source[at++] !== ":") throw new Error("Unexpected JSON object");
+        ws();
+        const valueStart = at;
+        const ownPath = [...path,key];
+        value(ownPath,depth+1);
+        const end = at;
+        ws();
+        const followingComma = source[at] === "," ? at : undefined;
+        if (ownPath.length === target.length && ownPath.every((piece,i) => piece === target[i])) {
+          if (range) throw new Error("Ambiguous JSON path");
+          token = [valueStart,end];
+          range = followingComma !== undefined ? [start,followingComma+1] :
+            [precedingComma ?? start,end];
+        }
+        if (followingComma === undefined) break;
+        precedingComma = at++;ws();
+      }
+      if (path.length === target.length && path.every((piece,i) => piece === target[i])) {
+        objectEnd = at; objectHasMembers = hasMembers;
+      }
+      if (source[at++] !== "}") throw new Error("Unexpected JSON object end");
+    } else if (next === "[") {
+      at++;ws();
+      let index = 0;
+      while (source[at] !== "]") {
+        value([...path,String(index++)],depth+1);
+        ws();
+        if (source[at] !== ",") break;
+        at++;
+      }
+      if (source[at++] !== "]") throw new Error("Unexpected JSON array end");
+    } else if (next === '"') {string();}
+    else while (at < source.length && !/[\s,}\]]/.test(source[at])) at++;
+  }
+  value([],0);
+  return {range,token,objectEnd,objectHasMembers};
+}
+function removeJsonMember(source: string, target: string[]): string {
+  const {range}=jsonLocations(source,target);
+  if (!range) throw new Error("Named JSON member was not located");
+  return source.slice(0,range[0])+source.slice(range[1]);
+}
+function insertJsonMember(source:string, target:string[], key:string, value:unknown):string {
+  const {objectEnd,objectHasMembers}=jsonLocations(source,target);
+  if (objectEnd === undefined) throw new Error("Target JSON object was not located");
+  const eol=source.includes("\r\n")?"\r\n":"\n";
+  const indent="  ".repeat(target.length+1);
+  const rendered=JSON.stringify(value,null,2).replaceAll("\n",eol+indent);
+  const addition=(objectHasMembers?",":"")+eol+indent+JSON.stringify(key)+": "+rendered+eol+"  ".repeat(target.length);
+  return source.slice(0,objectEnd).trimEnd()+addition+source.slice(objectEnd);
+}
+
+/** Re-serializing a parsed profile can silently round 64-bit IDs, even in
+ * unrelated Agent history. Keep the original tokens of untouched fields,
+ * including custom server settings. Unchanged subtrees are shared by reference. */
+function editJsonProfile(original:string|null, before:Record<string,unknown>, after:Record<string,unknown>):string {
+  if(!original?.trim())return JSON.stringify(after,null,2)+"\n";
+  let content=original;
+  function edit(path:string[],oldValue:unknown,newValue:unknown){
+    if(Object.is(oldValue,newValue))return;
+    if(ownRecord(oldValue)&&ownRecord(newValue)){
+      for(const key of Object.keys(oldValue)){
+        if(!Object.hasOwn(newValue,key))content=removeJsonMember(content,[...path,key]);
+      }
+      for(const [key,value] of Object.entries(newValue)){
+        if(Object.hasOwn(oldValue,key))edit([...path,key],oldValue[key],value);
+        else content=insertJsonMember(content,path,key,value);
+      }
+    }else if(!isDeepStrictEqual(oldValue,newValue)){
+      const {token}=jsonLocations(content,path);
+      if(!token)throw new Error("Cannot locate the original Agent setting");
+      content=content.slice(0,token[0])+JSON.stringify(newValue)+content.slice(token[1]);
+    }
+  }
+  edit([],before,after);
+  if(!isDeepStrictEqual(parseUniqueJson(content),after))throw new Error("Unexpected profile change. Review manually.");
+  return content;
+}
+
+function refuseGenericGroupConfig(filePath: string): void {
+  if (basename(filePath).toLowerCase() === ".mcp.json") throw new Error("Generic .mcp.json can be read by multiple Agents; named group registrations require an independent Agent profile");
+}
+function readGroupConfig(filePath:string):string | null {
+  if (existingConfigMode(filePath) === undefined) return null;
+  if (lstatSync(filePath).nlink !== 1) throw new Error("Hard-linked configuration requires manual review");
+  const bytes=readBoundedFile(filePath,64*1024*1024,"Agent configuration exceeds 64 MiB"), text=bytes.toString("utf8");
+  if (!Buffer.from(text,"utf8").equals(bytes)) throw new Error("Configuration is not valid UTF-8");
+  return text;
+}
+function withGroupConfigLock<T>(filePath:string, fn:()=>T):T {
+  const lock = filePath+".cortexdb-group.lock";
+  let fd:number;
+  try {fd=openSync(lock,"wx",0o600);}
+  catch {throw new Error("Configuration is busy or lock cannot be created; inspect and retry");}
+  try {closeSync(fd);return fn();}
+  finally {unlinkSync(lock);}
+}
+function publishNewGroupConfig(filePath:string, content:string):void {
+  const temporary = filePath+".cortexdb-group-tmp-"+randomUUID();
+  let made=false;
+  try {
+    const fd=openSync(temporary,"wx",0o600);made=true;
+    try {writeFileSync(fd,content,"utf8");}finally{closeSync(fd);}
+    // Link publishes the fully written regular file only if the destination
+    // is still absent (unlike rename, which could clobber a racing creation).
+    linkSync(temporary,filePath);
+  }finally{if(made)unlinkSync(temporary);}
+}
+function publishExistingGroupConfig(filePath:string, original:string, content:string):string {
+  const unchanged=()=>readGroupConfig(filePath) === original;
+  if (!unchanged()) throw new Error("Configuration changed; inspect and retry");
+  const backup = backupFile(filePath);
+  if (readGroupConfig(backup) !== original || !unchanged()) throw new Error("Configuration changed during backup; inspect and retry");
+  atomicWrite(filePath,content);
+  return backup;
+}
+
+/** Inspect a single file and plan a removal only when the entire registration
+ * equals a freshly generated one. Never echo unknown config/env values. */
+function planGroupRemoval(filePath: string, format: "json" | "toml", name: string, entry: ServerEntry, source?: string | null): GroupPlan {
+  if(name!=="cortexdb") requireGroupRegistrationName(name);
+  try {
+    refuseGenericGroupConfig(filePath);
+    const original = source === undefined ? readGroupConfig(filePath) : source;
+    if (original === null) return {state:"absent"};
+    if (format === "json") {
+      const parsed: unknown = parseUniqueJson(original);
+      const servers = jsonGroupServers(parsed, entry);
+      if (!servers || !Object.hasOwn(servers, name)) return {state:"absent"};
+      const actual = servers[name];
+      if (isGroupDisabled(actual)) return {state:"disabled",detail:"The named registration is disabled; review manually"};
+      const generated: unknown = parseUniqueJson(injectJsonServer(null,name,entry).content);
+      const expected = jsonGroupServers(generated,entry)?.[name];
+      if (!isDeepStrictEqual(actual,expected)) return {state:"different",detail:"The named registration differs from the expected generated configuration"};
+      const content = removeJsonMember(original,entry.nativeOpenCode ? ["mcp","servers",name] : ["mcpServers",name]);
+      delete servers[name];
+      if (!isDeepStrictEqual(parsed,parseUniqueJson(content))) return {state:"unreadable",detail:"Removal would change unrelated JSON data"};
+      return {state:"matching",original,content};
+    }
+    if (format !== "toml") return {state:"unreadable",detail:"Unsupported configuration format"};
+    if (!validateTomlSnippet(original).ok) return {state:"unreadable",detail:"Malformed or unsupported TOML"};
+    const parsed = parseToml(original,TOML_PARSE_OPTIONS);
+    const servers = groupRecord(parsed,"mcp_servers");
+    if (!servers || !Object.hasOwn(servers,name)) return {state:"absent"};
+    const actual = servers[name];
+    if (isGroupDisabled(actual)) return {state:"disabled",detail:"The named registration is disabled; review manually"};
+    const generated = parseToml(injectTomlServer(null,name,entry).content,TOML_PARSE_OPTIONS);
+    const expected = groupRecord(generated,"mcp_servers")?.[name];
+    if (!isDeepStrictEqual(actual,expected)) return {state:"different",detail:"The named registration differs from the expected generated configuration"};
+    // Even exact logical values must be in an unambiguous editable layout.
+    // The injector already rejects colliding inline/dotted/escaped/array tables.
+    injectTomlServer(original,name,entry);
+    const lines = original.split(/\r?\n/);
+    const scan = scanTomlStatements(lines);
+    const root = "mcp_servers."+name;
+    const ranges: TomlStatement[] = [];
+    let section = "";
+    let parentExplicit = false;
+    for (const statement of scan.statements) {
+      if (statement.kind === "table") {
+        section = statement.name;
+        if (section === "mcp_servers") parentExplicit = true;
+        if (section !== root && !section.startsWith(root+".")) continue;
+        if (statement.escaped || statement.arrayTable || (section !== root && section !== root+".env")) {
+          return {state:"different",detail:"The named TOML table needs manual review"};
+        }
+      } else if (section !== root && section !== root+".env") continue;
+      ranges.push(statement);
+    }
+    if (!ranges.some(s => s.kind === "table" && s.name === root)) return {state:"different",detail:"Unsupported named TOML layout"};
+    // Remove only target statements; preserve standalone comments and whitespace.
+    const remove = new Set<number>();
+    for (const range of ranges) {
+      for (let i=range.start;i<range.end;i++) if (!lines[i].trimStart().startsWith("#")) remove.add(i);
+    }
+    const content = lines.filter((_,i) => !remove.has(i)).join(original.includes("\r\n") ? "\r\n" : "\n");
+    if (!validateTomlSnippet(content).ok) return {state:"unreadable",detail:"Removal would change unsupported TOML"};
+    delete servers[name];
+    // An implicit parent disappears naturally when its last child is removed.
+    if (!Object.keys(servers).length && !parentExplicit) delete (parsed as Record<string,unknown>).mcp_servers;
+    const after = parseToml(content,TOML_PARSE_OPTIONS);
+    if (!isDeepStrictEqual(parsed,after)) return {state:"unreadable",detail:"Removal would change unrelated TOML data"};
+    return {state:"matching",original,content};
+  } catch {
+    return {state:"unreadable",detail:"Unreadable or unsupported configuration; review manually"};
+  }
+}
+
+/** Report only state and bounded diagnostics; no config bytes or secrets. */
+export function inspectGroupRegistration(filePath: string, format: "json" | "toml", name: string, expectedEntry: ServerEntry): GroupRegistrationInspection {
+  const {state,detail} = planGroupRemoval(filePath,format,name,expectedEntry);
+  return detail === undefined ? {state} : {state,detail};
+}
+
+/** Safely remove one known, exact-match registration without changing another
+ * registered client or touching a database. Ambiguity always requires manual review. */
+export function removeGroupRegistration(
+  filePath: string,
+  format: "json" | "toml",
+  name: string,
+  expectedEntry: ServerEntry,
+  options: {preview?: boolean} = {},
+): WriteResult {
+  requireGroupRegistrationName(name);
+  refuseGenericGroupConfig(filePath);
+  const perform=():WriteResult=>{
+    const plan=planGroupRemoval(filePath,format,name,expectedEntry);
+    if(plan.state==="absent") return {path:filePath,changed:false,backup:null,action:"unchanged",notes:["named registration is absent"]};
+    if(plan.state!=="matching" || plan.original===undefined || plan.content===undefined) throw new Error(plan.detail??"Named registration requires manual review");
+    if(options.preview) return {path:filePath,changed:true,backup:null,action:"updated",notes:["preview: remove exact named registration only"]};
+    const backup=publishExistingGroupConfig(filePath,plan.original,plan.content);
+    return {path:filePath,changed:true,backup,action:"updated",notes:["removed exact named registration; no database was changed"]};
+  };
+  if(options.preview) return perform();
+  if(existingConfigMode(filePath)===undefined) return {path:filePath,changed:false,backup:null,action:"unchanged",notes:["named registration is absent"]};
+  return withGroupConfigLock(filePath,perform);
+}
+
+/**
+ * Read-only status scan. Parse a profile once, even if an Agent has dozens
+ * of groups. Never use this index to authorize a write, removal or launch:
+ * those re-read and validate the complete editable layout under their lock.
+ */
+export function registrationIndex(filePath: string, format: "json" | "toml", flags: Pick<ServerEntry, "nativeOpenCode">) {
+  refuseGenericGroupConfig(filePath);
+  const source = readGroupConfig(filePath);
+  let servers: Record<string, unknown> | undefined;
+  const headers = new Set<string>();
+  const ambiguous = new Set<string>();
+  if (source !== null) {
+    if (format === "json") {
+      servers = jsonGroupServers(parseUniqueJson(source), flags);
+    } else {
+      if (!validateTomlSnippet(source).ok) throw new Error("Invalid profile");
+      servers = groupRecord(parseToml(source, TOML_PARSE_OPTIONS), "mcp_servers");
+      const scan = scanTomlStatements(source.split(/\r?\n/));
+      if (scan.problem) throw new Error("Unsupported profile");
+      let section = "";
+      for (const statement of scan.statements) {
+        if (statement.kind === "table") {
+          section = statement.name;
+          if (!section.startsWith("mcp_servers.")) continue;
+          if (statement.escaped || statement.arrayTable) throw new Error("Unsupported server table");
+          headers.add(section);
+        } else if (section.startsWith("mcp_servers.") && statement.name.includes(".")) {
+          ambiguous.add(section.split(".")[1]);
+        }
+      }
+    }
+  }
+  function inspect(name: string, expected: ServerEntry): GroupRegistrationInspection["state"] {
+    if (!servers || !Object.hasOwn(servers, name)) return "absent";
+    const value = servers[name];
+    if (isGroupDisabled(value)) return "disabled";
+    if (format === "toml") {
+      const root = "mcp_servers." + name;
+      if (!headers.has(root) || !headers.has(root + ".env") || ambiguous.has(name)) return "unreadable";
+      const generated = parseToml(renderTomlBlock(name, expected), TOML_PARSE_OPTIONS);
+      return isDeepStrictEqual(value, groupRecord(generated,"mcp_servers")?.[name]) ? "matching" : "different";
+    }
+    const generated = parseUniqueJson(injectJsonServer(null, name, expected).content);
+    return isDeepStrictEqual(value, jsonGroupServers(generated, flags)?.[name]) ? "matching" : "different";
+  }
+  return { present: source !== null, names: Object.keys(servers ?? {}).filter(isGroupRegistrationName).sort(), inspect };
+}
+
+/** Inventory only legal named CortexDB groups; never expose other registrations,
+ * raw environment values or stored commands. Unknown layouts require manual review. */
+export function listGroupRegistrationNames(
+  filePath:string,format:"json"|"toml",entry:Pick<ServerEntry,"nativeOpenCode"|"nativeCline"|"nativeCopilot"> = {},
+):string[] {
+  refuseGenericGroupConfig(filePath);
+  try {
+    const original=readGroupConfig(filePath);
+    if(original===null) return [];
+    let servers:Record<string,unknown>|undefined;
+    if(format==="json") servers=jsonGroupServers(parseUniqueJson(original),entry);
+    else if(format==="toml" && validateTomlSnippet(original).ok) servers=groupRecord(parseToml(original,TOML_PARSE_OPTIONS),"mcp_servers");
+    else throw new Error("Unsupported configuration");
+    return Object.keys(servers??{}).filter(isGroupRegistrationName).sort();
+  } catch {throw new Error("Unreadable or unsupported configuration; review manually");}
+}
+
+/** Join only an absent named server or leave an exact existing registration alone.
+ * Existing conflicting/disabled/custom registrations are never overwritten. */
+export function joinGroupRegistration(
+  filePath:string,format:"json"|"toml",name:string,expectedEntry:ServerEntry,
+  options:{preview?:boolean;create?:boolean;changeAccess?:boolean}={},
+):WriteResult {
+  requireGroupRegistrationName(name);
+  refuseGenericGroupConfig(filePath);
+  const perform=():WriteResult=>{
+    const original=readGroupConfig(filePath);
+    if(original===null && !options.create) return {path:filePath,changed:false,backup:null,action:"skipped",notes:["config file does not exist; pass --create to write it"]};
+    const content=joinGroupContent(filePath,format,name,expectedEntry,original,options.changeAccess);
+    if (readGroupConfig(filePath)!==original) throw new Error("Configuration changed; inspect and retry");
+    if (content===original) return {path:filePath,changed:false,backup:null,action:"unchanged",notes:["exact named registration already exists"]};
+    const action=original===null?"created":"updated";
+    if(options.preview) return {path:filePath,changed:true,backup:null,action,notes:["preview: register the named group only"]};
+    let backup:string|null=null;
+    if(original===null) publishNewGroupConfig(filePath,content);
+    else backup=publishExistingGroupConfig(filePath,original,content);
+    return {path:filePath,changed:true,backup,action,notes:["registered the named group; no database was changed"]};
+  };
+  if(options.preview) return perform();
+  if(!options.create && existingConfigMode(filePath)===undefined) return {path:filePath,changed:false,backup:null,action:"skipped",notes:["config file does not exist; pass --create to write it"]};
+  return withGroupConfigLock(filePath,perform);
+}
+
+/** Pure edit used by both single-registration and per-profile batch writes. */
+function joinGroupContent(filePath:string,format:"json"|"toml",name:string,expectedEntry:ServerEntry,
+  original:string|null,changeAccess=false):string {
+  let content:string;
+  if(original===null){
+    if(format==="json") content=injectJsonServer(null,name,expectedEntry).content;
+    else if(format==="toml") content=injectTomlServer(null,name,expectedEntry).content;
+    else throw new Error("Unsupported configuration format");
+  }else{
+    const plan=planGroupRemoval(filePath,format,name,expectedEntry,original);
+    if(plan.state==="matching") return original;
+    // A role change is one locked, backed-up publication. Compute an
+    // in-memory removal only for the exact inverse of the generated role.
+    let base=original;
+    if (plan.state === "different" && changeAccess) {
+      const env = {...expectedEntry.env};
+      if (env.CORTEXDB_READ_ONLY === "1") delete env.CORTEXDB_READ_ONLY;
+      else env.CORTEXDB_READ_ONLY = "1";
+      const previous=planGroupRemoval(filePath,format,name,{...expectedEntry,env},original);
+      if(previous.state!=="matching" || previous.original!==original || previous.content===undefined)
+        throw new Error("Access change requires an exact managed registration; review manually");
+      base=previous.content;
+    } else if(plan.state!=="absent") throw new Error(plan.detail??"Conflicting named registration requires manual review");
+    if(format==="json") content=injectJsonServer(base,name,expectedEntry).content;
+    else if(format==="toml") content=injectTomlServer(base,name,expectedEntry).content;
+    else throw new Error("Unsupported configuration format");
+  }
+  return content;
+}
+
+export type ProfileChange = {
+  name:string;
+  action:"join"|"leave";
+  entry:ServerEntry;
+  changeAccess:boolean;
+};
+
+export type ProfileBatch = {
+  path:string;
+  format:"json"|"toml";
+  changes:ProfileChange[];
+};
+
+/** Compose edits in memory. Each changed profile gets one backup and one
+ * atomic replacement, irrespective of the number of groups in the batch. */
+function planProfile(profile:ProfileBatch) {
+  const {path,format,changes}=profile;
+  refuseGenericGroupConfig(path);
+  const original=readGroupConfig(path);
+  let content=original;
+  const results:WriteResult[]=[];
+  const seen=new Set<string>();
+  for (const {name,action,entry,changeAccess} of changes) {
+    requireGroupRegistrationName(name);
+    if (seen.has(name)) throw new Error("Conflicting changes in one profile");
+    seen.add(name);
+    const previous=content;
+    if (action==="join") {
+      if (content===null) throw new Error("Agent config is missing; initialize its profile before joining");
+      content=joinGroupContent(path,format,name,entry,content,changeAccess);
+    } else {
+      const plan=planGroupRemoval(path,format,name,entry,content);
+      if (plan.state==="matching"&&plan.content!==undefined) content=plan.content;
+      else if (plan.state!=="absent") throw new Error(plan.detail??"Named registration requires manual review");
+    }
+    results.push({path,changed:content!==previous,backup:null,action:content===previous?"unchanged":"updated",notes:[]});
+  }
+  return {
+    path, results, changed:content!==original,
+    publish(){
+      if(original!==null&&content!==null&&content!==original){
+        const first=results.find(row=>row.changed)!;
+        first.backup=publishExistingGroupConfig(path,original,content);
+      }
+    }
+  };
+}
+
+/** Preflight the complete plan before publishing any files. Acquire locks
+ * in stable order to avoid two overlapping batches partially passing each
+ * other. Locks only coordinate CortexDB processes. External edits are still
+ * checked immediately before publishing each file. */
+export function applyProfileBatch(profiles:ProfileBatch[],preview:boolean,validate:()=>void,
+  report:(profile:ProfileBatch,results:WriteResult[])=>void) {
+  const plans=profiles.map(planProfile);
+  validate();
+  const locks=plans.filter(p=>p.changed).map(p=>p.path).sort();
+  function run(index:number):void {
+    if (!preview && index<locks.length) {
+      return withGroupConfigLock(locks[index],()=>run(index+1));
+    }
+    if(!preview)validate();
+    plans.forEach((plan,i)=>{
+      if(!preview)plan.publish();
+      report(profiles[i],plan.results);
+    });
+  }
+  run(0);
 }

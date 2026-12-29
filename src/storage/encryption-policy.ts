@@ -22,6 +22,8 @@ import { loadOrCreateKey, type KeyLoadResult } from "./encryption.js";
 export interface EncryptionRequest {
   /** `--encrypt` on the CLI, or the equivalent server option. */
   requested?: boolean;
+  /** A read-only client must load an existing key or fail without creating one. */
+  create?: boolean;
   /** Environment, so a test can supply one. */
   env?: Record<string, string | undefined>;
 }
@@ -56,7 +58,7 @@ export function resolveEncryption(
 
   let loaded: KeyLoadResult;
   try {
-    loaded = loadOrCreateKey(dbPath, env);
+    loaded = loadOrCreateKey(dbPath, env, { create: options.create });
   } catch (error) {
     // Re-raised with the command that fixes it, because "bad key" alone leaves a user with a database they cannot open and no
     // next step. The underlying message is kept, not replaced.

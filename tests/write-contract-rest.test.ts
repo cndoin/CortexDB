@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { once } from "node:events";
 
-it("REST rejects malformed write, text and edge fields without storing or committing anything", { timeout: 20_000 }, async () => {
+it("REST rejects malformed write, text and edge fields without storing or committing anything", { timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "cortexdb-write-rest-contract-"));
   const args = process.env.CORTEXDB_MCP_TEST_DIST === "1"
     ? [fileURLToPath(new URL("../dist/cli.js", import.meta.url))]
@@ -23,13 +23,16 @@ it("REST rejects malformed write, text and edge fields without storing or commit
   child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
   const exited = once(child, "exit");
   try {
-    const deadline = Date.now() + 10_000;
+    // This test checks request rejection, not cold-start latency. Windows CI can
+    // be CPU-contended while the full test matrix runs; still require a real
+    // startup within a bounded 30s and retain every protocol assertion below.
+    const deadline = Date.now() + 30_000;
     let base: string | undefined;
     while (!base && child.exitCode === null && Date.now() < deadline) {
       base = /http:\/\/127\.0\.0\.1:\d+/.exec(stdout)?.[0];
       if (!base) await new Promise(resolve => setTimeout(resolve, 30));
     }
-    assert.ok(base, "REST did not start: " + stderr);
+    assert.ok(base, "REST did not start within readiness deadline (exit=" + child.exitCode + "): " + stderr + " stdout=" + stdout.slice(-2000));
     async function post(path: string, body: unknown) {
       const response = await fetch(base + path, {
         method: "POST", headers: { "content-type": "application/json" },

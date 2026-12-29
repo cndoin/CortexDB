@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { readFileSync } from "node:fs";
 
 test("compares real retrieval runs and offers the translated Inspector controls", async ({ page, request }) => {
   await page.goto("/");
@@ -32,6 +33,8 @@ test("compares real retrieval runs and offers the translated Inspector controls"
 test.describe("inspector", () => {
   test("loads and reports the corpus in the header", async ({ page }) => {
     await page.goto("/");
+    const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+    await expect(page.getByText("TC-SynPPR · " + version, { exact: true })).toBeVisible();
 
     await expect(page.getByTestId("stats")).toBeVisible();
     // With CORTEXDB_DEMO=1 the demo corpus is seeded on first run; the exact count may change as the seed grows,

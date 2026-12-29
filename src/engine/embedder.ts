@@ -184,6 +184,13 @@ export interface ModelEmbedderOptions {
  * (the unit tests, the storage tests) does not pay its startup cost, and so a missing
  * optional dependency degrades to the fallback instead of failing the whole process.
  */
+/** ONNX Runtime Node 1.30.0 does not ship an Intel macOS binding. Do not
+ * downgrade or attempt an unsafe runtime load; callers retain the existing
+ * explicit lexical fallback. Token budgeting does not use this runtime. */
+export function supportsNativeNeuralRuntime(platform: string = process.platform, arch: string = process.arch): boolean {
+  return !(platform === "darwin" && arch === "x64");
+}
+
 export async function loadNeuralEmbedder(
   options: ModelEmbedderOptions = {}
 ): Promise<Embedder> {
@@ -191,6 +198,9 @@ export async function loadNeuralEmbedder(
   const { dimensions } = LOCAL_EMBEDDING_MODELS[model];
   const dtype = options.dtype ?? LOCAL_EMBEDDING_MODELS[model].dtype;
 
+  if (!supportsNativeNeuralRuntime()) {
+    throw new Error("Local ONNX neural embeddings unavailable on Intel macOS with the bundled runtime; use lexical retrieval");
+  }
   const transformers = await import("@huggingface/transformers");
   const { pipeline, env } = transformers;
 

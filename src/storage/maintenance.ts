@@ -92,6 +92,14 @@ export function inspectDatabase(
 ): { ok: boolean; schemaVersion: number; issues: string[]; receiptPrivacy?: ReceiptPrivacyReport } {
   const db = openDatabase(resolve(path), { fileMustExist: true, readonly: true }, fileKey);
   try {
+    return inspectConnection(db, options);
+  } finally {
+    db.close();
+  }
+}
+
+/** Also used inside the restore transaction, before any restored data is committed. */
+export function inspectConnection(db: Database, options: { receiptPrivacy?: boolean } = {}) {
     return db.transaction(() => {
       const schemaVersion = db.pragma("user_version", { simple: true }) as number;
       const issues: string[] = [];
@@ -267,9 +275,6 @@ export function inspectDatabase(
       }
       return finish();
     })();
-  } finally {
-    db.close();
-  }
 }
 
 export function importCollisionDetails(database: string, document: ExportDocument): {

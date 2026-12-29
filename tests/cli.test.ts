@@ -780,7 +780,7 @@ describe("agent registry", () => {
 
     assert.deepEqual(ids.sort(), [
       "claude-code", "claude-desktop", "cline", "codex", "continue",
-      "copilot", "cursor", "devin", "gemini", "kiro", "opencode", "qwen-code", "roo-code", "windsurf",
+      "copilot", "cursor", "devin", "gemini", "kimi-code", "kiro", "opencode", "qwen-code", "roo-code", "windsurf", "workbuddy",
     ]);
   });
 
@@ -1065,6 +1065,55 @@ describe("CLI installer arguments fail closed", () => {
     });
   }
 
+  it("isolates Agent databases by default; sharing is explicit and reversible without copying", () => {
+    const claude = write("home/.claude.json", '{"mcpServers":{}}');
+    const codex = write("home/.codex/config.toml", "# user config\n");
+    const legacy = write("home/.cortexdb/memory.db","legacy sentinel");
+    const scope = {CORTEXDB_PATH:"", CORTEXDB_NAMESPACE: undefined} as unknown as Record<string,string>;
+    const pathFrom = (name: string) => JSON.parse(runCli(["mcp-config","--target",name],scope).stdout).mcpServers.cortexdb.env.CORTEXDB_PATH;
+    const privateClaude = pathFrom("claude-code");
+    const privateCursor = pathFrom("cursor");
+    assert.notEqual(privateClaude,privateCursor);
+    assert.equal(privateClaude,join(file("home"),".cortexdb","agents","claude-code","memory.db"));
+    const before = readFileSync(claude,"utf8");
+    assert.equal(runCli(["install","--dry-run"],scope).status,0);
+    assert.equal(readFileSync(claude,"utf8"),before);
+    assert.equal(runCli(["install"],scope).status,0);
+    assert.equal(JSON.parse(readFileSync(claude,"utf8")).mcpServers.cortexdb.env.CORTEXDB_PATH,privateClaude);
+    assert.match(readFileSync(codex,"utf8"),/agents[\\/]+codex/);
+    assert.equal(runCli(["doctor","--target","claude-code"],scope).status,0);
+    assert.equal(runCli(["doctor","--target","codex"],scope).status,0);
+    assert.equal(runCli(["doctor"],scope).status,0);
+    assert.equal(existsSync(privateClaude),false);
+    // A shared group is a new destination, not a silent data migration.
+    const group = ["--share-group","team-a"];
+    for (const target of ["claude-code","codex"]) {
+      assert.equal(runCli(["install","--target",target,...group],scope).status,0);
+      assert.equal(runCli(["doctor","--target",target,...group],scope).status,0);
+    }
+    const shared = JSON.parse(readFileSync(claude,"utf8")).mcpServers.cortexdb.env.CORTEXDB_PATH;
+    assert.equal(shared,join(file("home"),".cortexdb","shared","team-a","memory.db"));
+    assert.match(readFileSync(codex,"utf8"),/shared[\\/]+team-a/);
+    const dsh = runCli(["mcp-config","--target","dsh",...group],scope);
+    // Source tree may not have a built DSH launcher; covered by packed-agent tests.
+    if (dsh.status === 0) assert.equal(JSON.parse(dsh.stdout)[0].insert[0].config.env.CORTEXDB_PATH,shared);
+    const hermes = runCli(["mcp-config","--target","hermes",...group],scope);
+    assert.equal(JSON.parse(hermes.stdout).mcp_servers.cortexdb.env.CORTEXDB_PATH,shared);
+    const saved = readFileSync(codex,"utf8");
+    assert.equal(runCli(["install","--target","claude-code"],scope).status,0);
+    assert.equal(JSON.parse(readFileSync(claude,"utf8")).mcpServers.cortexdb.env.CORTEXDB_PATH,privateClaude);
+    assert.equal(readFileSync(codex,"utf8"),saved);
+    assert.equal(readFileSync(legacy,"utf8"),"legacy sentinel");
+    assert.equal(existsSync(shared),false);
+    for (const extra of [["--share-group","../private"],["--share-group","team-a","--db",legacy],["--project"],["--project-only"]]){
+      assert.notEqual(runCli(["install","--target","claude-code",...extra],scope).status,0);
+    }
+    assert.equal(existsSync(file("workspace/.mcp.json")),false);
+    assert.notEqual(runCli(["install","--target","copilot","--project-only"],scope).status,0);
+    assert.notEqual(runCli(["install","--target","gemini","--config",file("workspace/.mcp.json"),"--create"],scope).status,0);
+    assert.equal(existsSync(file("workspace/.mcp.json")),false);
+  });
+
   it("never writes on malformed previews, targets or misspelled options", () => {
     const original = '{"mcpServers":{}}';
     const cfg = write("home/.claude.json", original);
@@ -1111,7 +1160,7 @@ describe("CLI installer arguments fail closed", () => {
   it("dry-run fails for malformed target or project configs without modifying either", () => {
     const cfg = write("home/.claude.json", "{broken");
     const project = write("workspace/.mcp.json", "{invalid");
-    const preview = runCli(["install", "--target", "claude-code", "--dry-run", "--project"]);
+    const preview = runCli(["install", "--target", "claude-code", "--dry-run", "--project", "--share-group", "workspace"]);
     assert.equal(preview.status, 1, preview.stdout + preview.stderr);
     assert.match(preview.stdout, /not valid JSON/);
     assert.match(preview.stderr, /project config.*not valid JSON/);
@@ -1137,13 +1186,14 @@ describe("CLI installer arguments fail closed", () => {
       gemini:".gemini/settings.json", "qwen-code":".qwen/settings.json", kiro:".kiro/settings/mcp.json", opencode:".opencode/opencode.json", continue:".continue/mcpServers/cortexdb.json",
     } as const;
     for (const [target,path] of Object.entries(paths)) {
-      const preview = runCli(["install","--target",target,"--project-only","--dry-run"]);
+      const scope = target === "claude-code" ? ["--share-group","workspace"] : [];
+      const preview = runCli(["install","--target",target,"--project-only","--dry-run",...scope]);
       assert.equal(preview.status,0,preview.stderr+preview.stdout);
       assert.equal(existsSync(file("workspace/"+path)),false);
-      const actual = runCli(["install","--target",target,"--project-only"]);
+      const actual = runCli(["install","--target",target,"--project-only",...scope]);
       assert.equal(actual.status,0,actual.stderr+actual.stdout);
       assert.equal(existsSync(file("workspace/"+path)),true);
-      const second = runCli(["install","--target",target,"--project-only","--dry-run"]);
+      const second = runCli(["install","--target",target,"--project-only","--dry-run",...scope]);
       assert.match(second.stdout,/would leave unchanged/);
     }
     assert.equal(readFileSync(global,"utf8"),'{"mcpServers":{}}');
@@ -1263,7 +1313,7 @@ describe("CLI installer arguments fail closed", () => {
     assert.match(actual.stdout,/No agent was configured/);
     assert.doesNotMatch(actual.stdout,/Restart the agent|database will be created/);
     assert.equal(existsSync(file("home/.gemini")),false);
-    const project=runCli([...args,"--project"]);
+    const project=runCli([...args,"--project","--share-group","workspace"]);
     assert.equal(project.status,0,project.stdout+project.stderr);
     assert.match(project.stdout,/Restart the agent/);
     assert.equal(existsSync(file("workspace/.mcp.json")),true);
@@ -1296,7 +1346,7 @@ describe("CLI installer arguments fail closed", () => {
       ["--config", cfg, "--audit-log", cfg],
       ["--config", cfg, "--audit-log", cfg, "--dry-run"],
       ["--config", cfg, "--db", database, "--audit-log", database],
-      ["--project", "--audit-log", projectCfg], // wrong extension must also fail before global config writes
+      ["--project", "--share-group", "workspace", "--audit-log", projectCfg], // wrong extension must also fail before global config writes
     ]) {
       const result = runCli(["install", "--target", "claude-code", ...args]);
       assert.equal(result.status, 1, result.stdout + result.stderr);
@@ -1326,7 +1376,7 @@ describe("CLI installer arguments fail closed", () => {
     assert.match(direct.stderr,/linked alias|hard-linked/);
     const projectAlias = file("project-audit.jsonl");
     linkSync(project,projectAlias);
-    const withProject = runCli(["install","--target","claude-code","--project","--audit-log",projectAlias]);
+    const withProject = runCli(["install","--target","claude-code","--project","--share-group","workspace","--audit-log",projectAlias]);
     assert.equal(withProject.status,1,withProject.stdout+withProject.stderr);
     assert.match(withProject.stderr,/linked alias|hard-linked/);
     const multiAlias = file("multi.jsonl");

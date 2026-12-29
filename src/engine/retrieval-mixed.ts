@@ -44,7 +44,7 @@ import { configForPlan, nestedRelation, type RoutePlan, type RoutePath } from ".
 import { indexedGuardrails, LEXICAL_BASELINE, SEED_ABSOLUTE_FLOOR, replacementDestinations, retrieve, termPostings, type IndexedCorpus } from "./tc-synppr.js";
 import { cosineSimilarity } from "./embedder.js";
 import { searchApproximate, type DenseIndexMode } from "./dense-index.js";
-import { HNSW_EXACT_MAX } from "./hnsw-index.js";
+import { HNSW_EXACT_MAX, supportsNativeHnsw } from "./hnsw-index.js";
 import { isAnswerableAt, isTrueAt, toMillis } from "./temporal.js";
 import { retrieveAtValidityTime } from "./historical-retrieval.js";
 
@@ -684,8 +684,10 @@ export function executeRetrievalPlan(
         }
         const index = options.vectorIndex;
         const smallHnsw = index === "hnsw" && corpus.embeddings.size <= HNSW_EXACT_MAX;
+        const unsupportedHnsw = index === "hnsw" && !supportsNativeHnsw();
         if (smallHnsw) plan.reasons.push("hnsw intentionally bypassed for a small corpus; use bounded exact scoring");
-        if (index && index !== "exact" && !smallHnsw && corpus.embeddings.size >= Math.max(256, limit * 8)) {
+        if (unsupportedHnsw) plan.reasons.push("hnsw native binding unavailable on Intel macOS; use exact scoped scoring");
+        if (index && index !== "exact" && !smallHnsw && !unsupportedHnsw && corpus.embeddings.size >= Math.max(256, limit * 8)) {
           const approximate = searchApproximate(
             index, options.indexVectors ?? corpus.embeddings, embedding,
             (id) => corpus.nodes.has(id) && isCandidate(id), limit,

@@ -1,6 +1,14 @@
 # CortexDB 2.0 路线图
 
-CortexDB 面向 AI Agent，提供本地优先、时间感知和可验证的长期记忆。开发基线为 [`d061c9e`](https://github.com/cndoin/CortexDB/commit/d061c9e3dddd6d77af0ff8f2e5fa1fcfc3f92f1d)。现有 TypeScript、SQLite、TC-SynPPR、MCP 和 Inspector 继续作为演进基础。
+## 2026-12-30 · CortexDB 2.0.0
+
+[Studio](docs/studio.zh-CN.md) 提供日常对话管理、逐条跨库复制、交叉记忆、八种语言和 33 项接入选项。[设备迁移](docs/device-migration.md) 支持密码保护的导出、逐库预演和空库恢复。详见[验收记录](docs/experiments/release-2.0.0.zh-CN.md)。
+
+## 2026-12-30 · 交叉记忆工作树（前一轮）
+
+当时的公开版本为 beta.3。本轮以 `1ec878d` 为基线，开发版已实现跨项目成员矩阵、逐组读写权限、双 Agent 共同项目查询和应用后回读。保留各自独立库，用户自己选择共享范围。见[操作指南](docs/agent-group-management.zh-CN.md)和[当前实测](docs/experiments/agent-access-validation.zh-CN.md)。
+
+后续需持续核验新版本在 Linux 和两种 Mac 架构上的安装及权限切换，在原生客户端实测重启后工具列表和真实模型对只读组的使用情况。以下为历史计划与对应时间点的验收记录。
 
 ## 2026-12-13 低内存检索复测
 

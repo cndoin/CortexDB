@@ -1,4 +1,7 @@
-@import "tailwindcss";
+/* Scan only the Inspector. This includes the installed app under node_modules,
+   and excludes benchmark datasets, test fixtures, logs and coverage reports. */
+@import "tailwindcss" source(none);
+@source "./**/*.{ts,tsx}";
 
 /* Tailwind 4 takes theme values from CSS instead of a JS config file.
    These three custom colours were `theme.extend.colors` in tailwind.config.ts.
@@ -17,7 +20,3 @@
   --color-accent: var(--accent);
   --color-thumb: var(--thumb);
 }
-
-/* Content detection is automatic in Tailwind 4: it scans the project for class names,
-   replacing the content glob that used to live in the JS config. If a file outside the
-   project root needs scanning, add an @source rule here. */

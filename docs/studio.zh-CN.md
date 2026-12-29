@@ -1,0 +1,88 @@
+# CortexDB Studio · 对话与交叉记忆
+
+**[下载 Studio 2.0.0](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip)** · [设备迁移](device-migration.md) · [正式版验收](experiments/release-2.0.0.zh-CN.md)
+
+下面的界面来自 Windows 生产构建，图中的会话和角色是隔离示例数据。旧版高级检查器仍可从侧栏打开。
+
+![对话管理](images/studio/studio-chats.png)
+
+## 从零开始
+
+1. 安装 Node.js 22 或更高版本及 npm。将发行 ZIP 解压到可写、长期保留的目录，避免在压缩包预览中直接运行。
+2. 想先体验，可双击 `Try Demo.cmd`，macOS 上使用 `Try Demo.command`，或在 `runtime` 目录运行 `npm run demo`，示例库与客户端配置隔离。正式使用时，Windows 双击 `Open Studio.cmd`，macOS 上使用 `Open Studio.command`。其他平台在解压后的 `runtime` 目录运行 `npm run studio`。首次启动通过 npm 安装锁定的依赖，并在本地构建界面。没有缓存时需联网。启动器使用自己的目录，保留全局安装。
+3. 保持终端开启。若浏览器未自动打开，点击终端中以 `/studio#network` 结尾的地址。端口占用时，在 `runtime` 目录运行 `npm run studio -- --port 3390`。按 Ctrl+C 停止。
+4. 选择左下角「连接本机」，粘贴本次终端的连接码。在本页断开连接或刷新即可清除页面中的连接码。不要把连接码发到聊天中。仅保存草稿不会改动任何客户端配置。
+5. 选定角色后检查变更预览，确认时再写入。每份客户端配置独立备份与替换，跨文件操作可能部分完成。遇到错误先刷新核对。手动接入需要自行合并导出的配置项。完全重启相关客户端后检查 MCP 工具列表。
+
+安装器生成的注册引用绝对路径。移动安装目录前，先保留原目录并查看已接入的客户端。运行目录中的命令可用 `npm run --silent cli -- --version` 核对。已有 CLI 安装的用户也可以在本地 tarball 所在目录执行以下命令。全局安装会更新同名命令。
+
+```sh
+npm install -g --ignore-scripts ./cndoin-cortexdb-2.0.0.tgz
+cortexdb studio
+cortexdb studio --manage-agents
+```
+
+最后两条启动命令任选一条。普通 `studio` 打开当前库，支持编辑对话和本地草稿。`--manage-agents` 额外开启会话管理接口，连接后才能打开其他命名共享库或应用配置。按需使用 `cortexdb studio --target codex` 或 `cortexdb studio --share-group design` 直接打开指定库。后者的会话指令会指向该组。加密库、命名空间和租户配置应直接打开对应库。
+
+源码用户在包含 `app/studio/` 的工作树执行 `npm ci --ignore-scripts`、`npm run build`、`node dist/cli.js studio --manage-agents`。高级权限矩阵仍位于同一服务的 `/#agent-memory`。
+
+## 更换电脑与恢复记忆
+
+在侧栏打开「设备迁移」。连接本机可选择多个库。用独立密码导出，在新电脑预览后逐库恢复。已有数据的库会保留，空间角色先恢复为草稿，客户端配置需在目标机重新确认。[逐步操作、容量和加密库说明](device-migration.md)
+
+![选择导出的库](images/studio/studio-transfer.png)
+
+## 按项目组合成员
+
+![选择成员与空间](images/studio/studio-map.png)
+
+点「新建共享空间」，填写任意语言的名称和一个 1 到 17 位的小写英文、数字或连字符标识符。起始字符用字母或数字。名称和颜色保存在浏览器，标识符对应磁盘目录。可按下面的例子创建两个空间。
+
+| 空间 | MiniMax Code | DeepSeek Harness | Codex | Gemini CLI | Pi |
+| --- | --- | --- | --- | --- | --- |
+| 设计 `design` | 读写 | 读写 | — | — | — |
+| 研发 `build` | — | 读写 | 读写 | 只读 | 只读 |
+
+点击 DeepSeek 节点会高亮两条路径。下方任意选两个 Agent，可以查看计划中双方直接共享的空间。实线表示读写，虚线表示只读。右栏区分草稿、已配置和手动接入。下图展示成员编辑。
+
+![设置每位成员的权限](images/studio/studio-edit.png)
+
+- 每组使用独立的 `~/.cortexdb/shared/<标识符>/memory.db`，工具注册名为 `cortexdb-group-<标识符>`。读写成员可增删和修正记忆。只读成员需使用已建立的库。
+- 默认注册与额外组注册独立。DeepSeek 可以主动把两个空间里的信息转述出去，CortexDB 不自动把两个库联通。同一操作系统账号下的访问设置用来控制正常工具操作，并非操作系统文件隔离。
+- 移除浏览器草稿保留磁盘数据及真实配置。退出某个组时在编辑器中将该成员设为「未加入」，保存后预览并确认变更。手动成员须在客户端移除该项并重启。旧版注册、已复制的消息和已有数据库均保留。
+- 浏览器按地址和端口分别保存语言、主题、侧栏和空间草稿。更换浏览器或端口后，重新连接可读回已管理的自动配置，手动项的实际加载情况需在对应客户端检查。
+
+## 对话与记忆如何配合
+
+1. 在左侧选库，新建对话或导入聊天记录。顶部搜索标题和最近消息预览，Ctrl+K 或 ⌘K 聚焦搜索。会话内可搜索当前载入的消息。长对话可向前分页，完整导出会读取其他页。
+2. 输入框写入所选库。输入法选词时回车不会提交，Shift+Enter 换行。「交给 Agent」会复制一段含目标 MCP 服务和 `session_id` 的指令。把它发给已接入的成员，选择对应组的 `memory_search`，读写成员确认结果后可用 `memory_write`。Studio 自身没有代发模型请求。
+3. Agent 使用同一空间和会话 ID 写入后，打开中的对话会定期刷新。无会话 ID 的普通记忆显示为「空间动态」。列表汇总当前库和本页已打开的共享库。未打开的项目、客户端云端历史、工具调用结果和系统提示不会自动进入对话。
+4. 在消息菜单中收藏或选择若干条，指定另一空间，逐条预览并确认。目标中新建独立副本，源对话原样保留。后续修改各自独立。会话 ID 便于整理和检索，在同一个库中不构成权限边界。
+5. 可以置顶、重命名、归档、移入回收站、恢复、导出 JSON。归档和回收站只影响对话视图，Agent 仍能检索对应记忆。单条会话的 JSON 和剪贴板内容为明文。换机请使用侧栏「设备迁移」的加密文件。完整数据库备份和记忆清除见[本地运维工具](local-operations.md)。
+
+导入支持常见的 JSON 数组、`messages` 对象、JSONL 中的 Codex、Claude、Pi、Gemini 可见文本消息，以及作为单条文本的 Markdown 或 TXT。导入前可逐条取消勾选。批次最多 250 条，单条最多 16,000 个字符，请求载荷最多 768 KiB。结构化导入跳过不支持的角色和非文本块。纯文本按原文处理，请先移除敏感信息。来源标签由导入数据或用户选择，不证明作者身份。既有内容的时间线按本地写入顺序展示。
+
+## 客户端接入依据
+
+![接入目录](images/studio/studio-agents.png)
+
+共 33 个配置选项，其中 15 个支持自动管理命名组，18 个按导出的片段手动接入，包含一项通用 MCP JSON。详见[完整配置表与历史原生测试记录](agent-compatibility-checklist.md)。
+
+| 客户端 | 方式与路径 |
+| --- | --- |
+| WorkBuddy | 自动管理用户级 `~/.workbuddy/mcp.json`，普通项目安装还支持项目配置。[官方说明](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide) |
+| Kimi Code | 自动管理 `~/.kimi/mcp.json`，解析 `KIMI_SHARE_DIR`。[数据路径](https://github.com/MoonshotAI/kimi-cli/blob/main/docs/en/configuration/data-locations.md) · [MCP](https://moonshotai.github.io/kimi-cli/en/customization/mcp.html) |
+| MiniMax Code / MCode | 导出项目 `.mcp.json` 的同名 `mcpServers` 条目。该文件可能被多个工具共同读取。[项目配置](https://github.com/MiniMax-AI/minimax-code/blob/main/packages/local-runtime-v2/docs/project-mcp.md) |
+| DeepSeek Harness | 每组一个稳定命名的 Cordis 文件，`--patch` 每份只引用一次。[DSH MCP 客户端](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/README.zh.md) |
+| Pi | 按扩展说明安装 `pi install npm:pi-mcp-adapter`，合并到 `~/.pi/agent/mcp.json`。[适配器](https://pi.dev/packages/pi-mcp-adapter) |
+| 智谱 ZCode | 合并 `~/.zcode/cli/config.json` 的 `mcp.servers`。[ZCode 配置](https://zcode.z.ai/cn/docs/mcp-services) |
+| OpenClaw / OpenCode | OpenClaw 手动合并 `mcp.servers`。OpenCode V2 走单独的自动适配，V1 保留手动导出。[OpenClaw MCP](https://docs.openclaw.ai/tools/mcp) |
+| Antigravity、CodeBuddy、Qoder | 分别按宿主配置合并 JSON。 [Antigravity](https://antigravity.google/docs/mcp/?tab=ide) · [CodeBuddy](https://www.codebuddy.cn/docs/cli/codebuddy-dir) · [Qoder](https://docs.qoder.com/user-guide/chat/model-context-protocol) |
+
+## 外观与语言
+
+Studio 按窗口宽度在多栏和逐级返回之间切换。支持浅色、深色、减少动态效果以及简体中文、英语、日语、韩语、德语、法语、西班牙语、巴西葡萄牙语。旧高级检查器维持中英文。布局参考 [Apple 分栏设计指南](https://developer.apple.com/design/human-interface-guidelines/split-views)。
+
+![深色模式](images/studio/studio-night.png)
+
+[手机列表](images/studio/studio-list.png) · [手机对话](images/studio/studio-mobile.png) · [权限和回滚](agent-group-management.zh-CN.md)

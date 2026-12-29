@@ -14,8 +14,8 @@
  */
 
 import { homedir, platform } from "node:os";
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
-import { existsSync, mkdirSync, statSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, statSync, realpathSync } from "node:fs";
 
 export type AgentId =
   | "claude-code"
@@ -29,6 +29,8 @@ export type AgentId =
   | "continue"
   | "claude-desktop"
   | "gemini"
+  | "kimi-code"
+  | "workbuddy"
   | "qwen-code"
   | "kiro"
   | "opencode";
@@ -259,6 +261,16 @@ export function agentDefinitions(): AgentDefinition[] {
       hint: "Pass --create to add CortexDB to this Continue workspace.",
     },
     {
+      id: "workbuddy", label: "WorkBuddy", format: "json",
+      candidates: [join(homedir(), ".workbuddy", "mcp.json")],
+      hint: "Open WorkBuddy MCP settings first or preview --create --dry-run.",
+    },
+    {
+      id: "kimi-code", label: "Kimi Code", format: "json",
+      candidates: [join(process.env.KIMI_SHARE_DIR ? expandPath(process.env.KIMI_SHARE_DIR) : join(homedir(), ".kimi"), "mcp.json")],
+      hint: "Use the Kimi Code share directory, or preview --create --dry-run.",
+    },
+    {
       id: "gemini",
       label: "Gemini CLI",
       format: "json",
@@ -301,6 +313,7 @@ export function agentDefinitions(): AgentDefinition[] {
 export function projectAgentDefinition(definition: AgentDefinition, cwd = process.cwd()): AgentDefinition | null {
   const paths: Partial<Record<AgentId, string[]>> = {
     "claude-code": [".mcp.json"], copilot: [".mcp.json"], cursor: [".cursor/mcp.json"],
+    workbuddy: [".workbuddy/mcp.json"],
     codex: [".codex/config.toml"], gemini: [".gemini/settings.json"],
     continue: [".continue/mcpServers/cortexdb.json"],
     "qwen-code": [".qwen/settings.json"], kiro: [".kiro/settings/mcp.json"],
@@ -343,6 +356,43 @@ export function resolveAllAgents(): ResolvedAgent[] {
   return agentDefinitions().map(resolveAgent);
 }
 
+/** Resolve the existing ancestor even when --create will add the profile later. */
+export function agentProfileIdentity(path: string): string {
+  let current = resolve(path);
+  const suffix: string[] = [];
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    suffix.unshift(basename(current));
+    current = parent;
+  }
+  const canonical = join(realpathSync(current), ...suffix);
+  return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+}
+
+/** Two profile overrides can silently redirect an Agent to another Agent's private database. */
+export function assertDistinctAgentConfig(agent: ResolvedAgent, all: ResolvedAgent[]): void {
+  const key = agentProfileIdentity(agent.configPath);
+  const current = lstatSync(agent.configPath, { throwIfNoEntry: false });
+  for (const other of all) {
+    if (other.definition.id === agent.definition.id || other.definition.resolutionError) continue;
+    let shared: boolean;
+    try {
+      shared = agentProfileIdentity(other.configPath) === key;
+      if (!shared && current?.isFile() && current.ino !== 0) {
+        const file = lstatSync(other.configPath, { throwIfNoEntry: false });
+        shared = !!file && file.isFile() && current.dev === file.dev && current.ino === file.ino;
+      }
+    } catch {
+      // An inaccessible unrelated profile should not block other clients.
+      continue;
+    }
+    if (shared) throw new Error(
+      `Two Agent targets resolve to the same configuration (${agent.definition.id}, ${other.definition.id}). Check profile paths before sharing.`
+    );
+  }
+}
+
 /** Accept the human spellings people actually type. */
 export function normaliseAgentId(input: string): AgentId | "all" | null {
   const key = input.trim().toLowerCase();
@@ -366,6 +416,8 @@ export function normaliseAgentId(input: string): AgentId | "all" | null {
     roo: "roo-code",
     roocode: "roo-code",
     continue: "continue",
+    kimi: "kimi-code", "kimi-cli": "kimi-code", "kimi-code": "kimi-code",
+    workbuddy: "workbuddy", "work-buddy": "workbuddy",
     gemini: "gemini",
     "gemini-cli": "gemini",
     qwen: "qwen-code",

@@ -16,7 +16,7 @@ From the repository, run (replace paths and version with the actual candidate):
 node scripts/verify-runtime-stability.mjs \
   /path/to/prefix/lib/node_modules/@cndoin/cortexdb \
   /path/to/new-synthetic-output-directory \
-  2.0.0-beta.3 600
+  2.0.0 600
 ```
 
 The output path must not exist. The package manifest must match the explicitly
