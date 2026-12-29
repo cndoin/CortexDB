@@ -136,6 +136,8 @@ cortexdb install --target codex           # 确认配置位置后安装
 cortexdb doctor --target codex            # 检查实际注册是否一致
 ```
 
+**开发分支新功能（尚未包含在 beta.3）**：默认每种 Agent 使用独立记忆库；指定同名 `--share-group studio` 才共享读写，`--isolated` 恢复独立库。Inspector「管理 → Agent 记忆互通」可以选择成员并生成预览、执行和查看命令。不自动迁移或删除旧数据，切换后需要重启对应 Agent。详见[中文指南](docs/agent-quickstart.zh-CN.md#五如何让多个-agent-共用一份记忆)。
+
 支持 Claude Code、Codex CLI、Cursor、Windsurf、Cline/Roo Code、Claude Desktop、Copilot CLI、Gemini CLI、OpenCode V2 等原生配置格式；部分目标支持 `--project-only`（只修改当前工作区）及单目标自定义 `--config`。旧 OpenCode V1、Hermes、OpenClaw 等仅导出配置，不自动覆盖。Hermes 用 `cortexdb mcp-config --target hermes --core-tools` 输出片段，按原生 YAML 配置合并 `mcp_servers`，不要替换整个文件。 DeepSeek Harness（DSH）支持独立 Cordis overlay 导出，`cortexdb mcp-config --target dsh --core-tools`；按 [DSH 安装说明](docs/agent-quickstart.zh-CN.md#deepseek-harnessdsh) 启动，不改用户已有 patch。Codex 支持常见多行数组与带引号路径的 TOML 配置；Claude Code 尊重 `CLAUDE_CONFIG_DIR`。
 每个目标都会先读取现有配置再合并，遇到无法解析的配置会**拒绝覆盖**而不是破坏它。数据库已存在后，可用 `cortexdb doctor --target codex --probe` 进行限时、只读的本地 MCP 工具发现，不登录 Agent、不调用模型。给其他 Agent 自动接入时可加 `--json` 获取版本化、无配置路径的状态报告（`ready`／`first_use`／`not_ready`），不应只看退出码判断是否就绪。详见[中文 Agent 快速接入指南](docs/agent-quickstart.zh-CN.md)・[安装与适配](docs/local-operations.md#install-in-a-single-project-or-print-a-configuration)和[安装包实测记录](docs/installed-agent-smoke.md)。
 

@@ -39,6 +39,7 @@ import OverviewPanel from "./overview-panel";
 import { MAX_INSPECTOR_QUERY, MAX_INSPECTOR_BUDGET } from "./lib/inspector-request";
 import BenchmarkPanel from "./benchmark-panel";
 import QuickNavigation from "./quick-navigation";
+import MemoryScopePanel from "./memory-scope-panel";
 
 /** Short local time for a timeline label: date plus minute, no seconds. */
 function shortTime(iso: string): string {
@@ -53,7 +54,7 @@ function shortTime(iso: string): string {
 }
 
 type Tab = "overview" | "graph" | "timeline" | "commits" | "context" | "conflicts" | "benchmark" | "verify" | "diff" | "comparison" | "management";
-type ManagementTab = "portability" | "policies" | "models" | "tokens" | "database" | "candidates";
+type ManagementTab = "portability" | "policies" | "models" | "tokens" | "database" | "candidates" | "memory-scope";
 
 interface RollbackPreview {
   commitId: number;
@@ -794,6 +795,7 @@ export default function Inspector() {
     ["models", isChinese ? "模型" : "Models"],
     ["tokens", isChinese ? "Token 统计" : "Token usage"],
     ["database", isChinese ? "数据库状态" : "Database status"],
+    ["memory-scope", isChinese ? "Agent 记忆互通" : "Agent memory sharing"],
   ] as const;
 
   const navigation = [
@@ -861,6 +863,7 @@ export default function Inspector() {
     models: "models embeddings 模型 嵌入",
     tokens: "token usage consumption 用量 统计",
     database: "database status health storage 数据库 状态 健康 存储",
+    "memory-scope": "agent private shared memory group isolation 互通 独立 共享 记忆",
   };
   const destinations = [
     ...navigation.flatMap(group => group.items.map(([key, label]) => ({
@@ -1025,6 +1028,7 @@ export default function Inspector() {
               {label}
             </button>)}
           </nav>
+          {managementTab === "memory-scope" && <MemoryScopePanel locale={locale} />}
           {managementTab === "portability" && <PortabilityPanel locale={locale} onImported={refreshManagementData} />}
           {managementTab === "policies" && <PolicyPanel locale={locale} onChanged={refreshManagementData} />}
           {managementTab === "candidates" && <CandidateReviewPanel locale={locale} onChanged={refreshManagementData} />}

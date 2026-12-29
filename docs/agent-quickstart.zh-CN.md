@@ -91,7 +91,21 @@ cortexdb doctor --target codex --db "./memory.db" --json --probe
 
 ## 五、如何让多个 Agent 共用一份记忆
 
-在同一台电脑上，先为固定工作区选择一个明确的库路径，例如项目内的 `./memory.db`，给各 Agent 的注册都传入**同一个绝对解析路径**。不同工作区要明确选择独立路径，避免意外把私密项目混在一起。安装器不代替客户端访问权限设置。
+**开发分支行为（未发布，beta.3 仍遵循旧路径规则）**：没有指定数据库时，每种 Agent 使用 `~/.cortexdb/agents/<agent>/memory.db`，默认互不读取。对于已安装的 beta.3，更新程序本身不会覆盖注册或迁移 `~/.cortexdb/memory.db`，旧库仍保留。先备份，停止有关 Agent，检查每份配置，然后选择下列方案。
+
+| 选择 | 操作 |
+|---|---|
+| 保持隔离 | `cortexdb install --target codex --isolated --dry-run`，检查后去掉 `--dry-run` |
+| 两个 Agent 互通 | 分别对 Codex 和 Claude Code 使用 `--share-group studio`，先预览、再应用 |
+| DSH / Hermes 加入 | `cortexdb mcp-config --target deepseek-harness --share-group studio --core-tools`（Hermes 换成 `hermes`），主动合并对应原生配置 |
+| 退出共享组 | 结束进程，重新用 `--isolated` 配置并重启；原独立库和共享库都保留 |
+| 查看具体库 | `cortexdb ui --target codex --isolated` 或 `cortexdb ui --share-group studio` |
+
+加入共享组是切换当前库，不是同时读取独立和共享库，也不是融合客户端的原始完整聊天记录。每个组内是同一个本机 SQLite 文件，成员都可读、写、修正或删除组内记忆；不同组、未加入的 Agent 不会通过其正常 CortexDB 连接读取该组。组名只允许小写字母、数字、下划线和连字符，不能使用 Windows 设备保留名。组名是标签，不是口令或身份认证。同一 OS 用户下的进程仍可能直接访问其他文件，不能称为恶意 Agent 安全沙箱。
+
+Inspector 的「管理 → Agent 记忆互通」提供独立/共享组、成员选择、命令预览和执行说明；不会自动改注册或切当前库，也不声称已经读取实际安装状态。命令预览和应用分开，DSH/Hermes 必须手动导入。已运行的 MCP 进程不会即时切库；请完全退出并重启，旧共享数据可能已被其他成员看到，不可撤回。
+
+如确实希望融合既有记忆，先备份每个私有库，用现有 `db-export` 导出需要分享的内容，确认授权后使用 `db-import --dry-run` 预审，再明确导入目标共享库。不要直接复制运行中的 DB 文件，不要盲目合并私密内容；共享组开关本身不执行导入。不同账号或不同工作区使用显式独立 `--db` 路径，默认隔离是按 Agent 类型，不按账号或实例。已有 `CORTEXDB_PATH` / `CORTEXDB_NAMESPACE` 环境变量继续作为显式兼容覆盖，`--isolated` 忽略它们；`--db` 与 `--share-group` 不能同时使用。通用 `.mcp.json` 可被多个客户端读取，必须选择显式路径或共享组，不能自动暴露某个 Agent 的私有库。
 
 启动前对每个目标分别预览和验证。多个进程共用本地 SQLite 不等于分布式数据库；跨项目、租户、角色或网络访问请使用 [project isolation](project-isolation.md)，不要公开暴露本地 Inspector 或绕过 Agent 的授权机制。
 

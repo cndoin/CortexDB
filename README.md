@@ -68,15 +68,27 @@ check the server path, database and matching registration. Use `--project-only` 
 ### See what your agents actually remembered
 
 ```bash
-cortexdb ui              # http://localhost:3333
-cortexdb ui --port 4000  # somewhere else
+cortexdb ui --target codex --isolated  # inspect Codex private store
+cortexdb ui --share-group studio      # inspect an opt-in shared store
 ```
 
 [See the latest dark/light, 30-day and mobile Inspector screenshots using a synthetic ledger (2026-12-28).](docs/inspector-ux-principles.md#production-inspector-validation-captures-2026-12-28) · [Interaction acceptance report (Chinese)](docs/inspector-interaction-audit-2026-12-28.zh-CN.md)
 
-The memories Claude Code, Codex and Cursor write live in `~/.cortexdb/memory.db`. `ui` points
-the inspector at exactly that database and prints the URL, so you can watch the graph rather
-than trusting that it works. On first run it builds the Inspector locally; allow a few minutes depending on the machine. Later launches reuse the build. The installed-package smoke report records actual cold and warm timings rather than promising a fixed start time. `--db <path>` inspects a different database.
+**Agent memory scopes (unreleased development feature; beta.3 does not yet include it).**
+New native installations and exports default to `~/.cortexdb/agents/<agent>/memory.db`, not a single common database. Select a group explicitly to share:
+
+```bash
+cortexdb install --target codex --share-group studio --dry-run
+cortexdb install --target codex --share-group studio
+cortexdb install --target claude-code --share-group studio
+cortexdb mcp-config --target deepseek-harness --share-group studio --core-tools
+cortexdb doctor --target codex --share-group studio
+cortexdb install --target claude-code --isolated  # leave group; restart Claude
+```
+
+Joining a group switches the active memory store; it is not a combined search across stores or import of native chat history. Each group member can read and modify that group's database. Other Agents stay independent. Reconfiguring never moves, merges or deletes existing files; stop/restart affected clients because an already-running server retains its old database. Existing beta.3 configurations are not silently rewritten. Plain `cortexdb ui` still opens the legacy global database; use target/group or an explicit `--db` to inspect the intended store. The Inspector's Management → Agent memory sharing panel generates preview and apply commands; it does not modify configurations itself. File isolation does not sandbox malicious processes sharing an OS account. See [the setup guide](docs/agent-quickstart.zh-CN.md#五如何让多个-agent-共用一份记忆).
+
+The Inspector prints the URL, so you can watch the graph rather than trusting that it works. On first run it builds the Inspector locally; allow a few minutes depending on the machine. Later launches reuse the build. The installed-package smoke report records actual cold and warm timings rather than promising a fixed start time. `--db <path>` inspects a different database.
 
 ### First-run commands
 
@@ -84,7 +96,7 @@ than trusting that it works. On first run it builds the Inspector locally; allow
 |---|---|
 | `cortexdb install` | Registers the MCP server with every agent it can detect |
 | `cortexdb init-rules` | Writes the Memory & Guardrail Protocol into `AGENTS.md` / `CLAUDE.md` / `.cursorrules` |
-| `cortexdb ui` | Opens the web inspector against your global memory database |
+| `cortexdb ui` | Opens the legacy global database; select `--target` or `--share-group` for Agent memory |
 | `cortexdb mcp` | Runs the MCP server on stdio (what agents call, not what you call) |
 | `cortexdb doctor` | Checks the server, database, Node version and matching registrations |
 | `cortexdb mcp-config` | Prints a native configuration fragment without writing agent files |
@@ -93,8 +105,7 @@ than trusting that it works. On first run it builds the Inspector locally; allow
 <summary><b>Manual setup</b> — if you would rather edit the file yourself</summary>
 
 Every client below uses the same entry, with two absolute paths substituted. The server is
-`dist/mcp/server.js`; the database defaults to `~/.cortexdb/memory.db` and is created on
-first use.
+`dist/mcp/server.js`; use a different absolute database path for each Agent by default; reuse a common path only intentionally. A database is created on first use.
 
 **JSON clients** (Claude Code, Cursor, Windsurf, Cline, Roo Code, Claude Desktop, Gemini CLI):
 

@@ -17,7 +17,7 @@
 
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -52,6 +52,7 @@ import {
 
 import { databasePath, globalDatabasePath } from "../storage/location.js";
 import { createInstallAudit } from "./install-audit.js";
+import { agentMemoryPath, explicitMemoryScope } from "./memory-scope.js";
 
 const SERVER_NAME = "cortexdb";
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -266,7 +267,7 @@ function isDeepSeekHarnessTarget(input: string): boolean {
 }
 
 function mcpConfigCommand(args: ParsedArgs): void {
-  validateInstallerFlags(args, ["core-tools"], ["target", "db"]);
+  validateInstallerFlags(args, ["core-tools","isolated"], ["target", "db", "share-group"]);
   const raw = flagString(args.flags, "target") ?? "";
   const target = isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? raw;
   const definition = agentDefinitions().find(agent => agent.id === target);
@@ -276,7 +277,7 @@ function mcpConfigCommand(args: ParsedArgs): void {
   }
   const server = resolveMcpServerPath();
   if (!existsSync(server.path)) fail("MCP server entry point missing; run npm run build:cli");
-  const entry = buildServerEntry(server.path, server.runner, resolvedDbPath(args.flags), args.flags.get("core-tools") === true);
+  const entry = buildServerEntry(server.path, server.runner, agentMemoryPath(target === "opencode-v1" ? "opencode" : target, args.flags), args.flags.get("core-tools") === true);
   if (server.runner === "node") entry.command = process.execPath;
   const servers = { [SERVER_NAME]: entry };
   if (definition) {
@@ -353,7 +354,7 @@ function validateInstallerFlags(args: ParsedArgs, booleans: string[], values: st
 }
 
 function installCommand(args: ParsedArgs): void {
-  validateInstallerFlags(args, ["dry-run", "create", "force", "project", "project-only", "core-tools"], ["target", "db", "audit-log", "config"]);
+  validateInstallerFlags(args, ["dry-run", "create", "force", "project", "project-only", "core-tools", "isolated"], ["target", "db", "audit-log", "config", "share-group"]);
   if (args.positionals.length > 1 || (args.flags.has("target") && args.positionals.length > 0)) {
     fail("provide exactly one install target, either positionally or with --target");
   }
@@ -380,10 +381,6 @@ function installCommand(args: ParsedArgs): void {
 
   const server = resolveMcpServerPath();
   if (!existsSync(server.path)) fail("MCP server entry point missing; run npm run build:cli");
-  const dbPath = resolvedDbPath(args.flags);
-  const entry = buildServerEntry(server.path, server.runner, dbPath, args.flags.get("core-tools") === true);
-
-  if (server.runner === "node") entry.command = process.execPath;
   const all = resolveAllAgents();
   let selected = normalised === "all"
     ? all.filter((agent) => !agent.definition.projectScoped)
@@ -399,18 +396,37 @@ function installCommand(args: ParsedArgs): void {
     selected = [resolveAgent(definition)];
   }
 
+  // The generic .mcp.json can be read by more than one client. It must never
+  // point at an automatically chosen private Agent database.
+  const genericProject = args.flags.get("project") === true ||
+    selected.some(agent => basename(agent.configPath).toLowerCase() === ".mcp.json");
+  if (genericProject && !explicitMemoryScope(args.flags)) {
+    fail("Generic .mcp.json may be read by multiple agents; explicitly choose --share-group <name> or --db <file>.");
+  }
+  const paths = new Map(selected.map(agent => [agent.definition.id, agentMemoryPath(agent.definition.id, args.flags)]));
+  const projectDbPath = genericProject ? agentMemoryPath("project", args.flags) : undefined;
+  const pathFor = (agent: ResolvedAgent) => paths.get(agent.definition.id)!;
+  const entryFor = (dbPath: string) => {
+    const entry = buildServerEntry(server.path, server.runner, dbPath, args.flags.get("core-tools") === true);
+    if (server.runner === "node") entry.command = process.execPath;
+    return entry;
+  };
+
   // Constructing the audit writer only validates its path; it does not create the log.
   const audit = auditPath ? createInstallAudit(auditPath, () => {
     warn("Could not finish a configuration audit event. Inspect the configuration and audit log before retrying.");
     process.exitCode = 1;
-  }, [...selected.map(agent => agent.configPath), ...(args.flags.get("project") === true ? [projectMcpJsonPath()] : []), dbPath]) : undefined;
+  }, [...selected.map(agent => agent.configPath), ...(args.flags.get("project") === true ? [projectMcpJsonPath()] : []), ...paths.values(), ...(projectDbPath ? [projectDbPath] : [])]) : undefined;
   const audited = (target: string, path: string, write: () => WriteResult) => !dryRun && audit ? audit(target, path, write) : write();
 
   line();
   line(bold("cortexdb install"));
   line(dim(`  server: ${server.path}`));
   line(dim(`  runner: ${server.runner}`));
-  line(dim(`  db:     ${dbPath}`));
+  line(dim(`  memory: ${explicitMemoryScope(args.flags) ? "explicit database selection (may share)" : "isolated per Agent (default)"}`));
+  for (const agent of selected) line(dim(`  ${agent.definition.id}: ${pathFor(agent)}`));
+  if (projectDbPath) line(dim(`  project: ${projectDbPath} (shared config)`));
+  line(dim("  Existing database files are not moved, merged or deleted. Restart clients after reconfiguration."));
   if (server.note) line(dim(`  note:   ${server.note}`));
   if (dryRun) line(yellow("  dry run: nothing will be written"));
   line();
@@ -459,7 +475,7 @@ function installCommand(args: ParsedArgs): void {
       const result = audited(agent.definition.id, agent.configPath, () => writeAgentConfig(
         agent.configPath, agent.definition.format, SERVER_NAME,
         {
-          ...entry,
+          ...entryFor(pathFor(agent)),
           nativeCopilot: agent.definition.nativeCopilot,
           nativeOpenCode: agent.definition.nativeOpenCode,
           nativeCline: agent.definition.id === "cline" && agent.matchedIndex <= 0,
@@ -484,7 +500,7 @@ function installCommand(args: ParsedArgs): void {
   if (!projectOnly && args.flags.get("project") === true) {
     const projectPath = projectMcpJsonPath();
     try {
-      const projectEntry = { ...entry, nativeCopilot: normalised === "copilot" };
+      const projectEntry = { ...entryFor(projectDbPath!), nativeCopilot: normalised === "copilot" };
       const result = audited("project", projectPath, () => writeAgentConfig(projectPath, "json", SERVER_NAME, projectEntry, { create: true, preview: dryRun }));
       projectConfigured = result.action !== "skipped";
       const status = dryRun ? previewAction(result.action) : result.action;
@@ -499,8 +515,8 @@ function installCommand(args: ParsedArgs): void {
   // A blank DB is created on first MCP start, but telling the user where it will be is the
   // difference between "it works" and "where did my memories go".
   const anyRegistration = projectConfigured || outcomes.some(outcome => outcome.result !== null && outcome.result.action !== "skipped");
-  if (!dryRun && anyRegistration && !existsSync(dbPath)) {
-    line(dim(`  the database will be created at ${dbPath} on first use`));
+  if (!dryRun && anyRegistration && [...paths.values(), ...(projectDbPath ? [projectDbPath] : [])].some(path => !existsSync(path))) {
+    line(dim("  Missing database files will be created on first use."));
     line();
   }
 
@@ -754,7 +770,7 @@ function databaseDirectoryCheck(dbPath: string): { ok: boolean; blocked: boolean
 }
 
 async function doctorCommand(args: ParsedArgs): Promise<void> {
-  validateInstallerFlags(args, ["core-tools","project-only","probe","json"], ["target","db","config"]);
+  validateInstallerFlags(args, ["core-tools","project-only","probe","json","isolated"], ["target","db","config","share-group"]);
   if (args.positionals.length) fail("doctor accepts --target, not positional arguments");
   const raw = flagString(args.flags,"target") ?? "all";
   if (isDeepSeekHarnessTarget(raw)) {
@@ -779,7 +795,16 @@ async function doctorCommand(args: ParsedArgs): Promise<void> {
     inspected = [resolveAgent(definition)];
   }
   const server = resolveMcpServerPath();
-  const dbPath = resolvedDbPath(args.flags);
+  if (inspected.some(agent => basename(agent.configPath).toLowerCase() === ".mcp.json") && !explicitMemoryScope(args.flags)) {
+    fail("Generic .mcp.json requires an explicit --share-group or --db, matching installation.");
+  }
+  const paths = new Map(inspected.map(agent => [agent.definition.id, agentMemoryPath(agent.definition.id,args.flags)]));
+  const dbPath = selectedTarget === "all" ? undefined : paths.get(inspected[0].definition.id)!;
+  const entryFor = (path: string) => {
+    const entry = buildServerEntry(server.path, server.runner, path, args.flags.get("core-tools") === true);
+    if (server.runner === "node") entry.command = process.execPath;
+    return entry;
+  };
 
   if (!json) {
     line();
@@ -801,7 +826,9 @@ async function doctorCommand(args: ParsedArgs): Promise<void> {
     checks.push({ id: "server_note", name: "server note", ok: false, status: serverExists ? "ready" : "not_ready", reason: serverExists ? "source_fallback" : "server_missing", detail: server.note });
   }
 
-  const dbCheck = databaseDirectoryCheck(dbPath);
+  const dbChecks = [...new Set(paths.values())].map(path => databaseDirectoryCheck(path));
+  const dbCheck = dbChecks.find(check => check.blocked) ?? dbChecks.find(check => check.status === "first_use") ?? dbChecks[0];
+
   checks.push({ id: "database", name: "db directory", ok: dbCheck.ok, status: dbCheck.status, reason: dbCheck.reason, detail: dbCheck.detail });
 
   // Keep this floor aligned with package.json engines.node and the install guide.
@@ -815,8 +842,6 @@ async function doctorCommand(args: ParsedArgs): Promise<void> {
 
   if (!serverExists || dbCheck.blocked || !supportedNode) process.exitCode = 1;
 
-  const entry = buildServerEntry(server.path, server.runner, dbPath, args.flags.get("core-tools") === true);
-  if (server.runner === "node") entry.command = process.execPath;
   let probeAllowed = false;
   for (const agent of inspected) {
     let ok = false;
@@ -830,7 +855,7 @@ async function doctorCommand(args: ParsedArgs): Promise<void> {
       try {
         confirmConfigLayout(agent);
         const adapted = {
-          ...entry, nativeCopilot: agent.definition.nativeCopilot, nativeOpenCode: agent.definition.nativeOpenCode,
+          ...entryFor(paths.get(agent.definition.id)!), nativeCopilot: agent.definition.nativeCopilot, nativeOpenCode: agent.definition.nativeOpenCode,
           nativeCline: agent.definition.id === "cline" && agent.matchedIndex <= 0,
         };
         const result = writeAgentConfig(agent.configPath, agent.definition.format, SERVER_NAME, adapted, { preview: true });
@@ -866,7 +891,7 @@ async function doctorCommand(args: ParsedArgs): Promise<void> {
       ? {ok:false as const, reason:"probe_prerequisites_not_ready", detail:"selected registration or local runtime is not ready; no server was started"}
       : !probeAllowed
         ? {ok:false as const, reason:"probe_custom_registration", detail:"custom registration fields or layout need native client review; no server was started"}
-        : await (await import("./doctor-probe.js")).probeLauncher(entry, dbPath, server.runner);
+        : await (await import("./doctor-probe.js")).probeLauncher(entryFor(dbPath!), dbPath!, server.runner);
     checks.push({id:"mcp_probe", name:"MCP probe", ok:result.ok, status:result.ok ? "ready" : "not_ready",
       reason:result.reason, ...(result.ok ? {toolCount:result.tools}:{}), detail:result.ok
       ? `read-only discovery verified (${result.tools} tools; native Agent approval not checked)`
@@ -1336,8 +1361,13 @@ export function resolveUiOptions(
   const dbFlag = flagString(flags, "db");
   if (flags.has("db") && !dbFlag?.trim()) return { ok: false, problem: "--db requires a path" };
   try {
-    const dbPath = dbFlag === undefined ? selectedCliDatabasePath(env) :
-      resolve(dbFlag.replace(/^~(?=$|[\\/])/, homedir()));
+    const raw = flagString(flags, "target");
+    const target = raw === undefined ? undefined : (isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? (raw === "opencode-v1" ? "opencode" : ["hermes","openclaw","langchain","continue-cli"].includes(raw) ? raw : null));
+    if (flags.has("target") && (!target || target === "all")) return {ok:false,problem:"ui --target requires a named agent"};
+    if (flags.has("target") && flags.has("share-group")) return {ok:false,problem:"ui --target and --share-group are mutually exclusive"};
+    if (flags.has("isolated") && !target) return {ok:false,problem:"ui --isolated requires --target"};
+    const dbPath = target || flags.has("share-group") ? agentMemoryPath(target ?? "project",flags,env) :
+      dbFlag === undefined ? selectedCliDatabasePath(env) : resolve(dbFlag.replace(/^~(?=$|[\\/])/, homedir()));
     return { ok: true, port, dbPath };
   } catch (error) {
     return { ok: false, problem: (error as Error).message };
@@ -1912,17 +1942,22 @@ function helpCommand(): void {
   line(`  --core-tools      advertise canonical MCP tools only (install and mcp-config)`);
   line(`  --target <name>   all (default), ${agentDefinitions().map((a) => a.id).join(", ")}`);
   line(`  --create          Write config files for agents that are not installed yet`);
-  line(`  --project         Also write ./.mcp.json (legacy behavior)
-`);
+  line(`  --project         Also write generic ./.mcp.json; requires explicit shared database selection`);
   line(`  --project-only    Write only the selected agent’s native workspace config; requires --target`);
   line(`  --config <path>   Explicit custom config location for a named target; no project options`);
   line(`  --audit-log       Record install configuration operations in a local JSONL file`);
-  line(`  --db <path>       Database location (default ${defaultDatabasePath()})`);
+  line(`  --db <path>       Explicit database override (may share between agents)`);
+  line(`  --share-group <name>  Opt-in shared memory group; use the same name for selected agents`);
+  line(`  --isolated       Select the private Agent database, ignoring inherited database overrides`);
+  line(`  Default: independent ~/.cortexdb/agents/<agent>/memory.db; existing files are never merged.`);
+  line(`  Unselected clients retain their settings; a matching group name may already contain memories.`);
   line(`  --dry-run         Show what would change without writing`);
   line();
   line(bold("UI OPTIONS"));
   line(`  --port <number>   Port for the inspector (default 3333)`);
-  line(`  --db <path>       Database to inspect (default ${defaultDatabasePath()})`);
+  line(`  --db <path>       Database to inspect (legacy default ${defaultDatabasePath()})`);
+  line(`  --target <agent>  Inspect the named Agent's private memory`);
+  line(`  --share-group <name>  Inspect the selected shared memory group`);
   line();
   line(bold("EXAMPLES"));
   line(dim("  cortexdb install"));

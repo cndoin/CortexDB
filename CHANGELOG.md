@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Agent memory scopes / Agent 记忆范围
+
+- Native Agent installs and exported MCP registrations use distinct per-Agent database paths by default. Explicit `--share-group <name>` connects selected clients to a common store; `--isolated` restores the private store, even under inherited database overrides. Existing registered configurations and database contents remain unchanged until users explicitly reconfigure them.
+- Refuse implicit private database routing through generic multi-client `.mcp.json` registrations; keep explicit `--db` compatibility and validate portable group names.
+- Inspector Management adds a bilingual, read-only scope planner with separate preview/apply/inspect commands and clear manual configuration boundaries. Restart affected clients; no automatic data import, deletion, membership revocation, or OS-level sandbox.
+
 ## [2.0.0-beta.3] - 2026-12-28 (Beta Pre-release / 测试版)
 
 A GitHub-distributed preview focused on safer native-agent setup and exact-package runtime acceptance. The previous beta and stable V1 remain available unchanged.

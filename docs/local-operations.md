@@ -294,7 +294,7 @@ discovery without starting or signing into that Agent:
 cortexdb doctor --target codex --probe
 ```
 
-Repeat the same `--db`, `--project-only`, `--config`, or `--core-tools` arguments
+Repeat the same `--db`, `--share-group`, `--isolated`, `--project-only`, `--config`, or `--core-tools` arguments
 used during installation, if any. This checks the exact matching generated Node
 launcher and selected existing database, **with read-only and neural-disabled
 safety overrides**. It does not call memory tools, mutate memory contents, or
@@ -331,6 +331,8 @@ deciding readiness. Invalid command arguments return a nonzero exit with a
 diagnostic on stderr rather than a readiness report.
 
 ## Install in a single project or print a configuration
+
+Development branch: native configurations default to independent per-Agent files. Use `--share-group <name>` to opt selected clients into a common database, or `--isolated` to restore the private store (ignores inherited database overrides). The generic `.mcp.json` is readable by several hosts, so `--project` and any resolved generic `.mcp.json` (including Claude Code / Copilot `--project-only`) require an explicit database/group selection. Stop and restart affected clients. No old data is automatically migrated. Inspect actual installed registrations with matching doctor flags; use `ui --target <agent> --isolated` or `ui --share-group <name>` to select a store. This is local file routing, not an OS security sandbox.
 
 Use `cortexdb install --target <agent> --project-only --dry-run` to preview a
 workspace-only registration without writing any user profile configuration. Remove
