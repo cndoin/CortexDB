@@ -1,0 +1,293 @@
+{
+  "context": "Local Windows validation only. The two endurance probes predate a display fix in app/client.tsx. All 612 other packed files, including dist, are byte-identical. Final ZIP, install and browser checks were repeated. Linux release artifacts have their own SHA256SUMS.",
+  "installed": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v26.13.1",
+    "version": "2.0.0",
+    "tarballBytes": 17541617,
+    "sha256": "f81a4c7d0845142bd755ca2fa776279471d519f570e5e358d4f6ed80eb8535ac",
+    "installation": "fresh locked offline cache",
+    "installedAgentSmoke": true,
+    "doctorJsonSmoke": true,
+    "overlappingAgentGroupSmoke": true,
+    "installedInspector": "passed",
+    "localAgentManager": "passed",
+    "modelCalls": 0,
+    "nativeAgentGui": "not tested"
+  },
+  "manager": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v26.13.1",
+    "version": "2.0.0",
+    "packageKind": "installed",
+    "ordinaryStaleTokenRejected": true,
+    "freshCapability": true,
+    "loopbackAndLocalhost": true,
+    "previewNoWrite": true,
+    "applyOverlappingGroups": true,
+    "receiptReplayDenied": true,
+    "actualStatus": true,
+    "privateConfigRetained": true,
+    "sharedDbNotCreated": true,
+    "shutdownVerified": true,
+    "modelCalls": 0,
+    "gui": "HTTP endpoint tested; browser interactions separate"
+  },
+  "bundle": {
+    "version": "2.0.0",
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v26.13.1",
+    "offline": true,
+    "concurrentFirstLaunch": true,
+    "isolatedDemo": true,
+    "portableCli": true,
+    "portConflict": true,
+    "failedUpgradePreservesInstall": true,
+    "restartPersistence": true,
+    "shutdown": true,
+    "modelCalls": 0
+  },
+  "nativeCodex": {
+    "nativeCodex": "codex-cli 0.180.0-alpha.5.1",
+    "uniqueRegistrations": 3,
+    "nativeTools": 24,
+    "readerToolsAfterRestart": 5,
+    "mcpInvocations": 8,
+    "clientProcesses": 3,
+    "privateGroupIsolation": true,
+    "persistentGroupRetrieval": true,
+    "configPreserved": true,
+    "providerCalls": 0
+  },
+  "nativeDSH": {
+    "dshVersion": "0.3.0-rc.5",
+    "uniqueNativeRows": 3,
+    "nativeTools": 24,
+    "distinctPrivateAndGroupNamespaces": true,
+    "wroteOnlyAlphaAndIsolatedOtherTwo": true,
+    "repeatExportSameFile": true,
+    "profileUnchanged": true,
+    "modelCalls": 0
+  },
+  "runtime": {
+    "version": "2.0.0",
+    "packageJsonSHA256": "95a65e2dddaec9d5b0295dbcfb2bc1946294b564c98fdfb873439091c5559fa4",
+    "cliSHA256": "5415525744ac77a68d3b7fdc86e47e152f6ae57f80df1cec7a04cee35a698f5a",
+    "serverSHA256": "a6a51b6b2e8f8c9c62e99d074da5f89d317e560097ac07fafaa11a78fce82251",
+    "node": "v26.13.1",
+    "platform": "win32",
+    "arch": "x64",
+    "configuredDurationMs": 180000,
+    "elapsedMs": 187227,
+    "writes": 636,
+    "corrections": 632,
+    "strictConflicts": 632,
+    "keyConflicts": 44,
+    "replays": 676,
+    "currentReads": 676,
+    "historyReads": 44,
+    "health": 159,
+    "deniedWrites": 159,
+    "restarts": 20,
+    "backupChecks": 1,
+    "restoreChecks": 1,
+    "failed": 0,
+    "peakRssKiB": {
+      "rest": 0,
+      "mcp": 0
+    },
+    "rssSamples": 172,
+    "externalModelCallsRequested": 0,
+    "latenciesMs": {
+      "rest_write": {
+        "n": 743,
+        "p50": 12.36,
+        "p95": 1528.76,
+        "max": 4301.6
+      },
+      "mcp_write": {
+        "n": 1245,
+        "p50": 16.34,
+        "p95": 550.71,
+        "max": 2434.11
+      },
+      "rest_search": {
+        "n": 676,
+        "p50": 8.23,
+        "p95": 27.33,
+        "max": 1261.48
+      }
+    },
+    "originalIntegrity": {
+      "quick_check": [
+        [
+          "ok"
+        ]
+      ],
+      "foreign_key_check": [],
+      "memory_nodes": 636,
+      "memory_commits": 636,
+      "memory_write_requests": 636,
+      "memory_edges": 632,
+      "current_nodes": 4,
+      "cliDbCheck": {
+        "ok": true,
+        "schemaVersion": 4,
+        "issues": []
+      }
+    },
+    "backupIntegrity": {
+      "quick_check": [
+        [
+          "ok"
+        ]
+      ],
+      "foreign_key_check": [],
+      "memory_nodes": 636,
+      "memory_commits": 636,
+      "memory_write_requests": 636,
+      "memory_edges": 632,
+      "current_nodes": 4,
+      "cliDbCheck": {
+        "ok": true,
+        "schemaVersion": 4,
+        "issues": []
+      }
+    },
+    "restoredIntegrity": {
+      "quick_check": [
+        [
+          "ok"
+        ]
+      ],
+      "foreign_key_check": [],
+      "memory_nodes": 636,
+      "memory_commits": 636,
+      "memory_write_requests": 636,
+      "memory_edges": 632,
+      "current_nodes": 4,
+      "cliDbCheck": {
+        "ok": true,
+        "schemaVersion": 4,
+        "issues": []
+      }
+    },
+    "success": true
+  },
+  "groups": {
+    "successful": true,
+    "requested_seconds": 180,
+    "timed_seconds": 180.1771186,
+    "total_seconds": 191.9619593,
+    "acceptance_minimum_met": true,
+    "candidate": {
+      "version": "2.0.0",
+      "installation": "installed-package",
+      "cli_sha256": "5415525744ac77a68d3b7fdc86e47e152f6ae57f80df1cec7a04cee35a698f5a",
+      "server_sha256": "a6a51b6b2e8f8c9c62e99d074da5f89d317e560097ac07fafaa11a78fce82251",
+      "dist_tree_sha256": "667f950a4647923d081a1d3f51e0ee190ec6d57b7a1ed8544f1ca7d34f63505f",
+      "manifest_sha256": "95a65e2dddaec9d5b0295dbcfb2bc1946294b564c98fdfb873439091c5559fa4"
+    },
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v26.13.1",
+    "tally": {
+      "cliCalls": 42,
+      "launchConnections": 34,
+      "peakConcurrentConnections": 4,
+      "rounds": 547,
+      "seedWrites": 5,
+      "corrections": 1094,
+      "exactReplays": 1118,
+      "currentReads": 2476,
+      "historyReads": 55,
+      "expectedConflicts": 108,
+      "gracefulRestarts": 7,
+      "hardKillRestarts": 7,
+      "membershipCycles": 5,
+      "membershipPreviews": 13,
+      "membershipMutations": 13,
+      "inventoryChecks": 12,
+      "failed": 0,
+      "externalModelCallsRequested": 0
+    },
+    "integrity": {
+      "private-a": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 1,
+        "current_nodes": 1,
+        "memory_write_requests": 1,
+        "memory_commits": 1,
+        "memory_edges": 0
+      },
+      "private-b": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 1,
+        "current_nodes": 1,
+        "memory_write_requests": 1,
+        "memory_commits": 1,
+        "memory_edges": 0
+      },
+      "private-c": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 1,
+        "current_nodes": 1,
+        "memory_write_requests": 1,
+        "memory_commits": 1,
+        "memory_edges": 0
+      },
+      "alpha": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 548,
+        "current_nodes": 1,
+        "memory_write_requests": 548,
+        "memory_commits": 548,
+        "memory_edges": 547
+      },
+      "beta": {
+        "quick_check": [
+          {
+            "quick_check": "ok"
+          }
+        ],
+        "foreign_key_check": [],
+        "memory_nodes": 548,
+        "current_nodes": 1,
+        "memory_write_requests": 548,
+        "memory_commits": 548,
+        "memory_edges": 547
+      }
+    },
+    "errors": [],
+    "boundaries": [
+      "synthetic disposable HOME only",
+      "actual compiled local stdio MCP with 4 independent concurrent sessions",
+      "native Codex/Claude configuration writes, DSH exported entry executed through MCP (not native app authenticated session)",
+      "concurrent group corrections and post-commit process termination/reopen, not power failure or mid-transaction kill",
+      "one machine/platform only, not throughput benchmark; local same-OS-account access is not a sandbox"
+    ]
+  }
+}

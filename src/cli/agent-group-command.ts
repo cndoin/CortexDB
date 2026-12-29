@@ -6,24 +6,25 @@
  * access-control boundary; an Agent with two tools can deliberately relay data.
  */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { agentMemoryPath } from "./memory-scope.js";
 import { isValidAgentGroupName } from "./memory-group-name.js";
 import { assertAgentGroupLocation } from "../storage/agent-group-location.js";
-import { agentDefinitions, normaliseAgentId, resolveAllAgents, type ResolvedAgent } from "./agents.js";
-import { inspectGroupRegistration, joinGroupRegistration, listGroupRegistrationNames, removeGroupRegistration, type ServerEntry, type WriteResult } from "./config-writer.js";
+import { agentDefinitions, agentProfileIdentity, assertDistinctAgentConfig, normaliseAgentId, resolveAllAgents, type ResolvedAgent } from "./agents.js";
+import { applyProfileBatch, type ProfileBatch, inspectGroupRegistration, joinGroupRegistration, registrationIndex, removeGroupRegistration, type ServerEntry, type WriteResult } from "./config-writer.js";
+import { MANUAL_GROUP_TARGETS, exportTarget, accessEnv, isGroupAccess, type GroupAccess, type GroupOperation } from "./group-access.js";
 import { renderGroupExport } from "./group-export.js";
 import { parseUniqueJson } from "../sdk/unique-json.js";
 import { readBoundedFile } from "../ingest/bounded-file.js";
 
 const PREFIX = "cortexdb-group-";
-export const MANUAL_GROUP_TARGETS = ["deepseek-harness","hermes","openclaw","langchain","continue-cli","opencode-v1","zed","amp","lm-studio","vscode","continue"] as const;
+export { MANUAL_GROUP_TARGETS };
 type Flags = ReadonlyMap<string,string|true>;
 type Launcher = { path:string; runner:"node"|"tsx" };
 type State = "absent"|"matching"|"different"|"disabled"|"unreadable";
-type Member = { agent:string; state:Exclude<State,"absent"> };
+type Member = { agent:string; state:Exclude<State,"absent">; access?:"read-only" };
 type AgentStatus = { agent:string; state:"present"|"absent"|"unreadable"|"manual"; private:State|"manual" };
 export type GroupStatus = { schema_version:1; scope:"resolved_profiles_only"; groups:{name:string;members:Member[];local_store:"present"|"absent"|"unsafe"}[]; agents:AgentStatus[] };
 
@@ -45,7 +46,7 @@ function groupName(value:string|undefined):string {
 function normalTarget(raw:string|undefined):string {
   if (!raw) throw new Error("--target requires one named Agent");
   const key=raw.trim().toLowerCase();
-  const target= key==="dsh" ? "deepseek-harness" : normaliseAgentId(key) ?? key;
+  const target= key==="dsh" ? "deepseek-harness" : normaliseAgentId(key) ?? exportTarget(key);
   if (target==="all" || (!agentDefinitions().some(a=>a.id===target) && !MANUAL_GROUP_TARGETS.includes(target as never))) throw new Error("Unknown group target");
   return target;
 }
@@ -73,17 +74,17 @@ function groupEntry(server:Launcher,group:string,agent?:ResolvedAgent):ServerEnt
   const entry=entryFor(server,groupPath(group),group,true);
   return agent?{...entry,...flagsFor(agent)}:entry;
 }
-function pathIdentity(path:string):string {
-  const absolute=resolve(path);
-  let current=absolute;
-  const suffix:string[]=[];
-  // Resolve existing ancestor to catch two profiles that alias the same file.
-  while (!existsSync(current)) {
-    const parent=dirname(current);if(parent===current)break;
-    suffix.unshift(basename(current));current=parent;
-  }
-  const canonical=join(realpathSync(current),...suffix);
-  return process.platform==="win32"?canonical.toLowerCase():canonical;
+function withAccess(entry: ServerEntry, access?: GroupAccess): ServerEntry {
+  return {...entry, env: {...entry.env, ...accessEnv(access)}};
+}
+function requestedAccess(value: unknown): GroupAccess | undefined {
+  if (value === undefined || isGroupAccess(value)) return value;
+  throw new Error("Access must be read-only or read-write");
+}
+function existingGroupEntry(agent: ResolvedAgent, group: string, entry: ServerEntry) {
+  const reader = withAccess(entry, "read-only");
+  return inspectGroupRegistration(agent.configPath, agent.definition.format, nameFor(group), reader).state === "matching"
+    ? reader : entry;
 }
 function assertConfig(agent:ResolvedAgent,all:ResolvedAgent[]):void {
   if (agent.definition.resolutionError) throw new Error(agent.definition.resolutionError);
@@ -92,18 +93,7 @@ function assertConfig(agent:ResolvedAgent,all:ResolvedAgent[]):void {
     const other=agent.configPath.endsWith(".jsonc")?agent.configPath.slice(0,-1):agent.configPath+"c";
     if (existsSync(other)) throw new Error("Ambiguous OpenCode JSON and JSONC configuration; review manually");
   }
-  const key=pathIdentity(agent.configPath);
-  for(const other of all){
-    if(other.definition.id===agent.definition.id||manual(other.definition.id)||other.definition.resolutionError)continue;
-    let otherKey:string;
-    try {otherKey=pathIdentity(other.configPath);} catch {continue;}
-    let sameInode=false;
-    try{
-      const a=lstatSync(agent.configPath,{throwIfNoEntry:false}),b=lstatSync(other.configPath,{throwIfNoEntry:false});
-      sameInode=!!a&&!!b&&a.isFile()&&b.isFile()&&a.ino!==0&&a.dev===b.dev&&a.ino===b.ino;
-    }catch{/* unreadable unrelated profile is not automatically changed */}
-    if(otherKey===key||sameInode)throw new Error("Two Agent targets resolve to the same configuration; refuse implicit sharing");
-  }
+  assertDistinctAgentConfig(agent,all.filter(other=>!manual(other.definition.id)));
 }
 function nativeAgent(target:string,all:ResolvedAgent[]):ResolvedAgent {
   if(manual(target))throw new Error("This target is export-only for named groups; use memory-group export and merge/remove only that named entry in the native client");
@@ -111,12 +101,14 @@ function nativeAgent(target:string,all:ResolvedAgent[]):ResolvedAgent {
   if(!agent)throw new Error("Unknown native Agent");
   assertConfig(agent,all);return agent;
 }
-function inspectPrivate(server:Launcher,agent:ResolvedAgent):State {
+function inspectPrivate(server:Launcher,agent:ResolvedAgent,index?:ReturnType<typeof registrationIndex>):State {
   const path=agentMemoryPath(agent.definition.id,new Map([["isolated",true]]),{});
   const expected={...entryFor(server,path),...flagsFor(agent)};
-  const first=inspectGroupRegistration(agent.configPath,agent.definition.format,"cortexdb",expected).state;
+  const inspect = (entry:ServerEntry) => index ? index.inspect("cortexdb",entry) :
+    inspectGroupRegistration(agent.configPath,agent.definition.format,"cortexdb",entry).state;
+  const first=inspect(expected);
   if(first!=="different")return first;
-  return inspectGroupRegistration(agent.configPath,agent.definition.format,"cortexdb",{...entryFor(server,path,undefined,true),...flagsFor(agent)}).state;
+  return inspect({...entryFor(server,path,undefined,true),...flagsFor(agent)});
 }
 /** Only selected agent config status and store existence, never raw config,
  * stored env, command or path. Imported status is a snapshot, not live state. */
@@ -147,15 +139,26 @@ export function inspectMemoryGroups(server:Launcher):GroupStatus {
     }
     try{
       assertConfig(agent,all);
-      const names=listGroupRegistrationNames(agent.configPath,agent.definition.format,flagsFor(agent));
-      const priv=inspectPrivate(server,agent);
-      agents.push({agent:id,state:priv==="unreadable"?"unreadable":existsSync(agent.configPath)?"present":"absent",private:priv});
-      for(const name of names) {
+      const index=registrationIndex(agent.configPath,agent.definition.format,flagsFor(agent));
+      const priv=inspectPrivate(server,agent,index);
+      agents.push({agent:id,state:priv==="unreadable"?"unreadable":index.present?"present":"absent",private:priv});
+      for(const name of index.names) {
         const group=name.slice(PREFIX.length);
         let state:State;
-        try { state=inspectGroupRegistration(agent.configPath,agent.definition.format,name,groupEntry(server,group,agent)).state; }
-        catch {state="unreadable";}
-        if(state!=="absent") groups.set(group,[...(groups.get(group)??[]),{agent:id,state}]);
+        let reader=false;
+        try {
+          const expected=groupEntry(server,group,agent);
+          state=index.inspect(name,expected);
+          if(state==="different" && index.inspect(name,withAccess(expected,"read-only"))==="matching"){
+            state="matching";
+            reader=true;
+          }
+        } catch {state="unreadable";}
+        if(state!=="absent") {
+          const members=groups.get(group)??[];
+          members.push({agent:id,state,...(reader?{access:"read-only" as const}:{})});
+          groups.set(group,members);
+        }
       }
     } catch {agents.push({agent:id,state:"unreadable",private:"unreadable"});}
   }
@@ -167,8 +170,8 @@ export function inspectMemoryGroups(server:Launcher):GroupStatus {
   })};
 }
 
-type Operation={action:"join"|"leave";group:string;target:string};
-function change(server:Launcher,op:Operation,agent:ResolvedAgent,preview:boolean,create=false):WriteResult {
+type Operation=GroupOperation;
+function prepareChange(server:Launcher,op:Operation,agent:ResolvedAgent):ServerEntry {
   // Leaving never needs to open, move, or delete a database. Derive the exact
   // pinned entry even if it is aliased now, so the registration may be removed.
   const path=agentMemoryPath("project",new Map<string,string|true>([["share-group",op.group]]),{});
@@ -183,16 +186,25 @@ function change(server:Launcher,op:Operation,agent:ResolvedAgent,preview:boolean
       throw new Error("Default CortexDB registration already points to this group. Review it; install --isolated explicitly before adding a separate named group");
     }
   }
-  const expected={...entryFor(server,path,op.group,true),...flagsFor(agent)};
+  const base={...entryFor(server,path,op.group,true),...flagsFor(agent)};
+  return op.action==="leave" ? existingGroupEntry(agent,op.group,base) : withAccess(base,op.access);
+}
+function change(server:Launcher,op:Operation,agent:ResolvedAgent,preview:boolean,create=false):WriteResult {
+  const expected=prepareChange(server,op,agent);
   if(create&&!existsSync(dirname(agent.configPath)))throw new Error("Agent profile directory is missing; launch the Agent once");
   const result=op.action==="join"
-    ? joinGroupRegistration(agent.configPath,agent.definition.format,nameFor(op.group),expected,{preview,create})
+    ? joinGroupRegistration(agent.configPath,agent.definition.format,nameFor(op.group),expected,{preview,create,changeAccess:op.access!==undefined})
     : removeGroupRegistration(agent.configPath,agent.definition.format,nameFor(op.group),expected,{preview});
   if(result.action==="skipped")throw new Error("Agent config is missing; install the private client first or explicitly use --create in its existing profile");
   return result;
 }
 function printResult(op:Operation,result:WriteResult,preview:boolean) {
   out(`${op.target} / ${op.group}: ${preview?"preview ":""}${result.action}`);
+  if(op.action==="join"){
+    out("  Access: "+(op.access??"read-write"));
+    if(op.access==="read-only"&&!existsSync(agentMemoryPath("project",new Map([["share-group",op.group]]),{})))
+      out("  Waiting for a writer to initialize the database before the first read-only connection.");
+  }
   if(result.backup)out("  Backup: "+result.backup);
   if(!preview&&result.changed)out("  Configuration saved; restart affected Agent to take effect. No database was copied or deleted.");
 }
@@ -207,13 +219,15 @@ function readPlan(path:string):Operation[] {
     plan.schema_version!==1||!Array.isArray(plan.operations)||plan.operations.length<1||plan.operations.length>100)throw new Error("Invalid plan (schema_version:1, 1–100 operations)");
   const seen=new Set<string>();
   return plan.operations.map(value=>{
-    if(typeof value!=="object"||!value||Array.isArray(value)||Object.keys(value).some(k=>!["action","group","target"].includes(k))||
+    if(typeof value!=="object"||!value||Array.isArray(value)||Object.keys(value).some(k=>!["action","group","target","access"].includes(k))||
       !["join","leave"].includes(value.action)||typeof value.group!=="string"||typeof value.target!=="string")throw new Error("Invalid group plan operation");
     const group=groupName(value.group),target=normalTarget(value.target);
     const key=target+":"+group;
     if(seen.has(key))throw new Error("Duplicate or conflicting Agent/group operation");
     seen.add(key);
-    return {action:value.action,group,target} as Operation;
+    const access=requestedAccess(value.access);
+    if(access && value.action!=="join")throw new Error("Only join accepts access");
+    return {action:value.action,group,target,...(access?{access}:{})} as Operation;
   });
 }
 function fingerprint(agent:ResolvedAgent):string {
@@ -229,39 +243,48 @@ function batch(server:Launcher,flags:Flags,positionals:string[]) {
   const preview=flags.has("dry-run"), confirm=flag(flags,"confirm");
   if(positionals.length!==1||!path||preview===Boolean(confirm))throw new Error("Usage: memory-group batch --plan <file.json> --dry-run OR --confirm <receipt>");
   const ops=readPlan(path),all=resolveAllAgents();
-  const prepared=ops.map(op=>({op,agent:nativeAgent(op.target,all)}));
-  const snapshots=()=>[...new Map(prepared.map(({agent})=>[agent.definition.id,agent])).values()].map(agent=>({
-    target:agent.definition.id,profile:pathIdentity(agent.configPath),fingerprint:fingerprint(agent)
+  const targets=new Map([...new Set(ops.map(op=>op.target))].map(id=>[id,nativeAgent(id,all)]));
+  const prepared=ops.map(op=>({op,agent:targets.get(op.target)!}));
+  const snapshots=()=>[...targets.values()].map(agent=>({
+    target:agent.definition.id,profile:agentProfileIdentity(agent.configPath),fingerprint:fingerprint(agent)
   })).sort((a,b)=>a.target.localeCompare(b.target));
   const before=snapshots();
-  // All changes preflight before any config file write. Distinct group keys
-  // may share one config; each actual operation independently rechecks it.
-  const previews=prepared.map(({op,agent})=>change(server,op,agent,true));
-  if(JSON.stringify(snapshots())!==JSON.stringify(before))throw new Error("Configuration changed during preview; retry");
-  const entries=prepared.map(({op,agent})=>({
-    target:op.target, group:op.group,
-    entry:{...entryFor(server,agentMemoryPath("project",new Map<string,string|true>([["share-group",op.group]]),{}),op.group,true),...flagsFor(agent)}
-  }));
-  const receipt=createHash("sha256").update(JSON.stringify({schema_version:1,ops,before,entries})).digest("hex");
-  if(preview){
-    prepared.forEach(({op},i)=>{printResult(op,previews[i],true);out("  Group database: "+entries[i].entry.env?.CORTEXDB_PATH);});
-    out("A same-name group may already contain other members and memories. Each operation adds/removes only a named registration.");
-    out("Preview receipt: "+receipt);out("Re-run with --confirm <receipt> after reviewing. No configuration was written.");return;
-  }
-  if(confirm!==receipt)throw new Error("Preview receipt is stale or does not match this plan and resolved profiles; run --dry-run again");
-  let completed=0;
-  const expected=new Map(before.map(item=>[item.target,item]));
-  try{
-    for(const {op,agent} of prepared){
-      const snapshot=expected.get(agent.definition.id)!;
-      if(pathIdentity(agent.configPath)!==snapshot.profile || fingerprint(agent)!==snapshot.fingerprint)throw new Error("Configuration changed after confirmation; preview the remaining operations again");
-      const result=change(server,op,agent,false);
-      completed++;
-      printResult(op,result,false);
-      expected.set(agent.definition.id,{...snapshot,fingerprint:fingerprint(agent)});
+  const profiles=new Map<string,ProfileBatch>();
+  const operations=new Map<ProfileBatch,Operation[]>();
+  const entries=prepared.map(({op,agent})=>{
+    const entry=prepareChange(server,op,agent);
+    let profile=profiles.get(op.target);
+    if(!profile){
+      profile={path:agent.configPath,format:agent.definition.format,changes:[]};
+      profiles.set(op.target,profile);
+      operations.set(profile,[]);
     }
+    profile.changes.push({name:nameFor(op.group),action:op.action,entry,changeAccess:op.access!==undefined});
+    operations.get(profile)!.push(op);
+    return {target:op.target,group:op.group,entry};
+  });
+  const receipt=createHash("sha256").update(JSON.stringify({schema_version:1,ops,before,entries})).digest("hex");
+  if(!preview&&confirm!==receipt)throw new Error("Preview receipt is stale or does not match this plan and resolved profiles; run --dry-run again");
+  let completed=0;
+  try{
+    applyProfileBatch([...profiles.values()],preview,()=>{
+      if(JSON.stringify(snapshots())!==JSON.stringify(before))throw new Error("Configuration changed during preview; retry");
+      for(const {op} of prepared)if(op.action==="join")groupPath(op.group);
+    },(profile,results)=>{
+      const rows=operations.get(profile)!;
+      completed+=rows.length;
+      results.forEach((result,index)=>{
+        printResult(rows[index],result,preview);
+        if(preview)out("  Group database: "+profile.changes[index].entry.env?.CORTEXDB_PATH);
+      });
+    });
   }catch(error){
+    if(preview)throw error;
     throw new Error(`Batch stopped after ${completed}/${ops.length} operations. Completed changes are retained; recheck status and preview the remaining plan. ${error instanceof Error?error.message:String(error)}`);
+  }
+  if(preview){
+    out("A same-name group may already contain other members and memories. Each changed profile is backed up and replaced once.");
+    out("Preview receipt: "+receipt);out("Re-run with --confirm <receipt> after reviewing. No configuration was written.");return;
   }
   out(`Batch completed ${completed}/${ops.length}; restart changed Agents, then check status.`);
 }
@@ -277,7 +300,7 @@ export async function runMemoryGroup(positionals:string[],flags:Flags,server:Lau
     else{
       out("Current resolved profiles only (not running-session status):");
       for(const a of status.agents)out(`  ${a.agent}: ${a.state}, private=${a.private}`);
-      for(const group of status.groups)out(`  group ${group.name} (${group.local_store}): ${group.members.map(m=>m.agent+"="+m.state).join(", ")||"no detected registrations"}`);
+      for(const group of status.groups)out(`  group ${group.name} (${group.local_store}): ${group.members.map(m=>m.agent+"="+m.state+(m.state==="matching"?" ("+(m.access??"read-write")+")":"")).join(", ")||"no detected registrations"}`);
       out("Manual targets require native inspection. Restart is required after changing any registration.");
     }
     return;
@@ -286,13 +309,13 @@ export async function runMemoryGroup(positionals:string[],flags:Flags,server:Lau
   if(!["join","leave","export","probe"].includes(action)||positionals.length!==2)throw new Error("Usage: memory-group join|leave|export|probe <group> --target <agent> [--dry-run]; memory-group status [--json]; memory-group batch --plan <file> --dry-run|--confirm <receipt>");
   const group=groupName(positionals[1]),target=normalTarget(flag(flags,"target"));
   if(action==="export"){
-    requireFlags(flags,[],["target"]);
-    out(renderGroupExport(target,nameFor(group),groupEntry(server,group)).trimEnd());return;
+    requireFlags(flags,[],["target","access"]);
+    out(renderGroupExport(target,nameFor(group),withAccess(groupEntry(server,group),requestedAccess(flags.get("access")))).trimEnd());return;
   }
   if(action==="probe"){
     requireFlags(flags,[],["target"]);
     const agent=nativeAgent(target,resolveAllAgents());
-    const entry=groupEntry(server,group,agent);
+    const entry=existingGroupEntry(agent,group,groupEntry(server,group,agent));
     const matched=inspectGroupRegistration(agent.configPath,agent.definition.format,nameFor(group),entry);
     if(matched.state!=="matching")throw new Error("Group registration is not an exact match; review the client's resolved configuration before probing");
     const {probeLauncher}=await import("./doctor-probe.js");
@@ -301,9 +324,9 @@ export async function runMemoryGroup(positionals:string[],flags:Flags,server:Lau
     out(`${target} / ${group}: read-only discovery verified (${result.tools} tools; native Agent approval not checked)`);
     return;
   }
-  requireFlags(flags,action==="join"?["dry-run","create"]:["dry-run"],["target"]);
+  requireFlags(flags,action==="join"?["dry-run","create"]:["dry-run"],action==="join"?["target","access"]:["target"]);
   const all=resolveAllAgents(),agent=nativeAgent(target,all);
-  const op={action,group,target} as Operation;
+  const op={action,group,target,access:requestedAccess(flags.get("access"))} as Operation;
   const preview=flags.has("dry-run");
   if(action==="join"){
     const priv=inspectPrivate(server,agent);

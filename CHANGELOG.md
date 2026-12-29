@@ -2,12 +2,31 @@
 
 ## Unreleased
 
-### Agent memory projects / Agent 交叉记忆项目
+## [2.0.0] - 2026-12-30
 
-- Private stores remain default; additive `memory-group join|leave|status|export` allows overlapping named projects without replacing the default registration. Each project has its own managed stdio database and core tool namespace. Existing registrations and data never migrate automatically.
-- Exact-match registration ownership, safe backup/atomic config edits, cooperative locking, generic multi-client config refusal, portable group names, managed path alias and inherited HTTP/tenancy rejection. No retroactive revocation or OS-level sandbox.
-- Multi-project bilingual Inspector planner, sanitized actual registration snapshots, preview/confirm batch receipt bound to the plan and config fingerprints; optional explicit local session-code management via `ui --manage-agents`. Browser control is disabled by default. Manual host overlays remain explicit.
-- Expanded verified configuration export formats; version-specific evidence and manual/native boundaries are documented in [agent compatibility](docs/agent-compatibility-checklist.md).
+### CortexDB Studio 2.0.0
+
+**[Download Studio / 下载 Studio](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip)** · [中文图文指南](https://github.com/cndoin/CortexDB/blob/v2.0.0/docs/studio.zh-CN.md) · [English quick start](https://github.com/cndoin/CortexDB/blob/v2.0.0/docs/quick-start.md) · [换机迁移 / Transfer guide](https://github.com/cndoin/CortexDB/blob/v2.0.0/docs/device-migration.md)
+
+Install Node.js 22+ and npm. Extract the ZIP to a writable folder, open **Try Demo** for the isolated example or **Open Studio** for your libraries. On Linux run `npm run studio` in `runtime`. First launch installs pinned dependencies and builds the interface. For a global CLI use the archive below.
+
+```sh
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
+cortexdb studio --manage-agents
+```
+
+- **Conversations** — Search, pin, rename, archive and restore threads. Import visible messages selectively, bookmark decisions and copy selected lines into another space.
+- **Shared memory** — Keep private libraries and join multiple independent spaces with per-agent read or write access. Studio includes eight languages, a mobile view, 15 automatic group targets and 18 manual export choices, including generic MCP JSON. [Coverage by client](https://github.com/cndoin/CortexDB/blob/v2.0.0/docs/agent-compatibility-checklist.md).
+- **Device transfers** — Create password-protected `.cortexdb` files with history, conversations, bookmarks and role drafts. Preview and restore into empty libraries. Each library commits independently. Use `db-backup` and `db-restore` for encrypted databases or larger stores.
+- **Reliability** — Detect conflicting client profiles, preserve unrelated configuration, keep retries isolated by library, rotate protected titles with content and avoid new plaintext search entries when enabling encryption on an old store. Enabling encryption does not erase previously stored plaintext.
+- **Upgrade** — Back up first. Existing registrations and libraries stay in place. Review and apply profiles, then restart your clients. Verify downloads using `SHA256SUMS`. This release distributes the Studio ZIP, CLI/SDK tarball, VSIX, dependency inventory and benchmark archives on GitHub.
+
+### 中文更新
+
+- 先安装 Node.js 22 或以上版本和 npm。解压后用 **Try Demo** 体验示例，用 **Open Studio** 打开自己的记忆库。首次使用需要安装依赖并构建界面。
+- 在记忆网络中选择共享对象，分别设置读写或只读权限。支持重叠项目，同一成员加入两个组不会让两个组自动合并。新增对话筛选导入、收藏、归档、恢复和选中消息跨库复制。
+- 使用「设备迁移」导出带密码保护的文件，在新电脑预览后选择空库恢复。已有内容的库会跳过。单库超限、加密库请按迁移指南使用数据库备份。先备份再升级，原有注册和历史库保留，迁移后的成员草稿需在新设备重新确认。
+- 修复多客户端配置冲突、换密钥时遗漏对话标题、切换屏幕尺寸后菜单失效、连接过程中丢失已取消勾选项等问题。[本次验证范围](https://github.com/cndoin/CortexDB/blob/v2.0.0/docs/experiments/release-2.0.0.zh-CN.md)。
 
 ## [2.0.0-beta.3] - 2026-12-28 (Beta Pre-release / 测试版)
 

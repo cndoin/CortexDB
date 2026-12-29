@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /** Optional native DSH 0.4.0-rc.1 multi-group acceptance, no models or user credentials.
  * Usage: npm run build:cli; node scripts/check-native-dsh-groups.mjs /absolute/path/to/@deepseek-ai/dsh/lib/bin.js
+ * Desktop ASAR: run the installed Electron host with ELECTRON_RUN_AS_NODE=1,
+ * passing the ASAR bin path and an absolute external node executable.
  * The caller supplies an existing package installation. This script never downloads it.
  */
 import {mkdtempSync,writeFileSync,readFileSync,mkdirSync,rmSync,existsSync} from 'node:fs';
@@ -10,7 +12,11 @@ import {pathToFileURL,fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-const [bin,...extra]=process.argv.slice(2);
+const [bin,nodePath,...extra]=process.argv.slice(2);
+const desktop=!!process.versions.electron;
+if(desktop&&(!nodePath||!isAbsolute(nodePath)||!existsSync(nodePath)||process.env.ELECTRON_RUN_AS_NODE!=='1'))
+  throw Error("The desktop probe requires Electron in Node mode and an external Node.js path.");
+if(!desktop&&nodePath)throw Error("Unexpected argument.");
 if(!bin||!isAbsolute(bin)||!existsSync(bin)||extra.length) throw new Error('Provide the absolute installed DSH CLI JavaScript entry point.');
 const cli=fileURLToPath(new URL('../dist/cli.js',import.meta.url));
 assert.ok(existsSync(cli),'Build CortexDB CLI before testing');
@@ -22,7 +28,7 @@ try{
  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(PATH|PATHEXT|SYSTEMROOT|COMSPEC|WINDIR|SYSTEMDRIVE|LANG|LC_ALL)$/i.test(k)));
  Object.assign(env,{HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root,XDG_CONFIG_HOME:root,DSH_HOME:dshHome,TMPDIR:root,TMP:root,TEMP:root,CORTEXDB_NEURAL:'0',HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',NO_COLOR:'1',DSH_TELEMETRY_DISABLED:'1'});
  const db=(slug)=>join(root,'.cortexdb','shared',slug,'memory.db');
- function runCli(...args){const result=spawnSync(process.execPath,[cli,...args],{cwd:root,env,encoding:'utf8',timeout:30000,maxBuffer:4*1024*1024});assert.equal(result.status,0,result.stderr+result.stdout);return result.stdout;}
+ function runCli(...args){const result=spawnSync(nodePath??process.execPath,[cli,...args],{cwd:root,env,encoding:'utf8',timeout:30000,maxBuffer:4*1024*1024});assert.equal(result.status,0,result.stderr+result.stdout);return result.stdout;}
  const sentinel=join(dshHome,'cordis.patch.yml'), sentinelBytes='# preserve fixture\n[]\n';writeFileSync(sentinel,sentinelBytes);
  const priv=join(root,'private.yml');
  writeFileSync(priv,runCli('mcp-config','--target','dsh','--isolated','--core-tools'));
@@ -32,7 +38,7 @@ try{
  // Re-export replaces the same file, not a second layer.
  writeFileSync(alpha,runCli('memory-group','export','alpha','--target','dsh'));
  assert.equal(readFileSync(alpha,'utf8'),alphaOutput);
- function nativeCli(...args){const result=spawnSync(process.execPath,[bin,...args],{cwd:root,env,encoding:'utf8',timeout:60000,maxBuffer:16*1024*1024});assert.equal(result.status,0,result.stderr+result.stdout);return result.stdout}
+ function nativeCli(...args){const result=spawnSync(process.execPath,[bin,...args],{cwd:root,env:desktop?{...env,ELECTRON_RUN_AS_NODE:"1"}:env,encoding:'utf8',timeout:60000,maxBuffer:16*1024*1024});assert.equal(result.status,0,result.stderr+result.stdout);return result.stdout}
  const dump=nativeCli('web','--patch',priv,'--patch',alpha,'--patch',beta,'--dump-config');
  for(const id of ['memory-cortexdb','memory-cortexdb-group-alpha','memory-cortexdb-group-beta']){
    const regex=new RegExp('^\\s*(?:- )?id: '+id+'\\s*$','gm'),matches=dump.match(regex)||[];

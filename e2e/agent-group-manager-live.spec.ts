@@ -1,83 +1,14 @@
 import {test,expect,type Page} from "@playwright/test";
-import {spawn,type ChildProcess,type SpawnOptions} from "node:child_process";
-import {once} from "node:events";
-import {createServer,request as httpRequest} from "node:http";
-import {createHash,randomBytes} from "node:crypto";
+import type {ChildProcess} from "node:child_process";
+import {createHash} from "node:crypto";
+import {project,cli,start,terminate,post} from "./manager-fixture";
 import {mkdtemp,mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {existsSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {fileURLToPath} from "node:url";
 
-const project=fileURLToPath(new URL("..",import.meta.url));
-const cli=join(project,"dist","cli.js");
-const nextBin=join(project,"node_modules","next","dist","bin","next");
-const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 const C0="# synthetic Codex fixture, preserve me\n";
 const A0='{"mcpServers":{},"sentinel":"synthetic Claude fixture"}\n';
-async function freePort(){
-  const socket=createServer();
-  socket.listen(0,"127.0.0.1");
-  await once(socket,"listening");
-  const address=socket.address();
-  if(!address||typeof address==="string"){socket.close();throw new Error("Unable to allocate fixture port");}
-  const port=address.port;
-  socket.close();
-  await once(socket,"close");
-  return port;
-}
-async function terminate(child:ChildProcess){
-  if(child.exitCode!==null||child.signalCode!==null)return;
-  const exited=once(child,"exit").catch(()=>undefined);
-  child.kill("SIGTERM");
-  await Promise.race([exited,pause(2000)]);
-  if(child.exitCode===null&&child.signalCode===null){child.kill("SIGKILL");await Promise.race([exited,pause(2000)]);}
-}
-type Reply={status:number;body:Record<string,any>};
-async function post(port:number,token:string,body:unknown,hostname="127.0.0.1",override:Record<string,string>={}):Promise<Reply>{
-  return new Promise((resolve,reject)=>{
-    const payload=JSON.stringify(body);
-    const req=httpRequest({hostname:"127.0.0.1",port,path:"/api/agent-groups",method:"POST",headers:{
-      Host:`${hostname}:${port}`,Origin:`http://${hostname}:${port}`,Authorization:`Bearer ${token}`,
-      "Content-Type":"application/json","Content-Length":Buffer.byteLength(payload),"Sec-Fetch-Site":"same-origin",...override,
-    }},response=>{
-      let raw="";
-      response.setEncoding("utf8");
-      response.on("data",part=>raw+=part);
-      response.on("end",()=>{try{resolve({status:response.statusCode??0,body:JSON.parse(raw)});}catch{reject(new Error("Expected JSON response from production manager"));}});
-      response.on("error",reject);
-    });
-    req.setTimeout(15_000,()=>req.destroy(new Error("Manager request timed out")));
-    req.on("error",reject);
-    req.end(payload);
-  });
-}
-async function start(root:string,enabled:boolean){
-  const port=await freePort(),token=randomBytes(32).toString("hex");
-  // Never inherit a real user's profile, memory store, API capability or
-  // alternate Node hook into this independent production-server fixture.
-  const env=Object.fromEntries(Object.entries(process.env).filter(([key,value])=>
-    value!==undefined&&!key.toUpperCase().startsWith("CORTEXDB_")&&
-    !["NODE_OPTIONS","NODE_PATH","HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_CONFIG_HOME","CLAUDE_CONFIG_DIR","CODEX_HOME","CLINE_MCP_SETTINGS_PATH","CLINE_DIR","COPILOT_HOME","GEMINI_CLI_HOME","QWEN_HOME","KIRO_HOME","DSH_HOME","DSH_CONFIG_PATH","HERMES_HOME","HERMES_CONFIG_PATH"].includes(key.toUpperCase()))) as NodeJS.ProcessEnv;
-  Object.assign(env,{HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root,XDG_CONFIG_HOME:join(root,".config"),
-    CLAUDE_CONFIG_DIR:root,CODEX_HOME:join(root,".codex"),CORTEXDB_PATH:join(root,"inspector.db"),
-    CORTEXDB_NEURAL:"0",NEXT_TELEMETRY_DISABLED:"1",NO_COLOR:"1",NODE_ENV:"production"});
-  if(enabled)Object.assign(env,{CORTEXDB_GROUP_MANAGER_TOKEN:token,CORTEXDB_GROUP_MANAGER_CWD:root,CORTEXDB_GROUP_MANAGER_CLI:cli});
-  const child:ChildProcess=spawn(process.execPath,[nextBin,"start","-H","127.0.0.1","-p",String(port)],{cwd:project,env,stdio:["ignore","pipe","pipe"]} as SpawnOptions);
-  let logs="";
-  for(const stream of [child.stdout,child.stderr])stream?.on("data",(part:Buffer|string)=>{logs=(logs+part.toString()).slice(-8000);});
-  let ready=false;
-  try{
-    for(let i=0;i<100;i++){
-      if(child.exitCode!==null||child.signalCode!==null)throw new Error("Production server exited before readiness");
-      try{const response=await post(port,token,{action:"status"});if(response.status===(enabled?200:403)){ready=true;break;}}
-      catch{/* startup connection refusal is expected */}
-      await pause(150);
-    }
-    if(!ready)throw new Error("Production manager did not become ready");
-  }catch(e){await terminate(child);throw new Error(String(e)+"; "+logs.replaceAll(token,"[redacted]"));}
-  return {port,token,child};
-}
 async function fixtureFingerprint(root:string,relative=""):Promise<string[]>{
   const entries=await readdir(join(root,relative),{withFileTypes:true});
   const result:string[]=[];
@@ -235,6 +166,32 @@ test("production Agent group management rejects other origins, requires session 
     await expect(manager.getByTestId("memory-local-notice")).toContainText(zh?"尚未写入宿主配置":"Host configuration is unchanged");
     expect(await fixtureFingerprint(root)).toEqual(beforeDownload);
     expect(existsSync(groupDb)).toBe(false);
+    // The previous batch was verified and cleared. Downgrade only Claude,
+    // keep the manual export, then probe the actual initialized MCP server.
+    const claudeChoice=page.getByRole("combobox",{name:zh?"browser Claude Code 操作":"browser Claude Code action",exact:true});
+    await expect(claudeChoice).toHaveValue("none");
+    await claudeChoice.selectOption("reader");
+    await expect(page.getByTestId("memory-reader-wait")).toBeVisible();
+    await manager.getByTestId("memory-local-preview").click();
+    await manager.getByTestId("memory-local-confirm").check();
+    await manager.getByTestId("memory-local-apply").click();
+    await expect(manager.getByTestId("memory-local-notice")).toContainText("1/1");
+    await expect(claudeChoice).toHaveValue("none");
+    await expect(page.getByTestId("memory-export-browser-deepseek-harness")).toBeVisible();
+    expect(JSON.parse(await readFile(claude,"utf8")).mcpServers["cortexdb-group-browser"].env.CORTEXDB_READ_ONLY).toBe("1");
+    expect(existsSync(groupDb)).toBe(false);
+    const {MemoryService}=await import("../src/storage/service.js");
+    new MemoryService({dbPath:groupDb}).close();
+    await manager.getByRole("button",{name:zh?"刷新本机状态":"Refresh local status"}).click();
+    await manager.getByTestId("memory-probe-target").selectOption("browser:claude-code");
+    await manager.getByTestId("memory-live-probe").click();
+    await expect(manager.getByTestId("memory-probe-result")).toContainText(zh?"5 个只读工具":"5 read-only tools");
+    await claudeChoice.selectOption("writer");
+    await manager.getByTestId("memory-local-preview").click();
+    await manager.getByTestId("memory-local-confirm").check();
+    await manager.getByTestId("memory-local-apply").click();
+    await expect(manager.getByTestId("memory-local-notice")).toContainText("1/1");
+    expect(JSON.parse(await readFile(claude,"utf8")).mcpServers["cortexdb-group-browser"].env.CORTEXDB_READ_ONLY).toBeUndefined();
     expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(token);
     expect(page.url()).not.toContain(token);
   }finally{

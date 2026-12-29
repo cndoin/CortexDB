@@ -8,12 +8,13 @@ import { execFile } from "node:child_process";
 import { mkdtempSync, lstatSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isLocalWrite } from "./local-write.js";
 import { isAgentId, memoryManual, parseMemoryStatus, type AgentId } from "../memory-group-model.js";
+import { accessEnv, isGroupAccess, type GroupOperation, type GroupAccess } from "../../src/cli/group-access.js";
 import { isValidAgentGroupName } from "../../src/cli/memory-group-name.js";
 import { parseUniqueJson } from "../../src/sdk/unique-json.js";
-import { renderGroupExport } from "../../src/cli/group-export.js";
+import { renderManualGroupExport } from "../../src/cli/manual-group-export.js";
 
 const MAX_BODY = 128 * 1024;
 const MAX_OUTPUT = 512 * 1024;
@@ -54,9 +55,9 @@ function consumePreview(token:string,receipt:string,plan:Plan,now:number):boolea
 }
 const HEX = /^[0-9a-f]{64}$/;
 type Env = Record<string, string | undefined>;
-type Operation = { action: "join" | "leave"; group: string; target: AgentId };
+type Operation = GroupOperation<AgentId>;
 type Plan = {schema_version:1;operations:Operation[]};
-type Input = {action:"status"} | {action:"export";group:string;target:AgentId} | {action:"preview";plan:Plan} |
+type Input = {action:"status"} | {action:"export";group:string;target:AgentId;access?:GroupAccess} | {action:"probe";group:string;target:AgentId} | {action:"preview";plan:Plan} |
   {action:"apply";plan:Plan;receipt:string};
 type ControlConfig = {token:string; cwd:string; cli:string; env:NodeJS.ProcessEnv};
 
@@ -83,8 +84,12 @@ function config(env:Env):ControlConfig|null {
     !["NODE_OPTIONS","NODE_PATH"].includes(key.toUpperCase()))) as NodeJS.ProcessEnv;
   return {token,cwd,cli,env:childEnv};
 }
-function authorized(request:Request,token:string):boolean {
-  if(!isLocalWrite(request,"application/json"))return false;
+export function managerAuthorized(request:Request,mediaType="application/json"):boolean {
+  const control=config(process.env);
+  return !!control && authorized(request,control.token,mediaType);
+}
+function authorized(request:Request,token:string,mediaType="application/json"):boolean {
+  if(!isLocalWrite(request,mediaType))return false;
   const origin=request.headers.get("origin");
   const url=new URL(request.url);
   const host=request.headers.get("host")??url.host;
@@ -142,22 +147,28 @@ function validatePlan(value:unknown):Plan|null {
     !Array.isArray(value.operations)||value.operations.length<1||value.operations.length>100)return null;
   const operations:Operation[]=[], seen=new Set<string>();
   for(const row of value.operations){
-    if(!record(row)||!exactKeys(row,["action","group","target"])||
+    if(!record(row)||!exactKeys(row,["action","group","target",...(row.access!==undefined?["access"]:[])])||
+      (row.access!==undefined&&(row.action!=="join"||!isGroupAccess(row.access)))||
       (row.action!=="join"&&row.action!=="leave")||typeof row.group!=="string"||
       !isValidAgentGroupName(row.group)||!isAgentId(row.target)||memoryManual.has(row.target))return null;
     const key=row.target+":"+row.group;
     if(seen.has(key))return null;
     seen.add(key);
-    operations.push({action:row.action,group:row.group,target:row.target});
+    operations.push({action:row.action,group:row.group,target:row.target,...(row.access?{access:row.access}:{})});
   }
   return {schema_version:1,operations};
 }
 function validateInput(value:unknown):Input|null{
   if(!record(value))return null;
   if(value.action==="status"&&exactKeys(value,["action"]))return {action:"status"};
-  if(value.action==="export"&&exactKeys(value,["action","group","target"])&&typeof value.group==="string"&&
+  if(value.action==="probe"&&exactKeys(value,["action","group","target"])&&typeof value.group==="string"&&
+    isValidAgentGroupName(value.group)&&isAgentId(value.target)&&!memoryManual.has(value.target)){
+    return {action:"probe",group:value.group,target:value.target};
+  }
+  if(value.action==="export"&&exactKeys(value,["action","group","target",...(value.access!==undefined?["access"]:[])])&&
+    (value.access===undefined||isGroupAccess(value.access))&&typeof value.group==="string"&&
     isValidAgentGroupName(value.group)&&isAgentId(value.target)&&memoryManual.has(value.target)){
-    return {action:"export",group:value.group,target:value.target};
+    return {action:"export",group:value.group,target:value.target,...(value.access?{access:value.access}:{})};
   }
   const plan=validatePlan(value.plan);
   if(!plan)return null;
@@ -187,15 +198,16 @@ async function run(config:ControlConfig,args:string[],timeout:number,maxBuffer=M
 /** Manual exports are the sole response intentionally containing the fixed
  * local runner/database paths. Check the entire shape against the known
  * generated adapter fragment; never return arbitrary CLI stdout. */
-function safeExport(stdout:string,launch:ControlConfig,group:string,target:AgentId):{filename:string;content:string}|null{
+function safeExport(stdout:string,launch:ControlConfig,group:string,target:AgentId,access?:GroupAccess):{filename:string;content:string}|null{
   if(Buffer.byteLength(stdout,"utf8")>MAX_EXPORT||stdout.includes(launch.token))return null;
   try{
     const parsed=parseUniqueJson(stdout);
     const home=(process.platform==="win32"?launch.env.USERPROFILE:launch.env.HOME)||homedir();
-    const expected=renderGroupExport(target,"cortexdb-group-"+group,{
+    const expected=renderManualGroupExport(target,"cortexdb-group-"+group,{
       command:process.execPath,
-      args:[join(dirname(launch.cli),"mcp","server.js")],
-      env:{CORTEXDB_PATH:join(home,".cortexdb","shared",group,"memory.db"),CORTEXDB_TOOL_PROFILE:"core",CORTEXDB_AGENT_GROUP:group},
+      // The installed CLI is a runtime input, never a tree of bundled assets.
+      args:[[dirname(launch.cli),"mcp","server.js"].join(sep)],
+      env:{CORTEXDB_PATH:join(home,".cortexdb","shared",group,"memory.db"),CORTEXDB_TOOL_PROFILE:"core",CORTEXDB_AGENT_GROUP:group,...accessEnv(access)},
     });
     if(!isDeepStrictEqual(parsed,parseUniqueJson(expected)))return null;
     return {filename:"cortexdb-group-"+group+(target==="deepseek-harness"?".cordis.yml":"-"+target+".json"),content:JSON.stringify(parsed,null,2)+"\n"};
@@ -251,14 +263,26 @@ export async function handleAgentGroupControl(request:Request,env:Env=process.en
       parseUniqueJson(result.stdout);
       const status=parseMemoryStatus(result.stdout);
       if(!status||status.scope!=="resolved_profiles_only")return error("Invalid Agent group status response.",503);
+      if(startingEpoch!==applyEpoch)return error("Configuration changed during status read. Refresh again.",409);
       return reply({ok:true,status});
     }catch{return error("Unable to read resolved Agent group status.",503);}
   }
+  if(input.action==="probe"){
+    // Connect only to a generated, matching stdio registration using the
+    // installed launcher. No browser-selected paths, commands or tool calls.
+    try{
+      const result=await run(launch,["probe",input.group,"--target",input.target],executionTimeout,4096);
+      const expected=input.target+" / "+input.group+": read-only discovery verified (5 tools; native Agent approval not checked)";
+      if(!result.ok || result.stdout.trim()!==expected || startingEpoch!==applyEpoch)
+        return error("Read-only discovery not confirmed; check the registration and initialized store.",409);
+      return reply({ok:true,tools:5});
+    }catch{return error("Read-only discovery failed.",503);}
+  }
   if(input.action==="export"){
     try{
-      const result=await run(launch,["export",input.group,"--target",input.target],executionTimeout,MAX_EXPORT);
+      const result=await run(launch,["export",input.group,"--target",input.target,...(input.access?["--access",input.access]:[])],executionTimeout,MAX_EXPORT);
       if(!result.ok)return error("Unable to generate the manual Agent group configuration.",result.timedOut?504:409);
-      const safe=safeExport(result.stdout,launch,input.group,input.target);
+      const safe=safeExport(result.stdout,launch,input.group,input.target,input.access);
       if(!safe)return error("Unexpected manual export response; no configuration returned.",503);
       return reply({ok:true,...safe});
     }catch{return error("Unable to generate the manual Agent group configuration.",503);}

@@ -70,3 +70,5 @@ nav[aria-label="工作台导航"] button:focus-visible {
     animation-duration: 0.01ms !important;
   }
 }
+.studio-entry { font-size: 12px; font-weight: 600; color: var(--accent); border-radius: 99px; padding: 7px 12px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.studio-entry:hover { background: color-mix(in srgb, var(--accent) 17%, transparent); }

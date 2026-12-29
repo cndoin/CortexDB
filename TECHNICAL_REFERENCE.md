@@ -3,12 +3,12 @@
 > **Archive:** this document preserves the detailed engineering narrative from the development candidate tree `0fd4af06e334888250aab4a05400bca035a369cf`, including historical experiments and negative findings. It is not current release/setup guidance; use [the product README](README.md) for current version-specific commands, scope and validation. Unless explicitly said otherwise, benchmark/latency/scale numbers below are archived experiments, not results freshly measured on the candidate or universal guarantees.
 
 [![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.0.0--beta.3%20(Beta)-orange)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0-beta.3)
+[![Release](https://img.shields.io/badge/release-v2.0.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
 [![Node 22+](https://img.shields.io/badge/node-22%2B-3c873a)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-8%20tools-6e56cf)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> **Beta Pre-release (`v2.0.0-beta.3` · default branch `next/cortexdb-v2`)**: This is a public **beta / test release** of CortexDB 2.0. GitHub's default branch is now `next/cortexdb-v2` (legacy V1 remains preserved on `main`). Major core features had been implemented; this archived statement is not a module-by-module completion or GA claim. See current roadmap and release acceptance.
+> **2.0.0** · [Setup](README.md) · [Moving devices](docs/device-migration.md) · [Release checks](docs/experiments/release-2.0.0.zh-CN.md). The experiments below are historical.
 
 **A deterministic AI memory engine, powered by TC-SynPPR (Temporal-Causal Synaptic Personalized PageRank).**
 
@@ -30,14 +30,14 @@ An agent's memory is not a document store. Facts get *corrected*, vocabularies *
 Use Node.js 22 or later. Install the **pinned GitHub Release tarball**, rather than a changing development branch or the unrelated unscoped npm package. A local/registry dependency installation still requires network access or a populated package cache. No model API account is required by CortexDB itself. The release tarball already contains the compiled CLI; the install command disables lifecycle scripts, including optional accelerator downloads. This path depends on supported platform prebuilt binaries.
 
 ```bash
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
 cortexdb install --target codex --dry-run # choose your agent
 cortexdb install --target codex
 cortexdb doctor --target codex
 cortexdb init-rules
 ```
 
-For a local SDK dependency, run `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz` in your Node project. Import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. Verify downloaded files against the release SHA-256 manifest; GitHub Release is the distribution channel. For development only, clone the V2 branch and use the locked source install.
+For a local SDK dependency, run `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz` in your Node project. Import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. Verify downloaded files against the release SHA-256 manifest; GitHub Release is the distribution channel. For development only, clone the V2 branch and use the locked source install.
 
 `install` finds your agents by their standard config paths, backs up each file it touches as
 `<name>.<timestamp>.bak`, and prints what it changed. `init-rules` appends a fenced protocol
@@ -76,7 +76,7 @@ cortexdb ui --share-group studio      # inspect an opt-in shared store
 
 [See the latest dark/light, 30-day and mobile Inspector screenshots using a synthetic ledger (2026-12-28).](docs/inspector-ux-principles.md#production-inspector-validation-captures-2026-12-28) · [Interaction acceptance report (Chinese)](docs/inspector-interaction-audit-2026-12-28.zh-CN.md)
 
-**Agent memory projects (unreleased development feature; beta.3 does not yet include it).**
+**Agent memory projects in 2.0.0.**
 New native installs default to a private store for each Agent. Add independent named projects without replacing those private stores. An Agent can explicitly join multiple groups:
 
 ```bash

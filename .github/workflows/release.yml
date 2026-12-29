@@ -83,8 +83,13 @@ jobs:
           TARBALL="$(cat /tmp/tarball.txt | tail -1)"
           npm sbom --package-lock-only --omit=dev --sbom-format=cyclonedx > cortexdb-npm-sbom.cdx.json
           mkdir -p release-artifacts
+          STUDIO="CortexDB-Studio-$(node -p "require('./package.json').version")"
+          node scripts/bundle-studio.mjs "$TARBALL" "$RUNNER_TEMP/$STUDIO"
+          (cd "$RUNNER_TEMP" && zip -qr "$GITHUB_WORKSPACE/release-artifacts/$STUDIO.zip" "$STUDIO")
+          unzip -q "release-artifacts/$STUDIO.zip" -d "$RUNNER_TEMP/expanded"
+          node scripts/smoke-studio-bundle.mjs "$RUNNER_TEMP/expanded/$STUDIO"
           mv "$TARBALL" cortexdb-npm-sbom.cdx.json release-artifacts/
-          (cd release-artifacts && sha256sum "$TARBALL" cortexdb-npm-sbom.cdx.json > SHA256SUMS)
+          (cd release-artifacts && sha256sum "$TARBALL" "$STUDIO.zip" cortexdb-npm-sbom.cdx.json > SHA256SUMS)
           mkdir -p /tmp/consumer && cd /tmp/consumer
           npm init -y > /dev/null
           npm install --ignore-scripts --no-audit --no-fund "$GITHUB_WORKSPACE/release-artifacts/$TARBALL" > /dev/null
@@ -103,6 +108,9 @@ jobs:
           node "$GITHUB_WORKSPACE/scripts/smoke-installed-doctor-json.mjs" "$INSTALLED"
           node "$GITHUB_WORKSPACE/scripts/verify-runtime-stability.mjs" "$INSTALLED" "$RUNNER_TEMP/cortex-release-stability" "$(node -p "require('./node_modules/@cndoin/cortexdb/package.json').version")" 120
           node "$GITHUB_WORKSPACE/scripts/smoke-installed-ui.mjs" "$INSTALLED"
+          node "$GITHUB_WORKSPACE/scripts/smoke-installed-ui-manager.mjs" "$INSTALLED"
+          node "$GITHUB_WORKSPACE/scripts/agent-group-platform-check.mjs" "$INSTALLED"
+          node "$GITHUB_WORKSPACE/scripts/verify-agent-group-stability.mjs" "$INSTALLED" "$RUNNER_TEMP/cortex-release-groups" 120
       - uses: actions/upload-artifact@v4
         with:
           name: cortexdb-npm-package
@@ -298,14 +306,18 @@ jobs:
             .name == "@cndoin/cortexdb" and .version == $version
           '
           (cd release-artifacts && sha256sum --strict --check SHA256SUMS)
+          studio="CortexDB-Studio-$version"
+          unzip -tq "release-artifacts/$studio.zip"
+          unzip -p "release-artifacts/$studio.zip" "$studio/runtime/$(basename "${tarballs[0]}")" | cmp - "${tarballs[0]}"
           mkdir release-files
+          cp "release-artifacts/$studio.zip" release-files/
           cp "${tarballs[0]}" release-artifacts/cortexdb-npm-sbom.cdx.json \
             cortexdb-editor.vsix BENCHMARK_RESULTS.md BENCHMARK_RESULTS.json \
             ABLATION_RESULTS.json release-files/
           (
             cd release-files
             for asset in *; do test -s "$asset"; done
-            sha256sum -- *.tgz cortexdb-npm-sbom.cdx.json cortexdb-editor.vsix \
+            sha256sum -- *.tgz *.zip cortexdb-npm-sbom.cdx.json cortexdb-editor.vsix \
               BENCHMARK_RESULTS.md BENCHMARK_RESULTS.json ABLATION_RESULTS.json > SHA256SUMS
             sha256sum --strict --check SHA256SUMS
           )

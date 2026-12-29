@@ -25,6 +25,7 @@ import { homedir } from "node:os";
 
 import {
   agentDefinitions,
+  assertDistinctAgentConfig,
   expandPath,
   ensureParentDirectory,
   normaliseAgentId,
@@ -51,6 +52,7 @@ import {
   type RulesResult,
 } from "./rules.js";
 
+import { EXTRA_JSON_TARGETS, extendedProfiles, exportTarget } from "./group-access.js";
 import { databasePath, globalDatabasePath } from "../storage/location.js";
 import { createInstallAudit } from "./install-audit.js";
 import { agentMemoryPath, explicitMemoryScope } from "./memory-scope.js";
@@ -272,9 +274,9 @@ function isDeepSeekHarnessTarget(input: string): boolean {
 function mcpConfigCommand(args: ParsedArgs): void {
   validateInstallerFlags(args, ["core-tools","isolated"], ["target", "db", "share-group"]);
   const raw = flagString(args.flags, "target") ?? "";
-  const target = isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? raw;
+  const target = isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? exportTarget(raw);
   const definition = agentDefinitions().find(agent => agent.id === target);
-  const exports = ["openclaw","hermes","langchain","continue-cli","opencode-v1","deepseek-harness","zed","amp","lm-studio","vscode"];
+  const exports = [...extendedProfiles,"openclaw","hermes","langchain","continue-cli","opencode-v1","deepseek-harness","zed","amp","lm-studio","vscode"];
   if (args.positionals.length || (!definition && !exports.includes(target))) {
     fail("usage: cortexdb mcp-config --target <agent|openclaw|hermes|langchain|continue-cli|opencode-v1|deepseek-harness> [--db <file>] [--core-tools]");
   }
@@ -315,6 +317,8 @@ function mcpConfigCommand(args: ParsedArgs): void {
     return;
   }
   const configs: Record<string, unknown> = {
+    ...Object.fromEntries(EXTRA_JSON_TARGETS.map(id=>[id,{mcpServers:servers}])),
+    zcode: { mcp: { servers } },
     openclaw: { mcp: { servers } },
     zed: { context_servers: servers },
     amp: { "amp.mcpServers": servers },
@@ -332,6 +336,7 @@ function mcpConfigCommand(args: ParsedArgs): void {
 
 function confirmConfigLayout(agent: ResolvedAgent): void {
   if (agent.definition.resolutionError) throw new Error(agent.definition.resolutionError);
+  assertDistinctAgentConfig(agent, resolveAllAgents());
   if (!agent.definition.nativeOpenCode) return;
   const other = agent.configPath.endsWith(".jsonc") ? agent.configPath.slice(0,-1) : agent.configPath + "c";
   if (existsSync(other)) throw new Error("both OpenCode JSON and JSONC files exist; review precedence and merge manually");
@@ -1369,7 +1374,7 @@ export function resolveUiOptions(
   if (flags.has("db") && !dbFlag?.trim()) return { ok: false, problem: "--db requires a path" };
   try {
     const raw = flagString(flags, "target");
-    const target = raw === undefined ? undefined : (isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? (raw === "opencode-v1" ? "opencode" : ["hermes","openclaw","langchain","continue-cli","zed","amp","lm-studio","vscode"].includes(raw) ? raw : null));
+    const target = raw === undefined ? undefined : (isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? (raw === "opencode-v1" ? "opencode" : [...extendedProfiles,"hermes","openclaw","langchain","continue-cli","zed","amp","lm-studio","vscode"].includes(exportTarget(raw)) ? exportTarget(raw) : null));
     if (flags.has("target") && (!target || target === "all")) return {ok:false,problem:"ui --target requires a named agent"};
     if (flags.has("target") && flags.has("share-group")) return {ok:false,problem:"ui --target and --share-group are mutually exclusive"};
     if (flags.has("isolated") && !target) return {ok:false,problem:"ui --isolated requires --target"};
@@ -1451,7 +1456,7 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
     line();
   }
 
-  const url = `http://${management?"127.0.0.1":"localhost"}:${port}`;
+  const url = `http://127.0.0.1:${port}/studio${management?"#network":""}`;
 
   line();
   line(`  ${green("▸")} ${bold(url)}`);
@@ -1461,7 +1466,7 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
     Object.assign(childEnv,{CORTEXDB_GROUP_MANAGER_TOKEN:token,CORTEXDB_GROUP_MANAGER_CWD:managerCwd,CORTEXDB_GROUP_MANAGER_CLI:managerCli});
     line(yellow("  Local Agent configuration manager explicitly enabled for this Inspector session."));
     line(bold("  Connection code: "+token));
-    line(dim("  Enter this private code in Management → Agent memory sharing. Closing Inspector invalidates it."));
+    line(dim("  In Studio, choose Connect locally and enter this private code. Stop the server to invalidate it."));
     line(dim("  The code grants local configuration preview/apply; never share it. Config changes require review and restart."));
   }
   line(dim("  Ctrl-C to stop."));
@@ -1936,9 +1941,11 @@ function helpCommand(): void {
   line(`  hooks             Preview project hooks --agent codex|claude --db <file> [--guard] [--remove] [--apply]`);
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);
   line(`  hook-guard        Check project rules before supported Agent shell actions`);
+  line(`  Named profiles    workbuddy, kimi-code, minimax-code, pi (MCP adapter), zcode, antigravity, codebuddy, qoder, mcp-json`);
   line(`  mcp-config        Print a native agent configuration (JSON, Codex TOML or DSH overlay) without writing`);
   line(`  memory-group      Add/remove named project memory groups without changing private registrations`);
   line(`                   join|leave|export|probe <group> --target <agent> [--dry-run]; status [--json]`);
+  line(`                   join/export: --access read-only|read-write. Only explicit access may change an existing role.`);
   line(`                   batch --plan <file.json> --dry-run OR --confirm <receipt>`);
   line(`  project-token     List, issue, rotate or revoke credentials (--dir, --tenant, --project, --role or --actor)`);
   line(`  project-init      Create private project credentials (--dir, --tenant, --project, --require-review, --systemd)`);
@@ -1992,6 +1999,7 @@ function helpCommand(): void {
   line(`  --db <path>       Database to inspect (legacy default ${defaultDatabasePath()})`);
   line(`  --target <agent>  Inspect the named Agent's private memory`);
   line(`  --share-group <name>  Inspect the selected shared memory group`);
+  line(`  studio          Open conversations and shared memory spaces (alias of ui)`);
   line(`  --manage-agents  Explicitly enable session-authenticated local Agent configuration manager`);
   line();
   line(bold("EXAMPLES"));
@@ -2027,6 +2035,7 @@ export async function run(argv: string[]): Promise<void> {
     case "doctor":
       await doctorCommand(args);
       return;
+    case "studio":
     case "ui":
       await uiCommand(args);
       return;

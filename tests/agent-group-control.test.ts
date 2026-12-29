@@ -354,3 +354,36 @@ test("manual API supports every currently whitelisted canonical export target", 
   }
   assert.deepEqual(readdirSync(root),[]);
 }));
+
+test("reader previews bind access, export preserves the role, and probing requires an existing exact store", {skip:!existsSync(cli)}, async()=>disposable(async(root,env)=>{
+  mkdirSync(join(root,".codex"));
+  writeFileSync(join(root,".codex","config.toml"),"# existing\n");
+  const target="codex",group="audit";
+  const reader={schema_version:1,operations:[{action:"join",target,group,access:"read-only"}]};
+  const check=(body:unknown)=>response(request(body),env);
+  for(const op of [{action:"leave",access:"read-only"},{action:"join",access:"owner"},{action:"join",access:null}]){
+    assert.equal((await check({action:"preview",plan:{schema_version:1,operations:[{...op,target,group}]}})).status,400);
+  }
+  const preview=await check({action:"preview",plan:reader});
+  assert.equal(preview.status,200);
+  const receipt=preview.body.receipt;
+  const writer={schema_version:1,operations:[{action:"join",target,group,access:"read-write"}]};
+  assert.equal((await check({action:"apply",plan:writer,receipt})).status,409);
+  assert.equal((await check({action:"apply",plan:reader,receipt})).status,200);
+  const status=await check({action:"status"});
+  assert.deepEqual(status.body.status.groups[0].members,[{agent:target,state:"matching",access:"read-only"}]);
+  const exported=await check({action:"export",group,target:"deepseek-harness",access:"read-only"});
+  assert.equal(exported.status,200);
+  assert.equal(JSON.parse(exported.body.content)[0].insert[0].config.env.CORTEXDB_READ_ONLY,"1");
+  const probe={action:"probe",target,group};
+  assert.equal((await check({...probe,target:"hermes"})).status,400);
+  assert.equal((await check({...probe,path:"."})).status,400);
+  assert.equal((await check(probe)).status,409);
+  const dbPath=join(root,".cortexdb","shared",group,"memory.db");
+  assert.ok(!existsSync(dbPath));
+  const {MemoryService}=await import("../src/storage/service.js");
+  new MemoryService({dbPath}).close();
+  const before=readFileSync(dbPath);
+  assert.deepEqual((await check(probe)).body,{ok:true,tools:5});
+  assert.deepEqual(readFileSync(dbPath),before);
+}));

@@ -1,37 +1,65 @@
-import {Network} from "lucide-react";
-import {agentLabel,createMembershipOverview,memoryManual,type MemoryDraft,type MemoryGroupStatus,type MemoryOverlapRelation} from "./memory-group-model.js";
-import type {Locale} from "./i18n.js";
+"use client";
 
-export default function MemoryGroupOverview({locale,draft,status}:{locale:Locale;draft:MemoryDraft;status:MemoryGroupStatus|null}){
+import {useState} from "react";
+import {ArrowLeftRight, Network} from "lucide-react";
+import {agentLabel,createMembershipOverview,memoryManual,memoryTargets,sharedSpaces,
+  type AgentId,type MemoryDraft,type MemoryGroupStatus,type MemoryOverlapRelation} from "./memory-group-model";
+import type {Locale} from "./i18n";
+
+export default function MemoryGroupOverview({locale,draft,status,agents}:{locale:Locale;draft:MemoryDraft;status:MemoryGroupStatus|null;agents?:readonly AgentId[]}){
   const zh=locale==="zh";
   const summary=createMembershipOverview(draft,status);
-  function chip(item:MemoryOverlapRelation,manual:boolean){
-    const parts:string[]=[];
-    if(item.actual==="matching")parts.push(zh?"已匹配":"Matching");
-    else if(item.actual)parts.push(zh?({different:"不匹配",disabled:"已禁用",unreadable:"无法读取"}[item.actual]):item.actual);
-    if(item.planned==="join")parts.push(zh?"计划加入":"Plan join");
-    if(item.planned==="leave")parts.push(zh?"计划退出":"Plan leave");
-    if(manual)parts.push(zh?"手动未核":"Manual · unverified");
-    return <span key={item.group} className="inline-flex max-w-full flex-wrap items-center gap-1 rounded border border-line px-2 py-1 text-xs">
-      <strong className="break-all">{item.group}</strong><span className="text-muted">{parts.join(" · ")}</span>
-    </span>;
+  const [left,setLeft]=useState<AgentId>("codex");
+  const [right,setRight]=useState<AgentId>("claude-code");
+  const spaces=sharedSpaces(summary,left,right);
+  const targets=agents?memoryTargets.filter(([id])=>agents.includes(id)):memoryTargets;
+  function flow(leftReader:boolean,rightReader:boolean) {
+    if(leftReader&&rightReader)return zh?"双方只能读取已有记忆":"Both can only read existing memory";
+    if(!leftReader&&!rightReader)return zh?"双方均可读写":"Both can read and write";
+    const writer=agentLabel(leftReader?right:left),reader=agentLabel(leftReader?left:right);
+    return zh?`${writer} 写入 → ${reader} 可读`:`${writer} writes → ${reader} can read`;
   }
-  return <div data-testid="memory-overlap-overview" className="my-4 min-w-0 rounded-lg border border-line p-3">
-    <h4 className="flex items-center gap-2 font-semibold"><Network size={18} aria-hidden="true"/>{zh?"交叉成员总览":"Overlapping group members"}</h4>
-    <div className="mt-2 flex flex-wrap gap-2 text-xs">
-      <span className="rounded border border-line px-2 py-1">{zh?`草稿 / 快照组 ${summary.groupCount}`:`${summary.groupCount} draft / snapshot groups`}</span>
-      <span className="rounded border border-line px-2 py-1">{zh?`现有重叠 ${status?summary.overlaps:"未核验"}`:`Actual overlaps: ${status?summary.overlaps:"unverified"}`}</span>
-      <span data-testid="memory-planned-overlaps" className="rounded border border-line px-2 py-1 font-semibold">{zh?`计划重叠 ${summary.plannedOverlaps}`:`Planned overlaps: ${summary.plannedOverlaps}`}</span>
+  const role=(reader:boolean)=>reader?(zh?"只读":"Read only"):(zh?"读写":"Read & write");
+  function chip(item:MemoryOverlapRelation){
+    const labels:string[]=[];
+    if(item.actualAccess)labels.push(role(item.actualAccess==="read-only"));
+    else if(item.actual)labels.push(zh?"需核对":"Check profile");
+    if(item.planned==="leave")labels.push(zh?"拟退出":"Leave");
+    else if(item.plannedAccess)labels.push((zh?"拟":"Plan ")+role(item.plannedAccess==="read-only"));
+    return <span className="mg-chip" key={item.group}><b>{item.group}</b> {labels.join(" → ")}</span>;
+  }
+  return <div data-testid="memory-overlap-overview" className="mg-card">
+    <div className="mg-row">
+      <h3><Network size={17} aria-hidden="true"/>{zh?"交叉记忆":"Shared access"}</h3>
+      <span className="mg-subtle">{zh?"跨组成员":"Multi-group members"} {status?summary.overlaps:"—"} → <b data-testid="memory-planned-overlaps">{summary.plannedOverlaps}</b></span>
     </div>
-    <p className="mt-2 text-xs text-muted">{zh?"仅基于当前草稿和已读取的快照；计划并不代表已应用。重叠成员可主动转述其有权访问的组内容。":"Based only on the current draft and any imported/read snapshot. Plans are not applied. Overlapping members may actively relay content they are authorized to read."}</p>
-    {summary.rows.length===0?<p className="mt-3 text-sm text-muted">{zh?"尚无计划操作或已匹配成员。":"No planned actions or matching members yet."}</p>:
-      <ul className="mt-3 space-y-2">
-        {summary.rows.map(row=><li key={row.agent} data-testid={`memory-overlap-${row.agent}`} className="flex min-w-0 flex-col gap-1 rounded border border-line p-2 sm:flex-row sm:items-start">
-          <span className="min-w-28 text-sm font-semibold">{agentLabel(row.agent)}</span>
-          <div className="min-w-0 flex-1"><div className="flex flex-wrap gap-1">{row.groups.slice(0,6).map(item=>chip(item,memoryManual.has(row.agent)))}</div>
-            {row.groups.length>6&&<details className="mt-1 text-xs"><summary className="cursor-pointer">{zh?`其余 ${row.groups.length-6} 组`:`${row.groups.length-6} more groups`}</summary><div className="mt-1 flex flex-wrap gap-1">{row.groups.slice(6).map(item=>chip(item,memoryManual.has(row.agent)))}</div></details>}
-          </div>
-        </li>)}
-      </ul>}
+    <div className="mg-pair">
+      <select aria-label={zh?"第一个 Agent":"First Agent"} value={left} onChange={e=>setLeft(e.target.value as AgentId)}>
+        {targets.map(([id,label])=><option key={id} value={id} disabled={right===id}>{label}</option>)}
+      </select>
+      <ArrowLeftRight size={17} aria-hidden="true"/>
+      <select aria-label={zh?"第二个 Agent":"Second Agent"} value={right} onChange={e=>setRight(e.target.value as AgentId)}>
+        {targets.map(([id,label])=><option key={id} value={id} disabled={left===id}>{label}</option>)}
+      </select>
+    </div>
+    <div role="status" data-testid="memory-pair-result" className="mg-note">
+      {!spaces.length&&(zh?"当前快照和草稿里没有共同组。跨组成员不会让两个组自动互通。":"No shared group in this snapshot or draft. A third member does not automatically connect groups.")}
+      {spaces.map(space=><div key={space.group} className="mg-pair-line">
+        <strong>{space.group}</strong>
+        <span>{space.current?(space.planned?(zh?"已有共同组":"Existing"):(zh?"计划断开":"Leaving")):(zh?"计划共享":"Planned")}</span>
+        {space.planned&&<span>{agentLabel(left)} {role(space.from==="read-only")} · {agentLabel(right)} {role(space.to==="read-only")}</span>}
+        {space.planned&&<span className="mg-flow" data-testid="memory-pair-flow">{flow(space.from==="read-only",space.to==="read-only")}</span>}
+        {space.manual&&<span>{zh?"需手动接入":"Manual setup"}</span>}
+      </div>)}
+    </div>
+    {summary.rows.length>0&&<ul className="mg-relations">{summary.rows.map(row=>
+      <li key={row.agent} data-testid={"memory-overlap-"+row.agent}>
+        <strong>{agentLabel(row.agent)}{memoryManual.has(row.agent)&&<span className="mg-manual">{zh?"手动未核":"Manual · unverified"}</span>}</strong>
+        <div>{row.groups.slice(0,5).map(chip)}{row.groups.length>5&&<details>
+          <summary>+ {row.groups.length-5}</summary>{row.groups.slice(5).map(chip)}
+        </details>}</div>
+      </li>
+    )}</ul>}
+    <p className="mg-hint">{zh?"按配置和草稿推算。组间不复制记忆，跨组成员仍可主动转述。":"Projection from profiles and drafts. No automatic copying. A member of two groups can relay information."}</p>
   </div>;
 }

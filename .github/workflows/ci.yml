@@ -59,9 +59,9 @@ jobs:
           # Node 22 is the documented floor. 24 is what the engine is developed against and what
           # better-sqlite3 ships prebuilt binaries for; testing both catches an accidental Node 24+ API in
           # code that claims to support 22.
-          # Pin a standard ARM64 image: latest was repeatedly cancelled while queued,
-          # before any step ran. Retain the full installed Inspector gate below.
-          - os: macos-15
+          # Keep an explicit ARM64 gate. The 15 pool repeatedly failed to
+          # allocate a host before checkout. Verify the architecture below.
+          - os: macos-26
             node: "22"
           # The standard Intel runner provides an independent macOS route
           # without claiming an unallocated ARM runner passed.
@@ -96,7 +96,7 @@ jobs:
           set -euo pipefail
           case "${{ matrix.os }}" in
             macos-15-intel) test "$(node -p 'process.arch')" = "x64" ;;
-            macos-15) test "$(node -p 'process.arch')" = "arm64" ;;
+            macos-26) test "$(node -p 'process.arch')" = "arm64" ;;
           esac
           node -p 'process.platform + " " + process.arch'
 

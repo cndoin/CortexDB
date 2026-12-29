@@ -780,7 +780,7 @@ describe("agent registry", () => {
 
     assert.deepEqual(ids.sort(), [
       "claude-code", "claude-desktop", "cline", "codex", "continue",
-      "copilot", "cursor", "devin", "gemini", "kiro", "opencode", "qwen-code", "roo-code", "windsurf",
+      "copilot", "cursor", "devin", "gemini", "kimi-code", "kiro", "opencode", "qwen-code", "roo-code", "windsurf", "workbuddy",
     ]);
   });
 

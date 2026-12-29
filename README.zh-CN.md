@@ -1,161 +1,83 @@
 # CortexDB
 
-**[English](README.md) · [文档](docs/index.md) · [发行版](https://github.com/cndoin/CortexDB/releases) · [MIT 许可](LICENSE)**
+[![Release](https://img.shields.io/badge/release-v2.0.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
+[![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT-5856d6)](LICENSE)
 
-**面向 AI Agent 的本地优先、版本可追溯记忆引擎。** CortexDB 使用 SQLite、MCP 和时间因果检索，让记忆修正保留历史与证据，而不是覆盖旧事实。
+**把不同 Agent 的对话和记忆留在自己的电脑上。** 每个 Agent 都有独立记忆库。你可以按项目决定谁能读取、谁能写入，也可以只把对话里的几句话带到另一个项目。
 
-> **版本边界：** 已公开发布的是 **v2.0.0-beta.3**。下方独立默认库、多组交叉和本机管理界面属于[开发候选 `acabc72`](https://github.com/cndoin/CortexDB/commit/acabc72d3e6b0f0a06d07f711d944cd8bcdcd6e1)，尚未包含在 beta.3 安装包。请不要把候选参数与 beta.3 混用。两者均为测试阶段，实际跨平台状态以 [CI 运行与平台记录](https://github.com/cndoin/CortexDB/actions) 为准。
+**[下载 Studio 2.0.0](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip)** · [English](README.md) · [图文教程](docs/studio.zh-CN.md) · [换机迁移](docs/device-migration.md) · [全部附件和校验值](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
 
-![当前已安装版 Inspector 深色总览：记忆活动热力图、趋势、提交规模](docs/images/inspector-2026-12-29/overview-dark.png)
+![在记忆网络中安排多个 Agent 的项目与权限](docs/images/studio/studio-map.png)
 
-*`acabc72` 精确安装包的真实生产界面，独立合成库 475 条记录、359 个持久提交。热力图展示提交、记录操作及活跃小时，并非模型调用量。[浅色总览](docs/images/inspector-2026-12-29/overview-light.png) · [截图来源与复现边界](docs/experiments/readme-refresh-2026-12-29.md)。*
+## 第一次打开
 
-<details><summary>浅色模式：同一合成记忆库</summary>
+1. 安装 **Node.js 22 或更高版本和 npm**。把 [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip) 解压到可写、长期保留的目录。首次启动会安装锁定版本的依赖并在本机构建界面，缺少缓存时需要联网。
+2. Windows 双击 **Try Demo.cmd** 体验示例，正式使用双击 **Open Studio.cmd**。macOS 使用同名的 **.command** 文件。Linux 或其他平台在 `runtime` 目录运行 `npm run demo` 或 `npm run studio`。
+3. 保持终端开启，浏览器未打开时点击终端中的本机链接。管理其他库或修改客户端配置时，点击「连接本机」，输入这次启动的连接码。先预览再应用，完成后重启对应 Agent。按 **Ctrl+C** 停止。
 
-![Light Inspector](docs/images/inspector-2026-12-29/overview-light.png)
+示例对话位于独立目录。实际模型由各客户端运行，Studio 负责本机记忆和对话管理。Studio 可切换简体中文、英文、日语、韩语、德语、法语、西班牙语和葡萄牙语。高级检查器支持中文和英文。
 
-</details>
+## 哪些记忆互通，由你决定
 
-## 能做什么
+| 空间 | MiniMax Code | DeepSeek Harness | Codex |
+| --- | --- | --- | --- |
+| 创意设计 | 读写 | 读写 | 未加入 |
+| 产品研发 | 未加入 | 只读 | 读写 |
 
-- **修正而不覆盖：** 保留有效期、旧版本、替换关系，支持历史与当前检索。
-- **检索和上下文：** 词法、关系图、替换链；受支持运行时可选本地神经嵌入。Token 预算不足、证据不足或规则不可判定时明确报告。
-- **本地数据操作：** SQLite、可追溯提交、备份恢复、预览导入导出、MCP、REST 及 TypeScript/Python SDK。
-- **开发候选：** Agent 类型默认独立，主动选择加入多个命名项目，可交叉组合、保留原有独立库。
+这种组合下，DeepSeek 可以查看两个项目。MiniMax 和 Codex 没有直接共享的库。若要三方共同记住一项决定，可把三者加入同一空间，也可以仅复制选中的消息。跨项目的 Agent 仍可能在回复中转述其他项目的内容，请按需设置权限。
 
-CortexDB 保存 Agent 通过工具提交的事实和关系，不自动读取或融合 Claude、Codex、DSH 原始聊天记录，也不等同模型训练或操作系统安全沙箱。
+在「记忆网络」新建空间，选择两个、三个或更多成员，分别设置权限。草稿只保存在当前浏览器。自动接入需要预览并确认，手动接入请合并对应条目。多个客户端的配置可能部分成功，遇到错误先刷新实际状态。重启后检查客户端工具列表并做一次读写验证。
 
-## 一、安装已发布的 beta.3
+| 整理对话 | 更换电脑 |
+| --- | --- |
+| ![查看对话](docs/images/studio/studio-chats.png) | ![选择要迁移的记忆库](docs/images/studio/studio-transfer.png) |
+| 挑选消息导入，收藏结论，置顶、归档或从回收站恢复对话。 | 导出有密码保护的 `.cortexdb` 文件，在新设备预览。已有数据的库会跳过。 |
 
-Node.js **22+**；依赖安装需要 registry 或已有缓存，CortexDB 本身无需付费模型 API。使用固定 GitHub 发行包：
+**升级前先备份旧库，单独保留密钥。** 升级程序、变更成员或重配客户端都会保留原来的记忆文件。跨设备迁移、加密库和大库恢复详见[换机迁移](docs/device-migration.md)。
 
-```bash
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz
+## 安装命令行
+
+```sh
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
 cortexdb --version
-cortexdb install --target codex --db ./codex-memory.db --dry-run
-# 审查实际配置与数据库路径后再执行：
-cortexdb install --target codex --db ./codex-memory.db
-cortexdb doctor --target codex --db ./codex-memory.db
-cortexdb ui --db ./codex-memory.db
+cortexdb studio --manage-agents
 ```
 
-保存配置后完全退出并重启对应 Agent。beta.3 默认仍是 `~/.cortexdb/memory.db`，示例特意指定 `codex-memory.db`；不同 Agent 请使用不同的长期保存绝对路径，若使用相对路径需从同一目录执行。候选版的新默认私库和命名组需要下方源码构建。项目内可选 `cortexdb init-rules`，先看看实际添加的说明。
+只管理当前库可运行 `cortexdb studio`。已用 ZIP 启动过的用户也可以在 `runtime` 目录运行 `npm run --silent cli -- --version`。安装器使用绝对路径注册，请保留安装目录。
 
-Node SDK：`npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz`，导入 `@cndoin/cortexdb` 或 `@cndoin/cortexdb/stdio`。
-
-[发行文件与 SHA-256](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0-beta.3) · [beta.3 验收](docs/release-beta3-acceptance.zh-CN.md) · [Agent 接入](docs/agent-quickstart.zh-CN.md)。
-
-## 二、开发候选：默认独立，主动加入共享项目
-
-**源码测试步骤，尚未发布新的安装包。** 请用精确候选：
-
-```bash
-git clone https://github.com/cndoin/CortexDB.git
-cd CortexDB
-git fetch origin acabc72d3e6b0f0a06d07f711d944cd8bcdcd6e1
-git checkout --detach acabc72d3e6b0f0a06d07f711d944cd8bcdcd6e1
-npm ci --ignore-scripts
-npm run build
+```sh
+cortexdb install --target codex --isolated --dry-run
+cortexdb install --target codex --isolated
+cortexdb doctor --target codex --isolated
 ```
 
-下方 `node dist/cli.js …` 从该源码目录运行；同版本安装完成后命令名为 `cortexdb …`。
+第一条预览，第二条确认安装，第三条核对路径。按需运行 `cortexdb init-rules`。使用 `cortexdb ui --port 4000` 打开高级检查器。Node SDK 可在项目目录执行 `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz`。
 
-### 1. 用户级默认独立，不跟随当前项目目录
+| 记忆库 | 默认位置 |
+| --- | --- |
+| Codex 私库 | `~/.cortexdb/agents/codex/memory.db` |
+| Claude Code 私库 | `~/.cortexdb/agents/claude-code/memory.db` |
+| design 共享空间 | `~/.cortexdb/shared/design/memory.db` |
+| 未指定目标的默认库 | `~/.cortexdb/memory.db` |
 
-```bash
-node dist/cli.js install --target codex --isolated --dry-run
-node dist/cli.js install --target codex --isolated
-node dist/cli.js doctor --target codex --isolated
-node dist/cli.js ui --target codex --isolated
-```
+独立库按系统用户下的客户端类型划分。同一客户端的多个账号需要分别指定不同路径。`--isolated` 忽略继承的数据库路径。
 
-| 记忆空间 | 候选版默认文件 |
-|---|---|
-| Codex 独立库 | `~/.cortexdb/agents/codex/memory.db` |
-| Claude Code 独立库 | `~/.cortexdb/agents/claude-code/memory.db` |
-| modeling 共享组 | `~/.cortexdb/shared/modeling/memory.db` |
-| 旧全局库 | `~/.cortexdb/memory.db` |
+## 33 个接入选项
 
-`~` 指 Windows/macOS/Linux 当前系统用户 Home，而不是当前项目目录。默认隔离按 Agent 类型，不是同一类型不同账号/实例；后者需明确不同数据库。`--isolated` 忽略继承数据库覆盖设置。普通 `ui` 未指定库时仍打开旧全局库。Codex/Claude Code 组写入采用实际用户级配置，工作目录信任和宿主工具审批仍由宿主负责；通用 `.mcp.json` 可能被多个客户端读取，不能用作自动定向加入。Continue IDE 的组配置是工作区手动合并。
+- **自动配置共享组的 15 项**包括 WorkBuddy、Kimi Code、Codex、Claude Code、Claude Desktop、Cursor、Windsurf、Devin、Cline、Roo Code、GitHub Copilot CLI、Gemini CLI、Qwen Code、Kiro、OpenCode V2。
+- **手动合并的 18 项**包括 MiniMax Code、Pi（需适配器）、智谱 ZCode、Antigravity、CodeBuddy、Qoder、通用 MCP JSON、DeepSeek Harness、Hermes、OpenClaw、LangChain、Continue IDE、Continue CLI、OpenCode V1、Zed、Amp、LM Studio 和旧版 VS Code 配置。
 
-旧注册不会自动隔离；原来共用旧库的用户先备份、核验，再明确重新配置。切换不复制、融合或删除历史。
+接入选项包含通用格式。配置写入、工具发现、实际工具调用和登录后的模型调用分别记录。[逐个客户端说明](docs/agent-compatibility-checklist.md) · [接入教程](docs/agent-quickstart.zh-CN.md) · [权限与共享](docs/agent-group-management.zh-CN.md) · [2.0.0 验收](docs/experiments/release-2.0.0.zh-CN.md)
 
-### 2. 多个项目可交叉加入
-
-| 空间 | Codex | Claude Code | DeepSeek Harness |
-|---|:---:|:---:|:---:|
-| 独立库 | 独立 | 独立 | 独立 |
-| modeling | ✓ | ✓ | — |
-| research | — | ✓ | ✓ 手工 |
-
-```bash
-node dist/cli.js memory-group join modeling --target codex --dry-run
-node dist/cli.js memory-group join modeling --target codex
-node dist/cli.js memory-group join modeling --target claude-code --dry-run
-node dist/cli.js memory-group join modeling --target claude-code
-node dist/cli.js memory-group join research --target claude-code --dry-run
-node dist/cli.js memory-group join research --target claude-code
-node dist/cli.js memory-group status --json
-node dist/cli.js ui --share-group modeling
-```
-
-每组新增独立命名 MCP 服务器 `cortexdb-group-<组名>`，不会替换原私有服务器。组名 1–17 个小写字母、数字或连字符，首位字母/数字且拒绝 Windows 保留名。同组成员可读、写、修正或删除组内记忆；两个组之间没有自动传递，跨组成员仍可主动转述其访问的内容。文件隔离不是 OS 安全沙箱。
-
-退出先预览 `memory-group leave modeling --target claude-code --dry-run`，确认后应用并重启。只移除匹配的额外注册，保留私库、其他组和数据库；不能撤回已读内容。旧 `install --share-group` 是**切换一个默认库**，不是叠加加入。
-
-组首次正常使用创建数据库后，可运行 `memory-group probe <组名> --target <agent>` 验证 5 项只读工具发现；不创建空库、不调用模型或写记忆。不是实际模型会话已使用工具的证明。
-
-![实际交叉项目管理：独立记忆和多个共享组](docs/images/inspector-2026-12-29/agent-groups-light.png)
-
-*真实合成注册状态：Codex 已加入两组，Claude 已加入一组、另一组待确认；DeepSeek Harness 仍是计划手工导出而非已安装。[手机布局（独立界面测试夹具）](docs/experiments/agent-groups-ui/mobile-zh.png)。*
-
-### 3. 图形化管理（默认关闭本机写入）
-
-```bash
-node dist/cli.js ui --manage-agents
-# 同时明确查看 Codex 独立库
-node dist/cli.js ui --target codex --isolated --manage-agents
-```
-
-打开 Inspector「管理 → Agent 记忆互通」，主动输入本机终端显示的会话连接码。读取状态、创建组、选择加入/退出、预览、二次确认后应用，再刷新状态并重启 Agent。快照是本次解析的配置，不代表实时模型调用或全机扫描。
-
-普通 `ui` 默认不启用配置写入，仍有离线草稿、状态导入、预览命令、批量计划下载。明确授权后管理仅限本机同源回环；连接码不存储，预览回执有时限且一次消费。最多 100 项/128 KiB 的原生批量操作**并非跨文件原子事务**；部分失败需刷新状态、重新预览剩余操作，不盲目重试。
-
-![真正的本机授权预览：未确认、没有配置写入](docs/images/inspector-2026-12-29/agent-preview-light.png)
-
-*真实认证后的预览针对合成配置；确认框未勾选，尚未应用。手工目标可单独下载片段。*
-
-### 4. 24 种配置形态
-
-- **13 个自动命名组目标：** Codex、Claude Code、Claude Desktop、Cursor、Windsurf、Devin、Cline、Roo Code、原生 GitHub Copilot CLI、Gemini CLI、Qwen Code、Kiro、OpenCode V2。
-- **11 个手动命名组导出：** DeepSeek Harness、Hermes、OpenClaw、LangChain、Continue IDE、Continue CLI、OpenCode V1、Zed、Amp、LM Studio、旧编辑器托管 VS Code。Continue 普通私库仍可自动安装。
-
-`node dist/cli.js memory-group export research --target deepseek-harness` 生成额外组片段，不覆盖私有注册。DSH 每组一个稳定命名 `cortexdb-group-<slug>.cordis.yml`，更新同一文件，每个 `--patch` 参数仅传一次，不能重复 append。PowerShell 需明确 UTF-8 输出。其他手动客户端按原生配置合并，本机管理可单独下载新片段（含必要本机路径），不要随意转发。
-
-真实原生证据涵盖七客户端、层级不同：Codex App Server 0.172.0-alpha.2、Claude Code 2.1.358、DSH 0.4.0-rc.1、Qwen Code 0.34.0、Gemini CLI 0.74.1、OpenCode V2 2.6.7、Hermes 0.19.0（普通原生 MCP，**不是原生命名组验收**）。24 形态不代表 24 个登录模型实测；配置导入、原生注册发现、协议工具调用、实际模型调用和长期生产稳定性是不同证据。[适配清单与边界](docs/agent-compatibility-checklist.md) · [完整组管理](docs/agent-group-management.zh-CN.md)。
-
-## 三、Inspector 与平台边界
-
-普通 Inspector 可以查看概览热力图、图谱关系、检索对比、时间线、提交、上下文编译及规则校验；管理页包括导入导出、策略、候选审批、模型、Token 统计、数据库状态和候选 Agent 记忆互通。用 `cortexdb ui --port 4000` 更换本机端口。
-
-![当前实际记忆关系图谱](docs/images/inspector-2026-12-29/graph-light.png)
-
-*合成账单超时修正的真实关系图谱，旧记录虽已失效仍保留并可查，未调用模型。*
-
-[12/28 旧版实际截图（合成数据）](screenshots/README.md) · [深浅色/手机图文验收](docs/inspector-ux-principles.md) · [候选组管理截图](docs/agent-group-management.zh-CN.md#实际界面演示)。
-
-**候选版 Intel Mac（macOS x64）：** 锁定 ONNX Runtime 不支持本地神经嵌入，USearch 原生 HNSW 停用并使用精确范围扫描回退；模型面板明确运行时不支持而非缺文件。词法检索、关系图、本地 Token 计数和命名组不需要 ONNX。Token 默认估算；设置 `CORTEXDB_TOKENIZER_PATH` 指向对应本地生成模型分词器后可精确计算编译内容 Token，不能代表宿主完整模型提示词总开销。
-
-## 四、接口、实测与限制
-
-**2026-12-29 代码候选 `acabc72` 验收快照：** [CI](https://github.com/cndoin/CortexDB/actions/runs/52456986484) · [实际安装包 600 秒测试原始记录](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175783505) · [原生客户端证据](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175785958)。Linux x64/ARM64 各 1,924/1,924；Windows、Intel Mac 各 1,917 通过、7 个明确的平台条件跳过、0 失败；真实浏览器 118/118。记录时 CI 10/11 已通过、Apple Silicon 尚未获分配；文档和 Python SDK 另行通过。独立安装包 600 秒测试完成 2,712 次修正、2,785 次幂等重放、0 非预期异常，五库完整性通过；没有真实模型调用，不是生产性能保证。上述数字只属于该代码版本，不代表之后文档提交自动全绿。
+## 接口和研究记录
 
 - **MCP：** 8 个 canonical 工具，旧别名可兼容；组使用独立命名工具空间。
 - **REST/SDK：** 共用核心处理器（健康检查+8个工具路由），`cortexdb serve --port 7399` 启动本机 REST。明确使用 `--db` 选择库；跨网络 HTTP 和租户凭证属于另一部署机制，本机共享组并不需要 HTTP。[项目隔离](docs/project-isolation.md)。
-- **历史合成评测：** 510 条查询历史对照，Blended/Hybrid Recall@10 为 95.69%/93.14%，该测试已标注过期事实泄漏为 0%。这是过去的合成证据，不是当前候选新测结果或真实用户通用性能保证。[方法、逐查询及复跑](docs/benchmarks/retrieval-2026-12-10.md) · [完整报告](BENCHMARK_RESULTS.md)。历史英文表保留全部竞争结果与失败项。
+- **历史合成评测：** 510 条查询历史对照，Blended/Hybrid Recall@10 为 95.69%/93.14%，该测试已标注过期事实泄漏为 0%。这是过去的合成证据，适用范围见原始报告。[方法、逐查询及复跑](docs/benchmarks/retrieval-2026-12-10.md) · [完整报告](BENCHMARK_RESULTS.md)。历史英文表保留全部竞争结果与失败项。
 - **实测分层：** [开发验证状态](DEVELOPMENT_STATUS.md)、[安装实测记录](docs/installed-agent-smoke.md)、[临时库修正重启演示](examples/README.md)。
 
-## 五、开发与参考
+## 开发与参考
 
 ```bash
 npm run typecheck

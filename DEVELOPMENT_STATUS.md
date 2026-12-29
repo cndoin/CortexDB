@@ -1,5 +1,21 @@
 # V2 验证状态
 
+## 2026-12-30 · 2.0.0 正式版
+
+[测试范围与复现](docs/experiments/release-2.0.0.zh-CN.md) · [发行包](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0) · [Studio](docs/studio.zh-CN.md) · [设备迁移](docs/device-migration.md)
+
+以下是按时间保留的历史记录。每个结果只适用于当时的代码和环境。
+
+## 2026-12-30 · Studio 2.0.0-beta.4 本地候选版
+
+[新版入口与操作](docs/studio.zh-CN.md) · [本轮验证](docs/experiments/studio-beta4-validation.zh-CN.md)。本地候选包与下方旧工作树是两次独立构建。当前未发布 beta.4。
+
+## 2026-12-30 · 上一轮本地开发版（基于 `1ec878d`）
+
+[Agent 交叉记忆和权限](docs/agent-group-management.zh-CN.md)已在 Windows x64 完成生产构建、全量 Node 与 Chromium 回归、Python SDK 测试、独立安装包验证及 180 秒并发重启测试。完整数字、复现命令、跳过原因和未验证项见[本轮验收记录](docs/experiments/agent-access-validation.zh-CN.md)。安装包沿用 beta.3 的版本字段，尚未发布。
+
+以下版本、数据和待办按各自测试日期保留，当前开发版的结果仅见上方记录。
+
 ## 2026-12-14 全流程实测与 11 小时 4× 加速稳定性压测
 
 - 基于提交 `c330698` 执行完整 8 阶段联跑验证：Typecheck、CLI 构建（`2.0.0-beta.1`）、1,583 项 Node 测试（核心覆盖率：行 93.76% / 分支 90.60% / 函数 92.30%）、23 项 Python SDK 测试、35 项 Chromium Inspector E2E（含新版 UI 与 WCAG 对比度）、搜索 Worker、README 对照、配对归档复核、稠密 ANN（含原生 USearch HNSW）与 510 题竞品框架对照全部通过。

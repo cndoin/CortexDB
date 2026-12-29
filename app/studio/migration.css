@@ -1,0 +1,11 @@
+.mv .mv-tabs{background:var(--soft);border-radius:12px;padding:4px;gap:2px;flex-wrap:nowrap}
+.mv .mv-tabs button{display:flex;align-items:center;justify-content:center;flex:1;gap:7px;white-space:normal;font-size:13px;min-height:38px;padding:6px}
+.mv .mv-list{max-height:min(32dvh,300px);min-height:auto;padding:3px 0}
+.mv .mv-list label{display:flex;align-items:center;gap:12px;padding:10px 5px;cursor:pointer}
+.mv .mv-list label+label{border-top:1px solid var(--border)}
+.mv .mv-list span{min-width:0;overflow-wrap:anywhere}
+.mv .mv-list label[data-blocked=true]{cursor:default;color:var(--sub)}
+.mv .mv-list small{display:block;margin-top:3px;color:var(--sub);font-size:12px;line-height:1.55}
+.mv .mv-result{display:grid;text-align:center;justify-items:center;gap:12px;padding:20px;background:var(--tint);border-radius:14px;overflow-wrap:anywhere}
+.mv .mv-result svg{color:var(--blue-text)}
+.mv .st-upload{overflow-wrap:anywhere}

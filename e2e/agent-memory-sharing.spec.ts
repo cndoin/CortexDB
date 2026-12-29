@@ -8,6 +8,10 @@ async function openPlanner(page:Page, mobile=false){
   await page.getByTestId("management-memory-scope").click();
   return (await page.locator("html").getAttribute("lang"))==="zh-CN";
 }
+async function expand(page:Page,panel:"commands"|"snapshot"){
+  const details=page.getByTestId("memory-"+panel+"-panel");
+  if(await details.getAttribute("open")===null)await details.locator("summary").first().click();
+}
 function privateMode(page:Page,zh:boolean){return page.getByRole("radio",{name:zh?/独立记忆/:/Private memory/});}
 function sharedMode(page:Page,zh:boolean){return page.getByRole("radio",{name:zh?/共享组/:/Shared groups/});}
 function action(page:Page,zh:boolean,group:string,agent:string){return page.getByRole("combobox",{name:zh?`${group} ${agent} 操作`:`${group} ${agent} action`,exact:true});}
@@ -28,6 +32,7 @@ test("private is default; manual commands and apply confirmation stay separate",
   await page.getByRole("checkbox",{name:"Zed",exact:true}).check();
   await expect(preview).toHaveValue(/mcp-config --target zed --isolated/);
   await expect(page.getByTestId("memory-inspect")).toHaveValue(/ui --target zed --isolated/);
+  await expand(page,"commands");
   await page.getByTestId("memory-confirm").check();
   await expect(apply).toHaveValue(/install --target codex --isolated/);
   await expect(apply).not.toHaveValue(/deepseek-harness|zed|--dry-run/);
@@ -71,6 +76,7 @@ test("multiple group drafts overlap; invalid names, explicit leave and opt-in ap
   await expect(page.getByTestId("memory-planned-overlaps")).toContainText("1");
   await expect(page.getByTestId("memory-overlap-deepseek-harness")).toContainText(zh?"手动未核":"Manual · unverified");
   await expect(preview).toHaveValue(/memory-group leave review --target claude-code --dry-run/);
+  await expand(page,"commands");
   await page.getByTestId("memory-confirm").check();
   await expect(apply).toHaveValue(/memory-group leave review --target claude-code/);
   await expect(apply).not.toHaveValue(/--dry-run|memory-group export|--isolated/);
@@ -99,6 +105,7 @@ test("multiple group drafts overlap; invalid names, explicit leave and opt-in ap
 
 test("status import is a sanitized non-live snapshot and only draft choices persist",async({page})=>{
   const zh=await openPlanner(page);
+  await expand(page,"snapshot");
   const input=page.getByTestId("memory-status-input");
   const importButton=page.getByRole("button",{name:zh?"导入状态快照":"Import status snapshot",exact:true});
   const snapshot={
@@ -118,6 +125,7 @@ test("status import is a sanitized non-live snapshot and only draft choices pers
   await expect(action(page,zh,"studio","Codex")).toHaveValue("none");
   await expect(page.getByTestId("memory-preview")).toHaveValue("");
   await action(page,zh,"studio","Codex").selectOption("leave");
+  await expand(page,"commands");
   await page.getByTestId("memory-confirm").check();
   await expect.poll(()=>page.evaluate(()=>localStorage.getItem("cortexdb-memory-groups-draft-v1"))).toContain('"leave":["codex"]');
   const saved=await page.evaluate(()=>localStorage.getItem("cortexdb-memory-groups-draft-v1"));
@@ -178,9 +186,11 @@ test("unsafe imported store blocks apply, and over-limit batches cannot be downl
   await expect(page.getByTestId("memory-download-plan")).toBeDisabled();
   await expect(page.getByTestId("memory-batch-preview")).toHaveValue("");
   await expect(page.getByTestId("memory-preview")).toHaveValue(/join group-0 --target codex/);
+  await expand(page,"snapshot");
   const input=page.getByTestId("memory-status-input");
   await input.fill(JSON.stringify({schema_version:1,scope:"resolved_profiles_only",groups:[{name:"group-0",local_store:"unsafe",members:[]}],agents:[]}));
   await page.getByRole("button",{name:zh?"导入状态快照":"Import status snapshot",exact:true}).click();
+  await expand(page,"commands");
   await page.getByTestId("memory-confirm").check();
   await expect(page.getByTestId("memory-apply")).toHaveValue("");
   await expect(page.getByTestId("memory-batch-apply")).toHaveValue("");
@@ -190,6 +200,7 @@ test("unsafe imported store blocks apply, and over-limit batches cannot be downl
   await page.getByRole("button",{name:zh?"编辑组 group-0":"Edit group group-0",exact:true}).click();
   for(const id of ["Codex","Claude Code","Gemini CLI","Cursor","Claude Desktop","Qwen Code","OpenCode V2","Windsurf","Devin","Cline","Roo Code","Copilot CLI","Kiro"])
     await action(page,zh,"group-0",id).selectOption(id==="Codex"?"leave":"none");
+  await expand(page,"commands");
   await page.getByTestId("memory-confirm").check();
   await expect(page.getByTestId("memory-apply")).toHaveValue(/leave group-0 --target codex/);
   await expect(page.getByTestId("memory-inspect")).not.toHaveValue(/--share-group group-0(?:\n|$)/);
@@ -347,4 +358,112 @@ test("connected manual export downloads stable group fragment without applying c
   await expect(page.getByTestId("memory-export-studio-deepseek-harness")).toHaveCount(0);
   expect(unexpectedDownloads).toBe(0);
   expect(sent.map(body=>body.action)).toEqual(["status","export","export","export"]);
+});
+
+test("deep link opens a keyboard-editable matrix, reader exports stay separate and cross-group access is direct only",async({page})=>{
+  await page.goto("/#agent-memory");
+  await expect(page.getByTestId("memory-group-name")).toBeVisible();
+  const zh=await page.locator("html").getAttribute("lang")==="zh-CN";
+  await add(page,zh,"lab");
+  await add(page,zh,"studio");
+  await action(page,zh,"lab","Codex").selectOption("join");
+  await action(page,zh,"lab","Claude Code").selectOption("reader");
+  await action(page,zh,"studio","Claude Code").selectOption("join");
+  await action(page,zh,"studio","DeepSeek Harness").selectOption("reader");
+  await expect(page.getByTestId("memory-pair-result")).toContainText(zh?"只读":"Read only");
+  await expect(page.getByTestId("memory-pair-result")).not.toContainText("studio");
+  await page.getByRole("combobox",{name:zh?"第二个 Agent":"Second Agent"}).selectOption("deepseek-harness");
+  await expect(page.getByTestId("memory-pair-result")).toContainText(zh?"没有共同组":"No shared group");
+  await expect(page.getByTestId("memory-preview")).toHaveValue(/join lab --target claude-code --access read-only --dry-run/);
+  await expect(page.getByTestId("memory-preview")).toHaveValue(/export studio --target deepseek-harness --access read-only/);
+  await page.getByRole("button",{name:zh?"撤销":"Undo",exact:true}).click();
+  await expect(action(page,zh,"studio","DeepSeek Harness")).toHaveValue("none");
+  await page.reload();
+  await expect(action(page,zh,"lab","Claude Code")).toHaveValue("reader");
+  await expand(page,"commands");
+  const download=page.waitForEvent("download");
+  await page.getByTestId("memory-download-plan").click();
+  const operations=JSON.parse(await readFile(await (await download).path(),"utf8")).operations;
+  expect(operations).toEqual([{action:"join",group:"lab",target:"codex"},
+    {action:"join",group:"lab",target:"claude-code",access:"read-only"},
+    {action:"join",group:"studio",target:"claude-code"}]);
+  for(const width of [320,390,768,1024,1440]){
+    await page.setViewportSize({width,height:850});
+    const dim=await page.locator(".mg-workspace").evaluate(el=>[el.scrollWidth,el.clientWidth]);
+    expect(dim[0],"planner width "+width).toBeLessThanOrEqual(dim[1]+1);
+  }
+});
+
+test("interactive example explains both directions without changing profiles or the saved draft",async({page})=>{
+  let calls=0;
+  page.on("request",request=>{if(request.url().endsWith("/api/agent-groups"))calls++;});
+  const zh=await openPlanner(page);
+  await sharedMode(page,zh).check();
+  await add(page,zh,"work");
+  await action(page,zh,"work","Codex").selectOption("reader");
+  const saved=()=>page.evaluate(()=>localStorage.getItem("cortexdb-memory-groups-draft-v1"));
+  await expect.poll(saved).toContain("readers");
+  const before=await saved();
+  const trigger=page.getByTestId("memory-example-open");
+  await trigger.click();
+  const dialog=page.getByRole("dialog",{name:zh?"交叉记忆示例":"Sharing example"});
+  await expect(dialog).toBeVisible();
+  const flow=dialog.getByTestId("memory-pair-flow");
+  await expect(flow).toContainText(zh?"Codex 写入 → Claude Code 可读":"Codex writes → Claude Code can read");
+  const access=(agent:string)=>dialog.getByRole("combobox",{name:"modeling "+agent,exact:true});
+  await access("Claude Code").selectOption("join");
+  await expect(flow).toContainText(zh?"双方均可读写":"Both can read and write");
+  await access("Codex").selectOption("reader");
+  await expect(flow).toContainText(zh?"Claude Code 写入 → Codex 可读":"Claude Code writes → Codex can read");
+  await access("Claude Code").selectOption("reader");
+  await expect(flow).toContainText(zh?"双方只能读取":"Both can only read");
+  await dialog.getByRole("combobox",{name:zh?"第二个 Agent":"Second Agent"}).selectOption("deepseek-harness");
+  await expect(dialog.getByTestId("memory-pair-result")).toContainText(zh?"没有共同组":"No shared group");
+  for(const width of [320,390,768,1440]){
+    await page.setViewportSize({width,height:800});
+    expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(access("Codex")).toHaveValue("join");
+  await dialog.getByRole("button",{name:zh?"关闭示例":"Close example"}).click();
+  await expect(action(page,zh,"work","Codex")).toHaveValue("reader");
+  expect(await saved()).toBe(before);
+  expect(calls).toBe(0);
+});
+
+test("failed readback preserves access, disables stale receipts and requires a manual refresh",async({page})=>{
+  const calls:string[]=[];
+  let reads=0;
+  await page.route("**/api/agent-groups",async route=>{
+    const {action}=route.request().postDataJSON();
+    calls.push(action);
+    if(action==="status"){
+      if(++reads===2)return route.fulfill({status:503,json:{ok:false}});
+      return route.fulfill({json:{ok:true,status:{schema_version:1,scope:"resolved_profiles_only",groups:[],
+        agents:[{agent:"codex",state:"present",private:"matching"}]}}});
+    }
+    if(action==="preview")return route.fulfill({json:{ok:true,receipt:"b".repeat(64)}});
+    await route.fulfill({json:{ok:action==="apply"}});
+  });
+  const zh=await openPlanner(page),manager=page.getByTestId("memory-local-manager");
+  await sharedMode(page,zh).check();await add(page,zh,"studio");
+  const role=action(page,zh,"studio","Codex");
+  await role.selectOption("reader");
+  await page.getByTestId("memory-local-token").fill("a".repeat(64));
+  await manager.getByRole("button",{name:zh?"连接并读取状态":"Connect and read status",exact:true}).click();
+  const preview=page.getByTestId("memory-local-preview"), apply=page.getByTestId("memory-local-apply");
+  await preview.click();
+  await page.getByTestId("memory-local-confirm").check();
+  await apply.click();
+  await expect(page.getByTestId("memory-local-notice")).toContainText(zh?"回读失败":"Readback failed");
+  await expect(role).toHaveValue("reader");
+  await expect(preview).toBeDisabled();
+  await expect(apply).toBeDisabled();
+  await manager.getByRole("button",{name:zh?"刷新本机状态":"Refresh local status",exact:true}).click();
+  await expect(preview).toBeEnabled();
+  await expect(apply).toBeDisabled();
+  expect(calls).toEqual(["status","preview","apply","status","status"]);
 });

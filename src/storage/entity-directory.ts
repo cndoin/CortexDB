@@ -19,7 +19,8 @@ export function readEntities(service: MemoryService): { revision: number; entiti
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='entity_directory'").get()) {
     return { revision: 0, entities: [] };
   }
-  const row = db.prepare("SELECT revision, payload FROM entity_directory WHERE id=1").get() as { revision: number; payload: string };
+  const row = db.prepare("SELECT revision, payload FROM entity_directory WHERE id=1").get() as { revision: number; payload: string } | undefined;
+  if (!row) return { revision: 0, entities: [] };
   const key = service.store.encryptionKeyForLedger;
   if (isEncrypted(row.payload) && !key) throw new Error("Encrypted entity directory requires a key");
   return { revision: row.revision, entities: validated(JSON.parse(key ? decryptText(row.payload, key) : row.payload)) };

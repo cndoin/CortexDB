@@ -50,6 +50,7 @@ const readOnly = readOnlyFromEnv(process.env);
 function openLegacyStore(): MemoryService {
   const encryption = resolveEncryption(DB_PATH, {
     requested: process.env.CORTEXDB_ENCRYPT === "1" || undefined,
+    create: !readOnly,
     env: process.env,
   });
   if (encryption.key !== undefined) {
@@ -261,20 +262,6 @@ const TOOLS = [
   },
 ];
 
-const writeTools = new Set([
-  "memory_write", "memory_link", "memory_feedback", "memory_manage",
-  "memory_upsert", "memory_record", "memory_record_causal", "memory_reinforce",
-  "memory_rollback", "memory_reinforce",
-]);
-
-// The management tool contains both reads and destructive operations.
-// Use the existing project-reader allowlist for local read-only connections
-// too. It forbids mutation, administration and host-file ingestion.
-
-
-
-
-
 /**
  * Translate a legacy payload into the core tool's shape.
  *
@@ -318,7 +305,19 @@ function listTools(project?: ProjectConnection) {
     if (!project) return !readOnly || !tool.writes;
     return tool.name === "memory_manage" ||
       permitsProjectTool(project.grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] }, project.grant.requireReview);
-  }).map(tool => namedGroup ? {...tool,description:`Memory project "${namedGroup}" only. ${tool.description}`} : tool) };
+  }).map(tool => {
+    const scope = namedGroup ? `Memory project "${namedGroup}" only. ` : "";
+    if (readOnly && tool.name === "memory_manage") {
+      const properties = tool.inputSchema.properties;
+      const operation = properties.op as {enum: string[]};
+      const allowed = operation.enum.filter(op => permitsProjectTool("reader", tool.name, {op}));
+      return {...tool, description: scope + "Read-only maintenance and previews. Allowed operations: " + allowed.join(", ") + ".",
+        inputSchema: {...tool.inputSchema, properties: {...properties, op: {...operation, enum: allowed}}}};
+    }
+    if (readOnly || namedGroup)
+      return {...tool, description: scope + (readOnly ? "Read-only. " : "") + tool.description};
+    return tool;
+  }) };
 }
 
 function createProtocolServer(getService: ServiceProvider, project?: ProjectConnection): Server {
@@ -374,8 +373,8 @@ async function handleTool(
 
   try {
     const input = normaliseInput(payload);
-    if (readOnly && writeTools.has(name) &&
-        !(name === "memory_manage" && permitsProjectTool("reader", name, input))) {
+    // Enforce after alias expansion, even for direct calls to undiscovered tools.
+    if (readOnly && !permitsProjectTool("reader", name, input)) {
       return fail("This CortexDB connection is read-only");
     }
 

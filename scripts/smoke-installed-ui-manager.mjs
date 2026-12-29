@@ -156,6 +156,10 @@ try{
     assert.deepEqual(readdirSync(codex).sort(),before.codexFiles);
   };
   const ordinary=await launch(false);
+  const studio=await http(ordinary.port,{path:"/studio"});
+  assert.equal(studio.status,200,"Studio route missing from the installed package");
+  const deniedGroup=await http(ordinary.port,{path:"/api/studio",body:{action:"list",group:"alpha"},token:stale});
+  assert.equal(deniedGroup.status,403,"ordinary Studio exposed a named group");
   const denied=await api(ordinary,{action:"status"},stale);
   assert.equal(denied.status,403,"ordinary UI must not inherit a stale manager capability");
   assert.equal(denied.data.ok,false);checkNoWrite();
@@ -201,6 +205,17 @@ try{
   const toml=readFileSync(cfgCodex,"utf8");
   assert.ok(toml.includes("cortexdb-group-alpha")&&!toml.includes("cortexdb-group-beta")&&toml.includes("untouched"));
   for(const group of ["alpha","beta"])assert.equal(existsSync(join(home,".cortexdb","shared",group,"memory.db")),false);
+  const requestStudio=async body=>{
+    const reply=await http(manager.port,{path:"/api/studio",body,token:manager.token});
+    assert.equal(reply.status,200,"installed Studio request failed");
+    return JSON.parse(reply.text);
+  };
+  const id="44d63075-e2c5-45db-bdc0-e268da082f81";
+  const lines=[{author:"me",text:"Installed fixture"}];
+  await requestStudio({action:"start",group:"alpha",title:"Installed chat",id,request:id,lines});
+  assert.equal((await requestStudio({action:"read",group:"alpha",id})).messages[0]?.text,lines[0].text);
+  assert.equal((await requestStudio({action:"list",group:"beta"})).threads.length,0);
+  assert.equal(existsSync(join(home,".cortexdb","shared","beta","memory.db")),false);
   await stop(manager);
   console.log(JSON.stringify({platform:process.platform,arch:process.arch,node:process.version,version:manifest.version,
     packageKind:packageRoot.split(sep).includes("node_modules")?"installed":"source",

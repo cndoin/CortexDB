@@ -1,142 +1,74 @@
 # CortexDB
 
-**[中文](README.zh-CN.md) · [Documentation](docs/index.md) · [Releases](https://github.com/cndoin/CortexDB/releases) · [MIT](LICENSE)**
+[![Release](https://img.shields.io/badge/release-v2.0.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
+[![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT-5856d6)](LICENSE)
 
-[![CI — default branch](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg?branch=next%2Fcortexdb-v2)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
-[![Public release](https://img.shields.io/badge/release-v2.0.0--beta.3-orange)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0-beta.3)
+**Local memory for your AI agents.** Keep each agent’s private notes separate, share selected work across projects, and take your conversations with you when you change computers.
 
-**Local-first, version-aware memory for AI Agents.** CortexDB uses SQLite, MCP and temporal-causal retrieval to keep corrections, history and evidence instead of silently overwriting facts.
+**[Download Studio 2.0.0](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip)** · [简体中文](README.zh-CN.md) · [First run](docs/quick-start.md) · [Move to another device](docs/device-migration.md) · [Release files and checksums](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
 
-> **Version boundary:** the published package is **v2.0.0-beta.3**. This development candidate, [`acabc72`](https://github.com/cndoin/CortexDB/commit/acabc72d3e6b0f0a06d07f711d944cd8bcdcd6e1), adds opt-in named memory groups, overlapping memberships and authorized local management. These features are **not in beta.3**. Both are beta-stage software, not a GA or production-stability guarantee. Check [CI runs and their actual platforms](https://github.com/cndoin/CortexDB/actions) rather than interpreting the default-branch badge as candidate evidence.
+![Studio with overlapping project spaces and member access controls](docs/images/studio/studio-en.png)
 
-![Current installed Inspector: dark activity heatmap and memory dashboard](docs/images/inspector-2026-12-29/overview-dark.png)
+## Start with a sample
 
-*Real production Inspector on the tested `acabc72` package, using a disposable synthetic database (475 records, 359 persisted commits). The heatmap distinguishes commits, record operations and active hours; these are not model calls. [Light theme screenshot](docs/images/inspector-2026-12-29/overview-light.png) · [Capture provenance](docs/experiments/readme-refresh-2026-12-29.md).*
+1. Install **Node.js 22+ and npm**. Extract the [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip) to a permanent, writable folder. First launch installs pinned dependencies and builds the interface locally. It needs a network connection unless the packages are cached.
+2. Open **Try Demo.cmd** on Windows or **Try Demo.command** on macOS. On Linux, run `npm run demo` in `runtime`. Demo data is isolated. When ready, open **Open Studio.cmd**, **Open Studio.command** or run `npm run studio`.
+3. Keep the terminal open. Follow the printed local link if a tab does not open. Use **Connect locally** with the session code to manage other libraries and client profiles. Preview changes before you apply them, then restart affected clients. Press **Ctrl+C** to stop.
 
-<details><summary>Light theme — same synthetic ledger</summary>
+Studio runs in your browser. Pick English, 简体中文, 日本語, 한국어, Deutsch, Français, Español or Português. The advanced Inspector supports English and Chinese. The examples use synthetic conversations. Clients run the models and decide when to call memory tools.
 
-![Light Inspector](docs/images/inspector-2026-12-29/overview-light.png)
+## Which agent sees what?
 
-</details>
+| Space | MiniMax Code | DeepSeek Harness | Codex |
+| --- | --- | --- | --- |
+| Design | Read/write | Read/write | — |
+| Engineering | — | Read-only | Read/write |
 
-## What it does
+DeepSeek can read both spaces. MiniMax and Codex have no shared library here. To share a decision with all three, add them to the same space or copy selected lines. An agent with access to two projects can still repeat information between them. Review the permissions you give it.
 
-- Remember facts with validity intervals, update history and typed relations; query current or historical evidence.
-- Search with lexical/graph retrieval and replacement redirects; optional local neural embeddings where supported.
-- Compile context with a token budget, report omissions/deficits, verify mechanically evaluable guardrails, and distinguish uncertainty from permission.
-- Inspect history and activity, preview rollbacks, backup/restore and import/export. Use MCP, REST or SDKs.
-- **Development candidate:** separate default memories per Agent type and explicitly add independent named project groups without replacing the private server.
+In **Memory network**, create a space, select two or more agents and set each role. Saving a draft keeps it in this browser. Preview and confirm automatic registrations or merge the exported fragment for manual clients. Check the client's MCP tool list after restarting. Changes across multiple profiles can succeed independently. Refresh status before retrying.
 
-CortexDB stores facts and relations submitted to tools. It is not an automatic importer of provider chat histories, a model training system or an OS security sandbox.
+| Conversations | Moving to another computer |
+| --- | --- |
+| ![Search, edit, pin and archive conversations](docs/images/studio/studio-chats.png) | ![Select libraries to export](docs/images/studio/studio-transfer.png) |
+| Import selected messages, bookmark a decision, archive a thread or restore it from Trash. | Export a password-protected `.cortexdb` file. Preview it on the new machine. Occupied libraries are skipped. |
 
-## Install the published beta.3
+**Before upgrading**, back up existing stores and keep any encryption keys separately. Registrations and older databases stay where they are. Configuration changes do not move data. [Migration guide](docs/device-migration.md) covers encrypted stores, large libraries, standard JSON exchange and recovery.
 
-Node.js **22+**; installing dependencies requires registry access or a populated cache. CortexDB itself does not require a model API account. Use the pinned GitHub tarball (compiled CLI), not a mutable branch or unrelated unscoped package.
+## Install the CLI or SDK
 
-```bash
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz
+```sh
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
 cortexdb --version
-cortexdb install --target codex --db ./codex-memory.db --dry-run
-# after reviewing the profile and database path:
-cortexdb install --target codex --db ./codex-memory.db
-cortexdb doctor --target codex --db ./codex-memory.db
-cortexdb ui --db ./codex-memory.db
+cortexdb studio --manage-agents
 ```
 
-Restart the Agent completely after saving configuration. The beta.3 default database is still the legacy `~/.cortexdb/memory.db`; The example deliberately selects a separate `codex-memory.db`; use a different durable absolute path per Agent, and keep the same working directory if using a relative path. Candidate-only flags below require the candidate. The installer merges known config layouts and backs up changes; unknown structures are refused. Optionally use `cortexdb init-rules` in a project after reviewing its instruction block.
+For single-library use run `cortexdb studio`. To inspect a Codex registration, start with `cortexdb install --target codex --isolated --dry-run`. Review the paths, remove `--dry-run` to apply, then run `cortexdb doctor --target codex --isolated`. Use `cortexdb init-rules` for project guidance. The ZIP also exposes the CLI in `runtime` via `npm run --silent cli -- --version` after first launch.
 
-For a local SDK: `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0-beta.3/cndoin-cortexdb-2.0.0-beta.3.tgz`; import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. Verify the release SHA-256 manifest.
-
-[Beta.3 acceptance](docs/release-beta3-acceptance.zh-CN.md) · [Native/profile setup](docs/local-operations.md#install-in-a-single-project-or-print-a-configuration).
-
-## Development candidate — private memory and named shared projects
-
-**Source/testing instructions, not a newly published package.** Use the exact revision:
-
-```bash
-git clone https://github.com/cndoin/CortexDB.git
-cd CortexDB
-git fetch origin acabc72d3e6b0f0a06d07f711d944cd8bcdcd6e1
-git checkout --detach acabc72d3e6b0f0a06d07f711d944cd8bcdcd6e1
-npm ci --ignore-scripts
-npm run build
+```sh
+npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
 ```
 
-From this checkout use `node dist/cli.js …`; in an installed build of the same revision this is `cortexdb …`.
+### Private stores and project groups
 
-### Private by default (user-level, not the current project)
+| Store | Default path |
+| --- | --- |
+| Codex | `~/.cortexdb/agents/codex/memory.db` |
+| Claude Code | `~/.cortexdb/agents/claude-code/memory.db` |
+| Design | `~/.cortexdb/shared/design/memory.db` |
+| Default library without a target | `~/.cortexdb/memory.db` |
 
-```bash
-node dist/cli.js install --target codex --isolated --dry-run
-node dist/cli.js install --target codex --isolated
-node dist/cli.js doctor --target codex --isolated
-node dist/cli.js ui --target codex --isolated
-```
-
-| Store | Candidate default path |
-|---|---|
-| Codex private | `~/.cortexdb/agents/codex/memory.db` |
-| Claude Code private | `~/.cortexdb/agents/claude-code/memory.db` |
-| Group modeling | `~/.cortexdb/shared/modeling/memory.db` |
-| Legacy default | `~/.cortexdb/memory.db` |
-
-`~` is the operating-system user's home on Windows/macOS/Linux, not the current repo. Isolation is per Agent **type**, not different accounts of the same client; use different explicit database paths for that. `--isolated` ignores inherited database overrides. Plain `ui` without a target/path/group still opens the legacy default. User/profile config location is resolved independently from database selection: for Codex/Claude Code use their real user-level profiles; trust and permissions remain native-client decisions. Generic workspace `.mcp.json` can be read by multiple clients and is not used for automatic targeted group registration. Continue IDE's group configuration is workspace-local/manual.
-
-Old registrations are not automatically isolated; review and reconfigure if they previously shared a store. No history is copied or deleted by changing registrations.
-
-### Overlapping groups, explicitly opt in
-
-| Memory space | Codex | Claude Code | DeepSeek Harness |
-|---|:---:|:---:|:---:|
-| Private | independent | independent | independent |
-| modeling | ✓ | ✓ | — |
-| research | — | ✓ | ✓ (manual) |
-
-```bash
-node dist/cli.js memory-group join modeling --target codex --dry-run
-node dist/cli.js memory-group join modeling --target codex
-node dist/cli.js memory-group join modeling --target claude-code --dry-run
-node dist/cli.js memory-group join modeling --target claude-code
-node dist/cli.js memory-group join research --target claude-code --dry-run
-node dist/cli.js memory-group join research --target claude-code
-node dist/cli.js memory-group status --json
-node dist/cli.js ui --share-group modeling
-```
-
-Each group adds one extra named MCP server `cortexdb-group-<slug>`, retaining private and other registrations. Slugs are 1–17 lowercase letters/digits/hyphens, begin with letter/digit, and exclude reserved Windows names. Group members can read/write/correct/delete their group memory. No automatic transitive data sharing occurs; overlapping agents may actively relay data they can access.
-
-For exit, preview `memory-group leave modeling --target claude-code --dry-run`, then run without dry-run and restart. This removes only a matching extra registration, not the database or other servers. Previously read content cannot be revoked. Legacy `install --share-group` switches one default store; it is not additive membership.
-
-After actual first use creates the group database, `memory-group probe modeling --target codex` checks five read-only tools by discovery; no model call, memory write or empty database creation. This does not certify signed-in model tool use.
-
-![Actual overlapping projects and independent Agent memberships](docs/images/inspector-2026-12-29/agent-groups-light.png)
-
-*Actual local status from synthetic native registrations: Codex belongs to both groups, Claude is already in one and a second join is drafted. DeepSeek Harness is planned/manual, not already installed. [Mobile layout fixture](docs/experiments/agent-groups-ui/mobile-zh.png).*
-
-### Optional local management
-
-```bash
-node dist/cli.js ui --manage-agents
-# or choose a private store for inspection while managing registrations:
-node dist/cli.js ui --target codex --isolated --manage-agents
-```
-
-In **Management → Agent memory sharing**, explicitly enter the session token printed in the local terminal. Read the resolved-profile status, draft several overlapping groups, select Join/Leave, preview, confirm, apply and refresh status. Restart affected Agents. The snapshot is not a live model session or a full-device inventory.
-
-Ordinary Inspector startup does **not** enable Agent configuration writes. Offline plans, status-file imports, CLI previews and batch JSON downloads are available without a token. Authorized local management uses same-origin loopback, a token kept only in the page session, and short-lived single-use preview receipts. Native batch plans allow at most 100 operations / 128 KiB and are **not atomic across files**; partial failure requires fresh status and preview, never blind retry. Manual export targets still require native import.
-
-![Actual authenticated local preview before configuration write](docs/images/inspector-2026-12-29/agent-preview-light.png)
-
-*Actual authenticated preview of a synthetic registration; the confirm checkbox is unchecked and no configuration write occurred. A manual group fragment is separately downloadable.*
+Private defaults are per client type under your OS account. For separate accounts of the same client, select different explicit database paths. Use `--isolated` to ignore inherited database overrides. The ZIP uses absolute paths for registration, so keep its directory in place. Local management requires the session code. [Group management](docs/agent-group-management.zh-CN.md) · [Client evidence](docs/agent-compatibility-checklist.md) · [Validation](docs/experiments/release-2.0.0.zh-CN.md)
 
 ### Configuration compatibility
 
-Candidate: **24 configuration shapes**, not 24 verified signed-in models.
+**33 configuration targets** include one generic MCP JSON option. The counts describe configuration support. Signed-in client testing is tracked separately.
 
-- **13 automatic named-group writers:** Codex, Claude Code, Claude Desktop, Cursor, Windsurf, Devin, Cline, Roo Code, native GitHub Copilot CLI, Gemini CLI, Qwen Code, Kiro, OpenCode V2.
-- **11 manual named-group exports:** DeepSeek Harness, Hermes, OpenClaw, LangChain, Continue IDE, Continue CLI, OpenCode V1, Zed, Amp, LM Studio, legacy editor-managed VS Code. Continue can also be installed automatically for its ordinary private registration.
+- **15 automatic named-group writers:** WorkBuddy, Kimi Code, Codex, Claude Code, Claude Desktop, Cursor, Windsurf, Devin, Cline, Roo Code, native GitHub Copilot CLI, Gemini CLI, Qwen Code, Kiro, OpenCode V2.
+- **18 manual named-group exports:** MiniMax Code, Pi (with adapter), ZCode, Antigravity, CodeBuddy, Qoder, generic MCP JSON, DeepSeek Harness, Hermes, OpenClaw, LangChain, Continue IDE, Continue CLI, OpenCode V1, Zed, Amp, LM Studio, legacy editor-managed VS Code. Continue can also be installed automatically for its ordinary private registration.
 
-For example, `node dist/cli.js memory-group export research --target deepseek-harness` prints the extra group fragment. Download/merge only the named entry and retain private/other entries. DSH uses one stable `cortexdb-group-<slug>.cordis.yml` per group, each `--patch` argument passed once; replace the same file instead of appending a duplicate insert. Use UTF-8 output in PowerShell. Local manager can download new fragments containing necessary local paths; do not share them casually.
+For example, `cortexdb memory-group export research --target deepseek-harness --access read-only` prints the extra group fragment. Download/merge only the named entry and retain private/other entries. DSH uses one stable `cortexdb-group-<slug>.cordis.yml` per group, each `--patch` argument passed once; replace the same file instead of appending a duplicate insert. Use UTF-8 output in PowerShell. Local manager can download new fragments containing necessary local paths; do not share them casually.
 
 Native evidence spans seven clients, at different levels: Codex App Server 0.172.0-alpha.2, Claude Code 2.1.358, DSH 0.4.0-rc.1, Qwen Code 0.34.0, Gemini CLI 0.74.1, OpenCode V2 2.6.7 and Hermes 0.19.0 (ordinary MCP; **not** native named-group validation). Native config/registry/discovery, protocol calls, signed-in model calls and production stability are distinct evidence. See [compatibility checklist and exact test scopes](docs/agent-compatibility-checklist.md).
 
@@ -168,11 +100,11 @@ These examples describe normal/private registration, with exact scope and detect
 
 ## Inspector and platform limits
 
-Use `cortexdb ui --port 4000` to select an alternate port. First startup builds the Inspector locally; later runs reuse the build. Historical screenshots below are actual synthetic-ledger captures from older development revisions, not new candidate evidence.
+Use `cortexdb ui --port 4000` to select an alternate port. First startup builds the Inspector locally; later runs reuse the build. Historical screenshots below are actual synthetic-ledger captures from older development revisions, archived for reference.
 
 | Overview / graph | Context / history | Management |
 |---|---|---|
-| Activity heatmap, retrieval relations and redirects | Token counts, omissions, historical corrections and commits | Imports/exports, policies, candidate review, models, token usage, database status, candidate Agent group management |
+| Activity heatmap, retrieval relations and redirects | Token counts, omissions, historical corrections and commits | Imports/exports, policies, candidate review, models, token usage, database status, Agent group management |
 
 ![Actual memory relationship inspector](docs/images/inspector-2026-12-29/graph-light.png)
 
@@ -189,13 +121,13 @@ Use `cortexdb ui --port 4000` to select an alternate port. First startup builds 
 
 </details>
 
-**Candidate Intel macOS (x64):** bundled ONNX Runtime does not support local neural embeddings; USearch HNSW uses exact scoped retrieval fallback there. The model panel distinguishes unsupported runtime from missing files and disables enabling neural retrieval. Lexical/graph retrieval, local token counting and named memory groups do not require ONNX. This is not a blanket platform or performance guarantee; consult actual CI and [platform scope](docs/agent-compatibility-checklist.md).
+**Intel macOS (x64):** bundled ONNX Runtime does not support local neural embeddings; USearch HNSW uses exact scoped retrieval fallback there. The model panel distinguishes unsupported runtime from missing files and disables enabling neural retrieval. Lexical/graph retrieval, local token counting and named memory groups do not require ONNX. This is not a blanket platform or performance guarantee; consult actual CI and [platform scope](docs/agent-compatibility-checklist.md).
 
 Token count is estimated by default; configure a matching local generation tokenizer via `CORTEXDB_TOKENIZER_PATH` for exact token counting of that compiler output, not the full external model prompt. [Local operations](docs/local-operations.md).
 
 ## Interfaces and evidence
 
-**Code-candidate verification (2026-12-29, `acabc72`):** [CI](https://github.com/cndoin/CortexDB/actions/runs/52456986484), [exact installed workload](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175783505), [native-client fixture evidence](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175785958). The code candidate passed Linux x64/ARM64 (1,924 each), Windows and Intel macOS (1,917 each, seven explicit platform-specific skips, zero failures), 118 browser tests, and ten of eleven CI jobs at the recorded snapshot; Apple Silicon macOS had not received a runner. Docs and Python SDK passed separately. The 600-second independent installed workload performed 2,712 corrections and 2,785 exact replays with no unexpected errors and five databases passing integrity checks. No external model calls or production guarantees. These figures identify the tested code revision, not a rolling badge or later documentation-only commit.
+For the 2.0.0 checks, see the [validation record](docs/experiments/release-2.0.0.zh-CN.md) and [Actions runs](https://github.com/cndoin/CortexDB/actions). [Earlier group workload](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175783505) and [client probes](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175785958) refer to their original revisions.
 
 - MCP advertises eight canonical tools (legacy aliases remain compatible); each named group has a separate core namespace.
 - REST and SDK use the same core handlers: health plus eight tool routes. For authenticated HTTP and tenant/project roles use [project isolation](docs/project-isolation.md), not the named local group feature. SQLite is not a distributed database.

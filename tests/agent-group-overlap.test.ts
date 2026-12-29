@@ -413,7 +413,16 @@ it("batch membership plans require an exact, current preview receipt and reject 
     writePlan(operations);
     const receipt = preview();
     assert.notEqual(receipt, oldReceipt);
+    // Even when the second file is busy, the first profile is still untouched.
+    const busy = f.paths["claude-code"]+".cortexdb-group.lock";
+    writeFileSync(busy,"fixture");
+    try {
+      f.rejected("memory-group","batch","--plan",plan,"--confirm",receipt);
+      assert.deepEqual(snapshots(),changed);
+    } finally { unlinkSync(busy); }
     apply(receipt);
+    assert.equal(f.backups("claude-code").length,changed[1].backups.length+1,"one backup for two edits");
+    assert.equal(f.backups("codex").length,changed[0].backups.length+1);
     assert.deepEqual(f.membership("alpha"), ["claude-code", "codex"]);
     assert.deepEqual(f.membership("beta"), ["claude-code"]);
     assert.equal(JSON.parse(readFileSync(path, "utf8")).edited_after_preview, true);
@@ -428,4 +437,149 @@ it("batch membership plans require an exact, current preview receipt and reject 
     assert.deepEqual(f.membership("alpha"), ["codex"]);
     assert.deepEqual(f.membership("beta"), ["claude-code"]);
   } finally { f.cleanup(); }
+});
+
+it("one Agent reads alpha, edits beta, and changes roles only on explicit instruction", { timeout: 120000 }, async () => {
+  const f = fixture();
+  const clients: Client[] = [];
+  async function open(entry: Entry) {
+    const client = new Client({ name:"access-fixture", version:"1" });
+    clients.push(client);
+    await client.connect(new StdioClientTransport({
+      command:entry.command, args:entry.args, env:{...f.env, ...entry.env}, stderr:"ignore"
+    }));
+    return client;
+  }
+  try {
+    const joinAlpha = ["memory-group", "join", "alpha", "--target", "claude-code"];
+    f.run("memory-group","join","alpha","--target","codex");
+    f.run(...joinAlpha,"--access","read-only");
+    f.run("memory-group","join","beta","--target","claude-code");
+    const initial = readFileSync(f.paths["claude-code"]);
+    f.rejected(...joinAlpha);
+    f.rejected(...joinAlpha,"--access","admin");
+    f.rejected("memory-group","leave","alpha","--target","claude-code","--access","read-write");
+    f.run(...joinAlpha,"--access","read-write","--dry-run");
+    assert.deepEqual(readFileSync(f.paths["claude-code"]),initial);
+    const readerEntry = f.config("claude-code")[key("alpha")];
+    const beta = f.config("claude-code")[key("beta")];
+    assert.equal(readerEntry.env.CORTEXDB_READ_ONLY,"1");
+    assert.equal(beta.env.CORTEXDB_READ_ONLY,undefined);
+    assert.equal(existsSync(readerEntry.env.CORTEXDB_PATH),false);
+    const member = f.status().groups.find(g=>g.name==="alpha")?.members.find(m=>m.agent==="claude-code");
+    assert.deepEqual(member,{agent:"claude-code",state:"matching",access:"read-only"});
+    const writer = await open(f.config("codex")[key("alpha")]);
+    const save = (client:Client,content:string)=>client.callTool({name:"memory_write",arguments:{content,topic:"access-test"}});
+    assert.ok(!(await save(writer,"alpha shared result")).isError);
+    const reader = await open(readerEntry);
+    const other = await open(beta);
+    const tools = (await reader.listTools()).tools;
+    assert.equal(tools.length,5);
+    assert.ok(tools.every(tool=>tool.description?.includes('project "alpha"') && /read-only/i.test(tool.description)));
+    const schema=tools.find(t=>t.name==="memory_manage")!.inputSchema.properties!.op as {enum:string[]};
+    assert.ok(schema.enum.includes("stats") && !schema.enum.includes("erase") && !schema.enum.includes("rollback"));
+    for (const [name,args] of [
+      ["memory_write",{content:"unexpected"}],["memory_record",{content:"unexpected"}],
+      ["memory_manage",{op:"erase",confirm:true}],["memory_rollback",{commit_id:1}],
+      ["memory_manage",{op:"import-docs",path:"."}],["memory_feedback",{}],["memory_link",{}]
+    ] as const) {
+      const rejected=await reader.callTool({name,arguments:args});
+      assert.ok(rejected.isError,name);
+      assert.match(JSON.stringify(rejected.content),/read-only/);
+    }
+    const search=async (client:Client)=>JSON.stringify((await client.callTool({name:"memory_search",arguments:{query:"shared result",topic:"access-test"}})).content);
+    assert.match(await search(reader),/alpha shared result/);
+    assert.ok(!(await save(other,"beta shared result")).isError);
+    assert.doesNotMatch(await search(reader),/beta shared result/);
+    assert.doesNotMatch(await search(other),/alpha shared result/);
+    // A new reader observes subsequent commits without reconnecting.
+    assert.ok(!(await save(writer,"alpha shared result two")).isError);
+    assert.match(await search(reader),/alpha shared result two/);
+    f.run(...joinAlpha,"--access","read-write");
+    assert.ok((await save(reader,"old connection still read only")).isError);
+    const reopened=await open(f.config("claude-code")[key("alpha")]);
+    assert.ok(!(await save(reopened,"new connection can write")).isError);
+    assert.deepEqual(f.config("claude-code")[key("beta")],beta);
+    f.run("memory-group","join","alpha","--target","codex","--access","read-only");
+    assert.equal(f.config("codex")[key("alpha")].env.CORTEXDB_READ_ONLY,"1");
+    assert.ok(readFileSync(f.paths.codex,"utf8").includes("# preserve unrelated comment"));
+    f.run("memory-group","leave","alpha","--target","codex");
+    assert.equal(f.config("codex")[key("alpha")],undefined);
+    assert.ok(existsSync(readerEntry.env.CORTEXDB_PATH));
+  } finally {
+    await Promise.all(clients.map(c=>c.close().catch(()=>{})));
+    f.cleanup();
+  }
+});
+
+it("MiniMax ↔ DeepSeek ↔ Codex share real memory by direct group and session; independent WorkBuddy and Kimi profiles", {timeout:120000}, async()=>{
+  const f=fixture(),clients:Client[]=[];
+  try{
+    f.env.KIMI_SHARE_DIR=join(f.home,"kimi-data");
+    for(const dir of [join(f.home,".workbuddy"),f.env.KIMI_SHARE_DIR]){
+      mkdirSync(dir,{recursive:true});writeFileSync(join(dir,"mcp.json"),'{"unrelated":true,"mcpServers":{}}');
+    }
+    for(const target of ["workbuddy","kimi-code"]){
+      f.run("install","--target",target,"--isolated");
+      f.run("memory-group","join","pilot","--target",target,"--access","read-only");
+    }
+    assert.deepEqual(f.membership("pilot"),["kimi-code","workbuddy"]);
+    for(const dir of [join(f.home,".workbuddy"),f.env.KIMI_SHARE_DIR]){
+      const config=JSON.parse(readFileSync(join(dir,"mcp.json"),"utf8"));
+      assert.equal(config.unrelated,true);
+      assert.equal(config.mcpServers[key("pilot")].env.CORTEXDB_READ_ONLY,"1");
+      assert.ok(config.mcpServers.cortexdb);
+    }
+    const fragment=(target:string,group:string,read=false)=>{
+      const config=JSON.parse(f.run("memory-group","export",group,"--target",target,...(read?["--access","read-only"]:[])));
+      return (config.mcpServers??config.mcp.servers)[key(group)] as Entry;
+    };
+    for(const target of ["pi","minimax-code","zcode","codebuddy","qoder","antigravity","mcp-json"]){
+      const group=fragment(target,"pilot",true);
+      assert.equal(group.env.CORTEXDB_READ_ONLY,"1");
+      assert.equal(group.env.CORTEXDB_AGENT_GROUP,"pilot");
+      const config=JSON.parse(f.run("mcp-config","--target",target,"--isolated"));
+      assert.ok((config.mcpServers??config.mcp.servers).cortexdb.env.CORTEXDB_PATH.endsWith(join(target,"memory.db")));
+    }
+    if(!existsSync(compiledServer))return;
+    async function open(entry:Entry,label:string){
+      const client=new Client({name:label,version:"1"});
+      clients.push(client);
+      await client.connect(new StdioClientTransport({command:entry.command,args:entry.args,env:{...f.env,...entry.env},stderr:"ignore"}));
+      return client;
+    }
+    const write=async(client:Client,content:string,session_id:string)=>{
+      const response=await client.callTool({name:"memory_write",arguments:{content,session_id}});
+      assert.ok(!response.isError,JSON.stringify(response.content));
+    };
+    const read=async(client:Client,session_id:string)=>{
+      const r=await client.callTool({name:"memory_search",arguments:{query:"shared studio concept",session_id,top_k:10}});
+      assert.ok(!r.isError);return JSON.stringify(r.content);
+    };
+    const alpha="atelier",beta="build";
+    f.run("memory-group","join",beta,"--target","codex");
+    const mcode=await open(fragment("minimax-code",alpha),"minimax-code");
+    const d1=await open(f.exportEntry(alpha),"deepseek-harness");
+    const d2=await open(f.exportEntry(beta),"deepseek-harness");
+    const codex=await open(f.config("codex")[key(beta)],"codex");
+    await write(mcode,"shared studio concept monsoon","case-1");
+    await write(mcode,"shared studio concept separate","case-2");
+    assert.match(await read(d1,"case-1"),/monsoon/);
+    assert.doesNotMatch(await read(d1,"case-1"),/separate/);
+    await write(d2,"shared studio concept volcano","case-1");
+    assert.match(await read(codex,"case-1"),/volcano/);
+    assert.doesNotMatch(await read(codex,"case-1"),/monsoon/);
+    assert.doesNotMatch(await read(mcode,"case-1"),/volcano/);
+    const {MemoryService}=await import("../src/storage/service.js");
+    const {runStudio}=await import("../app/lib/studio-library.js");
+    const db=new MemoryService({dbPath:fragment("minimax-code",alpha).env.CORTEXDB_PATH});
+    try{
+      assert.match(JSON.stringify(runStudio(db,{action:"read",id:"case-1"})),/monsoon/);
+      runStudio(db,{action:"append",id:"case-1",request:"11111111-1111-4111-8111-111111111111",lines:[{author:"me",text:"shared studio concept rainbow"}]});
+      assert.match(await read(d1,"case-1"),/rainbow/);
+      assert.doesNotMatch(await read(codex,"case-1"),/rainbow/);
+    }finally{db.close();}
+  }finally{
+    await Promise.allSettled(clients.map(c=>c.close()));f.cleanup();
+  }
 });

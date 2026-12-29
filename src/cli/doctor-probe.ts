@@ -52,11 +52,12 @@ export async function probeLauncher(entry: ServerEntry, dbPath: string, runner: 
   const expectedServerName = group === undefined ? SERVER_NAME : `cortexdb-group-${group}`;
   const entryKeys = group === undefined
     ? ["CORTEXDB_PATH", "CORTEXDB_TOOL_PROFILE"]
-    : ["CORTEXDB_PATH", "CORTEXDB_TOOL_PROFILE", "CORTEXDB_AGENT_GROUP"];
+    : ["CORTEXDB_PATH", "CORTEXDB_TOOL_PROFILE", "CORTEXDB_AGENT_GROUP", "CORTEXDB_READ_ONLY"];
   if (entry.env?.CORTEXDB_PATH !== dbPath ||
       Object.keys(entry.env).some(key => !entryKeys.includes(key)) ||
       (group !== undefined && (!isValidAgentGroupName(group) ||
         entry.env.CORTEXDB_AGENT_GROUP !== group ||
+        (entry.env.CORTEXDB_READ_ONLY !== undefined && entry.env.CORTEXDB_READ_ONLY !== "1") ||
         entry.env.CORTEXDB_TOOL_PROFILE !== "core" ||
         dbPath !== join(homedir(), ".cortexdb", "shared", group, "memory.db")))) {
     return {ok: false, reason: "probe_database_environment_mismatch", detail: "requires a matching generated database environment; no server was started"};

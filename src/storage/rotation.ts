@@ -7,6 +7,7 @@ export interface RotationReport {
   sealed: number;
   embeddings: number;
   history: number;
+  studioTitles?: number;
   candidates?: number;
   entityDirectory?: boolean;
   from: string;
@@ -20,7 +21,7 @@ export class RotationFailure extends Error {
   }
 }
 
-/** Validate and rewrite live text, historical images and embeddings under one database lock. */
+/** Validate and rewrite live text, titles, historical images and embeddings under one database lock. */
 export function rotateKey(db: Database, oldKey: Buffer, newKey: Buffer, { dryRun = false } = {}): RotationReport {
   if (sameKey(oldKey, newKey)) throw new RotationFailure("no-rows", "the old and new keys are the same; nothing to rotate");
   const transaction = db.transaction((): RotationReport => {
@@ -92,6 +93,13 @@ export function rotateKey(db: Database, oldKey: Buffer, newKey: Buffer, { dryRun
       if (isEncrypted(row.fingerprint)) validate(`candidate receipt ${row.id}`, () => decryptText(row.fingerprint, oldKey));
     }
     if (candidates.length) report.candidates = candidates.length;
+    const titles = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='studio_threads' AND type='table'").get()
+      ? db.prepare("SELECT id, title FROM studio_threads WHERE title <> ''").all() as { id: string; title: string }[]
+      : [];
+    for (const row of titles) {
+      if (isEncrypted(row.title)) validate("Studio title", () => decryptText(row.title, oldKey));
+    }
+    if (titles.length) report.studioTitles = titles.length;
     const directory = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='entity_directory' AND type='table'").get()
       ? db.prepare("SELECT payload FROM entity_directory WHERE id=1").pluck().get() as string : undefined;
     if (directory) {
@@ -105,6 +113,10 @@ export function rotateKey(db: Database, oldKey: Buffer, newKey: Buffer, { dryRun
     if (dryRun) return report;
 
     if (directory) db.prepare("UPDATE entity_directory SET payload=? WHERE id=1").run(encryptText(decryptText(directory, oldKey), newKey));
+    if (titles.length) {
+      const update = db.prepare("UPDATE studio_threads SET title = ? WHERE id = ?");
+      for (const row of titles) update.run(encryptText(decryptText(row.title, oldKey), newKey), row.id);
+    }
     const updateNode = db.prepare("UPDATE memory_nodes SET content = ? WHERE id = ?");
     for (const row of nodes) updateNode.run(encryptText(decryptText(row.content, oldKey), newKey), row.id);
     const updateImage = db.prepare("UPDATE commit_ops SET before_json = ?, after_json = ? WHERE id = ?");

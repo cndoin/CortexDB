@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import manifest from "../package.json";
 import {
   Network,
   Search,
@@ -450,6 +451,13 @@ export default function Inspector() {
   const queryValid = query.trim().length > 0 && query.length <= MAX_INSPECTOR_QUERY;
   const contextDraftChanged = context !== null && (query.trim() !== compiledQuery || budgetValue !== context.max_tokens);
   const [managementTab, setManagementTab] = useState<ManagementTab>("portability");
+  useEffect(() => {
+    // Navigation only. No capability or implicit configuration reads.
+    if (window.location.hash === "#agent-memory") {
+      setTab("management");
+      setManagementTab("memory-scope");
+    }
+  }, []);
   useEffect(() => { mainRegion.current?.scrollTo({ top: 0, behavior: "instant" }); }, [tab, managementTab]);
 
   const [commitsState, setCommitsState] = useState<"loading" | "ready" | "error">("loading");
@@ -895,8 +903,9 @@ export default function Inspector() {
           <span className="text-sm font-bold tracking-tight text-text">CortexDB</span>
         </button>
         <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium tracking-wide text-accent">
-          TC-SynPPR · 2.0 Beta
+          TC-SynPPR · {manifest.version}
         </span>
+        <a href="/studio" className="studio-entry">{isChinese?"对话与共享":"Conversations"}</a>
         {/*
           The toggle shows the language it switches TO, not the current one -- a button labelled with what it already is
           reads as a status, and users click it expecting nothing to happen. The `lang` attribute is set so a screen

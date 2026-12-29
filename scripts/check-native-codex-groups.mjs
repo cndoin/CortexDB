@@ -8,7 +8,8 @@ import {spawn,spawnSync} from "node:child_process";
 import {once} from "node:events";
 import {createServer} from "node:http";
 import {createInterface} from "node:readline";
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync} from "node:fs";
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync} from "node:fs";
+import {rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -17,9 +18,10 @@ assert.ok(existsSync(cli),"Build CortexDB CLI before testing");
 const root=mkdtempSync(join(tmpdir(),"cortex-native-codex-groups-中文 space-"));
 const profile=join(root,"profile"),work=join(root,"work");
 mkdirSync(profile);mkdirSync(work);
+const scratch=join(root,"tmp");mkdirSync(scratch);
 const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
   /^(PATH|PATHEXT|SYSTEMROOT|COMSPEC|WINDIR|SYSTEMDRIVE|LANG|LC_ALL|TMPDIR|TEMP|TMP)$/i.test(key)));
-Object.assign(env,{HOME:root,USERPROFILE:root,CODEX_HOME:profile,APPDATA:root,LOCALAPPDATA:root,XDG_RUNTIME_DIR:root,NO_PROXY:"127.0.0.1,localhost",NO_COLOR:"1",CORTEXDB_NEURAL:"0",HF_HUB_OFFLINE:"1",TRANSFORMERS_OFFLINE:"1"});
+Object.assign(env,{TMP:scratch,TEMP:scratch,TMPDIR:scratch,HOME:root,USERPROFILE:root,CODEX_HOME:profile,APPDATA:root,LOCALAPPDATA:root,XDG_RUNTIME_DIR:root,NO_PROXY:"127.0.0.1,localhost",NO_COLOR:"1",CORTEXDB_NEURAL:"0",HF_HUB_OFFLINE:"1",TRANSFORMERS_OFFLINE:"1"});
 let providerCalls=0;
 const endpoint=createServer((req,res)=>{providerCalls++;req.resume();res.writeHead(503);res.end("unexpected model request");});
 try{
@@ -38,7 +40,7 @@ try{
  names.forEach((name,i)=>assert.equal(JSON.parse(run(codex,['mcp','get',name,'--json'])).transport.env.CORTEXDB_PATH,dbPaths[i]));
  const tools=["memory_write","memory_search","memory_context","memory_history","memory_manage","memory_link","memory_feedback","memory_verify"];
  let invocations=0;
- async function client(job){
+ async function client(job,reader=false){
   const child=spawn(codex,['app-server','--listen','stdio://'],{cwd:work,env,stdio:['pipe','pipe','pipe']});
   child.stderr.resume();child.stdin.on('error',()=>{});
   let id=0,failure;const pending=new Map();const exited=once(child,'exit');
@@ -53,7 +55,9 @@ try{
    const threadId=start.thread.id;
    for(const name of names){
     const list=await rpc('mcpServerStatus/list',{threadId,serverName:name,detail:'toolsAndAuthOnly'});
-    const server=list.data.find(row=>row.name===name);assert.ok(server,name+' unavailable');assert.deepEqual(Object.keys(server.tools).sort(),[...tools].sort());
+    const server=list.data.find(row=>row.name===name);assert.ok(server,name+' unavailable');
+    const expected=reader&&name==='cortexdb-group-alpha'?tools.filter(t=>!["memory_write","memory_feedback","memory_link"].includes(t)):tools;
+    assert.deepEqual(Object.keys(server.tools).sort(),[...expected].sort());
    }
    await job(async(server,tool,args)=>{invocations++;const response=await rpc('mcpServer/tool/call',{threadId,server,tool,arguments:args});assert.ok(!response.isError,`${server} ${tool} failed`);return response.structuredContent??JSON.parse(response.content.find(value=>value.type==='text').text)});
   }finally{lines.close();child.stdin.end();await Promise.race([exited,new Promise(resolve=>setTimeout(resolve,1200))]);if(child.exitCode===null)child.kill();await Promise.race([exited,new Promise(resolve=>setTimeout(resolve,1200))])}
@@ -67,5 +71,13 @@ try{
   for(const name of names){const result=await call(name,'memory_search',{query:marker,topic:'group-fixture'});assert.equal(result.ranked.some(row=>row.content===marker),name==='cortexdb-group-alpha')}
  });
  assert.equal(readFileSync(join(profile,'config.toml'),'utf8'),installed);assert.equal(providerCalls,0);
- console.log(JSON.stringify({nativeCodex:version,uniqueRegistrations:3,nativeTools:24,mcpInvocations:invocations,clientProcesses:2,privateGroupIsolation:true,persistentGroupRetrieval:true,configPreserved:true,providerCalls}));
-}finally{endpoint.close();endpoint.closeAllConnections();rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:200})}
+ run(process.execPath,[cli,'memory-group','join','alpha','--target','codex','--access','read-only']);
+ const changed=readFileSync(join(profile,'config.toml'),'utf8');
+ assert.ok(changed.startsWith(source));
+ await client(async call=>{
+  const result=await call('cortexdb-group-alpha','memory_search',{query:marker,topic:'group-fixture'});
+  assert.ok(result.ranked.some(row=>row.content===marker));
+ },true);
+ assert.equal(readFileSync(join(profile,'config.toml'),'utf8'),changed);assert.equal(providerCalls,0);
+ console.log(JSON.stringify({nativeCodex:version,uniqueRegistrations:3,nativeTools:24,readerToolsAfterRestart:5,mcpInvocations:invocations,clientProcesses:3,privateGroupIsolation:true,persistentGroupRetrieval:true,configPreserved:true,providerCalls}));
+}finally{endpoint.close();endpoint.closeAllConnections();await rm(root,{recursive:true,force:true,maxRetries:process.platform==="win32"?25:6,retryDelay:200})}

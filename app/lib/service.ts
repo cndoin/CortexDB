@@ -16,6 +16,11 @@ const globalForDb = globalThis as unknown as {
   __cortexService?: MemoryService;
 };
 
+export function inspectorReadOnly(): boolean {
+  const value = process.env.CORTEXDB_READ_ONLY;
+  return Boolean(value && value !== "0");
+}
+
 export function getService(): MemoryService {
   if (!globalForDb.__cortexService) {
     const demo = process.env.CORTEXDB_DEMO === "1" &&
@@ -24,15 +29,21 @@ export function getService(): MemoryService {
       ? resolve(process.env.CORTEXDB_DEMO_PATH)
       : resolve(process.cwd(), "data", demo ? "demo.db" : "cortexdb.db");
     const path = databasePath(fallback);
-    const encryption = resolveEncryption(path, { requested: process.env.CORTEXDB_ENCRYPT === "1" });
+    const readonly = inspectorReadOnly();
+    const encryption = resolveEncryption(path, {
+      requested: process.env.CORTEXDB_ENCRYPT === "1",
+      create: !readonly,
+    });
     const service = new MemoryService({
       dbPath: path,
+      readonly,
+      ...(readonly ? { persistGraph: false } : {}),
       embeddingStorage: embeddingStorage(process.env),
       encryptionKey: encryption.key,
       ...(encryption.seal ? ENCRYPTION_IMPLIED_OPTIONS : {}),
     });
 
-    if (demo) {
+    if (demo && !readonly) {
       service.store.db.transaction(() => {
         const { nodes, commits } = service.stats();
         if (nodes === 0 && commits === 0) seedDemo(service);

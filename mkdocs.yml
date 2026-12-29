@@ -18,6 +18,10 @@ markdown_extensions:
       permalink: true
 nav:
   - Overview: index.md
+  - Studio and conversations (中文): studio.zh-CN.md
+  - Device migration / 设备迁移: device-migration.md
+  - Release 2.0.0 checks (中文): experiments/release-2.0.0.zh-CN.md
+  - Archived Studio beta.4 checks (中文): experiments/studio-beta4-validation.zh-CN.md
   - Quick start: quick-start.md
   - Sprint acceptance (中文): sprint-2026-12-27.zh-CN.md
   - Core hardening acceptance (中文): core-hardening-2026-12-27.zh-CN.md
@@ -37,6 +41,7 @@ nav:
   - Installed agent smoke: installed-agent-smoke.md
   - Agent setup (中文): agent-quickstart.zh-CN.md
   - Agent memory projects (中文): agent-group-management.zh-CN.md
+  - Group access validation (中文): experiments/agent-access-validation.zh-CN.md
   - Agent adapter evidence: agent-compatibility-checklist.md
   - Agent group platform audit: experiments/agent-groups-platform-audit.md
   - Agent-only experimental local package: experiments/agent-only-local-pack.md
