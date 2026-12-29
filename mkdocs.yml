@@ -36,6 +36,9 @@ nav:
   - Local operations: local-operations.md
   - Installed agent smoke: installed-agent-smoke.md
   - Agent setup (中文): agent-quickstart.zh-CN.md
+  - Agent memory projects (中文): agent-group-management.zh-CN.md
+  - Agent adapter evidence: agent-compatibility-checklist.md
+  - Agent group platform audit: experiments/agent-groups-platform-audit.md
   - Agent-only experimental local package: experiments/agent-only-local-pack.md
   - Installed Inspector browser: experiments/installed-inspector-browser-2026-12-27.md
   - Installed Inspector local timezone: experiments/installed-inspector-shanghai-2026-12-27.md

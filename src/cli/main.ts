@@ -17,6 +17,7 @@
 
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -53,6 +54,8 @@ import {
 import { databasePath, globalDatabasePath } from "../storage/location.js";
 import { createInstallAudit } from "./install-audit.js";
 import { agentMemoryPath, explicitMemoryScope } from "./memory-scope.js";
+import { isValidAgentGroupName } from "./memory-group-name.js";
+import { assertAgentGroupLocation } from "../storage/agent-group-location.js";
 
 const SERVER_NAME = "cortexdb";
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -271,7 +274,7 @@ function mcpConfigCommand(args: ParsedArgs): void {
   const raw = flagString(args.flags, "target") ?? "";
   const target = isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? raw;
   const definition = agentDefinitions().find(agent => agent.id === target);
-  const exports = ["openclaw","hermes","langchain","continue-cli","opencode-v1","deepseek-harness"];
+  const exports = ["openclaw","hermes","langchain","continue-cli","opencode-v1","deepseek-harness","zed","amp","lm-studio","vscode"];
   if (args.positionals.length || (!definition && !exports.includes(target))) {
     fail("usage: cortexdb mcp-config --target <agent|openclaw|hermes|langchain|continue-cli|opencode-v1|deepseek-harness> [--db <file>] [--core-tools]");
   }
@@ -313,6 +316,10 @@ function mcpConfigCommand(args: ParsedArgs): void {
   }
   const configs: Record<string, unknown> = {
     openclaw: { mcp: { servers } },
+    zed: { context_servers: servers },
+    amp: { "amp.mcpServers": servers },
+    "lm-studio": { mcpServers: servers },
+    vscode: { servers: { [SERVER_NAME]: { type:"stdio", ...entry } } },
     hermes: { mcp_servers: servers },
     langchain: { [SERVER_NAME]: { transport: "stdio", ...entry } },
     "continue-cli": { mcpServers: [{ name: SERVER_NAME, type: "stdio", ...entry }] },
@@ -1362,12 +1369,14 @@ export function resolveUiOptions(
   if (flags.has("db") && !dbFlag?.trim()) return { ok: false, problem: "--db requires a path" };
   try {
     const raw = flagString(flags, "target");
-    const target = raw === undefined ? undefined : (isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? (raw === "opencode-v1" ? "opencode" : ["hermes","openclaw","langchain","continue-cli"].includes(raw) ? raw : null));
+    const target = raw === undefined ? undefined : (isDeepSeekHarnessTarget(raw) ? "deepseek-harness" : normaliseAgentId(raw) ?? (raw === "opencode-v1" ? "opencode" : ["hermes","openclaw","langchain","continue-cli","zed","amp","lm-studio","vscode"].includes(raw) ? raw : null));
     if (flags.has("target") && (!target || target === "all")) return {ok:false,problem:"ui --target requires a named agent"};
     if (flags.has("target") && flags.has("share-group")) return {ok:false,problem:"ui --target and --share-group are mutually exclusive"};
     if (flags.has("isolated") && !target) return {ok:false,problem:"ui --isolated requires --target"};
     const dbPath = target || flags.has("share-group") ? agentMemoryPath(target ?? "project",flags,env) :
       dbFlag === undefined ? selectedCliDatabasePath(env) : resolve(dbFlag.replace(/^~(?=$|[\\/])/, homedir()));
+    const selectedGroup = flagString(flags, "share-group");
+    if (selectedGroup && isValidAgentGroupName(selectedGroup)) assertAgentGroupLocation(dbPath, selectedGroup);
     return { ok: true, port, dbPath };
   } catch (error) {
     return { ok: false, problem: (error as Error).message };
@@ -1376,15 +1385,29 @@ export function resolveUiOptions(
 }
 
 async function uiCommand(args: ParsedArgs): Promise<void> {
+  if (args.flags.has("manage-agents") && args.flags.get("manage-agents") !== true) fail("--manage-agents is a switch and does not take a value");
+  const management = args.flags.has("manage-agents");
+  const managerCwd = process.cwd();
+  const managerCli = join(PACKAGE_ROOT, "dist", "cli.js");
+  if (management && (isRunningFromNpxCache() || !existsSync(managerCli))) fail("Agent management requires a stable installed/compiled CortexDB CLI");
+  // Never inherit an old browser-control token. Only this explicit launch can
+  // enable the local configuration manager, and no token is passed to build.
+  const childEnv = {...process.env};
+  for (const key of Object.keys(childEnv)) if(key.toUpperCase().startsWith("CORTEXDB_GROUP_MANAGER_")) delete childEnv[key];
   const options = resolveUiOptions(args.flags, args.positionals);
 
   if (!options.ok) fail(options.problem);
 
   const { port, dbPath } = options;
+  const selection=flagString(args.flags,"share-group");
+  // Pin the managed group guard for the Inspector's database connection too.
+  // Do not let a stale inherited group marker redirect another selected library.
+  for(const key of Object.keys(childEnv)) if(key.toUpperCase()==="CORTEXDB_AGENT_GROUP") delete childEnv[key];
+  if(selection&&isValidAgentGroupName(selection)) childEnv.CORTEXDB_AGENT_GROUP=selection;
 
   ensureParentDirectory(dbPath);
   process.env.CORTEXDB_PATH = dbPath;
-  if (args.flags.has("encrypt")) process.env.CORTEXDB_ENCRYPT = "1";
+  if (args.flags.has("encrypt")) {process.env.CORTEXDB_ENCRYPT = "1"; childEnv.CORTEXDB_ENCRYPT = "1";}
 
   const packageRoot = PACKAGE_ROOT;
   const nextBin = resolveNextBin(packageRoot);
@@ -1415,7 +1438,7 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
     const built = spawnSync(process.execPath, [nextBin, "build", "--webpack"], {
       cwd: packageRoot,
       stdio: "inherit",
-      env: { ...process.env, NODE_ENV: "production" },
+      env: { ...childEnv, NODE_ENV: "production", CORTEXDB_PATH: dbPath },
     });
 
     if (built.status !== 0) {
@@ -1428,11 +1451,19 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
     line();
   }
 
-  const url = `http://localhost:${port}`;
+  const url = `http://${management?"127.0.0.1":"localhost"}:${port}`;
 
   line();
   line(`  ${green("▸")} ${bold(url)}`);
   line();
+  if (management) {
+    const token = randomBytes(32).toString("hex");
+    Object.assign(childEnv,{CORTEXDB_GROUP_MANAGER_TOKEN:token,CORTEXDB_GROUP_MANAGER_CWD:managerCwd,CORTEXDB_GROUP_MANAGER_CLI:managerCli});
+    line(yellow("  Local Agent configuration manager explicitly enabled for this Inspector session."));
+    line(bold("  Connection code: "+token));
+    line(dim("  Enter this private code in Management → Agent memory sharing. Closing Inspector invalidates it."));
+    line(dim("  The code grants local configuration preview/apply; never share it. Config changes require review and restart."));
+  }
   line(dim("  Ctrl-C to stop."));
   line();
 
@@ -1444,7 +1475,7 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
     {
       cwd: packageRoot,
       stdio: "inherit",
-      env: { ...process.env, NODE_ENV: "production", CORTEXDB_PATH: dbPath },
+      env: { ...childEnv, NODE_ENV: "production", CORTEXDB_PATH: dbPath },
     }
   );
 
@@ -1906,6 +1937,9 @@ function helpCommand(): void {
   line(`  hook-context      Return local project memory references for an Agent prompt hook`);
   line(`  hook-guard        Check project rules before supported Agent shell actions`);
   line(`  mcp-config        Print a native agent configuration (JSON, Codex TOML or DSH overlay) without writing`);
+  line(`  memory-group      Add/remove named project memory groups without changing private registrations`);
+  line(`                   join|leave|export|probe <group> --target <agent> [--dry-run]; status [--json]`);
+  line(`                   batch --plan <file.json> --dry-run OR --confirm <receipt>`);
   line(`  project-token     List, issue, rotate or revoke credentials (--dir, --tenant, --project, --role or --actor)`);
   line(`  project-init      Create private project credentials (--dir, --tenant, --project, --require-review, --systemd)`);
   line(`  mcp-proxy         Use a shared CortexDB from a stdio client without opening SQLite`);
@@ -1958,6 +1992,7 @@ function helpCommand(): void {
   line(`  --db <path>       Database to inspect (legacy default ${defaultDatabasePath()})`);
   line(`  --target <agent>  Inspect the named Agent's private memory`);
   line(`  --share-group <name>  Inspect the selected shared memory group`);
+  line(`  --manage-agents  Explicitly enable session-authenticated local Agent configuration manager`);
   line();
   line(bold("EXAMPLES"));
   line(dim("  cortexdb install"));
@@ -2033,6 +2068,14 @@ export async function run(argv: string[]): Promise<void> {
     case "mcp-config":
       mcpConfigCommand(args);
       return;
+    case "memory-group": {
+      if (isRunningFromNpxCache() && (args.positionals[0] === "join" || args.positionals[0] === "batch" || args.positionals[0] === "export")) {
+        fail("Install CortexDB at a stable path before generating or applying group registrations");
+      }
+      const {runMemoryGroup} = await import("./agent-group-command.js");
+      await runMemoryGroup(args.positionals,args.flags,resolveMcpServerPath());
+      return;
+    }
     case "hooks": {
       const { configureHooks } = await import("./project-hooks.js");
       for (const [key, value] of args.flags) {

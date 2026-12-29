@@ -74,19 +74,25 @@ cortexdb ui --share-group studio      # inspect an opt-in shared store
 
 [See the latest dark/light, 30-day and mobile Inspector screenshots using a synthetic ledger (2026-12-28).](docs/inspector-ux-principles.md#production-inspector-validation-captures-2026-12-28) · [Interaction acceptance report (Chinese)](docs/inspector-interaction-audit-2026-12-28.zh-CN.md)
 
-**Agent memory scopes (unreleased development feature; beta.3 does not yet include it).**
-New native installations and exports default to `~/.cortexdb/agents/<agent>/memory.db`, not a single common database. Select a group explicitly to share:
+**Agent memory projects (unreleased development feature; beta.3 does not yet include it).**
+New native installs default to a private store for each Agent. Add independent named projects without replacing those private stores. An Agent can explicitly join multiple groups:
 
 ```bash
-cortexdb install --target codex --share-group studio --dry-run
-cortexdb install --target codex --share-group studio
-cortexdb install --target claude-code --share-group studio
-cortexdb mcp-config --target deepseek-harness --share-group studio --core-tools
-cortexdb doctor --target codex --share-group studio
-cortexdb install --target claude-code --isolated  # leave group; restart Claude
+cortexdb memory-group join modeling --target codex --dry-run
+cortexdb memory-group join modeling --target codex
+cortexdb memory-group join modeling --target claude-code
+cortexdb memory-group join research --target claude-code
+cortexdb memory-group export research --target deepseek-harness
+cortexdb memory-group status --json
+# after first group use, optional read-only discovery:
+cortexdb memory-group probe modeling --target codex
+cortexdb memory-group leave modeling --target claude-code --dry-run
+cortexdb ui --manage-agents
 ```
 
-Joining a group switches the active memory store; it is not a combined search across stores or import of native chat history. Each group member can read and modify that group's database. Other Agents stay independent. Reconfiguring never moves, merges or deletes existing files; stop/restart affected clients because an already-running server retains its old database. Existing beta.3 configurations are not silently rewritten. Plain `cortexdb ui` still opens the legacy global database; use target/group or an explicit `--db` to inspect the intended store. The Inspector's Management → Agent memory sharing panel generates preview and apply commands; it does not modify configurations itself. File isolation does not sandbox malicious processes sharing an OS account. See [the setup guide](docs/agent-quickstart.zh-CN.md#五如何让多个-agent-共用一份记忆).
+The Inspector's Management → Agent memory sharing panel plans multiple overlapping projects, previews exact changes, and can optionally manage local registrations after explicit session-code authorization. Ordinary Inspector startup is read-only for Agent configuration; a batch plan can be downloaded for terminal review and application instead. DSH/Hermes and other export-only clients still require their native manual setup. The same Agent may belong to several groups, but there is no automatic transitive access or historical fusion across databases. A shared group is a separate named MCP tool space (not a merge of private or provider chat history). Stop and restart affected clients: running connections retain their old configuration until closed. Existing beta.3 registrations are not silently rewritten, and exiting a group never deletes data. File isolation is not an OS security sandbox.
+
+See [Agent group management (Chinese)](docs/agent-group-management.zh-CN.md) and [adapter evidence](docs/agent-compatibility-checklist.md). The older `install --share-group` remains a single-store switch, distinct from additive named group membership.
 
 The Inspector prints the URL, so you can watch the graph rather than trusting that it works. On first run it builds the Inspector locally; allow a few minutes depending on the machine. Later launches reuse the build. The installed-package smoke report records actual cold and warm timings rather than promising a fixed start time. `--db <path>` inspects a different database.
 

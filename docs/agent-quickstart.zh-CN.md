@@ -91,6 +91,8 @@ cortexdb doctor --target codex --db "./memory.db" --json --probe
 
 ## 五、如何让多个 Agent 共用一份记忆
 
+开发分支新支持多个命名共享组叠加加入、独立默认库保留和可选本机配置管理；优先阅读[交叉记忆项目管理](agent-group-management.zh-CN.md)。下方旧 `--share-group` 为单库切换模式，仍保留兼容。
+
 **开发分支行为（未发布，beta.3 仍遵循旧路径规则）**：没有指定数据库时，每种 Agent 使用 `~/.cortexdb/agents/<agent>/memory.db`，默认互不读取。对于已安装的 beta.3，更新程序本身不会覆盖注册或迁移 `~/.cortexdb/memory.db`，旧库仍保留。先备份，停止有关 Agent，检查每份配置，然后选择下列方案。
 
 | 选择 | 操作 |

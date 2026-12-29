@@ -4,7 +4,10 @@
  */
 import { accessSync, constants, lstatSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
+import { isValidAgentGroupName } from "./memory-group-name.js";
+import { assertAgentGroupLocation } from "../storage/agent-group-location.js";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { parseUniqueJson } from "../sdk/unique-json.js";
@@ -42,12 +45,29 @@ type ProbeResult = { ok: true; tools: number; reason: "probe_discovered" } | { o
  * Never run npx (can fetch packages), inherit arbitrary config environment,
  * call memory tools, or report raw child stdout/stderr/errors.
  */
-export async function probeLauncher(entry: ServerEntry, dbPath: string, runner: "node" | "tsx"): Promise<ProbeResult> {
+export async function probeLauncher(entry: ServerEntry, dbPath: string, runner: "node" | "tsx", group?: string): Promise<ProbeResult> {
   if (runner !== "node" || !isAbsolute(entry.command)) {
     return {ok: false, reason: "probe_launcher_uncompiled", detail: "requires a compiled CortexDB launcher; run npm run build:cli"};
   }
-  if (entry.env?.CORTEXDB_PATH !== dbPath || Object.keys(entry.env).some(key => !["CORTEXDB_PATH","CORTEXDB_TOOL_PROFILE"].includes(key))) {
+  const expectedServerName = group === undefined ? SERVER_NAME : `cortexdb-group-${group}`;
+  const entryKeys = group === undefined
+    ? ["CORTEXDB_PATH", "CORTEXDB_TOOL_PROFILE"]
+    : ["CORTEXDB_PATH", "CORTEXDB_TOOL_PROFILE", "CORTEXDB_AGENT_GROUP"];
+  if (entry.env?.CORTEXDB_PATH !== dbPath ||
+      Object.keys(entry.env).some(key => !entryKeys.includes(key)) ||
+      (group !== undefined && (!isValidAgentGroupName(group) ||
+        entry.env.CORTEXDB_AGENT_GROUP !== group ||
+        entry.env.CORTEXDB_TOOL_PROFILE !== "core" ||
+        dbPath !== join(homedir(), ".cortexdb", "shared", group, "memory.db")))) {
     return {ok: false, reason: "probe_database_environment_mismatch", detail: "requires a matching generated database environment; no server was started"};
+  }
+  // Refuse aliased named-group paths or sidecars before launching. This check
+  // allows missing files; the existing lstat/read check below refuses creation.
+  if (group !== undefined) {
+    try { assertAgentGroupLocation(dbPath, group); }
+    catch {
+      return {ok: false, reason: "probe_database_missing_or_unsafe", detail: "requires a regular, non-aliased managed group database; no server was started"};
+    }
   }
   try {
     const info = lstatSync(dbPath, {throwIfNoEntry: false});
@@ -133,7 +153,7 @@ export async function probeLauncher(entry: ServerEntry, dbPath: string, runner: 
             if(message.id===undefined && typeof message.method==="string")continue;
             if(message.error || !message.result || message.method!==undefined){finish(unavailable);return;}
             if(phase==="initialize"){
-              if(message.id!==1 || message.result.serverInfo?.name!==SERVER_NAME ||
+              if(message.id!==1 || message.result.serverInfo?.name!==expectedServerName ||
                   !["2025-11-25","2025-06-18","2025-03-26","2024-11-05"].includes(message.result.protocolVersion) ||
                   !message.result.capabilities?.tools){
                 finish(unavailable);return;
@@ -146,7 +166,8 @@ export async function probeLauncher(entry: ServerEntry, dbPath: string, runner: 
               if(message.id!==2 || !Array.isArray(tools) || tools.some(tool=>typeof tool?.name!=="string") ||
                   message.result.nextCursor !== undefined){finish(unavailable);return;}
               const names = new Set(tools.map(tool=>tool.name));
-              if(!READ_TOOLS.every(name=>names.has(name)) || WRITE_TOOLS.some(name=>names.has(name))){
+              if(!READ_TOOLS.every(name=>names.has(name)) || WRITE_TOOLS.some(name=>names.has(name)) ||
+                 (group !== undefined && (names.size !== READ_TOOLS.length || tools.length !== READ_TOOLS.length))){
                 finish({ok:false,reason:"probe_unexpected_catalogue",detail:"unexpected read-only CortexDB tool catalogue"});return;
               }
               finish({ok:true,tools:names.size,reason:"probe_discovered"});

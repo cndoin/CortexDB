@@ -309,7 +309,8 @@ function remapLegacy(name: string, input: Record<string, unknown>): Record<strin
 
 type ServiceProvider = () => Promise<MemoryService>;
 type ProjectConnection = { tenancy: TenantAccess; grant: ProjectGrant };
-const serverInfo = { name: "cortexdb", version: "0.1.0" };
+const namedGroup = process.env.CORTEXDB_AGENT_GROUP;
+const serverInfo = { name: namedGroup ? "cortexdb-group-"+namedGroup : "cortexdb", version: "0.1.0" };
 const toolQueue = new WorkQueue(workQueueFromEnv());
 
 function listTools(project?: ProjectConnection) {
@@ -317,7 +318,7 @@ function listTools(project?: ProjectConnection) {
     if (!project) return !readOnly || !tool.writes;
     return tool.name === "memory_manage" ||
       permitsProjectTool(project.grant.role, tool.forwardsTo ?? tool.name, { op: LEGACY_OP[tool.name] }, project.grant.requireReview);
-  }) };
+  }).map(tool => namedGroup ? {...tool,description:`Memory project "${namedGroup}" only. ${tool.description}`} : tool) };
 }
 
 function createProtocolServer(getService: ServiceProvider, project?: ProjectConnection): Server {
@@ -411,6 +412,12 @@ async function handleTool(
 async function main() {
   // HTTP IS OPT-IN AND STDIO IS THE DEFAULT. A stdio server is spawned per client, which is what a desktop
   // agent expects; the HTTP transport exists for the case stdio cannot serve -- several agents sharing one store.
+  if (namedGroup !== undefined) {
+    if (process.env.CORTEXDB_HTTP_PORT !== undefined || process.env.CORTEXDB_TENANCY_FILE !== undefined) {
+      throw new Error("Managed Agent memory groups require local stdio; HTTP and tenancy overrides are not permitted");
+    }
+    if (process.env.CORTEXDB_TOOL_PROFILE !== "core") throw new Error("Managed Agent groups require the core tool profile");
+  }
   const httpOptions = httpOptionsFromEnv();
   const tenancy = loadTenancy();
   if (tenancy && !httpOptions) throw new Error("CORTEXDB_TENANCY_FILE requires MCP HTTP via CORTEXDB_HTTP_PORT");

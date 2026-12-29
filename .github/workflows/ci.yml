@@ -63,6 +63,10 @@ jobs:
           # before any step ran. Retain the full installed Inspector gate below.
           - os: macos-15
             node: "22"
+          # The standard Intel runner provides an independent macOS route
+          # without claiming an unallocated ARM runner passed.
+          - os: macos-15-intel
+            node: "22"
           - os: windows-latest
             node: "22"
           # ARM64 is a claim in the README. The path handling, sqlite prebuilds and ONNX runtime are all
@@ -84,6 +88,18 @@ jobs:
       # platform binaries and verify them through the tests and explicit CLI build.
       - name: Install dependencies
         run: npm ci --ignore-scripts
+
+      - name: Verify macOS runner architecture
+        if: startsWith(matrix.os, 'macos-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.os }}" in
+            macos-15-intel) test "$(node -p 'process.arch')" = "x64" ;;
+            macos-15) test "$(node -p 'process.arch')" = "arm64" ;;
+          esac
+          node -p 'process.platform + " " + process.arch'
+
 
       - name: Typecheck
         run: npx tsc --noEmit
@@ -172,7 +188,7 @@ jobs:
       # Test the actual npm artifact and all direct Agent launch formats.
       - name: Fresh packed Agent install and MCP discovery
         if: matrix.node == '22'
-        run: npm run smoke:installed-agents -- ${{ (matrix.os == 'windows-latest' || matrix.os == 'macos-15') && '--with-ui' || '' }}
+        run: npm run smoke:installed-agents -- ${{ (matrix.os == 'windows-latest' || startsWith(matrix.os, 'macos-')) && '--with-ui' || '' }}
         timeout-minutes: 15
 
       - name: README matches BENCHMARK_RESULTS.json
@@ -223,6 +239,7 @@ jobs:
           npm pack --ignore-scripts --pack-destination "$fixture"
           npm install --prefix "$fixture/consumer" --ignore-scripts --no-audit --no-fund "$fixture"/*.tgz
           node scripts/smoke-installed-ui.mjs "$fixture/consumer/node_modules/@cndoin/cortexdb"
+          node scripts/smoke-installed-ui-manager.mjs "$fixture/consumer/node_modules/@cndoin/cortexdb"
 
   # The browser suite, kept separate because it needs a production Next.js build and a Chromium download.
   # Splitting it means a flaky browser never masks a failing unit test, and the core gate stays fast.
