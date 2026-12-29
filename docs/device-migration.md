@@ -1,6 +1,6 @@
 # 设备迁移与备份 / Move your memory
 
-[下载 Studio 2.0.0](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip) · [Studio 操作指南](studio.zh-CN.md) · [数据库运维](local-operations.md)
+[下载 Studio 2.1.0](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip) · [Studio 操作指南](studio.zh-CN.md) · [数据库运维](local-operations.md)
 
 ## 把记忆带到新电脑
 
@@ -48,6 +48,6 @@ cortexdb studio --db ./restored.db
 
 1. Stop writers on the old computer. Start **Open Studio** and choose **Connect locally** for multiple agent and shared libraries. Plain `cortexdb studio` exports only the current library. Use the same browser and port as before to include available space drafts.
 2. Open **Device migration → Export memories**, check the selection and set a unique password of at least 10 characters. Save the `.cortexdb` file and transfer it separately from its password. Keep the original device. Lost passwords require a fresh export.
-3. On the new computer, open Studio 2.0.0, connect locally for a multi-library file and select **Import memories**. Preview the file, review names and counts, then confirm the libraries you want. The current library maps to the currently opened destination. Named libraries keep their identifiers. Existing data is skipped. Each library is committed independently. Preview again if a destination changed, the service restarted or ten minutes elapsed.
+3. On the new computer, open Studio 2.1.0, connect locally for a multi-library file and select **Import memories**. Preview the file, review names and counts, then confirm the libraries you want. The current library maps to the currently opened destination. Named libraries keep their identifiers. Existing data is skipped. Each library is committed independently. Preview again if a destination changed, the service restarted or ten minutes elapsed.
 4. Verify a conversation, a bookmark and a revision. Review the restored role drafts and reconnect clients on this machine. Existing drafts win. Profiles, credentials, machine settings, cached embeddings and external client history stay on their original device.
 5. The file includes revision history, archived and trashed conversations, review records and entity aliases. The password stays in the browser. Transfer limits are 84 libraries, 32 MiB compressed and 128 MiB expanded. Use the database commands above with a **new** target for encrypted, oversized or nonstandard stores. Keep encryption keys separately and use the same key configuration on the destination. Plain SQLite backups require protected storage.

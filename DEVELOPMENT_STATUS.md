@@ -1,5 +1,11 @@
 # V2 验证状态
 
+## 2026-12-30 · 2.1.0 高级检查器
+
+[当前使用指南](docs/inspector-ux-principles.md) · [测试与适用范围](docs/experiments/release-2.1.0.zh-CN.md) · [正式版附件](https://github.com/cndoin/CortexDB/releases/tag/v2.1.0)
+
+检查器与 Studio 共用明暗主题及中英文偏好，新增图谱访问历史、时间线与提交筛选，修正只读库采样与管理页面交互。当前界面截图由隔离的 Windows 生产构建生成。历史记录中的界面和性能数据保留对应版本的上下文。
+
 ## 2026-12-30 · 2.0.0 正式版
 
 [测试范围与复现](docs/experiments/release-2.0.0.zh-CN.md) · [发行包](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0) · [Studio](docs/studio.zh-CN.md) · [设备迁移](docs/device-migration.md)

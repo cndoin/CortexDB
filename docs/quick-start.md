@@ -1,8 +1,8 @@
-# Run CortexDB 2.0.0
+# Run CortexDB 2.1.0
 
 ## Open Studio
 
-Install Node.js 22 or newer and npm. Extract the [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip) into a writable, permanent folder. First launch installs the locked dependencies and builds the web app. Keep the terminal open. The printed address points to a local browser tab.
+Install Node.js 22 or newer and npm. Extract the [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip) into a writable, permanent folder. First launch installs the locked dependencies and builds the web app. Keep the terminal open. The printed address points to a local browser tab.
 
 | Platform | Sample data | Your libraries |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Demo uses port 3334, regular Studio uses 3333. For a busy port use `npm run stud
 ## Install the CLI
 
 ```sh
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
 cortexdb --version
 cortexdb studio --manage-agents
 ```
@@ -27,7 +27,7 @@ Choose **Connect locally** with the terminal code. Set per-agent access in Memor
 For the REST and MCP examples below, install Git and run the following commands.
 
 ```sh
-git clone --branch v2.0.0 https://github.com/cndoin/CortexDB.git
+git clone --branch v2.1.0 https://github.com/cndoin/CortexDB.git
 cd CortexDB
 npm ci --ignore-scripts
 npm run build:cli
@@ -71,6 +71,10 @@ Replace `codex` with your actual target. Supported project-only profiles and cus
 node dist/cli.js ui --db ./data/memory.db --port 3333
 ```
 
-Open the loopback address printed by the command to inspect retrieval, context, timeline and commit history. In the **Retrieval** tab, pick two modes and run a query to compare their top results, overlap and executed paths at the same reference time.
+The command prints a local Studio URL. Click **Inspector** in its sidebar or open `http://127.0.0.1:3333/` for the library selected above. You can also launch the installed CLI with `cortexdb ui --db ./data/memory.db --port 3333`. In the **Retrieval** tab, pick two modes and run a query to compare their top results, overlap and executed paths at the same reference time.
+
+The graph opens on a connected memory when available. Select a numbered card to follow its link or choose **Browse memory relationships** to look up a specific ID. With a fresh ZIP demo, try the four links around the project-switching decision. [All Inspector controls](inspector-ux-principles.md)
+
+![Inspect connections and search memories](images/inspector/graph-en.png)
 
 For a database protected by a key file or environment key, pass the same encryption configuration to the Inspector. Use `ui --encrypt` to select the default key file recorded for that database.

@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## [2.1.0] - 2026-12-30
+
+### CortexDB Studio and Inspector 2.1.0
+
+**[Download Studio / 下载 Studio](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip)** · [Quick start](https://github.com/cndoin/CortexDB/blob/v2.1.0/docs/quick-start.md) · [中文教程](https://github.com/cndoin/CortexDB/blob/v2.1.0/docs/studio.zh-CN.md) · [All views / 检查器实拍](https://github.com/cndoin/CortexDB/blob/v2.1.0/docs/inspector-ux-principles.md) · [Release checks / 验收](https://github.com/cndoin/CortexDB/blob/v2.1.0/docs/experiments/release-2.1.0.zh-CN.md)
+
+![CortexDB 2.1.0 graph with four direct connections](https://raw.githubusercontent.com/cndoin/CortexDB/v2.1.0/docs/images/inspector/graph-en.png)
+
+- **Inspector** now shares Studio's appearance, typography, navigation and language preferences throughout the workspace and all seven management panels. Studio supports eight languages. The Inspector supports English and Simplified Chinese.
+- **Graph** opens on a connected record when one is available. Follow numbered cards, arrows and their keyboard-accessible list, then move back or forward. The demo includes four real links around a synthetic project decision.
+- **History** supports memory and commit filters, including timestamps copied from the screen.
+- **Management** separates read-only access from failed checks, avoids writing samples to a read-only library and preserves in-progress policy edits. Candidate review and imports include additional confirmation checks.
+- Both README files and the guides use fresh release captures, with image dimensions, versions and checksums verified during CI.
+
+### 安装与升级
+
+安装 Node.js 22 或更新版本和 npm。将 ZIP 解压到可写的新目录，打开 **Try Demo** 体验独立中文样例，或用 **Open Studio** 访问自己的库。Linux 可在 `runtime` 目录运行 `npm run demo` 或 `npm run studio`。首次启动会安装锁定的依赖并在本机编译界面。
+
+从 Studio 侧栏进入**高级检查器**。试着沿着图谱追踪一次项目决定，再回到时间线按关键词查找原文。管理页可以预览不同 Agent 的共享范围，确认前先核对组名和权限。换机请使用 [Studio 迁移](https://github.com/cndoin/CortexDB/blob/v2.1.0/docs/device-migration.md)。
+
+Keep the previous install until client registrations pointing to absolute paths have been checked. Back up databases and keys before upgrading. Install the CLI from the release tarball if preferred.
+
+```sh
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
+cortexdb --version
+cortexdb studio --manage-agents
+```
+
 ## [2.0.0] - 2026-12-30
 
 ### CortexDB Studio 2.0.0

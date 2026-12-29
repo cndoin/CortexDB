@@ -1,0 +1,153 @@
+/* These controls adapt to the remaining workspace beside the Inspector rail. */
+.inspector .ix-management > section {
+  container: ix-panel / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inspector .ix-management :is(fieldset, form, select, details, summary, label, dl, dd, li) { min-width: 0; }
+.inspector .ix-management > :is([data-testid="portability-panel"],[data-testid="policy-panel"]) {
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  align-items: start;
+}
+.inspector .ix-management :is([data-testid="portability-panel"],[data-testid="policy-panel"]) > * { min-width: 0; }
+.inspector main .ix-management > section.border,
+.inspector main .ix-management > section > :is(form,div).bg-panel {
+  border-radius: var(--ix-round, 18px);
+  border-color: var(--border);
+  box-shadow: var(--ix-shadow);
+  padding: var(--ix-card, 18px);
+}
+.inspector main .ix-management > section:not(.mg-workspace) h2 {
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -.02em;
+}
+.inspector .ix-management :is(.ix-empty,.ix-success,[data-testid="import-preview"],[data-testid="import-result"]) {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--ix-soft);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.inspector .ix-management :is(.ix-success,[data-testid="import-result"]) {
+  color: var(--text);
+  background: var(--ix-tint);
+  border-inline-start: 3px solid var(--accent);
+}
+.ix-management .ix-access {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--ix-soft);
+}
+.inspector .ix-management button.ix-action {
+  color: #fff;
+  background: var(--ix-fill, #5351cd);
+  border-color: transparent;
+  font-weight: 600;
+}
+.inspector .ix-management button.ix-action:enabled:hover { color: #fff; filter: brightness(1.06); }
+.inspector .ix-management button.ix-danger { color: var(--danger); border-color: color-mix(in srgb,var(--danger) 40%,var(--line)); }
+.inspector .ix-management button.ix-danger:enabled:hover { background: color-mix(in srgb,var(--danger) 7%,var(--panel)); }
+
+.ix-management .ix-export-formats { display: grid; gap: 8px; }
+.ix-management .ix-export-formats a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--ix-soft);
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 550;
+}
+.ix-management .ix-export-formats a:hover { border-color: var(--accent); background: var(--ix-tint); }
+.ix-management .ix-export-formats svg { color: var(--accent); flex: none; }
+.ix-management .ix-export-formats svg:last-child { margin-inline-start: auto; }
+.ix-management .ix-studio-link { display: inline-block; color: var(--accent); font-size: 13px; }
+.ix-management .ix-studio-link svg { display: inline; }
+.ix-management .ix-studio-link:hover { text-decoration: underline; }
+.ix-management .ix-file-meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ix-management [data-testid="portability-panel"] input[type="file"] {
+  width: 100%; min-width: 0; padding: 12px; background: var(--ix-soft);
+  border: 1px dashed var(--line); cursor: pointer; text-overflow: ellipsis;
+}
+.ix-management [data-testid="portability-panel"] ::file-selector-button { cursor: pointer; border-radius: 8px; }
+.ix-management [data-testid="policy-panel"] fieldset > details { background: var(--ix-soft); padding: 10px 12px; border-radius: 11px; }
+.ix-management [data-testid="policy-panel"] fieldset > details label + label { margin-top: 8px; }
+.ix-management [data-testid="policy-row"] dl > div { font-size: 12px; }
+.ix-management [data-testid="policy-row"] dt { font-weight: 600; }
+.ix-management [data-testid="candidate-review-panel"] > ul > li { padding: 14px 16px; border-radius: 14px; }
+.ix-management [data-testid="candidate-review-panel"] li[data-selected="true"] { border-color: var(--accent); }
+.ix-management .ix-review-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ix-management .ix-review-actions p { flex-basis: 100%; }
+.ix-management .ix-review-actions input { flex: 1 1 240px; width: 100%; }
+
+.ix-management .ix-model-details { border-radius: 12px; background: var(--ix-soft); }
+.ix-management .ix-model-details[data-active="true"] { background: var(--ix-tint); }
+.ix-management .ix-model-cache dd { padding-top: 5px; color: var(--text); font-variant-numeric: tabular-nums; }
+.ix-management .ix-token-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.ix-management .ix-token-metrics > div,.ix-management .ix-db-stats > section { background: var(--ix-soft); border-radius: 13px; }
+.ix-management .ix-token-metrics > div { display:flex; flex-direction:column; justify-content:space-between; gap: 6px; }
+.ix-management .ix-token-metrics > div:nth-child(3) { background: var(--ix-tint); }
+.ix-management .ix-token-metrics dd { letter-spacing: -.02em; }
+.ix-management .ix-token-blocks { display: grid; gap: 10px; }
+.ix-management .ix-token-blocks > div { display: grid; grid-template-columns: minmax(100px, 22%) 1fr; gap: 14px; }
+.ix-management .ix-token-blocks dd {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(7ch, auto); align-items: center;
+  text-align: end; gap: 12px; font-variant-numeric: tabular-nums; font-weight: 600;
+}
+.ix-management .ix-token-blocks span,.ix-management .ix-token-blocks i { display: block; height: 7px; border-radius: 7px; }
+.ix-management .ix-token-blocks span { background: var(--ix-soft); }
+.ix-management .ix-token-blocks i,.ix-management .ix-memory-chart > div { background: var(--accent); }
+.ix-management .ix-memory-chart { gap: 3px; overflow: hidden; border-radius: 12px; background: var(--ix-soft); align-items: end; }
+.ix-management .ix-memory-chart > div { max-width: 28px; border-radius: 5px 5px 2px 2px; }
+.ix-management .ix-db-stats { grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); }
+.ix-management [data-testid="project-activity"] li { padding: 10px; font-size: 12px; border-radius: 10px; }
+
+.inspector .ix-management .mg-workspace {
+  container: memory / inline-size;
+  --mg-edge: var(--ix-seam, var(--line));
+  --mg-tint: var(--ix-tint);
+}
+.inspector main .ix-management .mg-tools .mg-search input[type="search"] { padding-inline-start: 34px; }
+.ix-management #memory-group-agent-list select { padding-inline: 7px; font-size: 13px; color: inherit; }
+.ix-management #memory-group-agent-list td[data-role="none"] select { color: var(--muted); }
+.ix-management #memory-group-agent-list td:not([data-role="none"]) select {
+  border-color: color-mix(in srgb,currentColor 45%,var(--panel));
+  background-color: color-mix(in srgb,currentColor 7%,var(--panel));
+}
+.ix-management .ix-private-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.ix-management .ix-private-filter input { flex: 1 1 175px; }
+.ix-management .mg-private { grid-template-columns: repeat(auto-fit, minmax(min(172px,100%), 1fr)); }
+.ix-management .mg-private label { border-radius: 11px; }
+.ix-management .mg-private label:has(:checked) { border-color: color-mix(in srgb,var(--accent) 50%,var(--line)); }
+.ix-management .mg-private label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ix-management .mg-workspace .mg-card { border-radius: 16px; box-shadow: var(--ix-shadow); }
+.ix-management .mg-workspace .mg-table { table-layout: fixed; min-width: 0; }
+.ix-management .mg-workspace .mg-table-container { border-radius: 12px; }
+.ix-management .mg-workspace :is(.mg-manager,.mg-stack,.mg-card,.mg-row,.mg-manager form) { min-width: 0; overflow-wrap: anywhere; }
+.ix-management .mg-workspace :is(.mg-private label,.mg-modes label,.mg-table select) { transition: background-color .15s, border-color .15s; }
+@container memory (max-width: 420px) {
+  .ix-management .mg-workspace .mg-pair { grid-template-columns: minmax(0,1fr); justify-items: center; }
+  .ix-management .mg-pair select { width: 100%; }
+  .ix-management .mg-pair svg { transform: rotate(90deg); }
+  .ix-management .mg-example .mg-table :is(th,td) { padding: 5px 3px; }
+  .inspector main .ix-management .mg-example .mg-table td[data-role] select { padding-inline: 3px; font-size: 12px; }
+}
+
+@container ix-panel (max-width: 760px) {
+  .ix-management .ix-token-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ix-management .ix-token-metrics > div:last-child { grid-column: 1 / -1; }
+  .ix-management .ix-memory-chart { gap: 1px; }
+}
+@container ix-panel (max-width: 430px) {
+  .ix-management .ix-token-blocks > div { grid-template-columns: 1fr; gap: 3px; }
+  .ix-management .ix-review-actions :is(input,button) { width: 100%; justify-content: center; }
+  .ix-management #reset-token-confirmation button { width: 100%; }
+}

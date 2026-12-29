@@ -1,6 +1,7 @@
 // Run against a disposable demo server only. Never capture user libraries or session codes.
 import assert from "node:assert/strict";
 import {seedSample} from "./studio-sample.mjs";
+import {writeGallery} from "./gallery-manifest.mjs";
 import {chromium} from "playwright";
 const port=Number(process.argv[2]||3334);
 assert(Number.isInteger(port)&&port>0&&port<65536);
@@ -34,4 +35,5 @@ await p.getByRole("button",{name:"接入 Agent",exact:true}).click();await shot(
 await p.getByRole("button",{name:/全部对话/}).click();await p.locator(".st-message").first().waitFor();
 await p.setViewportSize({width:390,height:844});await shot("list");await p.locator(".st-thread").first().click();
 await p.setViewportSize({width:390,height:960});await shot("mobile");
+writeGallery("docs/images/studio");
 }finally{await browser.close();}

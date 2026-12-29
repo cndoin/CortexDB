@@ -1,18 +1,18 @@
 # CortexDB
 
-[![Release](https://img.shields.io/badge/release-v2.0.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/badge/release-v2.1.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.1.0)
 [![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-5856d6)](LICENSE)
 
 **Local memory for your AI agents.** Keep each agent’s private notes separate, share selected work across projects, and take your conversations with you when you change computers.
 
-**[Download Studio 2.0.0](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip)** · [简体中文](README.zh-CN.md) · [First run](docs/quick-start.md) · [Move to another device](docs/device-migration.md) · [Release files and checksums](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
+**[Download Studio 2.1.0](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip)** · [简体中文](README.zh-CN.md) · [First run](docs/quick-start.md) · [Move to another device](docs/device-migration.md) · [Release files and checksums](https://github.com/cndoin/CortexDB/releases/tag/v2.1.0)
 
 ![Studio with overlapping project spaces and member access controls](docs/images/studio/studio-en.png)
 
 ## Start with a sample
 
-1. Install **Node.js 22+ and npm**. Extract the [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip) to a permanent, writable folder. First launch installs pinned dependencies and builds the interface locally. It needs a network connection unless the packages are cached.
+1. Install **Node.js 22+ and npm**. Extract the [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip) to a permanent, writable folder. First launch installs pinned dependencies and builds the interface locally. It needs a network connection unless the packages are cached.
 2. Open **Try Demo.cmd** on Windows or **Try Demo.command** on macOS. On Linux, run `npm run demo` in `runtime`. Demo data is isolated. When ready, open **Open Studio.cmd**, **Open Studio.command** or run `npm run studio`.
 3. Keep the terminal open. Follow the printed local link if a tab does not open. Use **Connect locally** with the session code to manage other libraries and client profiles. Preview changes before you apply them, then restart affected clients. Press **Ctrl+C** to stop.
 
@@ -39,7 +39,7 @@ In **Memory network**, create a space, select two or more agents and set each ro
 ## Install the CLI or SDK
 
 ```sh
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
 cortexdb --version
 cortexdb studio --manage-agents
 ```
@@ -47,7 +47,7 @@ cortexdb studio --manage-agents
 For single-library use run `cortexdb studio`. To inspect a Codex registration, start with `cortexdb install --target codex --isolated --dry-run`. Review the paths, remove `--dry-run` to apply, then run `cortexdb doctor --target codex --isolated`. Use `cortexdb init-rules` for project guidance. The ZIP also exposes the CLI in `runtime` via `npm run --silent cli -- --version` after first launch.
 
 ```sh
-npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
+npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
 ```
 
 ### Private stores and project groups
@@ -59,7 +59,7 @@ npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/downloa
 | Design | `~/.cortexdb/shared/design/memory.db` |
 | Default library without a target | `~/.cortexdb/memory.db` |
 
-Private defaults are per client type under your OS account. For separate accounts of the same client, select different explicit database paths. Use `--isolated` to ignore inherited database overrides. The ZIP uses absolute paths for registration, so keep its directory in place. Local management requires the session code. [Group management](docs/agent-group-management.zh-CN.md) · [Client evidence](docs/agent-compatibility-checklist.md) · [Validation](docs/experiments/release-2.0.0.zh-CN.md)
+Private defaults are per client type under your OS account. For separate accounts of the same client, select different explicit database paths. Use `--isolated` to ignore inherited database overrides. The ZIP uses absolute paths for registration, so keep its directory in place. Local management requires the session code. [Group management](docs/agent-group-management.zh-CN.md) · [Client evidence](docs/agent-compatibility-checklist.md) · [Validation](docs/experiments/release-2.1.0.zh-CN.md)
 
 ### Configuration compatibility
 
@@ -100,26 +100,19 @@ These examples describe normal/private registration, with exact scope and detect
 
 ## Inspector and platform limits
 
-Use `cortexdb ui --port 4000` to select an alternate port. First startup builds the Inspector locally; later runs reuse the build. Historical screenshots below are actual synthetic-ledger captures from older development revisions, archived for reference.
+Choose **Inspector** in the Studio sidebar. With the CLI, `cortexdb ui --port 4000` opens Studio at `/studio` and serves the Inspector at `/` on the same local port. The two views share your theme and English or Chinese preference. First launch builds the interface locally.
 
-| Overview / graph | Context / history | Management |
-|---|---|---|
-| Activity heatmap, retrieval relations and redirects | Token counts, omissions, historical corrections and commits | Imports/exports, policies, candidate review, models, token usage, database status, Agent group management |
+![Inspector showing the current billing timeout, its superseded value and three related memories](docs/images/inspector/graph-en.png)
 
-![Actual memory relationship inspector](docs/images/inspector-2026-12-29/graph-light.png)
+Follow a numbered card or use the connection list. In this example the old timeout points to the new one. Dashed outlines mark invalidated or archived records. Use the arrows above the map to retrace your steps. **Browse memory relationships** opens the inventory and exact ID lookup. **Search memories** jumps to retrieval and ranking.
 
-*Current graph view, showing a synthetic billing correction and connected prior facts. The invalidated predecessor remains inspectable; no model call was needed.*
+| To investigate | Open |
+| --- | --- |
+| A changed answer | [Timeline](docs/images/inspector/timeline-zh.png) for validity or [Commits](docs/images/inspector/commits-zh.png) for a rollback preview |
+| Missing context | [Context](docs/images/inspector/context-zh.png) for the budget and omissions or [Retrieval](docs/images/inspector/comparison-zh.png) to compare modes |
+| A library or client | [Management](docs/images/inspector/sharing-zh.png) for access, import, export, policies, review, models, usage and storage |
 
-<details><summary>Older validated Inspector captures (illustrative)</summary>
-
-![Graph retrieval](screenshots/inspector-graph.png)
-![Context compiler](screenshots/inspector-context.png)
-![Archived benchmark panel](screenshots/inspector-benchmark.png)
-![Guardrail verification](screenshots/verifier.png)
-
-[Capture provenance](screenshots/README.md) · [Historical deep/light/mobile gallery](docs/inspector-ux-principles.md).
-
-</details>
+[All Inspector views and controls](docs/inspector-ux-principles.md) · [Dark theme](docs/images/inspector/graph-dark.png) · [Mobile layout](docs/images/inspector/graph-mobile.png). These screenshots use synthetic records in the 2.1.0 production build. The ZIP demo uses a separate example in Chinese.
 
 **Intel macOS (x64):** bundled ONNX Runtime does not support local neural embeddings; USearch HNSW uses exact scoped retrieval fallback there. The model panel distinguishes unsupported runtime from missing files and disables enabling neural retrieval. Lexical/graph retrieval, local token counting and named memory groups do not require ONNX. This is not a blanket platform or performance guarantee; consult actual CI and [platform scope](docs/agent-compatibility-checklist.md).
 
@@ -127,7 +120,7 @@ Token count is estimated by default; configure a matching local generation token
 
 ## Interfaces and evidence
 
-For the 2.0.0 checks, see the [validation record](docs/experiments/release-2.0.0.zh-CN.md) and [Actions runs](https://github.com/cndoin/CortexDB/actions). [Earlier group workload](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175783505) and [client probes](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175785958) refer to their original revisions.
+For the 2.1.0 checks, see the [validation record](docs/experiments/release-2.1.0.zh-CN.md) and [Actions runs](https://github.com/cndoin/CortexDB/actions). [Earlier group workload](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175783505) and [client probes](https://github.com/cndoin/CortexDB/pull/4#issuecomment-8175785958) refer to their original revisions.
 
 - MCP advertises eight canonical tools (legacy aliases remain compatible); each named group has a separate core namespace.
 - REST and SDK use the same core handlers: health plus eight tool routes. For authenticated HTTP and tenant/project roles use [project isolation](docs/project-isolation.md), not the named local group feature. SQLite is not a distributed database.

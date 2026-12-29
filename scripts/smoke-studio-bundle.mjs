@@ -127,6 +127,10 @@ try{
   let count=0;
   for(const group of ["","atelier","product","research"])count+=(await post(demo,{action:"list",group})).threads.length;
   assert.equal(count,8);
+  const tutorial=await (await fetch("http://127.0.0.1:"+demo.port+"/api/memories")).json();
+  assert.equal(tutorial.edges.length,4,"Missing sample graph");
+  const ids=new Set(tutorial.nodes.map(node=>node.id));
+  assert(tutorial.edges.every(edge=>ids.has(edge.from)&&ids.has(edge.to)),"Invalid sample endpoints");
   assert.equal((await post(main,{action:"list",group:""})).threads.length,0);
   const id=randomUUID();
   await post(main,{action:"start",group:"",id,request:randomUUID(),title:"Portable fixture",

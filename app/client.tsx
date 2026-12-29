@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import manifest from "../package.json";
 import {
+  ArrowLeftRight, Database, Bot, Vote, ChartPie, Share2, BookCheck, Moon, Sun, Globe2, ArrowUpRight, PanelsTopLeft, PanelLeftClose, PanelLeftOpen, History, Waypoints, ScanSearch,
   Network,
   Search,
   GitCommitVertical,
@@ -34,6 +35,7 @@ import ModelPanel from "./model-panel";
 import DatabaseStatusPanel from "./database-status-panel";
 import TokenUsagePanel from "./token-usage-panel";
 import CandidateReviewPanel from "./candidate-review-panel";
+import { Mark } from "./brand";
 import GraphExplorer from "./graph-explorer";
 import { comparisonBounds, validComparison, validConflictReport, validDirectory, validRules, validVerification, verifyDraftError } from "./lib/inspection-result";
 import OverviewPanel from "./overview-panel";
@@ -375,6 +377,7 @@ export default function Inspector() {
     setScanError(interruptedSave ? "Save outcome unknown. Reload saved aliases before trying again." : "");
   }
   const [tab, setTab] = useState<Tab>("graph");
+  const [rail, setRail] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const mobileNavToggle = useRef<HTMLButtonElement>(null);
   const mainRegion = useRef<HTMLElement>(null);
@@ -384,7 +387,11 @@ export default function Inspector() {
   const [localeReady, setLocaleReady] = useState(false);
   useEffect(() => {
     let stored: string | null = null;
-    try { stored = localStorage.getItem("cortexdb.locale"); } catch { /* storage may be disabled */ }
+    try {
+      const language=localStorage.getItem("cortex.studio.language");
+      stored=language ? (language==="zh-CN"?"zh":"en") : localStorage.getItem("cortexdb.locale");
+      setRail(localStorage.getItem("cortexdb.rail")==="1");
+    } catch { /* storage may be disabled */ }
     setLocale(stored === "en" || stored === "zh" ? stored : localeOf(navigator.language));
     setLocaleReady(true);
   }, []);
@@ -404,7 +411,7 @@ export default function Inspector() {
   useEffect(() => {
     let stored: string | null = null;
     try {
-      stored = localStorage.getItem("cortexdb.theme");
+      stored = localStorage.getItem("cortex.studio.appearance") ?? localStorage.getItem("cortexdb.theme");
     } catch {
       // Storage can be disabled, in which case use the browser preference.
     }
@@ -426,6 +433,8 @@ export default function Inspector() {
 
   const [inventoryState, setInventoryState] = useState<"loading" | "ready" | "error">("loading");
   const inventoryRequest = useRef(0);
+  const [listQuery, setListQuery] = useState("");
+  useEffect(()=>setListQuery(""), [tab]);
   const [nodes, setNodes] = useState<MemoryNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
   const [stats, setStats] = useState({ nodes: 0, live: 0, invalidated: 0, edges: 0, commits: 0 });
@@ -796,6 +805,7 @@ export default function Inspector() {
     void loadCommits();
   };
   const isChinese = locale === "zh";
+  const panelIcons = {portability:ArrowLeftRight,policies:BookCheck,candidates:Vote,models:Bot,tokens:ChartPie,database:Database,"memory-scope":Share2};
   const managementTabs = [
     ["portability", isChinese ? "导入导出" : "Import & export"],
     ["policies", isChinese ? "策略" : "Policies"],
@@ -809,12 +819,12 @@ export default function Inspector() {
   const navigation = [
     { label: isChinese ? "工作台" : "Workspace", items: [
       ["overview", isChinese ? "概览" : "Overview", LayoutDashboard],
-      ["graph", t.tabGraph, Network],
+      ["graph", t.tabGraph, Waypoints],
       ["context", t.tabContext, Package],
-      ["comparison", t.tabComparison, Search],
+      ["comparison", t.tabComparison, ScanSearch],
     ] },
     { label: isChinese ? "记忆历史" : "Memory history", items: [
-      ["timeline", t.tabTimeline, CircleDot],
+      ["timeline", t.tabTimeline, History],
       ["commits", t.tabCommits, GitCommitVertical],
       ["diff", t.tabDiff, GitCompareArrows],
       ["conflicts", t.tabConflicts, AlertTriangle],
@@ -834,7 +844,7 @@ export default function Inspector() {
     commits: ["Review recorded changes and preview rollbacks.", "查看已记录的变更与回滚预览。"],
     diff: ["Compare two moments in memory history.", "对比记忆历史中的两个时间点。"],
     conflicts: ["Find incompatible facts and review suggested resolutions.", "发现不兼容的事实，审阅处理建议。"],
-    verify: ["Check a proposed action against configured rules; a pass is not a safety proof.", "根据配置规则检查拟执行操作；通过并非安全证明。"],
+    verify: ["Check a proposed action against the configured rules.", "根据已配置的规则检查拟执行的操作。"],
     benchmark: ["Review available benchmark measurements and their actual scope.", "查看已有实测基准及其适用范围。"],
     management: ["Manage imports, policies, models and database status.", "管理导入、策略、模型与数据库状态。"],
   };
@@ -884,56 +894,121 @@ export default function Inspector() {
       select: () => { setManagementTab(key); navigate("management"); },
     })),
   ];
-  const liveNodes = nodes.filter((node) => node.current && node.archived_at === null);
-  const deadNodes = nodes.filter((node) => node.archived_at === null && node.invalidated_at !== null);
-  const futureNodes = nodes.filter((node) => node.archived_at === null && node.invalidated_at === null && !node.current && node.future);
-  const expiredNodes = nodes.filter((node) => node.archived_at === null && node.invalidated_at === null && !node.current && !node.future);
-  const archivedNodes = nodes.filter((node) => node.archived_at !== null);
+  useEffect(() => {
+    mainRegion.current?.scrollTo(0,0);
+  }, [tab,managementTab]);
+
+  function changeLanguage(){
+    const next=otherLocale(locale);
+    setLocale(next);
+    try { localStorage.setItem("cortex.studio.language",next==="zh"?"zh-CN":"en"); } catch {}
+  }
+  function changeTheme(){
+    const next=otherMode(mode);
+    setMode(next);
+    try { localStorage.setItem("cortex.studio.appearance",next); } catch {}
+  }
+  const term=listQuery.trim().toLowerCase();
+  const noMatch=isChinese?"没有匹配的记忆。":"No matching memories.";
+  const contains=(...values:string[])=>values.some(v=>v.toLowerCase().includes(term));
+  const visibleNodes=term && tab==="timeline" ? nodes.filter(n=>contains(n.id,n.content,n.topic??"")) : nodes;
+  const visibleIds=term && tab==="timeline" ? new Set(visibleNodes.map(n=>n.id)) : null;
+  const visibleEdges=visibleIds ? edges.filter(e=>visibleIds.has(e.to)||visibleIds.has(e.from)||contains(e.kind)) : edges;
+  const visibleCommits=term && tab==="commits" ? commits.filter(c=>contains(c.message,c.hash,c.created_at,c.created_at.slice(0,19).replace("T"," "))) : commits;
+  const liveNodes = visibleNodes.filter((node) => node.current && node.archived_at === null);
+  const deadNodes = visibleNodes.filter((node) => node.archived_at === null && node.invalidated_at !== null);
+  const futureNodes = visibleNodes.filter((node) => node.archived_at === null && node.invalidated_at === null && !node.current && node.future);
+  const expiredNodes = visibleNodes.filter((node) => node.archived_at === null && node.invalidated_at === null && !node.current && !node.future);
+  const archivedNodes = visibleNodes.filter((node) => node.archived_at !== null);
+
+  function filterBar(label:string,count:number,total:number) {
+    return <div className="ix-filter">
+      <label><Search size={18} aria-hidden="true"/>
+        <input aria-label={label} type="search" maxLength={500} value={listQuery} placeholder={label} onChange={e=>setListQuery(e.target.value)} />
+      </label>
+      <span role="status">{isChinese?`显示 ${count} / ${total} 条`:`Showing ${count} of ${total}`}</span>
+      {listQuery && <button className="border px-3" onClick={e=>{setListQuery("");e.currentTarget.parentElement?.querySelector("input")?.focus()}}>{isChinese?"清除筛选":"Clear filter"}</button>}
+    </div>;
+  }
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden">
+    <div className="inspector" data-rail={rail} data-page={tab} data-night={mode==="dark"}>
       <a href="#workspace-main" className="workspace-skip-link" onClick={event => { event.preventDefault(); mainRegion.current?.focus(); }}>
         {isChinese ? "跳到主要内容" : "Skip to main content"}
       </a>
-      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2.5 sm:gap-3 sm:px-5">
+      <div className="ix-brand">
         <button type="button" data-testid="workspace-brand" onClick={() => navigate("overview")} title={t.appSubtitle}
-          aria-label={isChinese ? "打开工作台概览" : "Open workspace overview"}
-          className="flex min-h-10 shrink-0 items-center gap-2 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-accent/30 bg-accent/15 text-accent shadow-sm"><Network size={18} aria-hidden="true" /></span>
-          <span className="text-sm font-bold tracking-tight text-text">CortexDB</span>
+          aria-label={isChinese ? "打开工作台概览" : "Open workspace overview"}>
+          <Mark/><span>CortexDB</span>
         </button>
-        <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium tracking-wide text-accent">
-          TC-SynPPR · {manifest.version}
-        </span>
-        <a href="/studio" className="studio-entry">{isChinese?"对话与共享":"Conversations"}</a>
-        {/*
-          The toggle shows the language it switches TO, not the current one -- a button labelled with what it already is
-          reads as a status, and users click it expecting nothing to happen. The `lang` attribute is set so a screen
-          reader pronounces the new strings correctly rather than in the previous language's voice.
-        */}
-        <button
-          data-testid="locale-toggle"
-          lang={otherLocale(locale)}
-          disabled={!localeReady}
-          onClick={() => setLocale(otherLocale(locale))}
-          title={t.localeLabel}
-          className="min-h-9 min-w-10 rounded-md border border-line/60 bg-panel/60 px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted hover:border-accent hover:text-text"
-        >
-          {otherLocale(locale) === "zh" ? "中文" : "EN"}
+        <button className="ix-collapse" data-testid="rail-toggle" onClick={()=>{
+          setRail(!rail);
+          try{localStorage.setItem("cortexdb.rail",rail?"0":"1");}catch{}
+        }} title={rail?(isChinese?"展开侧栏":"Expand sidebar"):(isChinese?"收起侧栏":"Collapse sidebar")}
+          aria-expanded={!rail} aria-controls="workspace-nav-groups">
+          {rail?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}
         </button>
-        {/* Labelled with the mode it switches TO, for the same reason as the language toggle above. */}
-        <button
-          data-testid="theme-toggle"
-          disabled={!themeReady}
-          onClick={() => setMode(otherMode(mode))}
-          title={mode === "dark" ? t.themeLight : t.themeDark}
-          aria-label={mode === "dark" ? t.themeLight : t.themeDark}
-          className="min-h-9 min-w-10 rounded-md border border-line/60 bg-panel/60 px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted hover:border-accent hover:text-text"
-        >
-          {mode === "dark" ? t.themeLight : t.themeDark}
+        <a href="/studio" className="studio-entry" aria-label={isChinese?"返回 Studio":"Back to Studio"} title="Studio"><PanelsTopLeft size={17}/><span>{isChinese?"返回 Studio":"Back to Studio"}</span><ArrowUpRight size={15}/></a>
+      </div>
+      <nav aria-label={isChinese ? "工作台导航" : "Workspace navigation"}
+        onKeyDown={event => {
+          if (event.key === "Escape" && mobileNavOpen) {
+            event.preventDefault();
+            closeMobileNavigation();
+          }
+        }}
+        className="workspace-navigation">
+        <button type="button" ref={mobileNavToggle} data-testid="workspace-nav-toggle" aria-expanded={mobileNavOpen} aria-controls="workspace-nav-groups"
+          onClick={() => setMobileNavOpen(open => !open)}
+          className="flex w-full min-h-11 items-center gap-2 px-4 py-2 text-sm font-semibold text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:hidden">
+          <Menu size={18} aria-hidden="true" className="text-accent" />
+          <span>{isChinese ? "导航" : "Navigate"}</span><span className="min-w-0 flex-1 truncate text-right text-muted">{activeLabel}</span>
+          <ChevronDown size={17} className={mobileNavOpen ? "rotate-180" : ""} aria-hidden="true" />
         </button>
+        <div id="workspace-nav-groups" className={`${mobileNavOpen ? "block" : "hidden"} max-h-[45dvh] space-y-3 overflow-y-auto px-3 pb-3 lg:block lg:max-h-none lg:space-y-5 lg:overflow-visible lg:px-3 lg:py-5`}>
+          {navigation.map(group => (
+            <div key={group.label}>
+              <span className="block px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">{group.label}</span>
+              <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-1">
+              {group.items.map(([key, label, Icon]) => <button
+                key={key} title={label} aria-label={label}
+                type="button"
+                data-testid={`tab-${key}`}
+                onClick={() => navigate(key)}
+                aria-pressed={tab === key}
+                aria-current={tab === key ? "page" : undefined}
+                className={`flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${tab === key
+                  ? "bg-accent/15 text-accent ring-1 ring-accent/35 font-semibold"
+                  : "text-muted hover:bg-ink hover:text-text"}`}
+              >
+                <Icon size={18} strokeWidth={1.85} className="shrink-0" aria-hidden="true" />
+                <span className="min-w-0 break-words leading-snug">{label}</span>
+              </button>)}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="ix-version"><span>TC-SynPPR · {manifest.version}</span></div>
+      </nav>
 
-        <QuickNavigation locale={locale} destinations={destinations} />
+
+      <header className="ix-header">
+        <div className="ix-title">
+          <h1 data-testid="workspace-current">{activeLabel}</h1>
+          <p>{pageDescriptions[tab][isChinese?1:0]}</p>
+        </div>
+        <div className="ix-tools">
+          <QuickNavigation locale={locale} destinations={destinations} />
+          <button data-testid="locale-toggle" lang={otherLocale(locale)} disabled={!localeReady} onClick={changeLanguage} title={t.localeLabel}>
+            <Globe2 size={17}/>{otherLocale(locale)==="zh"?"中文":"EN"}
+          </button>
+          <button data-testid="theme-toggle" disabled={!themeReady} onClick={changeTheme}
+            title={mode==="dark"?t.themeLight:t.themeDark} aria-label={mode==="dark"?t.themeLight:t.themeDark}>
+            {mode==="dark"?<Sun size={19}/>:<Moon size={19}/>}<span className="sr-only">{mode==="dark"?t.themeLight:t.themeDark}</span>
+          </button>
+        </div>
+      </header>
+      <div className="ix-body">
         <span data-testid="stats" className="flex basis-full flex-wrap items-center gap-2 text-xs font-mono text-muted sm:ml-auto sm:basis-auto">
           {inventoryState === "ready" ? <>
           <span title={isChinese ? "未失效是记录标记，不保证当前时刻有效。" : "Not invalidated is a record flag, not proof of current validity."}
@@ -961,55 +1036,6 @@ export default function Inspector() {
               </button>
             </span>}
         </span>
-      </header>
-
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      <nav aria-label={isChinese ? "工作台导航" : "Workspace navigation"}
-        onKeyDown={event => {
-          if (event.key === "Escape" && mobileNavOpen) {
-            event.preventDefault();
-            closeMobileNavigation();
-          }
-        }}
-        className="workspace-navigation shrink-0 border-b border-line bg-panel lg:w-52 lg:border-b-0 lg:border-r lg:overflow-y-auto">
-        <button type="button" ref={mobileNavToggle} data-testid="workspace-nav-toggle" aria-expanded={mobileNavOpen} aria-controls="workspace-nav-groups"
-          onClick={() => setMobileNavOpen(open => !open)}
-          className="flex w-full min-h-11 items-center gap-2 px-4 py-2 text-sm font-semibold text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:hidden">
-          <Menu size={18} aria-hidden="true" className="text-accent" />
-          <span>{isChinese ? "导航" : "Navigate"}</span><span className="min-w-0 flex-1 truncate text-right text-muted">{activeLabel}</span>
-          <ChevronDown size={17} className={mobileNavOpen ? "rotate-180" : ""} aria-hidden="true" />
-        </button>
-        <div id="workspace-nav-groups" className={`${mobileNavOpen ? "block" : "hidden"} max-h-[45dvh] space-y-3 overflow-y-auto px-3 pb-3 lg:block lg:max-h-none lg:space-y-5 lg:overflow-visible lg:px-3 lg:py-5`}>
-          {navigation.map(group => (
-            <div key={group.label}>
-              <span className="block px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">{group.label}</span>
-              <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-1">
-              {group.items.map(([key, label, Icon]) => <button
-                key={key}
-                type="button"
-                data-testid={`tab-${key}`}
-                onClick={() => navigate(key)}
-                aria-pressed={tab === key}
-                aria-current={tab === key ? "page" : undefined}
-                className={`flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${tab === key
-                  ? "bg-accent/15 text-accent ring-1 ring-accent/35 font-semibold"
-                  : "text-muted hover:bg-ink hover:text-text"}`}
-              >
-                <Icon size={16} className="shrink-0" aria-hidden="true" />
-                <span className="min-w-0 break-words leading-snug">{label}</span>
-              </button>)}
-              </div>
-            </div>
-          ))}
-        </div>
-      </nav>
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="hidden shrink-0 items-center gap-3 border-b border-line/50 px-5 py-3 lg:flex">
-        <span className="text-xs font-medium text-muted">{activeGroup.label}</span><span aria-hidden="true" className="text-muted">/</span>
-        <span data-testid="workspace-current" className="font-semibold text-text">{activeLabel}</span>
-        <span className="ml-2 min-w-0 flex-1 truncate text-xs text-muted">{pageDescriptions[tab][isChinese ? 1 : 0]}</span>
-      </div>
       {error ? (
         <div role="alert" aria-live="assertive"
           data-testid="error-banner"
@@ -1024,18 +1050,18 @@ export default function Inspector() {
         </div>
       ) : null}
 
-      <main id="workspace-main" ref={mainRegion} tabIndex={-1} className="inspector-workspace-content min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6">
+      <main data-page={tab} id="workspace-main" ref={mainRegion} tabIndex={-1} className="inspector-workspace-content min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6">
         {tab === "overview" && <OverviewPanel locale={locale} inventoryState={inventoryState} commitsState={commitsState} stats={stats} commits={commits}
           onNavigate={navigate} onImport={() => { setManagementTab("portability"); navigate("management"); }}
           onRetryInventory={() => void loadMemories()} onRetryCommits={() => void loadCommits()} />}
         {tab === "comparison" ? <RetrievalComparison locale={locale} /> : null}
-        {tab === "management" && <div className="space-y-4">
+        {tab === "management" && <div className="ix-management space-y-4">
           <nav aria-label={isChinese ? "管理面板" : "Management panels"} className="flex flex-wrap gap-2">
-            {managementTabs.map(([key, label]) => <button key={key} aria-pressed={key === managementTab}
+            {managementTabs.map(([key, label]) => { const Icon=panelIcons[key]; return <button key={key} aria-pressed={key === managementTab}
               data-testid={`management-${key}`} onClick={() => setManagementTab(key)}
               className={`min-h-11 rounded border border-line px-3 py-2 text-sm ${key === managementTab ? "bg-panel text-text font-semibold" : "text-muted"}`}>
-              {label}
-            </button>)}
+              <Icon aria-hidden="true"/>{label}
+            </button>})}
           </nav>
           {managementTab === "memory-scope" && <MemoryScopePanel locale={locale} />}
           {managementTab === "portability" && <PortabilityPanel locale={locale} onImported={refreshManagementData} />}
@@ -1046,10 +1072,10 @@ export default function Inspector() {
           {managementTab === "tokens" && <TokenUsagePanel locale={locale} />}
         </div>}
         {tab === "graph" ? (
-          <div className="mx-auto max-w-6xl">
-            <GraphExplorer locale={locale} mode={mode} />
-            <form className="mb-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void runRetrieve(); }}>
-              <label htmlFor="retrieve-query" className="block text-[14px] font-medium text-text">{isChinese ? "检索记忆" : "Search memories"}</label>
+          <div className="ix-graph-page mx-auto max-w-6xl">
+            <GraphExplorer locale={locale} mode={mode} nodes={nodes} edges={edges} ready={inventoryState==="ready"} />
+            <form id="memory-search" className="ix-search mb-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void runRetrieve(); }}>
+              <label htmlFor="retrieve-query" className="block text-[14px] font-medium text-text"><Search aria-hidden="true"/>{isChinese ? "检索记忆" : "Search memories"}</label>
               <div className="flex flex-wrap gap-2">
                 <input
                   id="retrieve-query"
@@ -1080,7 +1106,7 @@ export default function Inspector() {
             {pendingQuery === "retrieve" ? (
               <p data-testid="retrieve-pending" role="status" className="rounded border border-line bg-panel p-4 text-[14px] text-muted">{isChinese ? "正在检索并计算排名…" : "Retrieving memories and calculating rankings…"}</p>
             ) : !result ? (
-              <div className="mt-10 text-center text-muted">
+              <div className="ix-placeholder">
                 <Network size={30} className="mx-auto mb-2 opacity-30" />
                 <p className="text-[14px]">{retrieveInvalidated ? (isChinese ? "记忆已更新。重新检索以获取当前结果。" : "Memory changed. Retrieve again for current results.") :
                   retrieveFailed ? (isChinese ? "未获得检索结果，请修改问题或重试。" : "No current result. Edit the question or retry.") :
@@ -1264,7 +1290,7 @@ export default function Inspector() {
         {tab === "context" ? (
           <div className="mx-auto max-w-5xl">
             <form className="mb-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void runCompile(); }}>
-              <label htmlFor="compile-question" className="block text-[14px] font-medium text-text">{isChinese ? "编译上下文" : "Compile context"}</label>
+              <label htmlFor="compile-question" className="block text-[14px] font-medium text-text"><Package aria-hidden="true"/>{isChinese ? "编译上下文" : "Compile context"}</label>
               <div className="flex flex-wrap items-end gap-2">
                 <input id="compile-question" data-testid="compile-query" maxLength={MAX_INSPECTOR_QUERY} aria-label={isChinese ? "编译问题" : "Context question"}
                   disabled={pendingQuery !== null} value={query} onChange={(e) => setQuery(e.target.value)}
@@ -1291,7 +1317,7 @@ export default function Inspector() {
             {pendingQuery === "compile" ? (
               <p data-testid="compile-pending" role="status" className="rounded border border-line bg-panel p-4 text-[14px] text-muted">{isChinese ? "正在选择记忆并编译上下文…" : "Selecting memories and compiling context…"}</p>
             ) : !context ? (
-              <div className="mt-10 text-center text-muted">
+              <div className="ix-placeholder">
                 <Package size={30} className="mx-auto mb-2 opacity-30" />
                 <p className="text-[14px]">{compileInvalidated ? (isChinese ? "记忆已更新。重新编译以获取当前输出。" : "Memory changed. Compile again for current output.") :
                   compileFailed ? (isChinese ? "未获得编译结果，请修改问题或重试。" : "No current output. Edit the question or retry.") :
@@ -1425,6 +1451,7 @@ export default function Inspector() {
           </section>
         ) : (
           <div className="mx-auto max-w-5xl">
+            {filterBar(isChinese?"按内容、主题或 ID 查找记忆":"Filter by memory, topic or ID",visibleNodes.length,nodes.length)}
             {corrected && <p role="status" className="mb-3 text-[14px]">{isChinese ? "已保存新版本。" : "Corrected memory saved."}</p>}
             {correction && <form className="mb-3 space-y-3 rounded border border-line bg-panel p-3" data-testid="correction-form"
               onSubmit={(event) => { event.preventDefault(); void applyCorrection(); }}
@@ -1451,7 +1478,7 @@ export default function Inspector() {
                   <CircleDot size={14} /> {isChinese ? "当前有效" : "Current"} ({liveNodes.length})
                 </h3>
                 <ul data-testid="live-list" className="space-y-1">
-                  {liveNodes.length === 0 && <li className="text-[14px] text-muted">{isChinese ? "没有当前记忆。" : "No live memories yet."}</li>}
+                  {liveNodes.length === 0 && <li className="text-[14px] text-muted">{term ? noMatch : isChinese ? "没有当前记忆。" : "No live memories yet."}</li>}
                   {liveNodes.map((node) => (
                     <li
                       key={node.id}
@@ -1501,7 +1528,7 @@ export default function Inspector() {
                     </li>
                   ))}
                   {deadNodes.length === 0 ? (
-                    <li className="text-[14px] text-faint">{isChinese ? "尚无被替代的记忆。" : "Nothing superseded yet."}</li>
+                    <li className="text-[14px] text-faint">{term ? noMatch : isChinese ? "尚无被替代的记忆。" : "Nothing superseded yet."}</li>
                   ) : null}
                 </ul>
               </section>
@@ -1514,7 +1541,7 @@ export default function Inspector() {
               ]).map(group => <section key={group.key} className="min-w-0 rounded border border-line bg-panel p-3">
                 <h3 className="mb-2 text-[14px] font-semibold text-text">{group.title} ({group.nodes.length})</h3>
                 <ul data-testid={`${group.key}-list`} className="space-y-1">
-                  {group.nodes.length === 0 && <li className="text-[14px] text-muted">{group.empty}</li>}
+                  {group.nodes.length === 0 && <li className="text-[14px] text-muted">{term ? noMatch : group.empty}</li>}
                   {group.nodes.map(node => <li key={node.id} data-testid={`${group.key}-${node.id}`} className="rounded bg-ink p-2">
                     <p className="break-words text-[14px] text-text">{node.content}</p>
                     <p className="mt-1 text-[12px] text-muted">{group.useEnd ? (isChinese ? "有效截止：" : "Valid until: ") : (isChinese ? "有效起始：" : "Valid from: ")}
@@ -1529,7 +1556,7 @@ export default function Inspector() {
               <h3 className="mb-1 text-[14px] font-semibold text-text">{isChinese ? "已归档" : "Archived"} ({archivedNodes.length})</h3>
               <p className="mb-2 text-[12px] text-muted">{isChinese ? "归档记录保留用于回顾，不参与当前检索，也不能直接修正。" : "Archived records remain available for review, but are excluded from retrieval and direct correction."}</p>
               <ul data-testid="archived-list" className="space-y-1">
-                {archivedNodes.length === 0 && <li className="text-[14px] text-muted">{isChinese ? "尚无归档记忆。" : "No archived memories."}</li>}
+                {archivedNodes.length === 0 && <li className="text-[14px] text-muted">{term ? noMatch : isChinese ? "尚无归档记忆。" : "No archived memories."}</li>}
                 {archivedNodes.map(node => <li key={node.id} data-testid={`archived-${node.id}`} className="rounded bg-ink p-2">
                   <p className="break-words text-[14px] text-text">{node.content}</p>
                   <p className="mt-1 text-[12px] text-muted">{isChinese ? "归档于：" : "Archived at: "}<time dateTime={node.archived_at ?? undefined}>{node.archived_at?.slice(0, 19).replace("T", " ")}</time></p>
@@ -1539,11 +1566,11 @@ export default function Inspector() {
 
             <section className="mt-3 rounded border border-line bg-panel p-3">
               <h3 className="mb-2 text-[14px] font-semibold text-text">
-                {isChinese ? "因果关系" : "Causal edges"} ({edges.length})
+                {isChinese ? "因果关系" : "Causal edges"} ({visibleEdges.length})
               </h3>
               <ul data-testid="edge-list" className="grid grid-cols-1 gap-1 md:grid-cols-2">
-                {edges.length === 0 && <li className="text-[14px] text-muted">{isChinese ? "尚无因果关系。" : "No causal relationships yet."}</li>}
-                {edges.map((edge) => (
+                {visibleEdges.length === 0 && <li className="text-[14px] text-muted">{term ? (isChinese?"没有匹配的关系。":"No matching relationships.") : isChinese ? "尚无因果关系。" : "No causal relationships yet."}</li>}
+                {visibleEdges.map((edge) => (
                   <li key={edge.id} className="flex flex-wrap items-center gap-1 break-all text-[12px]">
                     <span className="font-mono text-muted">{edge.from}</span>
                     <span className="font-medium text-text">
@@ -1569,6 +1596,7 @@ export default function Inspector() {
           </section>
         ) : (
           <div className="mx-auto max-w-4xl">
+            {filterBar(isChinese?"按提交说明、哈希或日期查找":"Filter by message, hash or date",visibleCommits.length,commits.length)}
             {rollbackMessage ? (
               <div
                 data-testid="rollback-message"
@@ -1600,7 +1628,8 @@ export default function Inspector() {
             </section>}
             <ul data-testid="commit-list" className="space-y-1">
               {commits.length === 0 && <li className="text-[12px] text-muted">{isChinese ? "尚无提交。" : "No commits yet."}</li>}
-              {commits.map((commit) => (
+              {term && commits.length>0 && visibleCommits.length===0 && <li className="text-muted">{isChinese?"没有匹配的提交。":"No matching commits."}</li>}
+              {visibleCommits.map((commit) => (
                 <li
                   key={commit.id}
                   data-testid={`commit-${commit.id}`}
@@ -2101,7 +2130,6 @@ export default function Inspector() {
           </div>
         ) : null}
       </main>
-      </div>
       </div>
     </div>
   );

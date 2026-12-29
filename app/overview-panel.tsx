@@ -52,7 +52,7 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
                 {inventoryState === "error" && <button type="button" className="min-h-10 rounded border border-line px-2 py-1 text-accent" onClick={onRetryInventory}>{zh ? "重试" : "Retry"}</button>}
               </div>
             </div>
-            <h1 className="mt-1 text-xl font-semibold tracking-tight text-text sm:text-2xl">{zh ? "记忆工作台" : "Memory workspace"}</h1>
+            <h2 className="mt-1 text-xl font-semibold tracking-tight text-text sm:text-2xl">{zh ? "记忆工作台" : "Memory workspace"}</h2>
             <p className="mt-1 max-w-2xl text-sm leading-snug text-muted">
               {zh ? "查询记忆、查看关联、追踪历史版本。" : "Retrieve memories, explore relationships and trace stored versions."}
             </p>
@@ -78,7 +78,6 @@ export default function OverviewPanel({ locale, inventoryState, commitsState, st
             <button key={key} type="button" onClick={() => onNavigate(destination)} className="dashboard-tile group min-h-[86px] min-w-0 border border-line px-3 py-2 text-left transition-colors hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
               <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted"><Icon size={15} className="shrink-0 text-accent" aria-hidden="true" /><span className="min-w-0 flex-1">{label}</span><ArrowRight size={13} className="shrink-0 group-hover:text-accent" aria-hidden="true" /></div>
               <div data-testid={`overview-count-${key}`} className="dashboard-metric my-1 font-semibold tabular-nums" style={{color: ready ? ({live:"var(--metric-green)", invalidated:"var(--metric-red)", edges:"var(--metric-blue)", commits:"var(--metric-amber)"} as const)[key] : "var(--muted)"}}>{ready ? value.toLocaleString(locale === "zh" ? "zh-CN" : "en-US") : "—"}</div>
-              <div className="text-xs text-muted">{zh ? "查看详情" : "View details"}</div>
             </button>
           ))}
         </div>

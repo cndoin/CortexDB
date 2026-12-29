@@ -9,6 +9,7 @@ import "./memory-groups.css";
 import MemoryGroupOverview from "./memory-group-overview";
 import MemoryGroupExample from "./memory-group-example";
 import { isValidAgentGroupName } from "../src/cli/memory-group-name.js";
+import { findAgent } from "./studio/spaces";
 import {
   agentLabel, createMemoryCommands, createMemoryBatchPlan, initialDraft, MAX_GROUPS, MAX_BATCH_OPERATIONS, MEMORY_DRAFT_KEY, memoryManual, memoryPrivateManual, memoryTargets,
   parseMemoryDraft, parseMemoryStatus, reconcilePlan, withChoice, type AgentId, type MemberChoice, type MemoryDraft, type MemoryGroupStatus,
@@ -50,6 +51,7 @@ export default function MemoryScopePanel({locale}:{locale:Locale}) {
   const [persistError,setPersistError]=useState(false);
   const [restoreError,setRestoreError]=useState(false);
   const [name,setName]=useState("");
+  const [privateFilter,setPrivateFilter]=useState("");
   const [active,setActive]=useState("");
   const [undo,setUndo]=useState<MemoryDraft[]>([]);
   const [connected,setConnected]=useState(false);
@@ -68,10 +70,11 @@ export default function MemoryScopePanel({locale}:{locale:Locale}) {
   },[]);
   useEffect(()=>{
     if(!loaded||restoreError)return;
-    try{localStorage.setItem(MEMORY_DRAFT_KEY,JSON.stringify(draft));}catch{setPersistError(true);}
+    try{localStorage.setItem(MEMORY_DRAFT_KEY,JSON.stringify(draft));setPersistError(false);}catch{setPersistError(true);}
   },[draft,loaded,restoreError]);
 
   const unsafeGroups=new Set(status?.groups.filter(group=>group.local_store==="unsafe").map(group=>group.name)??[]);
+  const privateTargets=memoryTargets.filter(target=>findAgent(target,privateFilter));
   const {preview,apply,inspect,probe,manualLeave,manualJoin}=createMemoryCommands(draft,mode,unsafeGroups,status);
   const batchPlan=createMemoryBatchPlan(draft);
   const batchReady=batchPlan.operations.length>0&&batchPlan.operations.length<=MAX_BATCH_OPERATIONS;
@@ -139,13 +142,23 @@ export default function MemoryScopePanel({locale}:{locale:Locale}) {
       </div>}
     <div className="mg-layout"><div className="mg-stack">
       {mode==="private"&&<div className="mg-card">
+        <div className="ix-private-filter">
+          <input type="search" value={privateFilter} onChange={event=>setPrivateFilter(event.target.value)}
+            aria-label={zh?"筛选独立库 Agent":"Filter private Agents"} placeholder={zh?"搜索 Agent 名称或别名":"Search names or aliases"}/>
+          <span className="mg-source" role="status">{zh?`已选 ${draft.private.length} 个`:`${draft.private.length} selected`}</span>
+          <button type="button" className={buttonClass} onClick={undoChange} disabled={!undo.length}>{zh?"撤销":"Undo"}</button>
+        </div>
         <fieldset className="mg-private min-w-0 grid gap-2 sm:grid-cols-3">
           <legend className="mb-2 font-semibold">{zh?"配置哪些 Agent 的独立记忆":"Choose Agents to configure private memory"}</legend>
-          {memoryTargets.map(([id,label])=><label key={id} className="flex min-h-11 items-center gap-2 rounded border border-line p-2">
+          {privateTargets.map(([id,label])=><label key={id} className="flex min-h-11 items-center gap-2 rounded border border-line p-2">
             <input type="checkbox" aria-label={label} checked={draft.private.includes(id)} onChange={()=>revise(old=>({...old,private:old.private.includes(id)?old.private.filter(agent=>agent!==id):[...old.private,id]}))}/>
             <span>{label}{memoryPrivateManual.has(id)&&<small className="ml-1 text-muted">({zh?"手动":"manual"})</small>}</span>
           </label>)}
         </fieldset>
+        {!privateTargets.length&&<div className="ix-empty">{zh?"没有匹配的 Agent。":"No matching Agents."}{" "}
+          <button type="button" className={buttonClass} onClick={()=>setPrivateFilter("")}>{zh?"清除筛选":"Clear filter"}</button>
+        </div>}
+        {persistError&&<p role="alert" className="mg-note">{zh?"本地存储不可用，选择仅保留在本页。":"Local storage unavailable. Choices stay on this page only."}</p>}
         <p className="mt-3 text-sm text-muted">{zh?"这里配置私有服务器，不会自动退出任何共享组，也不会改变未勾选的 Agent。旧安装不会自动修改；请选择共享组中的明确退出操作。":"Configuring the private server does not leave existing groups or change unchecked Agents. Old installations are not automatically modified; use an explicit Leave action in a group."}</p>
       </div>}
 
@@ -172,7 +185,14 @@ export default function MemoryScopePanel({locale}:{locale:Locale}) {
       </div>}
       <form className="mg-add" onSubmit={event=>{event.preventDefault();if(canAdd)addGroup(name);}}>
         <label className="min-w-0 flex-1 text-sm">{zh?"共享组名称":"Shared group name"}
-          <input data-testid="memory-group-name" value={name} onChange={event=>setName(event.target.value)} maxLength={17} placeholder="film-project" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="mt-1 block w-full rounded border border-line bg-panel p-2" aria-invalid={name.length>0&&(!nameValid||duplicate)}/>
+          <input data-testid="memory-group-name" value={name} onChange={event=>setName(event.target.value)} maxLength={17}
+            onPaste={event=>{
+              const field=event.currentTarget;
+              const next=name.slice(0,field.selectionStart??0)+event.clipboardData.getData("text").trim()+name.slice(field.selectionEnd??name.length);
+              // Native maxlength truncation could point at a different, existing library.
+              if(next.length>17){event.preventDefault();setName(next.slice(0,128));}
+            }}
+            placeholder="film-project" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="mt-1 block w-full rounded border border-line bg-panel p-2" aria-invalid={name.length>0&&(!nameValid||duplicate)}/>
         </label>
         <button type="submit" className={buttonClass+" mg-primary"} disabled={!canAdd}><Plus size={16} aria-hidden="true"/>{zh?"添加组草稿":"Add group draft"}</button>
       </form>

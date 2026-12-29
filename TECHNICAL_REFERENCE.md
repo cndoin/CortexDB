@@ -1,121 +1,121 @@
-# CortexDB — historical technical reference
+# CortexDB 2.1.0 technical reference
 
-> **Archive:** this document preserves the detailed engineering narrative from the development candidate tree `0fd4af06e334888250aab4a05400bca035a369cf`, including historical experiments and negative findings. It is not current release/setup guidance; use [the product README](README.md) for current version-specific commands, scope and validation. Unless explicitly said otherwise, benchmark/latency/scale numbers below are archived experiments, not results freshly measured on the candidate or universal guarantees.
+> Installation, client registration and interface instructions cover 2.1.0. The engineering notes retain experiments and negative findings from development tree `0fd4af06e334888250aab4a05400bca035a369cf`. Benchmark, latency and scale figures belong to the cited runs. See [validation status](DEVELOPMENT_STATUS.md) for the scope of later checks.
 
 [![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.0.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/badge/release-v2.1.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.1.0)
 [![Node 22+](https://img.shields.io/badge/node-22%2B-3c873a)](https://nodejs.org)
-[![MCP](https://img.shields.io/badge/MCP-8%20tools-6e56cf)](https://modelcontextprotocol.io)
+[![MCP](https://img.shields.io/badge/MCP-8%20core%20tools-6e56cf)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> **2.0.0** · [Setup](README.md) · [Moving devices](docs/device-migration.md) · [Release checks](docs/experiments/release-2.0.0.zh-CN.md). The experiments below are historical.
+[Setup](README.md) · [中文技术参考](TECHNICAL_REFERENCE.zh-CN.md) · [Moving devices](docs/device-migration.md) · [Client compatibility](docs/agent-compatibility-checklist.md)
 
 **A deterministic AI memory engine, powered by TC-SynPPR (Temporal-Causal Synaptic Personalized PageRank).**
 
-An agent's memory is not a document store. Facts get *corrected*, vocabularies *migrate*, and chains of causation carry meaning that no single sentence contains. CortexDB is built around three claims about that problem, plus a benchmark that tries honestly to falsify them.
+Facts get corrected, terminology changes and decisions depend on earlier events. CortexDB records when a fact held, when it was recorded and how it relates to later evidence. The Inspector shows these connections for the selected database.
 
 <p align="center">
-  <img src="screenshots/inspector-graph.png" alt="CortexDB inspector showing a graph walk with per-hop provenance" width="880">
+  <img src="docs/images/inspector/graph-en.png" alt="CortexDB 2.1.0 Inspector showing the memory graph" width="880">
 </p>
 
-<p align="center">
-  <img src="screenshots/inspector-benchmark.png" alt="Benchmark panel: two fairness tiers, per-kind recall, and the runner's own verdict including the losses" width="440">
-  <img src="screenshots/verifier.png" alt="Guardrail verifier showing a BLOCKED verdict with the matched text" width="440">
-</p>
+## Install CortexDB 2.1.0
 
----
+Use Node.js 22 or later with npm. Either installation path needs a supported platform with prebuilt dependencies and network access or a populated package cache. CortexDB itself does not require a model account.
 
-## Install the V2 preview
-
-Use Node.js 22 or later. Install the **pinned GitHub Release tarball**, rather than a changing development branch or the unrelated unscoped npm package. A local/registry dependency installation still requires network access or a populated package cache. No model API account is required by CortexDB itself. The release tarball already contains the compiled CLI; the install command disables lifecycle scripts, including optional accelerator downloads. This path depends on supported platform prebuilt binaries.
+- **Studio ZIP.** Extract [CortexDB Studio 2.1.0](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip) to a permanent writable folder. Launch **Try Demo** for a separate sample library or **Open Studio** for local management. On any platform run `npm run demo` or `npm run studio` in `runtime`. After first launch, replace `cortexdb` in the commands below with `npm run --silent cli --` from that directory. Project commands run relative to that directory.
+- **CLI.** The GitHub release tarball contains the compiled CLI. The following command skips dependency lifecycle scripts, including optional accelerator downloads. The unscoped npm package named `cortexdb` belongs to another project.
 
 ```bash
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
-cortexdb install --target codex --dry-run # choose your agent
-cortexdb install --target codex
-cortexdb doctor --target codex
-cortexdb init-rules
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
+cortexdb --version
+cortexdb install --target codex --isolated --dry-run
 ```
 
-For a local SDK dependency, run `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz` in your Node project. Import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. Verify downloaded files against the release SHA-256 manifest; GitHub Release is the distribution channel. For development only, clone the V2 branch and use the locked source install.
+Review the profile and database paths. If the preview matches your intent, register **only that client**, restart it and check the registration.
 
-`install` finds your agents by their standard config paths, backs up each file it touches as
-`<name>.<timestamp>.bak`, and prints what it changed. `init-rules` appends a fenced protocol
-block to `AGENTS.md`, `CLAUDE.md` and `.cursorrules`. Both are idempotent: run them twice and
-the second run reports `unchanged`.
+```bash
+cortexdb install --target codex --isolated
+cortexdb doctor --target codex --isolated --json
+```
 
-| Agent | Config file it writes | Format | One command |
+For the SDK, run `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz` inside your Node project. Import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. Use the release `SHA256SUMS` to verify downloaded files.
+
+### Private registrations
+
+The installer backs up a changed existing profile as `<name>.<timestamp>.bak`. Start your client once if the profile is missing. Preview `--create` for that client if needed. The installer skips unchanged registrations. To add project instructions, review `cortexdb init-rules --dry-run` in the intended project before running `cortexdb init-rules`.
+
+Each row below previews one registration or prints a fragment. Remove `--dry-run` only after checking the selected profile. The `--isolated` flag selects `~/.cortexdb/agents/<target>/memory.db` even if `CORTEXDB_PATH` or `CORTEXDB_NAMESPACE` is set. Without that flag, inherited overrides can direct several clients to the same database. For separate accounts of one client type, choose distinct profiles and explicit `--db` paths. Keep the installation directory in place because registrations use absolute paths.
+
+| Agent | Profile or export destination | Format | Registration or export |
 |---|---|---|---|
-| **Claude Code** | `~/.claude.json` or `$CLAUDE_CONFIG_DIR/.claude.json` | JSON | `cortexdb install --target claude-code` |
-| **OpenAI Codex CLI** | `~/.codex/config.toml` or `$CODEX_HOME/config.toml` | TOML | `cortexdb install --target codex` |
-| **Cursor** | `~/.cursor/mcp.json` | JSON | `cortexdb install --target cursor` |
-| **Devin** | `%APPDATA%/devin/mcp_config.json` on Windows, `$XDG_CONFIG_HOME/devin/mcp_config.json` or `~/.config/devin/mcp_config.json` elsewhere | JSON | `cortexdb install --target devin` |
-| **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | JSON | `cortexdb install --target windsurf` |
-| **Cline** | `~/.cline/data/settings/cline_mcp_settings.json` or existing legacy VS Code settings | JSON | `cortexdb install --target cline` |
-| **Roo Code** | VS Code `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` | JSON | `cortexdb install --target roo-code` |
-| **GitHub Copilot** | `~/.copilot/mcp-config.json` or `$COPILOT_HOME/mcp-config.json` | JSON | `cortexdb install --target copilot` |
-| **Continue** | `.continue/mcpServers/cortexdb.json` in the current workspace | JSON | `cortexdb install --target continue --create` |
-| **Claude Desktop** | `claude_desktop_config.json` (OS-specific, below) | JSON | `cortexdb install --target claude-desktop` |
-| **Gemini CLI** | `~/.gemini/settings.json` | JSON | `cortexdb install --target gemini` |
-| **Qwen Code** | `~/.qwen/settings.json` or `$QWEN_HOME/settings.json` | JSON | `cortexdb install --target qwen-code` |
-| **Kiro IDE / CLI** | `~/.kiro/settings/mcp.json` (CLI V3 profile can override with `KIRO_HOME`) | JSON | `cortexdb install --target kiro` |
-| **OpenCode V2** | existing native user config | JSON | `cortexdb install --target opencode` |
-| **Hermes** | `~/.hermes/config.yaml` | YAML (exported JSON shape is valid YAML) | `cortexdb mcp-config --target hermes --core-tools` then merge the fragment |
-| **DeepSeek Harness** | Standalone Cordis overlay, no profile overwrite | JSON (YAML-compatible) | `cortexdb mcp-config --target deepseek-harness --core-tools` then use `dsh web --patch` |
-| **Other MCP clients** | client-specific | client-specific | `cortexdb mcp-config --target <profile>` |
+| **Claude Code** | `~/.claude.json` or `$CLAUDE_CONFIG_DIR/.claude.json` | JSON | `cortexdb install --target claude-code --isolated --dry-run` |
+| **OpenAI Codex CLI** | `~/.codex/config.toml` or `$CODEX_HOME/config.toml` | TOML | `cortexdb install --target codex --isolated --dry-run` |
+| **WorkBuddy** | `~/.workbuddy/mcp.json` | JSON | `cortexdb install --target workbuddy --isolated --dry-run` |
+| **Kimi Code** | `~/.kimi/mcp.json` or `$KIMI_SHARE_DIR/mcp.json` | JSON | `cortexdb install --target kimi-code --isolated --dry-run` |
+| **Cursor** | `~/.cursor/mcp.json` | JSON | `cortexdb install --target cursor --isolated --dry-run` |
+| **Devin** | `%APPDATA%/devin/mcp_config.json` on Windows, `$XDG_CONFIG_HOME/devin/mcp_config.json` or `~/.config/devin/mcp_config.json` elsewhere | JSON | `cortexdb install --target devin --isolated --dry-run` |
+| **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | JSON | `cortexdb install --target windsurf --isolated --dry-run` |
+| **Cline** | `~/.cline/data/settings/cline_mcp_settings.json` or existing legacy VS Code settings | JSON | `cortexdb install --target cline --isolated --dry-run` |
+| **Roo Code** | VS Code `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` | JSON | `cortexdb install --target roo-code --isolated --dry-run` |
+| **GitHub Copilot** | `~/.copilot/mcp-config.json` or `$COPILOT_HOME/mcp-config.json` | JSON | `cortexdb install --target copilot --isolated --dry-run` |
+| **Continue** | `.continue/mcpServers/cortexdb.json` in the current workspace | JSON | `cortexdb install --target continue --create --isolated --dry-run` |
+| **Claude Desktop** | `claude_desktop_config.json` (OS-specific, below) | JSON | `cortexdb install --target claude-desktop --isolated --dry-run` |
+| **Gemini CLI** | `~/.gemini/settings.json` or `$GEMINI_CLI_HOME/.gemini/settings.json` | JSON | `cortexdb install --target gemini --isolated --dry-run` |
+| **Qwen Code** | `~/.qwen/settings.json` or `$QWEN_HOME/settings.json` | JSON | `cortexdb install --target qwen-code --isolated --dry-run` |
+| **Kiro IDE / CLI** | `~/.kiro/settings/mcp.json` (CLI V3 profile can override with `KIRO_HOME`) | JSON | `cortexdb install --target kiro --isolated --dry-run` |
+| **OpenCode V2** | `$XDG_CONFIG_HOME/opencode/opencode.json` or `~/.config/opencode/opencode.json` | JSON, `mcp.servers` | `cortexdb install --target opencode --isolated --dry-run` |
+| **Hermes** | `~/.hermes/config.yaml` | YAML (exported JSON shape is valid YAML) | `cortexdb mcp-config --target hermes --isolated --core-tools` then merge the fragment |
+| **DeepSeek Harness** | Standalone Cordis overlay, no profile overwrite | JSON (YAML-compatible) | `cortexdb mcp-config --target deepseek-harness --isolated --core-tools` then use `dsh web --patch` |
+| **Other MCP clients** | client-specific | client-specific | `cortexdb mcp-config --target <profile> --isolated` |
 
-Run `cortexdb install --dry-run` to see what it would do, and `cortexdb doctor` to
-check the server path, database and matching registration. Use `--project-only` for a supported workspace-local target or `--config /path/to/file` with a single target. After the selected database exists, `cortexdb doctor --target codex --probe` optionally checks read-only local tool discovery; it does not log in to Codex or invoke a model. Automating setup? Add `--json` for a versioned, path-free readiness report (`ready`, `first_use`, or `not_ready`); inspect status, not just the exit code. [Setup and verification →](docs/local-operations.md#install-in-a-single-project-or-print-a-configuration) · [Installed-package evidence →](docs/installed-agent-smoke.md)
+If two clients resolve to the same profile, choose distinct paths before installing. For example, `KIMI_SHARE_DIR` pointing to `~/.workbuddy` would route both clients to one `mcp.json`. An ambiguous OpenCode JSON/JSONC pair or a JSON file containing comments requires manual review. Use `--project-only` for a supported workspace target or `--config /path/to/file` for one explicit profile. A generic `.mcp.json` may have multiple readers and requires an explicit database or group.
 
-### See what your agents actually remembered
+Once the database exists, `cortexdb doctor --target codex --isolated --probe` tests read-only local MCP discovery for a matching registration. A successful probe verifies neither native client approval nor a signed-in model call. With `--json`, check the reported status (`ready`, `first_use` or `not_ready`) in addition to the exit code. [Setup and verification](docs/local-operations.md#install-in-a-single-project-or-print-a-configuration) · [Installed-package evidence](docs/installed-agent-smoke.md)
+
+### Studio and Inspector
+
+Both `cortexdb studio` and `cortexdb ui` print a loopback URL ending in `/studio`. Choose **Inspector** in Studio or open `/` on the same host and port. For example, `cortexdb ui --target codex --isolated` selects the Codex private store. To inspect a shared group, stop the first process and use `cortexdb ui --share-group modeling`. Use `--db <path>` to select a custom database. First launch builds the web interface locally. Later launches reuse the build.
+
+To manage profiles, use **Open Studio** or run `cortexdb studio --manage-agents`. The URL ends in `/studio#network`. Select **Connect locally** and enter the session code from that terminal. For the advanced matrix, open `/#agent-memory` on the same server and enter the code there. Keep the code private. Stopping the server invalidates it.
+
+### Overlapping memory groups
+
+Each group adds a server named `cortexdb-group-<name>` and a separate database under `~/.cortexdb/shared/<name>/memory.db`. In this example, Claude Code can read `modeling` and edit `research`. Codex belongs only to `modeling`. DeepSeek Harness receives a read-only export for `research`.
+
+![Inspector shared-group permissions matrix, shown in Simplified Chinese](docs/images/inspector/matrix-zh.png)
+
+The screenshot shows a separate draft with MiniMax Code and DSH in `design`, and DSH and Codex in `build`. The pending changes still need review. The commands below preview the `modeling` and `research` example.
 
 ```bash
-cortexdb ui --target codex --isolated  # inspect Codex private store
-cortexdb ui --share-group studio      # inspect an opt-in shared store
+cortexdb memory-group join modeling --target codex --access read-write --dry-run
+cortexdb memory-group join modeling --target claude-code --access read-only --dry-run
+cortexdb memory-group join research --target claude-code --access read-write --dry-run
+cortexdb memory-group export research --target deepseek-harness --access read-only
 ```
 
-[See the latest dark/light, 30-day and mobile Inspector screenshots using a synthetic ledger (2026-12-28).](docs/inspector-ux-principles.md#production-inspector-validation-captures-2026-12-28) · [Interaction acceptance report (Chinese)](docs/inspector-interaction-audit-2026-12-28.zh-CN.md)
+Review each preview, then repeat the intended joins without `--dry-run`. Merge the DSH fragment as a separate Cordis overlay. Restart affected clients and open each group using a writer before its first read-only connection. Confirm automatic registrations with `cortexdb memory-group status --json`. After first use, run `cortexdb memory-group probe modeling --target codex` for local discovery. Manual exports require verification in their native clients.
 
-**Agent memory projects in 2.0.0.**
-New native installs default to a private store for each Agent. Add independent named projects without replacing those private stores. An Agent can explicitly join multiple groups:
+An agent can belong to multiple groups. Access does not propagate between them, though a member can relay information. Joining does not copy private stores or historical conversations. Leaving removes only the matching registration. To preview removal, run `cortexdb memory-group leave modeling --target claude-code --dry-run`. The older `cortexdb install --target codex --share-group modeling` form redirects the default registration. It does not add a second one.
 
-```bash
-cortexdb memory-group join modeling --target codex --dry-run
-cortexdb memory-group join modeling --target codex
-cortexdb memory-group join modeling --target claude-code
-cortexdb memory-group join research --target claude-code
-cortexdb memory-group export research --target deepseek-harness
-cortexdb memory-group status --json
-# after first group use, optional read-only discovery:
-cortexdb memory-group probe modeling --target codex
-cortexdb memory-group leave modeling --target claude-code --dry-run
-cortexdb ui --manage-agents
-```
-
-The Inspector's Management → Agent memory sharing panel plans multiple overlapping projects, previews exact changes, and can optionally manage local registrations after explicit session-code authorization. Ordinary Inspector startup is read-only for Agent configuration; a batch plan can be downloaded for terminal review and application instead. DSH/Hermes and other export-only clients still require their native manual setup. The same Agent may belong to several groups, but there is no automatic transitive access or historical fusion across databases. A shared group is a separate named MCP tool space (not a merge of private or provider chat history). Stop and restart affected clients: running connections retain their old configuration until closed. Existing beta.3 registrations are not silently rewritten, and exiting a group never deletes data. File isolation is not an OS security sandbox.
-
-See [Agent group management (Chinese)](docs/agent-group-management.zh-CN.md) and [adapter evidence](docs/agent-compatibility-checklist.md). The older `install --share-group` remains a single-store switch, distinct from additive named group membership.
-
-The Inspector prints the URL, so you can watch the graph rather than trusting that it works. On first run it builds the Inspector locally; allow a few minutes depending on the machine. Later launches reuse the build. The installed-package smoke report records actual cold and warm timings rather than promising a fixed start time. `--db <path>` inspects a different database.
+See [Agent group management (中文)](docs/agent-group-management.zh-CN.md) and [adapter evidence](docs/agent-compatibility-checklist.md). Review [device migration](docs/device-migration.md) before upgrading or moving data. A Studio archive transfers selected libraries. Client registrations still have to point to the destination installation.
 
 ### First-run commands
 
 | Command | What it does |
 |---|---|
-| `cortexdb install` | Registers the MCP server with every agent it can detect |
-| `cortexdb init-rules` | Writes the Memory & Guardrail Protocol into `AGENTS.md` / `CLAUDE.md` / `.cursorrules` |
-| `cortexdb ui` | Opens the legacy global database; select `--target` or `--share-group` for Agent memory |
-| `cortexdb mcp` | Runs the MCP server on stdio (what agents call, not what you call) |
-| `cortexdb doctor` | Checks the server, database, Node version and matching registrations |
-| `cortexdb mcp-config` | Prints a native configuration fragment without writing agent files |
+| `cortexdb install --target codex --isolated --dry-run` | Previews one profile without changing it. Omitting the target selects all supported user profiles. |
+| `cortexdb init-rules --dry-run` | Previews project instructions for `AGENTS.md`, `CLAUDE.md` and `.cursorrules`. |
+| `cortexdb studio` or `cortexdb ui` | Starts Studio and Inspector for the selected database. Without overrides the default is `~/.cortexdb/memory.db`. |
+| `cortexdb mcp` | Runs MCP on stdio by default. Clients normally launch this connection. |
+| `cortexdb doctor --target codex --isolated` | Checks the server, database, Node version and selected registration. |
+| `cortexdb mcp-config --target workbuddy --isolated` | Prints a private configuration fragment without editing the profile. |
 
 <details>
 <summary><b>Manual setup</b> — if you would rather edit the file yourself</summary>
 
-Every client below uses the same entry, with two absolute paths substituted. The server is
-`dist/mcp/server.js`; use a different absolute database path for each Agent by default; reuse a common path only intentionally. A database is created on first use.
+Use an absolute path to `dist/mcp/server.js` and a separate database path per client. The first writer creates the database. Generate a fragment for the selected client with `cortexdb mcp-config --target <profile> --isolated` to avoid path and format errors.
 
-**JSON clients** (Claude Code, Cursor, Windsurf, Cline, Roo Code, Claude Desktop, Gemini CLI):
+**JSON clients using a top-level stdio command** include Claude Code, WorkBuddy, Kimi Code and Cursor. This example uses the WorkBuddy library. Cline's native profile uses a nested `transport` object. Generate its fragment with `--target cline`.
 
 ```json
 {
@@ -123,7 +123,7 @@ Every client below uses the same entry, with two absolute paths substituted. The
     "cortexdb": {
       "command": "node",
       "args": ["/absolute/path/to/CortexDB/dist/mcp/server.js"],
-      "env": { "CORTEXDB_PATH": "/absolute/path/to/.cortexdb/memory.db" }
+      "env": { "CORTEXDB_PATH": "/absolute/path/to/.cortexdb/agents/workbuddy/memory.db" }
     }
   }
 }
@@ -134,7 +134,7 @@ the other servers in it are how the rest of your setup works.
 
 **Hermes Agent** (`~/.hermes/config.yaml`, manual export only):
 
-Run `cortexdb mcp-config --target hermes --core-tools` and merge the generated `mcp_servers.cortexdb` mapping into the existing YAML configuration. Do not replace the entire file. The native client must accept the workspace and tool permissions according to its own policy.
+Run `cortexdb mcp-config --target hermes --isolated --core-tools` and merge the generated `mcp_servers.cortexdb` mapping into the existing YAML configuration. Do not replace the entire file. The native client must accept the workspace and tool permissions according to its own policy.
 
 **OpenAI Codex CLI** (`~/.codex/config.toml`):
 
@@ -144,7 +144,7 @@ command = "node"
 args = ["/absolute/path/to/CortexDB/dist/mcp/server.js"]
 
 [mcp_servers.cortexdb.env]
-CORTEXDB_PATH = "/absolute/path/to/.cortexdb/memory.db"
+CORTEXDB_PATH = "/absolute/path/to/.cortexdb/agents/codex/memory.db"
 ```
 
 On Windows the paths need doubled backslashes inside the TOML strings
@@ -245,7 +245,7 @@ flowchart TB
     end
 
     subgraph surface["Surfaces"]
-        SRV["MCP stdio server<br/>8 tools"]
+        SRV["MCP stdio server<br/>8 core tools"]
         API["REST routes<br/>health + 8 tools"]
     end
 
@@ -352,18 +352,18 @@ The deep-migration category stresses multi-stage redirects with competing branch
 ## Quick start from source
 
 ```bash
-git clone --branch next/cortexdb-v2 https://github.com/cndoin/CortexDB.git
+git clone --branch v2.1.0 https://github.com/cndoin/CortexDB.git
 cd CortexDB
 npm ci --ignore-scripts
 npm run build          # dist/cli.js + dist/mcp/server.js + the inspector
-node dist/cli.js install --dry-run
+node dist/cli.js install --target codex --isolated --dry-run
 ```
 
 The install uses SQLite binaries bundled with the pinned dependency. Skipping
 dependency lifecycle scripts avoids npm's implicit C++ build, then the explicit
-build prepares the CLI and Inspector. Run `node dist/cli.js ui` to open the Inspector
-or `node dist/cli.js serve` to start REST. Run `node dist/cli.js install` when ready
-to write MCP configuration for the detected agents.
+build prepares the CLI, Studio and Inspector. Run `node dist/cli.js studio` for the web interface
+or `node dist/cli.js serve` for REST. After checking the preview, run
+`node dist/cli.js install --target codex --isolated` to configure Codex.
 
 For an installed npm package, `cortexdb init-rules` adds the memory instructions
 to the current project. From the source checkout, use `node dist/cli.js init-rules`.
@@ -379,13 +379,13 @@ npm run typecheck      # tsc --noEmit, zero errors
 npm run dev            # inspector on http://127.0.0.1:3100
 ```
 
-### CortexDB 2.0 development branch
+### Development and operations
 
 See the [technical whitepaper](WHITEPAPER.md), the [architecture decision records](docs/decisions/README.md), the
 [Chinese README](README.zh-CN.md), [roadmap](ROADMAP.md), [validation status](DEVELOPMENT_STATUS.md), and
 [changelog](CHANGELOG.md).
 
-The [documentation index](docs/index.md) links the preview setup, operating guides and evaluation reports. The Documentation workflow builds the searchable site and uploads a preview artifact.
+The [documentation index](docs/index.md) links the installation steps, operating guides and evaluation reports. The Documentation workflow builds the searchable site and uploads a preview artifact.
 
 For continuous document capture, periodic consolidation and metadata-only project audit, see
 [local operations](docs/local-operations.md) and [project isolation](docs/project-isolation.md).
@@ -417,9 +417,7 @@ embedding cache. Separate files and read-only handles operate within the host ac
 file permissions. Every MCP write is marked `AI_INFERRED`; user-confirmed constraints
 can be written in the local Inspector.
 
-The inspector opens an empty database on first run. Set `CORTEXDB_DEMO=1` with
-`CORTEXDB_PATH` unset to open an isolated `data/demo.db`. Start the inspector in this
-mode for the Playwright suite.
+Studio and Inspector open the selected database, creating a new one on first use if needed. For an isolated sample, launch **Try Demo** in the ZIP or run `npm run demo` inside its `runtime` folder. Sample data stays under `runtime/sample`. The Playwright suite uses its own test setup.
 
 The SQLite migration adds explicit rollback markers and rebuilds the FTS index from
 stored text. New batch commits record each change, and rollback rejects older commits
@@ -465,20 +463,7 @@ npm run benchmark -- --suites --output-dir data/benchmarks
 
 ### Use it as an MCP server
 
-The one-command path is at the top of this file. The manual equivalent, for any client:
-
-```jsonc
-// claude_desktop_config.json / .mcp.json / equivalents
-{
-  "mcpServers": {
-    "cortexdb": {
-      "command": "node",
-      "args": ["/absolute/path/to/CortexDB/dist/mcp/server.js"],
-      "env": { "CORTEXDB_PATH": "/absolute/path/to/cortexdb.db" }
-    }
-  }
-}
-```
+The private registration table above gives the install commands. For manual setup, `cortexdb mcp-config --target kimi-code --isolated` prints the complete JSON fragment for Kimi Code. Review any existing `mcpServers` entries before merging it. A shared project `.mcp.json` may make every entry visible to other clients in that workspace.
 
 `cortexdb mcp` runs the same server on stdio without any config, which is the quickest
 way to check that it starts on a machine where the paths are still unknown.
@@ -507,10 +492,8 @@ For a scoped search, pass `topic` and/or `session_id` to `memory_search` or `POS
 
 Project admins can rate an executed path through `memory_manage` (`op: "route_feedback"`) or `POST /v1/manage`, passing the query, `path`, `helpful`, and a UUID `request_id`. The database stores the intent and vote. Reuse the UUID for retries. Set `use_feedback: true` on a routed search to apply the project’s recent ratings after at least five votes for a path. The response explains the weight adjustment.
 
-Fifteen legacy names (`memory_upsert`, `memory_record_causal`, `memory_compile_context`,
-`memory_reinforce`, `memory_rollback`, `memory_log`, `memory_rollback_preview`, and others) still
-work: each carries `forwardsTo` naming the core tool it maps onto. An existing configuration does
-not break, and a reader can see where the call actually goes.
+Default discovery can also include fifteen legacy names such as `memory_upsert` and `memory_rollback_preview`. Each maps to a core operation. Use `--core-tools` at installation to advertise only the core set. Managed named groups use that profile automatically. Writers see eight core tools. A read-only connection advertises five and restricts `memory_manage` to permitted operations.
+
 The tool descriptions state what the engine **cannot** do. `memory_reinforce` says so explicitly: the engine cannot distinguish a task that succeeded from an agent that believes it succeeded, so reinforcing a wrong answer entrenches the wrong answer.
 
 ### Executable guardrails
@@ -648,47 +631,37 @@ produce the same candidates in the same order.
 
 Two ways in. An agent uses the MCP tools; a program uses the SDK.
 
-**The SDK** is a typed client for the same eight capabilities, so nothing is reimplemented for
-it — it speaks MCP over HTTP to a server you start.
+**The SDK** calls the same eight core tools over MCP. To try it locally, set the same private `CORTEXDB_HTTP_TOKEN` in two terminals. Start the server in the first terminal using a new example database. Leave this terminal running.
 
 ```bash
-# stdio is the default; setting a port switches to the HTTP transport.
-CORTEXDB_HTTP_PORT=7777 CORTEXDB_HTTP_TOKEN=secret cortexdb mcp
+# Bash. Setting the port selects MCP over HTTP.
+CORTEXDB_HTTP_PORT=7777 cortexdb mcp --db ./sdk-example.db
 ```
 
+Run the following module in the second terminal after installing the SDK. MCP records a write from a client as `AI_INFERRED`. Confirm user-authored constraints through a user-controlled interface such as the Inspector.
+
 ```ts
-import { CortexClient, ToolError } from "@cndoin/cortexdb";
+import { CortexClient } from "@cndoin/cortexdb";
 
-const cortex = new CortexClient({ url: "http://127.0.0.1:7777/mcp", token: "secret" });
-
-// Write a fact. `replaces` closes the predecessor's validity instead of deleting it.
-const fact = await cortex.write({
-  content: "the billing timeout is ninety seconds",
-  topic: "billing",
-  source: "USER_STATED",
-});
-
-// Search says what the store knows; context fits it into a budget. Separate calls on purpose.
-const hits = await cortex.search("billing timeout", { topK: 10 });
-const packed = await cortex.context("billing timeout", { maxTokens: 800 });
-
-// Check before acting.
-const check = await cortex.verify("git push --force origin main");
-if (check.verdict === "DENY") throw new Error(check.interpretation);
-
-// A tool-level error is not by itself proof that nothing was written.
+const token = process.env.CORTEXDB_HTTP_TOKEN;
+if (!token) throw new Error("Set CORTEXDB_HTTP_TOKEN in this terminal");
+const cortex = new CortexClient({ url: "http://127.0.0.1:7777/mcp", token });
 try {
-  await cortex.write({ content: "" });
-} catch (error) {
-  if (error instanceof ToolError) console.error(error.code, error.outcome, error.recovery, error.message);
+  await cortex.write({ content: "the billing timeout is ninety seconds", topic: "billing" });
+  const hits = await cortex.search("billing timeout", { topK: 10 });
+  const packed = await cortex.context("billing timeout", { maxTokens: 800 });
+  const check = await cortex.verify("publish billing changes");
+  console.log(hits, packed, check.verdict, check.interpretation);
+} finally {
+  await cortex.close();
 }
 ```
 
-Call `await cortex.close()` in a `finally` block to release the HTTP session. Concurrent
+Closing the client releases its HTTP session. Concurrent
 first calls share one handshake. Pass an `AbortController`'s `signal` to the client to
 cancel outstanding HTTP requests. Closing still works after cancellation.
 
-`ToolError` reports a tool failure. `TransportError` can indicate cancellation, a timeout
+`ToolError` reports a tool failure. Inspect its outcome and recovery guidance before retrying. `TransportError` can indicate cancellation, a timeout
 or a network failure. A write may already have committed when the response was lost.
 Check the result before retrying. `ProtocolError` indicates an invalid protocol response.
 
@@ -819,32 +792,29 @@ can otherwise leak a path or a query.
 | 503 | The per-request deadline expired |
 
 REST can use project credentials and per-credential rate limiting. [Multi-tenant setup](docs/project-isolation.md)
+
 ## The Inspector
 
-Inspect retrieval, memory history, and local database operations from `cortexdb ui`.
-
-<p align="center">
-  <img src="screenshots/inspector-context.png" alt="Context compiler" width="880">
-</p>
+Start `cortexdb ui`, open the printed link, then select **Inspector** or visit `/` on the same port. The panels use the database selected at startup.
 
 | Panel | Shows |
 |---|---|
-| **Graph walk** | Ranked memories with `via` provenance, seed vector, the `REPLACED_BY` redirects that fired with their transferred energy, and the per-iteration residual curve |
-| **Context compiler** | The compiled XML returned to the caller, block-by-block counting and omissions; host prompt overhead is not included |
-| **Bi-temporal** | Live and superseded memories, activity weights, typed edges, and a correction workflow that keeps the original version |
+| **Overview** | Database activity and links to common operations |
+| **Graph** | Browse incoming and outgoing connections. Select a memory to inspect its neighbors, or search to examine ranked results, seeds and retrieval paths. |
+| **Context** | The compiled XML returned to the caller, block-by-block counting and omissions; host prompt overhead is not included |
+| **Timeline** | Live and superseded memories, activity weights, typed edges, and a correction workflow that keeps the original version |
 | **Commits** | Hash, message, operation count, and preview with confirmation before rollback |
+| **Diff / Conflicts** | Compare changes and review conflicting facts |
 | **Benchmark** | The measured table, by-kind breakdown, and the runner's own verdict — including the losses |
-| **Guardrail verifier** | Type a command and see the verdict, matching rules and matched text |
-| **Retrieval comparison** | Run two retrieval modes against the same corpus and compare ranking overlap, route execution and latency |
+| **Guardrail** | Type a command and see the verdict, matching rules and matched text |
+| **Retrieval** | Run two retrieval modes against the same corpus and compare ranking overlap, route execution and latency |
 | **Management / Import & export** | Download portable JSON or JSONL. Preview and confirm a merge of up to 8 MiB. Existing and previously allocated IDs and their incoming relationships are skipped. The files contain plaintext even when the database is encrypted. For larger imports, use `cortexdb db-import` |
 | **Management / Policies** | Create, edit and disable literal-phrase guardrails. Saved rules are used by Inspector verification and MCP `memory_verify` |
+| **Management / Candidate review** | Review captured candidates before accepting or rejecting them |
 | **Management / Models** | View local ONNX model availability and cached vectors. Enable or disable neural retrieval for the running Inspector process |
 | **Management / Token usage** | Context tokens, budgets, omissions and counts by block for this database across Inspector sessions |
 | **Management / Database status** | SQLite schema, journal and WAL size, row and cache counts, and Inspector process memory and uptime |
-
-<p align="center">
-  <img src="screenshots/verifier.png" alt="Guardrail verifier showing a BLOCKED verdict with the matched text" width="880">
-</p>
+| **Management / Agent memory sharing** | Plan overlapping memberships and roles. Local application requires management mode, the terminal code, a preview and confirmation. |
 
 ---
 
@@ -957,7 +927,7 @@ e2e   17 · pass 17 · fail 0
 ```
 src/engine/     types, text layer, CSR graph, embedder, RRF, guardrails, TC-SynPPR, compiler
 src/storage/    SQLite store with bi-temporal + commits, MemoryService
-src/mcp/        MCP stdio server (8 tools)
+src/mcp/        MCP stdio server (8 core tools)
 src/cli/        agent registry, config writers, rules generator, command dispatch
 src/benchmark/  corpus generator + validator, six retrievers, runner, CLI
 app/            Next.js inspector (6 API routes + 6 panels)

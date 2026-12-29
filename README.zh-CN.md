@@ -1,18 +1,18 @@
 # CortexDB
 
-[![Release](https://img.shields.io/badge/release-v2.0.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/badge/release-v2.1.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.1.0)
 [![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-5856d6)](LICENSE)
 
 **把不同 Agent 的对话和记忆留在自己的电脑上。** 每个 Agent 都有独立记忆库。你可以按项目决定谁能读取、谁能写入，也可以只把对话里的几句话带到另一个项目。
 
-**[下载 Studio 2.0.0](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip)** · [English](README.md) · [图文教程](docs/studio.zh-CN.md) · [换机迁移](docs/device-migration.md) · [全部附件和校验值](https://github.com/cndoin/CortexDB/releases/tag/v2.0.0)
+**[下载 Studio 2.1.0](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip)** · [English](README.md) · [图文教程](docs/studio.zh-CN.md) · [换机迁移](docs/device-migration.md) · [全部附件和校验值](https://github.com/cndoin/CortexDB/releases/tag/v2.1.0)
 
 ![在记忆网络中安排多个 Agent 的项目与权限](docs/images/studio/studio-map.png)
 
 ## 第一次打开
 
-1. 安装 **Node.js 22 或更高版本和 npm**。把 [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.0.0/CortexDB-Studio-2.0.0.zip) 解压到可写、长期保留的目录。首次启动会安装锁定版本的依赖并在本机构建界面，缺少缓存时需要联网。
+1. 安装 **Node.js 22 或更高版本和 npm**。把 [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip) 解压到可写、长期保留的目录。首次启动会安装锁定版本的依赖并在本机构建界面，缺少缓存时需要联网。
 2. Windows 双击 **Try Demo.cmd** 体验示例，正式使用双击 **Open Studio.cmd**。macOS 使用同名的 **.command** 文件。Linux 或其他平台在 `runtime` 目录运行 `npm run demo` 或 `npm run studio`。
 3. 保持终端开启，浏览器未打开时点击终端中的本机链接。管理其他库或修改客户端配置时，点击「连接本机」，输入这次启动的连接码。先预览再应用，完成后重启对应 Agent。按 **Ctrl+C** 停止。
 
@@ -36,10 +36,22 @@
 
 **升级前先备份旧库，单独保留密钥。** 升级程序、变更成员或重配客户端都会保留原来的记忆文件。跨设备迁移、加密库和大库恢复详见[换机迁移](docs/device-migration.md)。
 
+## 高级检查器
+
+在 Studio 侧栏打开**高级检查器**。点图上的编号卡片或右侧关系列表就能沿线追踪，上方的前进和后退按钮可以回到刚才看的记忆。图中的旧超时时间指向新版本，虚线标出失效或归档记录。
+
+![图谱中的账单超时设置、历史版本和三条相关记忆](docs/images/inspector/graph-zh.png)
+
+- **浏览记忆关系**可以按当前页内容筛选，也可以直接输入记忆 ID 定位。**检索记忆**会跳到问题输入框。
+- **时间线**按内容、主题或 ID 查找记忆。**提交**按说明、哈希或时间检索，回滚前可以预览影响。
+- **管理**集中处理导入导出、策略、候选审批、模型、Token 统计、数据库状态和 Agent 记忆互通。
+
+[完整图文指南](docs/inspector-ux-principles.md) · [深色图谱](docs/images/inspector/graph-dark.png) · [手机布局](docs/images/inspector/graph-mobile.png)。截图来自 2.1.0 生产构建，使用独立的合成示例。ZIP 的 Try Demo 另有一组中文对话，可直接体验图谱。
+
 ## 安装命令行
 
 ```sh
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
 cortexdb --version
 cortexdb studio --manage-agents
 ```
@@ -52,7 +64,7 @@ cortexdb install --target codex --isolated
 cortexdb doctor --target codex --isolated
 ```
 
-第一条预览，第二条确认安装，第三条核对路径。按需运行 `cortexdb init-rules`。使用 `cortexdb ui --port 4000` 打开高级检查器。Node SDK 可在项目目录执行 `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.0.0/cndoin-cortexdb-2.0.0.tgz`。
+第一条预览，第二条确认安装，第三条核对路径。按需运行 `cortexdb init-rules`。`cortexdb ui --port 4000` 会打印 Studio 地址，同一端口的根路径 `/` 即为检查器。Node SDK 可在项目目录执行 `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz`。
 
 | 记忆库 | 默认位置 |
 | --- | --- |
@@ -68,7 +80,7 @@ cortexdb doctor --target codex --isolated
 - **自动配置共享组的 15 项**包括 WorkBuddy、Kimi Code、Codex、Claude Code、Claude Desktop、Cursor、Windsurf、Devin、Cline、Roo Code、GitHub Copilot CLI、Gemini CLI、Qwen Code、Kiro、OpenCode V2。
 - **手动合并的 18 项**包括 MiniMax Code、Pi（需适配器）、智谱 ZCode、Antigravity、CodeBuddy、Qoder、通用 MCP JSON、DeepSeek Harness、Hermes、OpenClaw、LangChain、Continue IDE、Continue CLI、OpenCode V1、Zed、Amp、LM Studio 和旧版 VS Code 配置。
 
-接入选项包含通用格式。配置写入、工具发现、实际工具调用和登录后的模型调用分别记录。[逐个客户端说明](docs/agent-compatibility-checklist.md) · [接入教程](docs/agent-quickstart.zh-CN.md) · [权限与共享](docs/agent-group-management.zh-CN.md) · [2.0.0 验收](docs/experiments/release-2.0.0.zh-CN.md)
+接入选项包含通用格式。配置写入、工具发现、实际工具调用和登录后的模型调用分别记录。[逐个客户端说明](docs/agent-compatibility-checklist.md) · [接入教程](docs/agent-quickstart.zh-CN.md) · [权限与共享](docs/agent-group-management.zh-CN.md) · [2.1.0 验收](docs/experiments/release-2.1.0.zh-CN.md)
 
 ## 接口和研究记录
 

@@ -1,5 +1,5 @@
 /**
- * Cross-check the README's benchmark claims against BENCHMARK_RESULTS.json.
+ * Cross-check the release guides, current screenshots and README benchmark claims.
  *
  * The prose table and the JSON are supposed to be the same data. When they disagree, the
  * README is wrong -- and a wrong README is worse than no README because it is what people
@@ -7,11 +7,13 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { verifyBenchmarkReadme } from "../src/benchmark/readme-verification.js";
+import { verifyDocAssets } from "./verify-doc-assets.js";
 
-const root = process.cwd();
-const report = JSON.parse(readFileSync("BENCHMARK_RESULTS.json", "utf8"));
-const readme = readFileSync("README.md", "utf8");
+const root = fileURLToPath(new URL("..", import.meta.url));
+const report = JSON.parse(readFileSync(join(root, "BENCHMARK_RESULTS.json"), "utf8"));
+const readme = readFileSync(join(root, "README.md"), "utf8");
 
 const problems: string[] = [];
 
@@ -45,7 +47,7 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
 
 // --- installer claims ---------------------------------------------------------
 //
-// The README's compatibility matrix names six agents, their config paths, and a `bin` entry.
+// The README's compatibility matrix names agents, their config paths, and a `bin` entry.
 // Each of those is a promise a reader can act on, and a stale promise costs more than no
 // promise: a developer who follows a wrong path concludes the tool is broken.
 {
@@ -98,24 +100,8 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
     "the README does not show `cortexdb init-rules`"
   );
 
-  // The distribution channel is a version-pinned GitHub release, not the mutable
-  // development branch or unrelated unscoped package. Its filename must match
-  // the version the release workflow verifies in the tarball.
-  const releaseTarball = "https://github.com/cndoin/CortexDB/releases/download/v" +
-    packageJson.version + "/cndoin-cortexdb-" + packageJson.version + ".tgz";
   must(/^2\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(packageJson.version), "invalid V2 release version");
-  for (const document of [readme, readFileSync(join(root, "README.zh-CN.md"), "utf8")]) {
-    must(!/\bnpx cortexdb\b|npm install -g(?: --ignore-scripts)? cortexdb\b/.test(document),
-      "unscoped package belongs to another project");
-    const installer = releaseTarball.slice(0, releaseTarball.lastIndexOf("/") + 1) + "CortexDB-Studio-" + packageJson.version + ".zip";
-    must(document.includes(installer), "Studio download must use the current release");
-    for (const asset of ["docs/device-migration.md", "docs/images/studio/studio-transfer.png",
-      "docs/images/studio/studio-chats.png", document === readme ? "docs/images/studio/studio-en.png" : "docs/images/studio/studio-map.png"]) {
-      must(document.includes(asset) && existsSync(join(root, asset)), "missing Studio guide or screenshot: " + asset);
-    }
-    must(document.includes("npm install -g --ignore-scripts " + releaseTarball),
-      "installation must use the exact versioned GitHub release tarball");
-  }
+  problems.push(...verifyDocAssets(root, packageJson.version));
   must(packageJson.name === "@cndoin/cortexdb", "unexpected npm package identity");
   // Zero-clone support is a claim about the repository, not about the local checkout: it only
   // holds if `prepare` compiles the bundle that `files[]` also ships the inputs for. Checking
@@ -142,10 +128,6 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
     );
   }
 
-  // Both the CLI and SDK must resolve to the same reviewed distribution.
-  must(readme.includes("npm install --ignore-scripts " + releaseTarball),
-    "SDK install must use the same versioned release tarball");
-
   // `cortexdb ui` is advertised in the commands table and the prose.
   must(readme.includes("cortexdb ui"), "the README does not document `cortexdb ui`");
   must(
@@ -163,16 +145,6 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
     ".github/workflows/ci.yml does not exist, so the README's CI badge is broken"
   );
 
-  // The screenshots embedded for visitors must actually be files.
-  for (const image of [
-    "screenshots/inspector-graph.png",
-    "screenshots/inspector-benchmark.png",
-    "screenshots/verifier.png",
-  ]) {
-    must(readme.includes(image), `the README does not embed ${image}`);
-    must(existsSync(join(root, image)), `${image} is referenced but missing`);
-  }
-
   // Publishing depends on these; a wrong list ships a package that cannot start.
   for (const required of ["dist", "models"]) {
     must(
@@ -184,6 +156,7 @@ for (const tie of ties) must(!tie.beats_all_baselines, "a tie is marked beats_al
 
 // --- report -------------------------------------------------------------------
 if (problems.length === 0) {
+  console.log("Release links, bilingual README images and both screenshot manifests verified.");
   console.log(`README matches BENCHMARK_RESULTS.json across ${systems.length} systems.`);
   console.log(`  facts=${report.corpus.facts} chains=${report.corpus.chains} queries=${report.corpus.queries} ${report.corpus.edge_insert_attempts === undefined ? "historical_edge_insert_attempts" : "persisted_edges"}=${report.corpus.edges}`);
   console.log(`  tiers: fair=${fair.length} ours=1 unfiltered=${unfiltered.length}`);

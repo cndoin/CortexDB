@@ -1,13 +1,10 @@
 # Agent 交叉记忆项目管理
 
-> [Studio 2.0.0](studio.zh-CN.md) 支持同时加入多个共享组。升级后保留旧库和旧注册。跨设备时请先[备份和迁移记忆](device-migration.md)。
+[Studio 2.1.0 操作指南](studio.zh-CN.md) · [接入核验清单](agent-compatibility-checklist.md) · [设备迁移与备份](device-migration.md)
 
-## 快速理解
+## 谁能读到哪条记忆
 
-- **独立记忆（默认）**：每种 Agent 的默认 `cortexdb` 注册使用自己的库。同一类型不同账号/实例若需隔离，使用单独的显式数据库路径；不要把它当作操作系统安全沙箱。
-- **项目共享组（用户主动加入）**：新增单独的命名 MCP 服务器 `cortexdb-group-<项目名>`，使用该组独立 SQLite。一个 Agent 可以同时加入多个组，并继续保留私有库。
-- **交叉而不自动传递**：例如 Codex + Claude Code 加入 `modeling`，Claude Code + DeepSeek Harness 加入 `research`。Claude 可选择三个独立工具空间（自己的私库及两个共享组）；Codex 的正常 CortexDB 连接不会自动读取 research，DSH 不会自动读取 modeling。任何同时有权限访问两组的 Agent 或用户仍可能主动转述内容，不是跨信息流强制保护。
-- 这不合并客户端原始聊天历史，不自动在库之间复制既有记忆、迁移或删除任何数据库。读写成员可新增、修正和删除组内记忆，只读成员可查询已存在的组库。已有同名组可能已有成员与数据。组名是标签而非口令。
+假设 Codex 与 Claude Code 一起做建模，Claude Code 还要与 DeepSeek Harness（DSH）一起做研究。可以创建两个共享组，并让 Claude Code 加入两组。每组独立分配权限，同一个成员在不同组可以承担不同角色。
 
 | 记忆空间 | Codex | Claude Code | DeepSeek Harness |
 |---|---:|---:|---:|
@@ -15,31 +12,43 @@
 | modeling | 读写 | 只读 | — |
 | research | — | 读写 | 只读（手动） |
 
-## 日常入口与高级权限矩阵
+如果 Codex 将一条结论写入 `modeling`，Claude Code 可以从这个组读取。DSH 只加入了 `research`，不会从该组自动读到这条结论。Claude Code 仍能主动转述已读内容。如果三方都要持续访问相同的结论，可以再建一个三人组，或把选定内容复制到三方都加入的组。
 
-新版默认进入[Studio 对话与记忆网络](studio.zh-CN.md)。按项目选成员、看交叉关系和管理对话可直接在 Studio 操作。下文是同一服务保留的中英文高级权限矩阵。
+- **私库**由默认的 `cortexdb` 注册访问。新安装在没有路径覆盖时按 Agent 类型区分，默认路径为 `~/.cortexdb/agents/<目标名>/memory.db`。同一类型的多个账号需要分别指定不同的配置文件和数据库路径。
+- **共享组**新增 `cortexdb-group-<组名>` 注册，使用 `~/.cortexdb/shared/<组名>/memory.db`。同名组中可能已经有成员和数据。加入前请核对组名和访问范围。
+- **旧记录**仍保留在原库或原客户端。加入、退出或修改权限不会自动复制私库、合并供应商的聊天历史或删除数据库。需要换机时请先[导出所选记忆库](device-migration.md)。
 
-已安装命令行的用户运行以下命令。便携版可直接打开 Open Studio。下文的 `cortexdb` 在源码构建后可替换为 `node dist/cli.js`。
+## 打开 Studio 和高级权限矩阵
+
+便携版直接打开 **Open Studio**。命令行用户运行下方命令。若使用便携版内置的 CLI，在首次启动完成后进入 `runtime` 目录，用 `npm run --silent cli --` 替换下文命令开头的 `cortexdb`。源码构建后可在项目根目录改用 `node dist/cli.js`。
 
 ```powershell
 cortexdb studio --manage-agents
 ```
 
-想先看效果，可在普通 Inspector 的「管理 → Agent 记忆互通 → 共享组」点击**试用双组示例**。角色变化会更新下方的写入方向。试着把 modeling 中两人都设为只读，再把其中一人设为读写。示例在关闭时清空，完全独立于配置草稿和真实注册。[查看示例截图](images/agent-access/groups-example.png)
+终端会显示以 `/studio#network` 结尾的本机地址。在 Studio 的「记忆网络」里新建或选择空间，添加成员并设置读写权限。保存草稿后，点击「连接本机」，输入本次连接码。核对预览并确认后，系统才会修改对应的自动注册。
 
-1. 终端地址以 `/studio#network` 结尾，在同一主机和端口打开 `/#agent-memory` 进入矩阵。在页面输入本次连接码，读取已配置的成员。连接码仅用于当前本机会话，勿复制到聊天记录。
-2. 选择共享组，新建或打开 `modeling` 和 `research`。表格每行是一位 Agent，桌面可并排看三组，手机切换组名即可。按上表选择访问方式。**移除草稿**只撤销计划，退出已加入的组需选“退出”。
-3. 选中 Codex 和 Claude Code 查看直接共同组，再把 Claude Code 换成 DeepSeek Harness。按上表示例，前一对共享 modeling，后一对没有共同组。界面标明实际状态、计划变更和待手工导入的配置。
-4. 用“只看成员与变更”逐项检查。预览前可撤销最近 20 步。预览后确认执行，页面重新读取配置并清除已核实的变更。结果不明时先刷新。手动项目单独下载并在宿主导入。
-5. 彻底退出并重启涉及的 Agent。先让读写成员正常打开对应组，创建该组的数据库。再启动只读成员，并在本机管理区自检。切换角色、退出分组后，旧进程仍可能持有原连接。
+要并排查看多个项目，点击 Studio 中的「高级检查器」，依次打开「管理 → Agent 记忆互通 → 共享组」。也可以在同一地址和端口打开 `/#agent-memory`。在高级检查器中输入本次连接码即可读取本机配置摘要。
 
-本机管理只接受回环地址的同源请求，关闭管理进程会使会话失效。预览回执限当前会话、十分钟有效、使用一次即失效。页面不会代替宿主批准工具调用。
+![高级检查器的 Agent 记忆互通面板，右上角可切换到共享组](images/inspector/sharing-zh.png)
 
-若不想启用本机写入控制，普通 `cortexdb ui` 同样提供离线选择、配置预览命令、批量计划下载、手动导出和状态快照导入。**草稿不是实际成员状态**；浏览器不自动读取或变更 Agent 配置。之前未选择的 Agent 保持原注册。
+1. **先试用**。点击「试用双组示例」查看上表中的安排。试着把 `modeling` 的两位成员都设为只读，再恢复其中一人的写入权限。关闭示例即可清除这些试用操作，真实注册和草稿保持原样。
+2. **安排成员**。回到实际草稿，按上表分别创建或打开 `modeling` 和 `research`。表格每行是一位 Agent，可并排查看最多三组。点击组名切换项目。
+3. **检查交叉关系**。选中 Codex 和 Claude Code 可以看到共同的 `modeling` 组。将 Claude Code 换成 DSH 后，两者没有共同组。留意标为「手动」的成员，需要在原客户端中合并配置。
+4. **核对再应用**。勾选「只看成员与变更」检查计划。草稿可撤销最近 20 次编辑。「移除草稿」只去掉计划，已有注册要选择「退出」。预览并确认后刷新本机状态，核对已保存的结果。
+5. **重启和验证**。彻底退出受影响的客户端。先启动每组的一位读写成员，让它连接并创建该组数据库，再启动只读成员。打开「只读连接自检」复核自动注册。旧进程在关闭前仍可能保留原连接。
+
+![按项目检查 Agent 访问权限的共享组矩阵](images/inspector/matrix-zh.png)
+
+图中展示另一种组合。MiniMax Code 与 DSH 共享 `design`，DSH 与 Codex 共享 `build`。右侧列出一项本机配置和三项手工操作。此时仍是离线草稿，需逐项确认和接入。MiniMax Code、DSH 等手工目标的片段应在各自宿主中合并。
+
+本机管理只接受回环地址的同源请求。连接码限本次本地服务使用，关停服务即失效。请勿把连接码写进聊天或工单。网页预览回执限当前会话，十分钟有效，确认时只能使用一次。界面不会代替客户端批准工具调用。
+
+只想规划时，运行 `cortexdb studio` 或 `cortexdb ui`，从打印的 `/studio` 页面进入高级检查器。也可以在当前主机和端口直接打开 `/`。普通模式可以离线编辑草稿、生成终端命令、下载批量计划和导入状态快照。真实配置以用户确认后的写入和客户端重启结果为准。
 
 ## 变更读写权限
 
-新成员省略 `--access` 时默认读写。已有只读注册再次运行普通 `join` 会保留只读。下面示例把 Claude Code 在 modeling 中的身份设为只读，保留它对 research 的读写权限。恢复写入需明确传入 `--access read-write`，也应先预览。
+新成员省略 `--access` 时默认读写。已有只读成员再次执行省略权限的 `join` 会提示注册冲突，原配置保持只读。要恢复写入，需明确传入 `--access read-write`。下方示例只调整 Claude Code 对 `modeling` 的权限，保留它对 `research` 的访问。先单独运行预览，确认目标正确后再执行后两条命令。
 
 ```powershell
 cortexdb memory-group join modeling --target claude-code --access read-only --dry-run
@@ -49,26 +58,38 @@ cortexdb memory-group status --json
 
 只读连接通过 MCP 限制工具调用，数据库以只读方式打开。它不会创建一个缺失的组库。同一系统账号下仍可主动打开本机文件。若组中只有只读成员且无人初始化，先安排一位读写成员。
 
-## 原生 CLI：按组加入、退出
+## 在命令行加入和退出
 
-下列示例先准备各自独立私库并预览配置（已有私库保持不变，若是旧模式的共享默认入口，应先备份并明确选择是否切换）：
+可以用本节的命令代替网页操作。以下示例与前文的双组安排一致。只选择一种方式应用同一批变更。
+
+### 先核对各自的私库
+
+打开一次相应客户端，确认用户配置文件的位置。下表每条命令只预览一个目标。
+
+| 客户端 | 配置文件 | 预览独立注册 |
+| --- | --- | --- |
+| Codex | `~/.codex/config.toml` 或 `$CODEX_HOME/config.toml` | `cortexdb install --target codex --isolated --dry-run` |
+| Claude Code | `~/.claude.json` 或 `$CLAUDE_CONFIG_DIR/.claude.json` | `cortexdb install --target claude-code --isolated --dry-run` |
+| WorkBuddy | `~/.workbuddy/mcp.json` | `cortexdb install --target workbuddy --isolated --dry-run` |
+| Kimi Code | `~/.kimi/mcp.json` 或 `$KIMI_SHARE_DIR/mcp.json` | `cortexdb install --target kimi-code --isolated --dry-run` |
+
+`--isolated` 会忽略继承的 `CORTEXDB_PATH` 和 `CORTEXDB_NAMESPACE`。如果已配置旧版共享默认库，请先备份并决定是否需要切换。只有打算写入私库注册时才去掉 `--dry-run`。缺少配置文件时，可先加 `--create` 预览。若 `KIMI_SHARE_DIR` 指向 `~/.workbuddy`，两种客户端会解析到同一个文件。请先分开配置路径，再重新预览。
+
+### 预览所需成员
 
 ```powershell
-cortexdb install --target codex --isolated --dry-run
-cortexdb install --target claude-code --isolated --dry-run
-
-cortexdb memory-group join modeling --target codex --dry-run
-cortexdb memory-group join modeling --target codex
-cortexdb memory-group join modeling --target claude-code --access read-only
-cortexdb memory-group join research --target claude-code
-
-cortexdb memory-group status --json
-cortexdb ui --share-group modeling
+cortexdb memory-group join modeling --target codex --access read-write --dry-run
+cortexdb memory-group join modeling --target claude-code --access read-only --dry-run
+cortexdb memory-group join research --target claude-code --access read-write --dry-run
 ```
 
-命名项目组 slug 需为 1–17 个小写字母、数字或连字符；首位须为字母或数字，拒绝 Windows 保留设备名。这样生成的服务器名长度不超过 DSH 的 32 字符限制，并为宿主 MCP 工具前缀留出空间。原有单库选择 `install --share-group <name>` 保持兼容，但它**切换默认库**，不是本功能的叠加加入方式。若默认注册已经指向同一个组，加入会拒绝重复注册；先审查，再明确恢复独立默认库。
+核对无误后，逐条移除 `--dry-run` 执行。DSH 的配置按下文「手工客户端」处理。用 `cortexdb memory-group status --json` 查看当前用户配置中的自动注册，再重启对应客户端。该命令反映配置文件状态，正在运行的客户端可能尚未重载。要直接查看建模组库，可运行 `cortexdb ui --share-group modeling`，再从 Studio 进入高级检查器。
 
-退出单个组（其他组和私库不变）：
+组名长度为 1–17 个字符，可用小写英文字母、数字和连字符，首位须为字母或数字。请避开 Windows 保留设备名。生成的服务器名最长 32 个字符。旧命令 `install --share-group <name>` 仍会切换默认库。若默认注册已指向相同组，系统会阻止重复注册。请先核对旧库，确定需要切换后再显式恢复独立默认注册。
+
+### 退出单个组
+
+先看预览，确认后执行退出，再检查状态。其他组和私库保留原样。
 
 ```powershell
 cortexdb memory-group leave modeling --target claude-code --dry-run
@@ -76,7 +97,9 @@ cortexdb memory-group leave modeling --target claude-code
 cortexdb memory-group status
 ```
 
-组完成首次正常使用并创建数据库后，可以做一次**只读 MCP 连接自检**：
+### 验证仍保留的连接
+
+组库创建成功后，可以对仍是成员的 Codex 做一次只读 MCP 工具发现。
 
 ```powershell
 cortexdb memory-group probe modeling --target codex
@@ -88,31 +111,47 @@ cortexdb memory-group probe modeling --target codex
 
 ## 批量计划（本机 CLI 或界面）
 
-界面可以生成以下格式的 JSON（手工目标只提供导出，不进入自动批次）：
+高级检查器可下载批量计划。也可以把下面的内容保存为 UTF-8 文件 `plan.json`。计划只列出自动配置的目标，手工目标需在客户端中单独处理。
 
 ```json
 {
   "schema_version": 1,
   "operations": [
-    {"action": "join", "group": "modeling", "target": "codex"},
+    {"action": "join", "group": "modeling", "target": "codex", "access": "read-write"},
     {"action": "join", "group": "modeling", "target": "claude-code", "access": "read-only"},
-    {"action": "join", "group": "research", "target": "claude-code"}
+    {"action": "join", "group": "research", "target": "claude-code", "access": "read-write"}
   ]
 }
 ```
 
+在包含计划文件的目录执行预览。PowerShell 会等你输入回执。确认计划后，仅粘贴 `Preview receipt` 行中的摘要值。若需修改计划，按 Ctrl+C 取消并重新预览。
+
 ```powershell
 cortexdb memory-group batch --plan ./plan.json --dry-run
-cortexdb memory-group batch --plan ./plan.json --confirm <刚刚返回的预览回执>
+if ($LASTEXITCODE -eq 0) {
+    $receipt = Read-Host "核对计划后输入预览回执"
+    cortexdb memory-group batch --plan ./plan.json --confirm $receipt
+}
 ```
 
-最多 100 项、128 KiB；拒绝重复或冲突操作。回执绑定操作、解析的配置路径、配置指纹和实际生成的启动参数/数据库。不同 HOME、配置内容或计划会使回执失效。同一文件的多项变更先在内存合并。按固定顺序获取所有变更文件的锁并核对指纹，再逐文件备份和原子替换，每份文件最多改写一次。跨多个配置文件不是一个原子事务；一旦中途出现错误，停止并报告已完成项，不能盲目重复执行或覆盖用户自己的编辑。刷新状态并重新预览剩余操作。
+单个计划最多 100 项、128 KiB。同一组与目标最多出现一次。回执绑定操作、解析的配置路径、配置指纹和实际生成的启动参数/数据库。不同 HOME、配置内容或计划会使回执失效。同一文件的多项变更先在内存合并。按固定顺序获取所有变更文件的锁并核对指纹，再逐文件备份和原子替换，每份文件最多改写一次。跨多个配置文件不是一个原子事务；一旦中途出现错误，停止并报告已完成项，不能盲目重复执行或覆盖用户自己的编辑。刷新状态并重新预览剩余操作。
 
 ## 手工客户端
+
+以下命令输出新的配置片段，按实际客户端选用。第一条用于上文示例中的 DSH 只读成员。第二条演示向 Hermes 导出另一份读写成员配置。
 
 ```powershell
 cortexdb memory-group export research --target deepseek-harness --access read-only
 cortexdb memory-group export research --target hermes
+```
+
+若按图中的 `design` 和 `build` 草稿接入，预览 Codex 后再决定是否应用。其余三条命令仅打印手动合并所需的配置。
+
+```powershell
+cortexdb memory-group join build --target codex --access read-write --dry-run
+cortexdb memory-group export design --target minimax-code --access read-write
+cortexdb memory-group export design --target deepseek-harness --access read-write
+cortexdb memory-group export build --target deepseek-harness --access read-write
 ```
 
 DSH 使用一个组一个稳定命名的 Cordis overlay 文件，原生加载时每个文件仅传一次。重新导出应替换原文件，**不能在 patch 列表重复 append 同一个 insert**。退出时停止受影响客户端，去掉该组的 overlay/注册后重启。Hermes 需在原生 config 中合并 `mcp_servers` 的命名条目；不能覆盖整个文件。Continue、OpenClaw、LangChain、Continue CLI、旧 OpenCode、Zed、Amp、LM Studio 与 VS Code editor-managed 形态同样按对应官方配置手工合并。详见 [接入核验清单](agent-compatibility-checklist.md)。
@@ -123,12 +162,15 @@ DSH 使用一个组一个稳定命名的 Cordis overlay 文件，原生加载时
 
 命名组启动绑定组名和固定的绝对数据库路径；拒绝异常路径、受管理数据库的软/硬链接别名与误继承 HTTP/tenancy 开关，读写连接提供 8 个标准 MCP 工具，只读连接提供 5 个且限制管理操作。Inspector 与组配置不替代宿主的权限、信任、操作系统隔离或加密设置。同一用户进程可主动访问其他文件，且历史上已阅读的共享内容无法撤回。
 
-如需真正融合已有记忆，请先分别备份源库，选择有权共享的内容，使用 `db-export`、`db-import --dry-run` 审查后再导入明确的共享组；不是自动操作。不要直接复制运行中的 SQLite 文件。
+需要共享已有内容时，先分别备份源库与目标库，只选择可以共享的记录。如果使用 `cortexdb db-export` 导出整个库，请保护好产生的明文文件。例如，用 `cortexdb db-import ./memory.jsonl --db ./target.db --dry-run` 预览导入结果，确认目标路径与数据范围后再决定是否导入。避免直接复制运行中的 SQLite 文件。跨设备迁移可使用 [Studio 加密归档](device-migration.md)。
 
-## 实际界面演示
+## 核对接入结果
 
-生产构建连接独立合成配置。图中包括待应用计划，不代表手动客户端已经导入。可在[本轮实测记录](experiments/agent-access-validation.zh-CN.md)查看真实写入、回读、重启和并发测试的执行范围。
+| 想确认的内容 | 核验方法 |
+| --- | --- |
+| 真正写入了哪些配置 | 比较备份与当前注册，运行 `cortexdb memory-group status --json` |
+| 本机能否启动连接 | 由读写成员初始化库后，用 `cortexdb memory-group probe modeling --target codex` 核验已匹配的自动注册 |
+| 宿主是否已加载 | 在原客户端确认具名 MCP 服务器和对应工具列表，手工目标尤其需要这一步 |
+| 某条记忆是否可见 | 在独立测试组写入一条无敏感内容、带唯一标记的测试记忆，再从相应成员的组工具读取，分别检查未加入的组和私库 |
 
-![桌面权限矩阵与共同项目](images/agent-access/groups-light.png)
-
-[深色模式](images/agent-access/groups-dark.png) · [手机版](images/agent-access/groups-mobile.png) · [12 月 29 日历史安装包](experiments/readme-refresh-2026-12-29.md)
+[客户端适配范围](agent-compatibility-checklist.md) · [历史权限与并发测试](experiments/agent-access-validation.zh-CN.md) · [历史安装包实测](experiments/readme-refresh-2026-12-29.md)

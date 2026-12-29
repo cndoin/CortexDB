@@ -1,0 +1,59 @@
+{
+  "version": "2.1.0",
+  "images": [
+    {
+      "file": "studio-agents.png",
+      "width": 1440,
+      "height": 960,
+      "sha256": "dcd733853412886cc4de1b5b8e3dac99465636288393feea95a5e855c227559e"
+    },
+    {
+      "file": "studio-chats.png",
+      "width": 1440,
+      "height": 960,
+      "sha256": "7f10eeee4a3c181942c5568c7002002ac2f3221986a1b8ffb621c9c3525583fe"
+    },
+    {
+      "file": "studio-edit.png",
+      "width": 1440,
+      "height": 960,
+      "sha256": "4d4cbb36116224542de0fde3a2a37bdd12f3e5e9f90f4a30daa056fe912ccd92"
+    },
+    {
+      "file": "studio-en.png",
+      "width": 1440,
+      "height": 960,
+      "sha256": "6045040aa07915d9951c54469b582fe2bde6241ad9e0c648ce6130f88f9646c8"
+    },
+    {
+      "file": "studio-list.png",
+      "width": 390,
+      "height": 844,
+      "sha256": "30b19ec43433f0170ef559e175bca91bd4de525868c953ed6fb1a5b82e4d7d1e"
+    },
+    {
+      "file": "studio-map.png",
+      "width": 1440,
+      "height": 960,
+      "sha256": "f93e9b166ce37feb53988f9c3f32b363971e149ef0ccb45dd6460887f0b519f9"
+    },
+    {
+      "file": "studio-mobile.png",
+      "width": 390,
+      "height": 960,
+      "sha256": "9a68bad9bb9a9cc272ff760beae6111dba40f377a4b65d9d0583c225de6ef96f"
+    },
+    {
+      "file": "studio-night.png",
+      "width": 1440,
+      "height": 960,
+      "sha256": "e27c1e57718753322ff79052e8ba9318905d05e73a6e5dbb295a87447d656452"
+    },
+    {
+      "file": "studio-transfer.png",
+      "width": 1440,
+      "height": 960,
+      "sha256": "39caba0eb711886a49d9f4de961eaf8e9527a7a2d4f78ac313b431fe91725ed6"
+    }
+  ]
+}
