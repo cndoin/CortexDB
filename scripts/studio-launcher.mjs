@@ -2,7 +2,7 @@
 // directory so failed updates never erase a working copy or its registrations.
 import {createHash} from "node:crypto";
 import {copyFileSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,renameSync,rmSync,unlinkSync,writeFileSync} from "node:fs";
-import {join,resolve} from "node:path";
+import {join,relative,resolve} from "node:path";
 import {spawn,spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {createServer} from "node:net";
@@ -125,7 +125,10 @@ async function unpackWindows(stage){
   const tar=join(process.env.SystemRoot||"C:\\Windows","System32","tar.exe");
   if(!existsSync(tar))throw Error("System tar.exe is required. Use Windows 10 1803 or newer, or the universal Studio ZIP.");
   console.log("Preparing the bundled Studio runtime offline...");
-  child=spawn(tar,["-xzf",payload,"-C",stage],{cwd:root,windowsHide:true,stdio:"inherit"});
+  // Windows tar may narrow its command-line arguments to the system code
+  // page. Pass the Unicode directory as cwd and only the relative ASCII
+  // name of the verified archive to tar. The stage is a fresh child of root.
+  child=spawn(tar,["-xzf",relative(stage,payload)],{cwd:stage,windowsHide:true,stdio:"inherit"});
   return once(child,"close").then(([code])=>code);
 }
 

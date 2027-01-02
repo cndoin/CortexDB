@@ -46,7 +46,9 @@ if(option&&!bundled&&!cache){
   assert.equal(result.status,0,"Could not resolve the npm cache");
   cache=result.stdout.trim();
 }
-const root=mkdtempSync(join(tmpdir(),"studio-安装 test-"));
+// Exercise characters beyond the common Western and Chinese ANSI code pages.
+// A Unicode directory plus a space must work with the actual CMD launchers.
+const root=mkdtempSync(join(tmpdir(),bundled?"studio-安装 테스트-":"studio-安装 test-"));
 const runtime=join(root,"runtime"),home=join(root,"home"),scratch=join(root,"tmp");
 const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>
   /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|COMSPEC|WINDIR|LANG|LC_ALL|LD_LIBRARY_PATH|DYLD_LIBRARY_PATH|NO_PROXY|HTTPS?_PROXY|NODE_EXTRA_CA_CERTS)$/i.test(k)));

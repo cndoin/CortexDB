@@ -80,7 +80,8 @@ try{
   }
   const manifest=join(temp,"runtime-files.txt");
   writeFileSync(manifest,files.sort().join("\n")+"\n");
-  run(tar,["-czf",payload,"-T",manifest],stage);
+  // Keep Unicode parent folders in cwd, outside tar.exe's argument encoding.
+  run(tar,["-czf",relative(stage,payload),"-T",relative(stage,manifest)],stage);
   writeFileSync(join(runtime,"windows.json"),JSON.stringify({version,node:process.version,integrity:expected.integrity,
     sha256:hash(payload),nodeSha256:hash(process.execPath),packageSha256:hash(input),buildId,files:files.length,localWebBuild:!!web},null,2));
   // The non-Windows entry points belong to the universal archive only.
@@ -114,7 +115,7 @@ try{
     "folder at the same path while stopped, using pre-upgrade backups if needed.",
     'For another port, use "Open Studio.cmd" --port 3390 in Command Prompt.',""
   ].join("\r\n"));
-  run(tar,["-a","-cf",archive,name],temp);
+  run(tar,["-a","-cf",relative(temp,archive),name],temp);
   console.log(JSON.stringify({archive,sha256:hash(archive),version,node:process.version,files:files.length,localWebBuild:!!web}));
 }finally{
   // Only the fresh child created with mkdtemp above is ever removed.

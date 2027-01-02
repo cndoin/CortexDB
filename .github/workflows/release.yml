@@ -192,8 +192,13 @@ jobs:
           node scripts/bundle-windows-studio.mjs "release-artifacts/cndoin-cortexdb-$version.tgz" $out
           if ($LASTEXITCODE) { throw 'Windows build failed' }
           New-Item -ItemType Directory -Path $expanded | Out-Null
-          & "$env:SystemRoot\System32\tar.exe" -xf "$out\$name.zip" -C $expanded
-          if ($LASTEXITCODE) { throw 'Windows ZIP extraction failed' }
+          Push-Location -LiteralPath $env:RUNNER_TEMP
+          try {
+            & "$env:SystemRoot\System32\tar.exe" -xf "win-bundle\$name.zip" -C 'expanded'
+            if ($LASTEXITCODE) { throw 'Windows ZIP extraction failed' }
+          } finally {
+            Pop-Location
+          }
           node scripts/smoke-studio-bundle.mjs "$expanded\$name" --windows
           if ($LASTEXITCODE) { throw 'Windows ZIP smoke failed' }
           $digest = (Get-FileHash -LiteralPath "$out\$name.zip" -Algorithm SHA256).Hash.ToLowerInvariant()

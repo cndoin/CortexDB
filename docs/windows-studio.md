@@ -10,6 +10,8 @@
 4. Leave the terminal open. The browser opens automatically. If needed, open [the demo](http://127.0.0.1:3334/studio) or [the main workspace](http://127.0.0.1:3333/studio#network) yourself. If a port is busy, run `"Open Studio.cmd" --port 3390` from Command Prompt in the extracted folder. Use Ctrl+C to stop.
 5. To manage client configurations, choose **Connect locally** and enter the private code from this terminal. Stay on the local page. Review the exact library, role and profile before applying changes. Fully restart the selected clients and verify a write and read in a disposable group. Client installation, model downloads and external services can still need a network connection.
 
+The offline launcher accepts names with spaces and non-English characters. Keep the path short to leave room for nested packages. If a previous installation reported `Error opening archive` and showed question marks in the path, extract a fresh 2.2.0 ZIP into an empty folder. Keep the old directory until your libraries and clients have been checked.
+
 The default library is under `%USERPROFILE%\.cortexdb`. Demo data stays in `runtime\sample`. A custom database, namespace or encryption configuration can change the real workspace. Check it before writing.
 
 ### Check clients and roll back
@@ -29,6 +31,8 @@ The default library is under `%USERPROFILE%\.cortexdb`. Demo data stays in `runt
 3. 双击 **Try Demo.cmd** 打开独立示例库，双击 **Open Studio.cmd** 打开真实工作区。首次启动会校验并展开随包运行时，之后可直接启动。两种方式均使用随附的 Node.js 和已编译的 Studio，安装及本机启动可离线完成。
 4. 保持终端开启。浏览器通常会自动打开，也可直接访问[示例](http://127.0.0.1:3334/studio)或[正式工作区](http://127.0.0.1:3333/studio#network)。如端口已占用，请在解压目录的命令提示符中运行 `"Open Studio.cmd" --port 3390`。退出时按 Ctrl+C。
 5. 管理客户端配置时，选择「连接本机」，在本机页面粘贴本次终端显示的私密连接码。预览目标库、权限和配置实例，确认后再应用。完全重启所选客户端，并在独立的测试组验证一次写入与读回。外部客户端、模型下载和在线服务仍可能需要联网。
+
+离线包支持包含空格和中文等字符的目录。建议保留较短的路径，为多层依赖目录留出空间。旧安装若显示 `Error opening archive` 且路径出现问号，请将新版完整解压到空目录，核对记忆库和客户端之前保留旧目录。
 
 默认真实库位于 `%USERPROFILE%\.cortexdb`，示例保存在 `runtime\sample`。如配置了特定数据库、命名空间或加密密钥，先核对当前工作区。
 
@@ -56,4 +60,4 @@ node scripts/smoke-studio-bundle.mjs ".\win-expanded\$name" --windows
 if ($LASTEXITCODE) { throw "Windows smoke failed" }
 ```
 
-The release job verifies the original tarball against its checksums, builds inside the installed package and launches the actual Windows scripts in a temporary home. It strips Node and npm from PATH and points the npm registry and outbound HTTP proxies at an unavailable loopback port. It checks web assets, isolated data, CLI version, encrypted MCP writes and read-only access, an occupied port, a synthetic old client path, failure during upgrade, restart and shutdown. This is a local software test. It does not measure first-time human success or prove an air-gapped machine was used.
+The release job verifies the original tarball against its checksums, builds inside the installed package and launches the actual Windows scripts in a temporary home with Chinese, Korean and a space in the path. It strips Node and npm from PATH and points the npm registry and outbound HTTP proxies at an unavailable loopback port. It checks web assets, isolated data, CLI version, encrypted MCP writes and read-only access, an occupied port, a synthetic old client path, failure during upgrade, restart and shutdown. This is a local software test. It does not measure first-time human success or prove an air-gapped machine was used.
