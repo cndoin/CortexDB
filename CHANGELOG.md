@@ -15,11 +15,12 @@
 - Verify write, read-only and isolation behavior with disposable MCP servers. Distinguish planned access, matching registrations and recently checked connections. Select a named client profile at launch.
 - Compare a copy to the accessible source before applying an update. Resume multi-batch transcript imports. Restore occupied libraries under new names and check individual results after an interruption.
 - Keep HTTP requests responsive during SQLite writer contention. REST and MCP now report `database_busy` if a memory write never acquired the lock. Reuse the original request ID and payload when reconciling a lost response. [Recovery guide](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/runtime-stability-probe.md)
+- Preserve the question you enter on a slow first load. The example can still be inserted with the Example button.
 - Trace graph evidence and filter across relationship pages. Fetch a bounded timeline and batch idle library checks. Start the Windows x64 offline build without a separate Node.js installation.
 
 **Validation** · [600-second installed-package test](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/experiments/runtime-2.2.0-600s.json) · [Reproduction and recovery](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/runtime-stability-probe.md). The 24-hour attempts were interrupted. The longest reached 1,610 rounds and 6,444 writes. All four tables matched after recovery from that attempt.
 
-**中文**　本次修复了检查器修正后原会话变空、收藏丢失的问题。修复了 SQLite 同步等锁造成复用连接重置的问题。加入跨库查找、检索暂停、版本对照、权限验证、导入续传、换机另存与 Windows x64 离线包。正式版采用独立的 600 秒读写与恢复测试。连续 24 小时长测因主机关机等原因未完成，各轮时间未合并。[验收与中断恢复记录](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/experiments/release-2.2.0.zh-CN.md)
+**中文**　本次修复了检查器修正后原会话变空、收藏丢失的问题。修复了 SQLite 同步等锁造成复用连接重置的问题。检查器首次加载时，迟到的示例问题也不会覆盖正在编辑的输入框。加入跨库查找、检索暂停、版本对照、权限验证、导入续传、换机另存与 Windows x64 离线包。正式版采用独立的 600 秒读写与恢复测试。连续 24 小时长测因主机关机等原因未完成，各轮时间未合并。[验收与中断恢复记录](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/experiments/release-2.2.0.zh-CN.md)
 
 ## [2.1.0] - 2026-12-30
 

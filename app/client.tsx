@@ -434,6 +434,9 @@ export default function Inspector({onStudio}:{onStudio?:(node?:string)=>void}={}
   const [draftQuery,setQuery]=useState<string|null>(null);
   const demoQuestion=locale==="zh"?"账单服务现在的超时时间是多少？":ix("Where do compliance records get written?");
   const query=draftQuery??(library?.demo?demoQuestion:"");
+  // Freeze the visible value on focus. The demo can arrive between focus
+  // and the first input event, including during composition or paste.
+  const beginQueryEdit = () => setQuery(current => current ?? query);
   const [result, setResult] = useState<RetrieveResult | null>(null);
   const [pendingQuery, setPendingQuery] = useState<"retrieve" | "compile" | null>(null);
   const queryRequest = useRef<"retrieve" | "compile" | null>(null);
@@ -1042,7 +1045,10 @@ export default function Inspector({onStudio}:{onStudio?:(node?:string)=>void}={}
                 <input
                   id="retrieve-query"
                   data-testid="query-input" maxLength={MAX_INSPECTOR_QUERY}
-                  disabled={pendingQuery !== null}
+                  // The server shell has no change handler. An edit there would
+                  // be replaced by the demo question during hydration.
+                  disabled={!localeReady || pendingQuery !== null}
+                  onFocus={beginQueryEdit}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={isChinese ? "输入要检索的问题" : ix("Ask the memory a question")}
@@ -1257,7 +1263,7 @@ export default function Inspector({onStudio}:{onStudio?:(node?:string)=>void}={}
               <label htmlFor="compile-question" className="block text-[14px] font-medium text-text"><Package aria-hidden="true"/>{isChinese ? "编译上下文" : ix("Compile context")}</label>
               <div className="flex flex-wrap items-end gap-2">
                 <input id="compile-question" data-testid="compile-query" maxLength={MAX_INSPECTOR_QUERY} aria-label={isChinese ? "编译问题" : ix("Context question")}
-                  disabled={pendingQuery !== null} value={query} onChange={(e) => setQuery(e.target.value)}
+                  disabled={!localeReady || pendingQuery !== null} onFocus={beginQueryEdit} value={query} onChange={(e) => setQuery(e.target.value)}
                   placeholder={isChinese ? "输入要编译的问题" : ix("Question to compile")} aria-describedby="compile-help"
                   className="min-h-[44px] min-w-0 basis-full rounded border border-line bg-panel px-3 py-2 text-[16px] text-text outline-none focus:border-blue-600 sm:flex-1 sm:basis-0" />
                 <label className="flex flex-col gap-1 text-[12px] text-muted">

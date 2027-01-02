@@ -1,6 +1,67 @@
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
+test("Inspector waits for input handlers and preserves a draft while the demo loads", async ({ page }) => {
+  let hydrate!: () => void;
+  let loadDemo!: () => void;
+  const scripts = new Promise<void>(resolve => { hydrate = resolve; });
+  const inventory = new Promise<void>(resolve => { loadDemo = resolve; });
+  await page.route("**/_next/static/**", async route => {
+    if (route.request().resourceType() === "script") await scripts;
+    await route.continue();
+  });
+  await page.route("**/api/memories", async route => {
+    await inventory;
+    await route.continue();
+  });
+  const query = page.getByTestId("query-input");
+  const retrieve = page.getByTestId("run-retrieve");
+  try {
+    await page.goto("/", { waitUntil: "commit" });
+    await expect(query).toBeVisible();
+    // The server shell must not accept an edit that React cannot retain.
+    expect(await query.isDisabled()).toBe(true);
+    await expect(retrieve).toBeDisabled();
+    hydrate();
+    await query.fill("   ");
+    await expect(retrieve).toBeDisabled();
+    loadDemo();
+    await expect(page.locator("#memory-search .ix-example")).toBeVisible();
+    await expect(query).toHaveValue("   ");
+    await expect(retrieve).toBeDisabled();
+    await query.fill("billing timeout");
+    await expect(retrieve).toBeEnabled();
+  } finally {
+    hydrate();
+    loadDemo();
+  }
+});
+
+test("late demo content cannot insert an example between focus and the first keystroke", async ({ page }) => {
+  let loadDemo!: () => void;
+  const inventory = new Promise<void>(resolve => { loadDemo = resolve; });
+  await page.route("**/api/memories", async route => {
+    await inventory;
+    await route.continue();
+  });
+  const query = page.getByTestId("query-input");
+  try {
+    await page.goto("/");
+    await query.click();
+    await expect(query).toHaveValue("");
+    loadDemo();
+    const example = page.locator("#memory-search .ix-example");
+    await expect(example).toBeVisible();
+    await page.keyboard.insertText("   ");
+    expect(await query.inputValue()).toBe("   ");
+    await expect(page.getByTestId("run-retrieve")).toBeDisabled();
+    await example.click();
+    await expect(page.getByTestId("run-retrieve")).toBeEnabled();
+  } finally {
+    loadDemo();
+  }
+});
+
 test("retrieval distinguishes pending, draft edits and an empty question", async ({ page }) => {
   await page.goto("/");
   const query = page.getByRole("textbox", { name: "Search memories" });
