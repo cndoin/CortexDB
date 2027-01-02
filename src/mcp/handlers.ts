@@ -34,6 +34,8 @@ import { importGitHistory } from "../ingest/git.js";
 import { importDocuments, listDocuments } from "../ingest/documents.js";
 import { parseRetentionPolicy } from "../storage/retention.js";
 import type { MemoryService } from "../storage/service.js";
+import { projectMutation } from "./mutations.js";
+import { admitWrite } from "../storage/write-admission.js";
 
 export interface HandlerContext {
   /** Exact application result, excluding HTTP headers and the client-supplied JSON-RPC id. */
@@ -46,6 +48,11 @@ export interface HandlerContext {
   allowSearchWorker?: boolean;
   /** Transport-local signal, never serialized into the public receipt. */
   onWriteReplay?: () => void;
+  /** Recheck the project grant and set the clock after asynchronous admission. */
+  mayWrite?: () => boolean;
+  writeClock?: () => number;
+  /** Absolute monotonic request cutoff, including time spent queued. */
+  deadline?: number;
 }
 
 
@@ -321,7 +328,25 @@ function validateWriteInput(input: Record<string, unknown>): void {
   }
 }
 
-export const write: ToolHandler = async (input, { service, onWriteReplay }) => {
+async function withWriter<T>(context: HandlerContext, action: (now: number) => T): Promise<T> {
+  const { service, signal, writeClock, mayWrite, deadline } = context;
+  const commit = () => {
+    if (mayWrite && !mayWrite()) {
+      throw Object.assign(new Error("Project access changed while waiting to write"), { statusCode: 403 });
+    }
+    // A blocked event loop can postpone the timeout callback itself.
+    if (deadline !== undefined && performance.now() >= deadline) {
+      throw Object.assign(new Error("request timed out"), { statusCode: 503 });
+    }
+    if (!writeClock) return action(context.now);
+    const now = writeClock();
+    return service.withPinnedClock(now, () => action(now));
+  };
+  return signal ? admitWrite(service.store.db, signal, commit) : commit();
+}
+
+export const write: ToolHandler = async (input, context) => {
+  const { service, onWriteReplay } = context;
   validateWriteInput(input);
   const content = requires(input, "content");
   // REFUSED RATHER THAN IGNORED. A new fact is always written open-ended: it becomes true at `valid_from` and
@@ -337,7 +362,7 @@ export const write: ToolHandler = async (input, { service, onWriteReplay }) => {
     );
   }
 
-  const result = service.upsert({
+  const payload = {
     content,
     request_id: input.request_id === undefined ? undefined : String(input.request_id),
     // An agent cannot upgrade its own write. The schema omits `source` for exactly this reason; hard-coding
@@ -357,7 +382,8 @@ export const write: ToolHandler = async (input, { service, onWriteReplay }) => {
     valid_from: input.valid_from === undefined ? undefined : String(input.valid_from),
     valid_to: input.valid_to == null ? input.valid_to : String(input.valid_to),
     ...(input.memory_type === undefined ? {} : { memory_type: String(input.memory_type) }),
-  } as Parameters<MemoryService["upsert"]>[0]);
+  } as Parameters<MemoryService["upsert"]>[0];
+  const result = await withWriter(context, () => service.upsert(payload));
   if (result.replayed) onWriteReplay?.();
 
   return {
@@ -374,7 +400,7 @@ export const write: ToolHandler = async (input, { service, onWriteReplay }) => {
 
 // ---------------------------------------------------------------------------- memory_link
 
-export const link: ToolHandler = async (input, { service }) => {
+export const link: ToolHandler = async (input, context) => {
   const from = requires(input, "from");
   const to = requires(input, "to");
   const kind = requires(input, "kind") as EdgeKind;
@@ -384,7 +410,7 @@ export const link: ToolHandler = async (input, { service }) => {
   if (weight !== undefined && (typeof weight !== "number" || !Number.isFinite(weight))) {
     throw new Error("weight must be a finite number");
   }
-  const result = service.recordCausal(from, to, kind, weight);
+  const result = await withWriter(context, () => context.service.recordCausal(from, to, kind, weight));
   return {
     ...result,
     interpretation: result.created
@@ -401,7 +427,7 @@ export const link: ToolHandler = async (input, { service }) => {
  * Negative feedback lowers activity; it does NOT invalidate. A fact that led to a bad outcome may still be
  * true, and inverting truth because an action failed would be the store learning the wrong lesson.
  */
-export const feedback: ToolHandler = async (input, { service }) => {
+export const feedback: ToolHandler = async (input, context) => {
   const ids = input.node_ids;
   if (ids === undefined || (Array.isArray(ids) && ids.length === 0)) throw new Error("node_ids is required");
   if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !id.trim())) {
@@ -412,7 +438,7 @@ export const feedback: ToolHandler = async (input, { service }) => {
   if (outcome !== "success" && outcome !== "failure") throw new Error("outcome must be success or failure");
 
   const note = optionalString(input, "note") ?? "";
-  const reinforced = service.reinforceNodes(ids, { outcome, note });
+  const reinforced = await withWriter(context, () => context.service.reinforceNodes(ids, { outcome, note }));
 
   return {
     ...reinforced,
@@ -677,8 +703,13 @@ function maintenanceCommitId(input: Record<string, unknown>): number {
   return id;
 }
 
-export const manage: ToolHandler = async (input, { service, now }) => {
+export const manage: ToolHandler = async (input, context) => {
   const op = requires(input, "op");
+  const run = (now: number) => manageSync(input, op, context.service, now);
+  return projectMutation("memory_manage", { op }) ? withWriter(context, run) : run(context.now);
+};
+
+function manageSync(input: Record<string, unknown>, op: string, service: MemoryService, now: number): Record<string, unknown> {
 
   switch (op) {
     case "route_feedback": {
@@ -1074,7 +1105,7 @@ export const manage: ToolHandler = async (input, { service, now }) => {
     default:
       throw new Error(`unknown op: ${op}`);
   }
-};
+}
 
 /** The dispatch table, so the transport has no switch and a new tool cannot be half-wired. */
 export const HANDLERS: Record<string, ToolHandler> = {

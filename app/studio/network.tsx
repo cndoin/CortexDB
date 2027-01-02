@@ -5,12 +5,13 @@ import {isValidAgentGroupName} from "../../src/cli/memory-group-name";
 import {agentLabel,memoryManual,memoryTargets,type AgentId} from "../memory-group-model";
 import {colors,findAgent,members,operations,type Space} from "./spaces";
 import {Avatar,Dialog,IconButton,SpaceIcon,Stack} from "./ui";
+import {LinkPanel,useLinks} from "./connections";
 import {useStudio} from "./state";
 
 const tone=(space:Space)=>({"--tone":colors[space.color]} as CSSProperties);
 
 export function SpaceForm({space,close}:{space?:Space;close:()=>void}){
-  const {spaces,t,save,remove,status}=useStudio();
+  const {spaces,t,save,remove,status,profile}=useStudio();
   const [draft,setDraft]=useState<Space>(space??{name:"",label:"",people:{},color:spaces.length%colors.length,removed:[]});
   const [search,setSearch]=useState("");
   const [confirm,setConfirm]=useState(false);
@@ -52,6 +53,10 @@ export function SpaceForm({space,close}:{space?:Space;close:()=>void}){
         style={{backgroundColor:color}} aria-label={t("color")+" "+(i+1)} aria-pressed={draft.color===i} onClick={()=>setDraft({...draft,color:i})}>
         {draft.color===i&&<Check size={15} strokeWidth={3}/>}</button>)}</div>
       <div className="st-between"><b>{t("people")} · {members(draft).length}</b><Stack ids={members(draft)} max={8}/></div>
+      {!space&&profile==="default"&&!members(draft).length&&!search&&<button data-testid="studio-pair-preset" className="st-link" type="button"
+        onClick={()=>setDraft({...draft,people:{codex:"read-write","claude-code":"read-only"}})}>
+        <Link2 size={15}/>{t("tryPair")} · Codex → Claude Code
+      </button>}
       <div className="st-search"><Search size={16}/><input placeholder={t("findAgent")} aria-label={t("findAgent")} value={search}
         onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")e.preventDefault();}}/></div>
       <div className="st-options">{choices.map(([id,label])=><div className="st-person" key={id}>
@@ -121,16 +126,24 @@ function Topology({spaces,focused,select}:{spaces:Space[];focused:Space;select:(
 }
 
 export function NetworkView(){
-  const {t,spaces,active,focusSpace,edit,access,status,token,go,setup,sample,connect}=useStudio();
+  const {t,spaces,active,focusSpace,edit,access,status,token,go,setup,sample,connect,profile,selectProfile}=useStudio();
+  const [switching,setSwitching]=useState(false);
+  const links=useLinks(spaces);
   const current=spaces.find(s=>s.name===active)??spaces[0];
   const [a,setA]=useState<AgentId>("minimax-code"),[b,setB]=useState<AgentId>("deepseek-harness");
-  const overlap=spaces.filter(g=>g.people[a]&&g.people[b]);
+  const displayed=links.visible.find(s=>s.name===current?.name)??current;
+  const overlap=links.visible.filter(g=>g.people[a]&&g.people[b]);
   const snapshot=status?.groups.find(g=>g.name===current?.name);
   const needsReview=snapshot?.members.some(m=>m.state!=="matching");
   return <div className="st-page st-net">
     <div className="st-title"><div><h1>{t("network")}</h1><p>{t("networkHint")}</p></div>
       <button className="st-primary" onClick={()=>edit()}><Plus size={17}/>{t("newSpace")}</button>
     </div>
+    {status?.profiles?.length&&<div className="st-profile"><label>{t("instance")}
+      <select value={profile} disabled={switching} onChange={async e=>{setSwitching(true);try{await selectProfile(e.target.value);}finally{setSwitching(false);}}}>
+        <option value="default">{t("defaultProfile")}</option>
+        {status.profiles.map(p=><option key={p.name} value={p.name}>{p.name} · {p.targets.map(agentLabel).join(" / ")}</option>)}
+      </select></label><small>{t("profileHint")}</small></div>}
     {!current?<div className="st-blank"><Network size={42}/><h2>{t("newSpace")}</h2><p>{t("emptyGroup")}</p>
       <button className="st-soft" onClick={connect}><Link2 size={16}/>{t("connect")}</button>
     </div>:<>
@@ -138,7 +151,11 @@ export function NetworkView(){
         <i style={{background:colors[s.color]}}/>{s.label}</button>)}</div>
       <div className="st-netgrid">
         <div>
-          <Topology key={current.name} spaces={spaces} focused={current} select={s=>focusSpace(s.name)}/>
+          <div className="st-layers" role="group" aria-label={t("connections")}>
+            {(["planView","configured","verifiedView"] as const).map(view=><button key={view} aria-pressed={view===links.layer} onClick={()=>links.setLayer(view)}>{t(view)}</button>)}
+          </div>
+          <p className="st-layer-note">{t(links.layer==="planView"?"planHint":links.layer==="configured"?"configHint":"checkedHint")}</p>
+          <Topology key={current.name+links.layer} spaces={links.visible} focused={displayed} select={s=>focusSpace(s.name)}/>
           <div className="st-pair-card">
             <div className="st-pair">
               <select aria-label={t("source")+" 1"} value={a} onChange={e=>setA(e.target.value as AgentId)}>{memoryTargets.map(([id,label])=>
@@ -148,18 +165,20 @@ export function NetworkView(){
                 <option key={id} disabled={id===a} value={id}>{label}</option>)}</select>
             </div>
             <div className="st-result" data-testid="studio-pair" role="status">
-              {overlap.length?overlap.map(g=><button key={g.name} onClick={()=>focusSpace(g.name)}>{g.label} · {t(g.people[a]==="read-only"?"reader":"writer")} {g.people[a]===g.people[b]?(g.people[a]==="read-only"?"·":"↔"):g.people[a]==="read-only"?"←":"→"} {t(g.people[b]==="read-only"?"reader":"writer")}</button>):<span>{t("spaces")} · 0</span>}
+              {overlap.length?overlap.map(g=><button key={g.name} onClick={()=>focusSpace(g.name)}>{t(links.layer)} · {g.label} · {g.people[a]==="read-only"&&g.people[b]==="read-only"?t("bothRead"):<>{t(g.people[a]==="read-only"?"reader":"writer")} {g.people[a]===g.people[b]?(g.people[a]==="read-only"?"·":"↔"):g.people[a]==="read-only"?"←":"→"} {t(g.people[b]==="read-only"?"reader":"writer")}</>}</button>):<span>{t("spaces")} · 0</span>}
             </div>
           </div>
         </div>
         <div className="st-sheet" style={tone(current)}>
           <div className="st-between"><SpaceIcon space={current}/><IconButton label={t("edit")} action={()=>edit(current)}><Edit3 size={17}/></IconButton></div>
           <h2>{current.label}</h2><p className="st-tip">#{current.name} · {sample?t("example"):needsReview?t("check"):!status||operations(current,status).operations.length||!snapshot||members(current).some(id=>memoryManual.has(id))?t("draft"):t("configured")}</p>
-          <div className="st-roster">{members(current).map(id=>{
+          <div className="st-roster" data-layer={links.layer}>
+            {!members(displayed).length&&<p className="st-tip">{t("noMembers")}</p>}
+            {members(displayed).map(id=>{
             const member=snapshot?.members.find(m=>m.agent===id);
             return <button className="st-person" key={id} onClick={()=>setup(id,current)}>
-              <Avatar id={id}/><div><b>{agentLabel(id)}</b><small>{t(memoryManual.has(id)?"manual":member?.state==="matching"&&(member.access??"read-write")===current.people[id]?"configured":member&&member.state!=="matching"?"check":"draft")}</small></div>
-              <span>{t(current.people[id]==="read-only"?"reader":"writer")}</span><ChevronRight size={14}/>
+              <Avatar id={id}/><div><b>{agentLabel(id)}</b><small>{t(links.layer==="verifiedView"?"verifiedView":memoryManual.has(id)?"manual":member?.state==="matching"&&(member.access??"read-write")===displayed.people[id]?"configured":member&&member.state!=="matching"?"check":"draft")}</small></div>
+              <span>{t(displayed.people[id]==="read-only"?"reader":"writer")}</span><ChevronRight size={14}/>
             </button>;
           })}</div>
           <button className="st-link" onClick={()=>edit(current)}><Plus size={16}/>{t("addMember")}</button>
@@ -167,6 +186,7 @@ export function NetworkView(){
             <button className="st-soft" onClick={()=>go("inbox",current.name)}><MessageSquare size={16}/>{t("open")}</button>
             <button className="st-primary" onClick={()=>access(current)}><SlidersHorizontal size={16}/>{t("setup")}</button>
           </div>
+          <LinkPanel key={profile+current.name+JSON.stringify(current.people)} space={current} record={links.record} report={links.current(current)}/>
           <p className="st-tip">{sample?t("sampleHint"):token?t("scopeHint"):t("locked")}</p>
         </div>
       </div>

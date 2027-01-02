@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## [2.2.0] - 2027-01-02
+
+### Studio conversations and memory sharing
+
+[Windows x64 offline ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0-windows-x64.zip) · [Universal ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0.zip) · [Install and upgrade](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/windows-studio.md) · [设备迁移](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/device-migration.md)
+
+![Check shared spaces and permissions in Studio](https://raw.githubusercontent.com/cndoin/CortexDB/v2.2.0/docs/images/studio/studio-map.png)
+
+- Correct a decision without losing the original thread or its bookmark. Schedule a replacement, compare earlier versions and review recoverable detached revisions from 2.1.0.
+- Keep drafts when switching to Inspector. Search open libraries, pause retrieval and review a permanent deletion before confirming it.
+- Verify write, read-only and isolation behavior with disposable MCP servers. Distinguish planned access, matching registrations and recently checked connections. Select a named client profile at launch.
+- Compare a copy to the accessible source before applying an update. Resume multi-batch transcript imports. Restore occupied libraries under new names and check individual results after an interruption.
+- Keep HTTP requests responsive during SQLite writer contention. REST and MCP now report `database_busy` if a memory write never acquired the lock. Reuse the original request ID and payload when reconciling a lost response. [Recovery guide](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/runtime-stability-probe.md)
+- Trace graph evidence and filter across relationship pages. Fetch a bounded timeline and batch idle library checks. Start the Windows x64 offline build without a separate Node.js installation.
+
+**Validation** · [600-second installed-package test](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/experiments/runtime-2.2.0-600s.json) · [Reproduction and recovery](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/runtime-stability-probe.md). The 24-hour attempts were interrupted. The longest reached 1,610 rounds and 6,444 writes. All four tables matched after recovery from that attempt.
+
+**中文**　本次修复了检查器修正后原会话变空、收藏丢失的问题。修复了 SQLite 同步等锁造成复用连接重置的问题。加入跨库查找、检索暂停、版本对照、权限验证、导入续传、换机另存与 Windows x64 离线包。正式版采用独立的 600 秒读写与恢复测试。连续 24 小时长测因主机关机等原因未完成，各轮时间未合并。[验收与中断恢复记录](https://github.com/cndoin/CortexDB/blob/v2.2.0/docs/experiments/release-2.2.0.zh-CN.md)
+
 ## [2.1.0] - 2026-12-30
 
 ### CortexDB Studio and Inspector 2.1.0

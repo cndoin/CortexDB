@@ -1,6 +1,36 @@
 # Agent 交叉记忆项目管理
 
-[Studio 2.1.0 操作指南](studio.zh-CN.md) · [接入核验清单](agent-compatibility-checklist.md) · [设备迁移与备份](device-migration.md)
+[Studio 2.2.0 操作指南](studio.zh-CN.md) · [接入核验清单](agent-compatibility-checklist.md) · [设备迁移与备份](device-migration.md)
+
+## 第一次验证互通
+
+1. 在记忆网络中选择「新建共享空间」。试用双人组合会把 Codex 设为读写、Claude Code 设为只读。按需增减其他成员。保存后先看「计划」。
+2. 连接本机，打开「配置接入」，核对实例、组名、成员和权限。确认应用后读取实际状态。只对未完成项重新预览。手动客户端需独立合并配置，注意同一项目里的其他工具可能读取同一文件。
+3. 「配置匹配」只显示已匹配的自动注册。重启实际客户端。若共享库尚未创建，请先通过读写成员在该组写一条无敏感信息的测试记忆。
+4. 打开「验证记忆互通」，选择 2–8 个成员。检查会在临时目录创建相互独立的 MCP 进程，每个写方写一个随机标记，每个读方按方向读回。另测只读写入被阻止和无关组隔离。原项目不会留下这些验证消息。可从已安装的 CLI 单独运行角色验证。
+
+```sh
+cortexdb memory-group verify atelier --roles read-write,read-write,read-only
+```
+
+「已核验」只显示配置匹配、角色验证通过、且在已有库中发现 5 个只读工具的本机注册。结果只在本页保留 10 分钟，切换配置或重新连接后需要再次验证。独立测试不会启动模型。手动客户端仍需在实际应用中核对服务名、写入、读回与撤销。撤销时移除对应组的注册，重启客户端，检查该组的工具已消失，同时抽查私库和其他组。已有记忆独立保留。
+
+## 区分同一个客户端的工作与个人配置
+
+把下列示例保存到本机 `profiles.json`，将路径换成已存在的绝对目录。选项可按需省略。Codex 和 Claude Code 分别指向 `CODEX_HOME`、`CLAUDE_CONFIG_DIR`。Gemini CLI 指向包含 `.gemini` 的主目录。文件只放路径。
+
+```json
+{
+  "work": {"codex": "D:/Agents/work/codex", "claude-code": "D:/Agents/work/claude", "gemini": "D:/Agents/work/google"},
+  "personal": {"codex": "D:/Agents/home/codex"}
+}
+```
+
+```sh
+cortexdb studio --manage-agents --profiles ./profiles.json
+```
+
+在记忆网络切换实例后再预览。网页按别名选择，配置路径由本机启动进程解析。每个别名只管理列出的客户端，最多 12 个别名。同一浏览器的角色草稿分开保存。**同名共享组仍指向同一份记忆库**。需要隔离数据时使用不同组名或显式指定不同的私库路径。
 
 ## 谁能读到哪条记忆
 

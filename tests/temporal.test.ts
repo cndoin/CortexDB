@@ -427,6 +427,8 @@ describe("historical state", () => {
       const raw = new Database(dbPath);
       try {
         raw.exec(`
+          DROP INDEX idx_studio_activity;
+          DROP INDEX idx_studio_expiry;
           DROP INDEX IF EXISTS idx_nodes_valid;
           DROP INDEX IF EXISTS idx_nodes_recorded;
           ALTER TABLE memory_nodes DROP COLUMN valid_to;

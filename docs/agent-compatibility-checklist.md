@@ -1,14 +1,24 @@
 # Named Agent memory group exports
 
-[Studio 2.1.0](studio.zh-CN.md) · [Release checks](experiments/release-2.1.0.zh-CN.md) · [Device migration](device-migration.md)
+[Studio 2.2.0](studio.zh-CN.md) · [Release checks](experiments/release-2.2.0.zh-CN.md) · [Device migration](device-migration.md)
 
 A named group registration is **additive**: its MCP server name is `cortexdb-group-<slug>`, separate from the private `cortexdb` server and from every other group. The slug must be a portable 1–17-character lowercase ASCII letter/digit/hyphen name; no underscore, path separators or reserved Windows device names.
 
 The group exporter prints a fragment, not a complete replacement for the customer's configuration. Merge only the named entry and keep other entries, settings and permissions. An identical repeat export is deterministic. Do not re-add the same named registration twice; replace that exact entry when intentionally updating it. Restart the corresponding local MCP hosts to change their effective connections.
 
+## 2.2.0 checks on Windows x64
+
+| Client tested | What ran | Remaining check |
+| --- | --- | --- |
+| Codex App Server 0.180.0-alpha.5.1 | Native MCP calls across restarts, private and group separation, role change and removal | Signed-in model use |
+| DeepSeek Harness 0.3.0-rc.5 | Installed desktop plugin in its Electron runtime, private library and two separate group servers | Interactive desktop and model use |
+| MiniMax Code 0.9.4 | Native project approval, configured state and revocation. Independent MCP client wrote and read back through the exported launcher after restart | The native agent requested login before executing tools |
+
+Use [the local validation record](experiments/release-2.2.0.zh-CN.md) for exact scope. Other version numbers below belong to earlier test runs.
+
 ## Existing and additional export shapes
 
-Studio 2.1.0 has 33 choices for named spaces, including one generic MCP JSON shape. Fifteen offer automatic configuration and eighteen use manual export. [Studio setup, sources and paths (中文)](studio.zh-CN.md).
+Studio 2.2.0 has 33 choices for named spaces, including one generic MCP JSON shape. Fifteen offer automatic configuration and eighteen use manual export. [Studio setup, sources and paths (中文)](studio.zh-CN.md).
 
 | Target | Destination in client configuration | Operation |
 | --- | --- | --- |

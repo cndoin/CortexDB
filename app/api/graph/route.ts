@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getService } from "@/app/lib/service";
-import { readGraphPage } from "@/app/lib/graph-page";
+import { readGraphPage, graphFilter } from "@/app/lib/graph-page";
 
 export const dynamic = "force-dynamic";
 
@@ -19,8 +19,9 @@ export function GET(request: Request) {
   const focus = params.get("focus");
   const after = params.get("after");
   const edgeAfterText = params.get("edge_after");
-  if ([...params.keys()].some(key => !["focus", "after", "edge_after"].includes(key)) ||
-      ["focus", "after", "edge_after"].some(key => params.getAll(key).length > 1) ||
+  const filter=graphFilter(params);
+  const options=focus===null?["after"]:["focus","edge_after","kind","state","direction","year"];
+  if (!filter||[...params.keys()].some(key=>!options.includes(key)||params.getAll(key).length>1)||
       (focus !== null && (!focus || focus.length > MAX_ID_LENGTH || after !== null)) ||
       (after !== null && after.length > MAX_ID_LENGTH) ||
       (focus === null && edgeAfterText !== null) ||
@@ -33,7 +34,7 @@ export function GET(request: Request) {
   }
 
   try {
-    const result = readGraphPage(getService().store, focus, after, edgeAfter);
+    const result = readGraphPage(getService().store, focus, after, edgeAfter, filter);
     return result === null ? json({ error: "Memory not found." }, 404) : json(result);
   } catch {
     return json({ error: "Could not read graph data." }, 500);

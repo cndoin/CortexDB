@@ -305,6 +305,14 @@ export async function runMemoryGroup(positionals:string[],flags:Flags,server:Lau
     }
     return;
   }
+  if(action==="verify"){
+    requireFlags(flags,[],["roles"]);
+    const roles=(flag(flags,"roles")??"read-write,read-only").split(",");
+    if(server.runner!=="node"||positionals.length!==2||!roles.every(isGroupAccess))
+      throw Error("Use the compiled CLI: memory-group verify <group> --roles read-write,read-only");
+    const {verifyLinks}=await import("./verify-links.js");
+    out(JSON.stringify(await verifyLinks(server.path,groupName(positionals[1]),roles)));return;
+  }
   if(action==="batch"){batch(server,flags,positionals);return;}
   if(!["join","leave","export","probe"].includes(action)||positionals.length!==2)throw new Error("Usage: memory-group join|leave|export|probe <group> --target <agent> [--dry-run]; memory-group status [--json]; memory-group batch --plan <file> --dry-run|--confirm <receipt>");
   const group=groupName(positionals[1]),target=normalTarget(flag(flags,"target"));

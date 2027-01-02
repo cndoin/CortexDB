@@ -79,6 +79,7 @@ _ERROR_CONTRACT = {
     "write_request_key_conflict": (400, "inspect_request_key"),
     "invalid_write_request_id": (400, "correct_input"),
     "request_queue_full": (503, "bounded_backoff"),
+    "database_busy": (503, "bounded_backoff"),
     "rate_limited": (429, "bounded_backoff"),
 }
 
@@ -99,6 +100,11 @@ def _rejection_info(parsed: Any, status: int, path: str,
             or info.get("recovery") != recovery):
         return None
     request = request or {}
+    if code == "database_busy" and path not in ("/v1/write", "/v1/link", "/v1/feedback"):
+        if path != "/v1/manage" or request.get("op") not in (
+                "entity_save", "archive", "rollback", "erase", "promote", "route_feedback",
+                "candidate_submit", "candidate_review"):
+            return None
     if code == "strict_replacement_conflict" and (path != "/v1/write" or request.get("strict_replaces") is not True):
         return None
     if code == "candidate_decision_conflict" and (path != "/v1/manage" or request.get("op") != "candidate_review"):

@@ -22,6 +22,10 @@ const columns={
   memory_redirects:"from_id,to_id,effective_at,recorded_at",
   studio_threads:"id,title,pinned,state,version,created",
   studio_line_info:"node,author,saved",
+  studio_entry:"node,anchor,previous,display_at,origin,copied_at",
+  studio_paused:"id,paused_at",
+  studio_imports:"id,request,next,parts,total,digest",
+  studio_sources:"token,node,revision",
   candidate_review:"id,request_id,fingerprint,state,payload,created_at,reviewed_at,node_id",
   entity_directory:"id,revision,payload",
   route_feedback:"id,request_id,intent,path,helpful",
@@ -57,7 +61,12 @@ export function overview(db:Database){
   const threads=Number(db.prepare("SELECT count(*) FROM (SELECT DISTINCT session_id FROM memory_nodes WHERE session_id NOT GLOB 'scoped-task:*'"+
     (hasThreads?" UNION SELECT id FROM studio_threads":"")+")").pluck().get());
   return {nodes:count("memory_nodes"),edges:count("memory_edges"),commits:count("memory_commits"),threads,
-    bookmarks:present(db,"studio_line_info")?count("studio_line_info WHERE saved=1"):0,occupied:carriesData(db)};
+    // A scheduled correction carries the bookmark onto both versions. Count
+    // only the visible message at preview time, using Studio's validity window.
+    bookmarks:present(db,"studio_line_info")?Number(db.prepare(`SELECT count(*) FROM studio_line_info l
+      JOIN memory_nodes n ON n.id=l.node WHERE l.saved=1 AND n.invalidated_at IS NULL AND n.archived_at IS NULL
+      AND n.is_guardrail=0 AND n.valid_from<=@at AND n.recorded_at<=@at AND (n.valid_to IS NULL OR n.valid_to>@at)`)
+      .pluck().get({at:new Date().toISOString()})):0,occupied:carriesData(db)};
 }
 function checkStore(service:MemoryService){
   const {store}=service,{db}=store;
@@ -166,10 +175,43 @@ function validateRedirects(db:Database){
 
 function validateView(db:Database){
   check(!db.prepare(`SELECT 1 FROM studio_threads WHERE typeof(id)<>'text' OR length(id)>256 OR id GLOB 'scoped-task:*'
+    OR id GLOB ('*['||char(1)||'-'||char(31)||']*') OR (id<>'' AND trim(id)='')
     OR typeof(title)<>'text' OR pinned NOT IN (0,1) OR state NOT IN ('archive','trash','inbox') OR version<0
     OR typeof(version)<>'integer' OR datetime(created) IS NULL LIMIT 1`).get());
   check(!db.prepare(`SELECT 1 FROM studio_line_info l LEFT JOIN memory_ids i ON i.id=l.node
     WHERE l.saved NOT IN (0,1) OR i.id IS NULL OR length(l.author) NOT BETWEEN 1 AND 64 LIMIT 1`).get());
+  check(!db.prepare(`SELECT 1 FROM studio_entry e LEFT JOIN memory_ids i ON i.id=e.node
+    LEFT JOIN memory_ids a ON a.id=e.anchor LEFT JOIN memory_ids p ON p.id=e.previous
+    LEFT JOIN memory_nodes row ON row.id=e.node
+    LEFT JOIN memory_nodes prior ON prior.id=e.previous
+    LEFT JOIN memory_nodes root ON root.id=e.anchor
+    LEFT JOIN studio_entry before ON before.node=e.previous
+    WHERE i.id IS NULL OR (e.anchor IS NULL)<>(e.previous IS NULL)
+    OR (e.origin IS NULL)<>(e.copied_at IS NULL)
+    OR (e.previous IS NOT NULL AND (p.id IS NULL OR a.id IS NULL
+      OR row.session_id<>prior.session_id OR row.session_id<>root.session_id
+      OR row.is_guardrail=1 OR prior.is_guardrail=1 OR root.is_guardrail=1
+      OR (row.id IS NOT NULL AND prior.id IS NOT NULL AND
+        (coalesce(before.anchor,e.previous)<>e.anchor OR NOT EXISTS(
+          SELECT 1 FROM memory_edges r WHERE r.from_id=e.previous AND r.to_id=e.node AND r.kind='REPLACED_BY'
+        )))))
+    OR e.previous=e.node OR e.anchor=e.node
+    OR (e.display_at IS NOT NULL AND datetime(e.display_at) IS NULL)
+    OR (e.origin IS NOT NULL AND (length(e.origin)<>64 OR e.origin GLOB '*[^0-9a-f]*'))
+    OR (e.copied_at IS NOT NULL AND datetime(e.copied_at) IS NULL) LIMIT 1`).get());
+  check(!db.prepare(`SELECT 1 FROM studio_sources s LEFT JOIN memory_ids m ON m.id=s.node
+    WHERE m.id IS NULL OR typeof(s.revision)<>'integer' OR s.revision<0
+    OR length(s.token)<>64 OR s.token GLOB '*[^0-9a-f]*' LIMIT 1`).get());
+  check(!db.prepare(`SELECT 1 FROM studio_paused p WHERE length(id) NOT BETWEEN 1 AND 256 OR id GLOB 'scoped-task:*'
+    OR typeof(id)<>'text' OR datetime(paused_at) IS NULL
+    OR NOT EXISTS (SELECT 1 FROM studio_threads t WHERE t.id=p.id) LIMIT 1`).get());
+  check(!db.prepare(`SELECT 1 FROM studio_imports i LEFT JOIN studio_paused p ON p.id=i.id LEFT JOIN studio_threads t ON t.id=i.id
+    WHERE t.id IS NULL OR p.id IS NULL OR i.next<1 OR i.parts<=i.next OR i.parts>i.total OR i.total>50000
+    OR typeof(i.next)<>'integer' OR typeof(i.parts)<>'integer' OR typeof(i.total)<>'integer'
+    OR length(i.digest)<>64 OR i.digest GLOB '*[^0-9a-f]*' OR length(i.request)<>36 LIMIT 1`).get());
+  const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+  for(const row of db.prepare("SELECT id,request FROM studio_imports").iterate() as Iterable<{id:string;request:string}>)
+    check(uuid.test(row.id)&&uuid.test(row.request));
   // Zero is the documented created_commit for facts imported without history.
   check(!db.prepare(`SELECT 1 FROM memory_nodes n LEFT JOIN memory_commits c ON c.id=n.created_commit
     WHERE (n.created_commit<>0 AND c.id IS NULL) OR n.is_guardrail NOT IN (0,1)
@@ -185,14 +227,16 @@ function validateView(db:Database){
 
 /** Write only to an empty destination. The check is under the same SQLite
  * writer lock as the final insert and integrity checks, including on retry. */
-export function restoreLibrary(service:MemoryService,image:Image){
+export function restoreLibrary(service:MemoryService,image:Image,options:{refresh?:boolean}={}){
   const {store}=service,{db}=store;
-  check(image&&typeof image==="object"&&Object.keys(image).length===tables.length);
+  check(image&&typeof image==="object"&&Object.keys(image).every(k=>Object.hasOwn(columns,k)));
   const result=db.transaction(()=>{
     check(!db.readonly&&!store.encryptionKeyPresent,"unsupported");
     check(!carriesData(db),"occupied");
     db.exec(STUDIO_SCHEMA+auxiliary);
     for(const table of tables){
+      // 2.0 and 2.1 predate these optional Studio metadata tables.
+      if(!Object.hasOwn(image,table)&&["studio_entry","studio_paused","studio_imports","studio_sources"].includes(table))continue;
       const rows=image[table],fields=columns[table].split(",");
       check(Array.isArray(rows));
       const statement=db.prepare("INSERT INTO "+table+" ("+columns[table]+") VALUES ("+fields.map(()=>"?").join(",")+")");
@@ -212,7 +256,7 @@ export function restoreLibrary(service:MemoryService,image:Image){
     parseExport(service.exportStore());
     return overview(db);
   }).immediate();
-  service.refresh();
+  if(options.refresh!==false)service.refresh();
   return result;
 }
 

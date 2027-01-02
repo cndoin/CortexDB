@@ -166,6 +166,22 @@ test("IVF, IVF-PQ and available native HNSW achieve high top-10 recall on 600 cl
     }
   }
   assert.ok(nativeAnswers > 0, "installed HNSW never produced a native candidate pool");
+  // Exercise all eight clusters and both eligible partitions. A good first
+  // answer does not imply that the remaining clusters stayed connected.
+  const snapshot = new Map(vectors);
+  for (let i = 1; i < clusters; i++) {
+    const q = vectors.get("c-" + i)!;
+    const allowed = (id: string) => Number(id.slice(2)) % 2 === i % 2;
+    const expected = new Set([...vectors.keys()].filter(allowed)
+      .map(id => ({ id, score: cosineSimilarity(q, vectors.get(id)!) }))
+      .sort((a, b) => b.score - a.score).slice(0, 10).map(x => x.id));
+    const hits = searchApproximate("hnsw", snapshot, q, allowed, 10);
+    if (!hits) continue; // A sparse pool routes to the scoped exact scan.
+    assert.ok(hits.every(x => allowed(x.id) && x.score === cosineSimilarity(q, vectors.get(x.id)!)));
+    const found = hits.sort((a, b) => b.score - a.score).slice(0, 10);
+    assert.ok(new Set(found.filter(x => expected.has(x.id)).map(x => x.id)).size >= 8,
+      "HNSW recall@10 dropped below 0.8 for cluster " + i);
+  }
 });
 
 test("INT8 storage reduces vector bytes and validates the encoding scale", () => {

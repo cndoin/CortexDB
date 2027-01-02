@@ -21,7 +21,10 @@ nav:
   - Studio and conversations (中文): studio.zh-CN.md
   - Device migration / 设备迁移: device-migration.md
   - Inspector / 高级检查器: inspector-ux-principles.md
-  - Release 2.1.0 checks (中文): experiments/release-2.1.0.zh-CN.md
+  - Windows x64 offline package: windows-studio.md
+  - Studio 2.2.0 validation (中文): experiments/release-2.2.0.zh-CN.md
+  - Retrieval quality (中文): experiments/retrieval-quality-2.2.0.zh-CN.md
+  - Archived release 2.1.0 checks (中文): experiments/release-2.1.0.zh-CN.md
   - Archived release 2.0.0 checks (中文): experiments/release-2.0.0.zh-CN.md
   - Archived Studio beta.4 checks (中文): experiments/studio-beta4-validation.zh-CN.md
   - Quick start: quick-start.md

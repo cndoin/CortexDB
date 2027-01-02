@@ -1,3 +1,4 @@
+import {continuityLabels} from "./words";
 export const languages = [
   ["zh-CN","简体中文"], ["en","English"], ["ja","日本語"], ["ko","한국어"],
   ["de","Deutsch"], ["fr","Français"], ["es","Español"], ["pt-BR","Português"]
@@ -11,6 +12,7 @@ export function detectLanguage(value:string):Language {
 // One row per label. Tuple length is enforced at compile time for every locale.
 type Row = [string,string,string,string,string,string,string,string];
 export const labels = {
+  ...continuityLabels,
   initAgent:["尚无客户端配置。请先启动一次客户端，点选下方标记的成员查看带 --create 的命令，完成后刷新。","No client profile yet. Launch the client once, open the marked member for its --create command, then refresh.","設定がありません。クライアントを一度起動し、対象メンバーで --create コマンドを確認してから更新してください。","클라이언트를 처음 실행한 뒤 표시된 멤버에서 --create 명령을 확인하고 새로 고침하세요.","Client einmal starten, beim markierten Mitglied den Befehl mit --create aufrufen und anschließend aktualisieren.","Lancez le client, ouvrez le membre signalé pour voir la commande --create, puis actualisez.","Abre el cliente, consulta el comando --create del miembro marcado y actualiza.","Abra o cliente, veja o comando --create do membro destacado e atualize."],
   checkProfile:["请检查现有配置。异常或已禁用的注册需在客户端处理，之后再刷新。","Inspect the existing configuration. Resolve disabled or conflicting entries in the client, then refresh.","既存の設定を確認し、無効な項目や競合をクライアントで解消してから更新してください。","기존 설정을 확인하세요. 비활성 또는 충돌 항목을 클라이언트에서 처리한 뒤 새로 고침하세요.","Bestehende Konfiguration prüfen, Konflikte oder deaktivierte Einträge im Client klären und aktualisieren.","Vérifiez la configuration et corrigez les entrées désactivées ou en conflit dans le client, puis actualisez.","Revisa la configuración, corrige entradas desactivadas o en conflicto en el cliente y actualiza.","Confira a configuração, resolva entradas desativadas ou em conflito no cliente e atualize."],
   portableHint:["请在解压目录的 runtime 文件夹中运行。","Run this inside the extracted runtime folder.","展開した runtime フォルダ内で実行してください。","압축 해제한 runtime 폴더에서 실행하세요.","Im entpackten Ordner runtime ausführen.","Exécutez cette commande dans le dossier runtime décompressé.","Ejecuta esto en la carpeta runtime descomprimida.","Execute na pasta runtime extraída."],
@@ -34,7 +36,7 @@ export const labels = {
   spaces:["共享空间","Shared spaces","共有スペース","공유 공간","Gemeinsame Bereiche","Espaces partagés","Espacios compartidos","Espaços compartilhados"],
   network:["记忆网络","Memory network","メモリネットワーク","메모리 네트워크","Gedächtnisnetz","Réseau de mémoires","Red de memorias","Rede de memórias"],
   agents:["接入 Agent","Connect agents","エージェント接続","에이전트 연결","Agenten verbinden","Connecter des agents","Conectar agentes","Conectar agentes"],
-  inspector:["高级检查器 · 中 / 英","Inspector · EN / 中文","詳細設定 · EN / 中文","검사기 · EN / 中文","Inspektor · EN / 中文","Inspecteur · EN / 中文","Inspector · EN / 中文","Inspetor · EN / 中文"],
+  inspector:["高级检查器","Inspector","インスペクタ","검사기","Inspektor","Inspecteur","Inspector","Inspetor"],
   manage:["管理","Manage","管理","관리","Verwalten","Gérer","Gestionar","Gerenciar"],
   private:["当前库","Current library","現在のライブラリ","현재 보관함","Aktuelle Bibliothek","Bibliothèque active","Biblioteca actual","Biblioteca atual"],
   example:["体验空间","Demo workspace","デモ環境","체험 공간","Demobereich","Espace démo","Espacio de prueba","Espaço de teste"],

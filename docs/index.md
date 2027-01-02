@@ -2,9 +2,13 @@
 
 CortexDB is a local-first memory engine for AI agents. It tracks when a fact was true and when it was recorded, follows relationships between facts, and compiles context within a token budget.
 
-## CortexDB 2.1.0
+## CortexDB 2.2.0
 
-**[Download Studio](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip)** · [CLI, SDK and checksums](https://github.com/cndoin/CortexDB/releases/tag/v2.1.0) · [Validation record (中文)](experiments/release-2.1.0.zh-CN.md)
+**[Download Studio](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0.zip)** · [CLI, SDK and checksums](https://github.com/cndoin/CortexDB/releases/tag/v2.2.0) · [Validation record (中文)](experiments/release-2.2.0.zh-CN.md)
+
+[Windows x64 offline build](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0-windows-x64.zip) · [Installation, updates and rollback](windows-studio.md) · [Retrieval evaluation](experiments/retrieval-quality-2.2.0.zh-CN.md)
+
+Search across open libraries, correct a message in place, pause a conversation for retrieval and verify read/write roles in isolated groups. Use device migration to preserve the full history.
 
 ![Studio shared spaces](images/studio/studio-en.png)
 

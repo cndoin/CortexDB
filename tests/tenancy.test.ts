@@ -1,3 +1,5 @@
+import Database from "better-sqlite3";
+import { setTimeout as delay } from "node:timers/promises";
 import { CortexClient } from "../src/sdk/client.js";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -445,4 +447,40 @@ test("a failed capture submission can resume with the right project writer and s
   });
   assert.equal(response.status, 200);
   assert.match(await response.text(), /SQLite/);
+});
+
+test("a cold project opens without a writer and schema lock backoff respects cancellation", async t => {
+  const f = fixture(t);
+  const dbPath = join(f.root, "tenant-north", "project-search", "memory.db");
+  const access = () => new TenantAccess(f.file, { NODE_ENV: "test", CORTEXDB_NEURAL: "0" });
+  const headers = { authorization: "Bearer " + f.writer.token };
+  const init = access();
+  await init.service(init.authenticate(headers)!);
+  await init.close();
+  const locker = new Database(dbPath, { fileMustExist: true });
+  const current = access(), migration = access();
+  t.after(async () => {
+    locker.close();
+    await current.close();
+    await migration.close();
+    f.remove();
+  });
+  locker.exec("BEGIN IMMEDIATE");
+  const service = await current.service(current.authenticate(headers)!);
+  assert.equal(service.store.db.pragma("busy_timeout", { simple: true }), 10000);
+  locker.exec("ROLLBACK");
+  await current.close();
+
+  locker.exec("DROP INDEX idx_studio_activity");
+  locker.exec("BEGIN IMMEDIATE");
+  const grant = migration.authenticate(headers)!;
+  const abort = new AbortController();
+  const cancel = migration.service(grant, abort.signal);
+  const keep = migration.service(grant);
+  abort.abort();
+  await assert.rejects(cancel, { name: "AbortError" });
+  await delay(25);
+  locker.exec("ROLLBACK");
+  await keep;
+  assert.ok(locker.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'idx_studio_activity'").get());
 });

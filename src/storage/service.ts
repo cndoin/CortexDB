@@ -96,6 +96,7 @@ export function lowMemoryFromEnv(env: Record<string, string | undefined>): boole
 
 export interface ServiceOptions {
   dbPath: string;
+  nonBlockingOpen?: boolean;
   readonly?: boolean;
   hotVectors?: number;
   embeddingStorage?: "float32" | "int8";
@@ -301,7 +302,7 @@ export class MemoryService {
     this.hotVectors = hotVectorLimit(options.hotVectors ?? process.env.CORTEXDB_HOT_VECTORS);
     this.lowMemory = options.lowMemory ?? lowMemoryFromEnv(process.env);
     this.store = new Store({
-      path: options.dbPath, readonly: options.readonly, fullTextIndex: options.fullTextIndex,
+      path: options.dbPath, nonBlockingOpen: options.nonBlockingOpen, readonly: options.readonly, fullTextIndex: options.fullTextIndex,
       encryptionKey: options.encryptionKey, embeddingStorage: options.embeddingStorage, fileKey: options.fileKey,
     });
     if (options.persistGraph ?? process.env.CORTEXDB_GRAPH_CACHE === "1") {
@@ -312,7 +313,8 @@ export class MemoryService {
     // Whether ledger row images drop `content`. See ServiceOptions.redactLedgerContent and `ledgerImage`.
     this.redactLedgerContent = options.redactLedgerContent === true;
     this.redirects = new TemporalRedirectIndex(this.store);
-    this.readCorpusRows = this.store.db.transaction(() => ({
+    this.readCorpusRows = this.store.db.transaction(() => {
+      const paused=this.store.pausedSessions();
       // ARCHIVED FACTS ARE EXCLUDED FROM THE CORPUS, AND THIS IS WHERE ARCHIVING ACTUALLY TAKES EFFECT.
       //
       // The corpus is what `indexCorpus` builds the inverted index and the graph from, and what every ranking is served from. A
@@ -322,9 +324,11 @@ export class MemoryService {
       //
       // `allNodes` still returns them, so `getNode`, `history` and export keep working on an archived fact. Archiving hides a
       // fact from search; it does not make it disappear.
-      nodes: this.store.corpusNodes() as unknown as NodeRow[],
-      edges: this.lowMemory ? this.store.corpusEdges() : this.store.allEdges(),
-    }));
+      return {
+        nodes: this.store.corpusNodes(paused) as unknown as NodeRow[],
+        edges: this.lowMemory||paused.size ? this.store.corpusEdges(paused) : this.store.allEdges(),
+      };
+    });
   }
 
   close(): void {
@@ -1704,8 +1708,12 @@ export class MemoryService {
     ]);
   }
 
-  allNodesAsNodes(): MemoryNode[] {
-    return (this.store.allNodes() as unknown as NodeRow[]).map(rowToNode);
+  allNodesAsNodes(options:{includePaused?:boolean}={}): MemoryNode[] {
+    return this.store.db.transaction(()=>{
+      const paused=options.includePaused?undefined:this.store.pausedSessions();
+      const rows=this.store.allNodes() as unknown as NodeRow[];
+      return (paused?.size?rows.filter(row=>row.is_guardrail||!paused.has(row.session_id)):rows).map(rowToNode);
+    })();
   }
 
   /**
@@ -1801,7 +1809,7 @@ export class MemoryService {
   }
 
   /** Activity weight per node at the engine clock, including rows with closed validity. */
-  timeline(): {
+  timeline(selection?: readonly string[]): {
     id: string;
     content: string;
     valid_from: string;
@@ -1815,7 +1823,11 @@ export class MemoryService {
     future: boolean;
   }[] {
     const reference = this.clock();
-    return this.allNodesAsNodes()
+    const nodes=selection?selection.flatMap(id=>{
+      const row=this.store.getNode(id);
+      return row?[nodeFromRow(row)]:[];
+    }):this.allNodesAsNodes();
+    return nodes
       .map((node) => ({
         id: node.id,
         content: node.content,
@@ -1856,6 +1868,7 @@ export class MemoryService {
 
   diff(commitId: number) {
     const ops = this.store.commitOps(commitId);
+    const paused=this.store.pausedSessions();
     const commit = this.store
       .db.prepare("SELECT * FROM memory_commits WHERE id = ?")
       .get(commitId) as Record<string, unknown> | undefined;
@@ -1867,6 +1880,9 @@ export class MemoryService {
         const after = op.after_json ? JSON.parse(op.after_json) : null;
 
         let summary = `${op.op} ${op.target_kind} ${op.target_id}`;
+        if(paused.has(before?.session_id)||paused.has(after?.session_id)){
+          return {op:op.op,kind:op.target_kind,target:op.target_id,summary};
+        }
         if (op.op === "insert" && after?.content) summary = `+ ${String(after.content).slice(0, 120)}`;
         else if (op.op === "invalidate" && before?.content)
           summary = `~ ${String(before.content).slice(0, 120)} (superseded)`;
@@ -2074,14 +2090,21 @@ export class MemoryService {
    * Read both tables in one snapshot, including archived memories and the relationships still stored for them.
    */
   exportStore(options: { issuedAt?: number } = {}) {
-    return this.store.db.transaction(() => buildExport(
-      (this.store.allNodes() as unknown as NodeRow[]).map((row) => ({ ...rowToNode(row), archived_at: row.archived_at })),
+    return this.store.db.transaction(() => {
+      // Single-store exports predate Studio. Preserve a pause as an archive
+      // marker on each exported row so imports into older stores stay quiet.
+      // Encrypted device transfer keeps the independent original states.
+      const paused=this.store.pausedSessions();
+      return buildExport(
+      (this.store.allNodes() as unknown as NodeRow[]).map((row) => ({ ...rowToNode(row),
+        archived_at: row.archived_at??(row.is_guardrail?null:paused.get(row.session_id)??null) })),
       this.store.allEdges().map(rowToEdge),
       {
         exportedAt: new Date(options.issuedAt ?? this.fixedNow ?? Date.now()).toISOString(),
         generator: `${EXPORT_FORMAT} v${EXPORT_VERSION}`,
       },
-    ))();
+      );
+    })();
   }
 
   /**

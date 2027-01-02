@@ -45,6 +45,7 @@ for (const [label, wire, expected] of [
   ["transport unknown", new TransportError("socket died"), undefined],
   ["protocol unknown", new ProtocolError("wrong response id"), undefined],
   ["valid key conflict", failure({error:"request_id already used with different input",error_info:rejectionInfo("write_request_key_conflict")}), "write_request_key_conflict"],
+  ["writer busy before mutation", failure({error:"Writer busy",error_info:rejectionInfo("database_busy")}), "database_busy"],
   ["valid queue rejection", failure({error:"CortexDB request queue is full",error_info:rejectionInfo("request_queue_full")}), "request_queue_full"],
 ] as const) {
   test("SDK error metadata: " + label, async () => {

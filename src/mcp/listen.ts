@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { writerWaitMs } from "../storage/write-admission.js";
 
 // Fetch port blocking (https://fetch.spec.whatwg.org/#port-blocking).
 // Dynamic ports on Windows can include these values.
@@ -11,6 +12,13 @@ const blocked = new Set([
 ]);
 
 export async function listenHttp(server: Server, host: string, port: number): Promise<number> {
+  // A synchronous fsync or checkpoint can still postpone processing reads
+  // already pending on another socket. Leave the advertised idle lifetime
+  // unchanged and give Node extra time to consume queued data (22.19+/24.6+).
+  const listener = server as Server & { keepAliveTimeoutBuffer?: number };
+  if (typeof listener.keepAliveTimeoutBuffer === "number") {
+    listener.keepAliveTimeoutBuffer = Math.max(listener.keepAliveTimeoutBuffer, writerWaitMs);
+  }
   for (let attempt = 0; attempt < 8; attempt++) {
     await new Promise<void>((resolve, reject) => {
       const ready = () => {

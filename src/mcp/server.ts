@@ -294,7 +294,7 @@ function remapLegacy(name: string, input: Record<string, unknown>): Record<strin
   }
 }
 
-type ServiceProvider = () => Promise<MemoryService>;
+type ServiceProvider = (signal: AbortSignal) => Promise<MemoryService>;
 type ProjectConnection = { tenancy: TenantAccess; grant: ProjectGrant };
 const namedGroup = process.env.CORTEXDB_AGENT_GROUP;
 const serverInfo = { name: namedGroup ? "cortexdb-group-"+namedGroup : "cortexdb", version: "0.1.0" };
@@ -340,6 +340,7 @@ async function handleTool(
   cancellation: AbortSignal,
   project?: ProjectConnection,
 ) {
+  const deadline = performance.now() + 30_000;
   const signal = AbortSignal.any([cancellation, AbortSignal.timeout(30_000)]);
   const rawInput = (args ?? {}) as Record<string, unknown>;
 
@@ -386,7 +387,7 @@ async function handleTool(
 
     const invoke = async () => {
       const [service, countTokens] = await Promise.all([
-        getService().catch((error: unknown) => {
+        getService(signal).catch((error: unknown) => {
           if (project) throw new Error("Project store unavailable");
           throw error;
         }),
@@ -396,7 +397,12 @@ async function handleTool(
       signal.throwIfAborted();
       const now = Date.now();
       service.pinClock(now);
-      return handler(input, { service, now, countTokens: countTokens ?? undefined, signal, serializeResult: (result) => JSON.stringify(ok(result)), allowSearchWorker: true });
+      return handler(input, {
+        service, now, countTokens: countTokens ?? undefined, signal, deadline,
+        serializeResult: (result) => JSON.stringify(ok(result)), allowSearchWorker: true,
+        writeClock: Date.now,
+        mayWrite: project ? () => project.tenancy.isCurrent(project.grant) : undefined,
+      });
     };
     return await toolQueue.run(signal, async () => {
       if (!project) return ok(await invoke());
@@ -425,7 +431,7 @@ async function main() {
 
   if (httpOptions) {
     const connection = (grant?: ProjectGrant): [ServiceProvider, ProjectConnection?] => {
-      if (tenancy && grant) return [() => tenancy.service(grant), { tenancy, grant }];
+      if (tenancy && grant) return [(signal) => tenancy.service(grant, signal), { tenancy, grant }];
       if (!getLegacyService) throw new Error("Project credential required");
       return [getLegacyService];
     };

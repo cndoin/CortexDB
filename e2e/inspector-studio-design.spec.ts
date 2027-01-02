@@ -80,7 +80,7 @@ async function exploreGraph(page: Page) {
 }
 
 async function openStudio(page: Page, language: string, theme: "light" | "dark") {
-  await page.getByRole("link", { name: /^(?:Back to Studio|返回 Studio)$/ }).click();
+  await page.locator("a.studio-entry").click();
   await expect(page).toHaveURL(/\/studio$/);
   await expect(studioLanguage(page)).toHaveValue(language);
   await expect(page.locator(".studio")).toHaveAttribute("data-night", String(theme === "dark"));
@@ -176,18 +176,19 @@ for (const width of [390, 1024, 1440]) {
   });
 }
 
-test("English Inspector fallback preserves the six other Studio languages", async ({ page }) => {
+test("Inspector navigation and graph respect all six additional Studio languages", async ({ page }) => {
   const errors = browserErrors(page);
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
   await page.getByTestId("locale-toggle").click();
   await openStudio(page, "zh-CN", "light");
-  for (const language of ["ja", "ko", "de", "fr", "es", "pt-BR"]) {
+  const translated = ["メモリの関連を見る","메모리 관계 탐색","Beziehungen erkunden","Explorer les liens","Explorar relaciones","Explorar relações"];
+  for (const [i, language] of ["ja", "ko", "de", "fr", "es", "pt-BR"].entries()) {
     await test.step(language, async () => {
       await studioLanguage(page).selectOption(language);
       await expect(page.locator("html")).toHaveAttribute("lang", language);
-      await openInspector(page, "en", "light");
-      await expect(page.getByTestId("graph-explorer")).toContainText("Browse memory relationships");
+      await openInspector(page, language, "light");
+      await expect(page.getByTestId("graph-explorer")).toContainText(translated[i]);
       await openStudio(page, language, "light");
     });
   }

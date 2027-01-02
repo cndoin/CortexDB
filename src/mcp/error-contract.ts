@@ -5,12 +5,15 @@
  * using the same key. No metadata means unknown, not proof of rejection.
  * Recovery is advisory; clients never automatically retry a mutation.
  */
+import { projectMutation } from "./mutations.js";
+
 const RECOVERY = {
   strict_replacement_conflict: "refresh_state",
   candidate_decision_conflict: "refresh_state",
   write_request_key_conflict: "inspect_request_key",
   invalid_write_request_id: "correct_input",
   request_queue_full: "bounded_backoff",
+  database_busy: "bounded_backoff",
   rate_limited: "bounded_backoff",
 } as const;
 
@@ -52,6 +55,7 @@ export function rejectionMatchesTool(info: OperationErrorInfo, name: string, arg
     case "candidate_decision_conflict": return name === "memory_manage" && args.op === "candidate_review";
     case "write_request_key_conflict": return name === "memory_write" && typeof args.request_id === "string";
     case "invalid_write_request_id": return name === "memory_write" && args.request_id !== undefined;
+    case "database_busy": return projectMutation(name, args) !== undefined;
     case "request_queue_full": return true;
     // REST's own rate limiter uses this code; MCP's HTTP limiter currently
     // rejects outside tools/call. Do not accept an unrelated tool result.

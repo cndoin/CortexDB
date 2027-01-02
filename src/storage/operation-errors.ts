@@ -40,3 +40,20 @@ export class InvalidWriteRequestId extends Error {
     this.name = "InvalidWriteRequestId";
   }
 }
+
+/** No schema migration ran. Only an initial open may retry this error. */
+export class SchemaLockBusy extends Error {
+  readonly statusCode = 503;
+  constructor() {
+    super("Project database initialization is busy");
+    this.name = "SchemaLockBusy";
+  }
+}
+
+/** BEGIN IMMEDIATE never acquired a write lock. The mutation did not run. */
+export class WriteAdmissionTimeout extends Error {
+  constructor() {
+    super("Database writer is busy. This attempt did not run.");
+    this.name = "WriteAdmissionTimeout";
+  }
+}

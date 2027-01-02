@@ -1,9 +1,9 @@
-# CortexDB 2.1.0 technical reference
+# CortexDB 2.2.0 technical reference
 
-> Installation, client registration and interface instructions cover 2.1.0. The engineering notes retain experiments and negative findings from development tree `0fd4af06e334888250aab4a05400bca035a369cf`. Benchmark, latency and scale figures belong to the cited runs. See [validation status](DEVELOPMENT_STATUS.md) for the scope of later checks.
+> Installation, client registration and interface instructions cover 2.2.0. The engineering notes retain experiments and negative findings from development tree `0fd4af06e334888250aab4a05400bca035a369cf`. Benchmark, latency and scale figures belong to the cited runs. See [validation status](DEVELOPMENT_STATUS.md) for the scope of later checks.
 
 [![CI](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml/badge.svg)](https://github.com/cndoin/CortexDB/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.1.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.1.0)
+[![Release](https://img.shields.io/badge/release-v2.2.0-19744c)](https://github.com/cndoin/CortexDB/releases/tag/v2.2.0)
 [![Node 22+](https://img.shields.io/badge/node-22%2B-3c873a)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-8%20core%20tools-6e56cf)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -15,18 +15,20 @@
 Facts get corrected, terminology changes and decisions depend on earlier events. CortexDB records when a fact held, when it was recorded and how it relates to later evidence. The Inspector shows these connections for the selected database.
 
 <p align="center">
-  <img src="docs/images/inspector/graph-en.png" alt="CortexDB 2.1.0 Inspector showing the memory graph" width="880">
+  <img src="docs/images/inspector/graph-en.png" alt="CortexDB 2.2.0 Inspector showing the memory graph" width="880">
 </p>
 
-## Install CortexDB 2.1.0
+## Install CortexDB 2.2.0
 
-Use Node.js 22 or later with npm. Either installation path needs a supported platform with prebuilt dependencies and network access or a populated package cache. CortexDB itself does not require a model account.
+The [Windows x64 offline build](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0-windows-x64.zip) includes Node.js and the production interface. See [installation and rollback](docs/windows-studio.md) and [multi-profile setup](docs/agent-group-management.zh-CN.md).
 
-- **Studio ZIP.** Extract [CortexDB Studio 2.1.0](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip) to a permanent writable folder. Launch **Try Demo** for a separate sample library or **Open Studio** for local management. On any platform run `npm run demo` or `npm run studio` in `runtime`. After first launch, replace `cortexdb` in the commands below with `npm run --silent cli --` from that directory. Project commands run relative to that directory.
+For the universal ZIP or CLI, use Node.js 22 or later with npm. Either installation path needs a supported platform with prebuilt dependencies and network access or a populated package cache. CortexDB itself does not require a model account.
+
+- **Studio ZIP.** Extract [CortexDB Studio 2.2.0](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0.zip) to a permanent writable folder. Launch **Try Demo** for a separate sample library or **Open Studio** for local management. On any platform run `npm run demo` or `npm run studio` in `runtime`. After first launch, replace `cortexdb` in the commands below with `npm run --silent cli --` from that directory. Project commands run relative to that directory.
 - **CLI.** The GitHub release tarball contains the compiled CLI. The following command skips dependency lifecycle scripts, including optional accelerator downloads. The unscoped npm package named `cortexdb` belongs to another project.
 
 ```bash
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.2.0/cndoin-cortexdb-2.2.0.tgz
 cortexdb --version
 cortexdb install --target codex --isolated --dry-run
 ```
@@ -38,7 +40,7 @@ cortexdb install --target codex --isolated
 cortexdb doctor --target codex --isolated --json
 ```
 
-For the SDK, run `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz` inside your Node project. Import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. Use the release `SHA256SUMS` to verify downloaded files.
+For the SDK, run `npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.2.0/cndoin-cortexdb-2.2.0.tgz` inside your Node project. Import `@cndoin/cortexdb` or `@cndoin/cortexdb/stdio`. Use the release `SHA256SUMS` to verify downloaded files.
 
 ### Private registrations
 
@@ -352,7 +354,7 @@ The deep-migration category stresses multi-stage redirects with competing branch
 ## Quick start from source
 
 ```bash
-git clone --branch v2.1.0 https://github.com/cndoin/CortexDB.git
+git clone --branch v2.2.0 https://github.com/cndoin/CortexDB.git
 cd CortexDB
 npm ci --ignore-scripts
 npm run build          # dist/cli.js + dist/mcp/server.js + the inspector

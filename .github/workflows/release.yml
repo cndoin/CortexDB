@@ -104,8 +104,15 @@ jobs:
           ./node_modules/.bin/cortexdb --version
           # Verify the exact tarball that will be published, not just a separate CI build.
           INSTALLED="$PWD/node_modules/@cndoin/cortexdb"
+          # Match the complete 600-second Windows run against this package on
+          # both branch and tag builds. No day-scale result is claimed for 2.2.0.
+          if [[ "$(node -p "require('./node_modules/@cndoin/cortexdb/package.json').version")" == "2.2.0" ]]; then
+            node "$GITHUB_WORKSPACE/scripts/verify-release-soak.mjs" "$INSTALLED" \
+              "$GITHUB_WORKSPACE/docs/experiments/runtime-2.2.0-600s.json" --2.2.0-600s
+          fi
           node "$GITHUB_WORKSPACE/scripts/smoke-installed-agents.mjs" "$INSTALLED"
           node "$GITHUB_WORKSPACE/scripts/smoke-installed-doctor-json.mjs" "$INSTALLED"
+          node "$GITHUB_WORKSPACE/scripts/verify-runtime-stability.mjs" "$INSTALLED" "$RUNNER_TEMP/cortex-release-writer" "$(node -p "require('./node_modules/@cndoin/cortexdb/package.json').version")" --contention
           node "$GITHUB_WORKSPACE/scripts/verify-runtime-stability.mjs" "$INSTALLED" "$RUNNER_TEMP/cortex-release-stability" "$(node -p "require('./node_modules/@cndoin/cortexdb/package.json').version")" 120
           node "$GITHUB_WORKSPACE/scripts/smoke-installed-ui.mjs" "$INSTALLED"
           node "$GITHUB_WORKSPACE/scripts/smoke-installed-ui-manager.mjs" "$INSTALLED"
@@ -142,6 +149,62 @@ jobs:
         with:
           name: cortexdb-vsix
           path: editors/vscode/cortexdb-editor.vsix
+          if-no-files-found: error
+
+  package-windows:
+    name: Build and start the Windows x64 offline ZIP
+    needs: [verify]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          architecture: x64
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          name: cortexdb-npm-package
+          path: release-artifacts
+      - name: Verify the same tarball tested on Linux
+        shell: bash
+        working-directory: release-artifacts
+        run: sha256sum --strict --check SHA256SUMS
+      - name: Bundle prebuilt Studio with its own Node.js and test both launchers
+        shell: pwsh
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = node -p "require('./package.json').version"
+          $name = "CortexDB-Studio-$version-windows-x64"
+          $out = Join-Path $env:RUNNER_TEMP 'win-bundle'
+          $expanded = Join-Path $env:RUNNER_TEMP 'expanded'
+          $node = (Get-Command node.exe).Source
+          if (-not (Test-Path -LiteralPath (Join-Path (Split-Path $node) 'LICENSE'))) {
+            $nodeVersion = node -p 'process.version'
+            $env:NODE_DISTRIBUTION_LICENSE = Join-Path $env:RUNNER_TEMP 'Node-LICENSE.txt'
+            Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/$nodeVersion/LICENSE" -OutFile $env:NODE_DISTRIBUTION_LICENSE
+          }
+          node scripts/bundle-windows-studio.mjs "release-artifacts/cndoin-cortexdb-$version.tgz" $out
+          if ($LASTEXITCODE) { throw 'Windows build failed' }
+          New-Item -ItemType Directory -Path $expanded | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xf "$out\$name.zip" -C $expanded
+          if ($LASTEXITCODE) { throw 'Windows ZIP extraction failed' }
+          node scripts/smoke-studio-bundle.mjs "$expanded\$name" --windows
+          if ($LASTEXITCODE) { throw 'Windows ZIP smoke failed' }
+          $digest = (Get-FileHash -LiteralPath "$out\$name.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$out\windows.sha256", "$digest  $name.zip`n", [Text.Encoding]::ASCII)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cortexdb-windows-x64
+          path: |
+            ${{ runner.temp }}/win-bundle/*.zip
+            ${{ runner.temp }}/win-bundle/windows.sha256
+          compression-level: 0
           if-no-files-found: error
 
   publish-npm:
@@ -238,7 +301,7 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: [verify, container, package-vscode]
+    needs: [verify, container, package-vscode, package-windows]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -294,6 +357,11 @@ jobs:
           name: cortexdb-npm-package
           path: release-artifacts
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: cortexdb-windows-x64
+          path: release-artifacts
+
       - name: Verify and collect every release asset
         run: |
           set -euo pipefail
@@ -309,8 +377,16 @@ jobs:
           studio="CortexDB-Studio-$version"
           unzip -tq "release-artifacts/$studio.zip"
           unzip -p "release-artifacts/$studio.zip" "$studio/runtime/$(basename "${tarballs[0]}")" | cmp - "${tarballs[0]}"
+          windows="$studio-windows-x64"
+          (cd release-artifacts && sha256sum --strict --check windows.sha256)
+          test "$(cut -c 67- release-artifacts/windows.sha256)" = "$windows.zip"
+          unzip -tq "release-artifacts/$windows.zip"
+          unzip -p "release-artifacts/$windows.zip" "$windows/runtime/$(basename "${tarballs[0]}")" | cmp - "${tarballs[0]}"
+          unzip -p "release-artifacts/$windows.zip" "$windows/runtime/windows.json" | jq -e --arg version "$version" '
+            .version == $version and .localWebBuild == false and .files > 0
+          '
           mkdir release-files
-          cp "release-artifacts/$studio.zip" release-files/
+          cp "release-artifacts/$studio.zip" "release-artifacts/$windows.zip" release-files/
           cp "${tarballs[0]}" release-artifacts/cortexdb-npm-sbom.cdx.json \
             cortexdb-editor.vsix BENCHMARK_RESULTS.md BENCHMARK_RESULTS.json \
             ABLATION_RESULTS.json release-files/

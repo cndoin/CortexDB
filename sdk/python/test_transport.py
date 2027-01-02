@@ -209,9 +209,22 @@ class TestResponseIntegrity(unittest.TestCase):
                 self.assertEqual(caught.exception.outcome, "unknown")
                 self.assertEqual(len(received), 1)
 
+    def test_database_busy_on_search_does_not_prove_rejection(self):
+        body = {"error": "busy", "error_info": {"version": 1, "code": "database_busy",
+                "outcome": "rejected", "recovery": "bounded_backoff"}}
+        with response_server(json.dumps(body).encode(), status=503) as (client, received):
+            with self.assertRaises(CortexDBError) as caught:
+                client.search("synthetic")
+            self.assertEqual(caught.exception.outcome, "unknown")
+            self.assertEqual(caught.exception.recovery, "verify_outcome")
+            self.assertEqual(len(received), 1)
+
     def test_generic_503_and_rate_limit_vs_known_admission_rejection(self):
         for status, code, include, known in ((503, "request_queue_full", True, True),
                                                (503, "request_queue_full", False, False),
+                                               (503, "database_busy", True, True),
+                                               (500, "database_busy", True, False),
+                                               (503, "database_busy", False, False),
                                                (429, "rate_limited", True, True),
                                                (429, "rate_limited", False, False)):
             info = {"version": 1, "code": code, "outcome": "rejected", "recovery": "bounded_backoff"}

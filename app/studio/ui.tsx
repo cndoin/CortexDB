@@ -47,6 +47,6 @@ export function Dialog({title,close,t,children,wide=false,busy=false}:{title:str
   </dialog>;
 }
 export function download(filename:string,text:string) {
-  const a=document.createElement("a"),url=URL.createObjectURL(new Blob([text],{type:"application/json;charset=utf-8"}));
+  const a=document.createElement("a"),url=URL.createObjectURL(new Blob([text],{type:filename.endsWith(".txt")?"text/plain;charset=utf-8":"application/json;charset=utf-8"}));
   a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }

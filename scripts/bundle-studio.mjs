@@ -21,7 +21,9 @@ assert.equal(app.name,pkg.name);
 assert.equal(app.version,pkg.version);
 const artifact=basename(input);
 assert.equal(artifact,"cndoin-cortexdb-"+pkg.version+".tgz");
-const packed=spawnSync("tar",["-xOf",resolve(input),"package/package.json"],{encoding:"utf8",windowsHide:true});
+// A Git shell's GNU tar may parse a drive letter as a remote host.
+const tar=process.platform==="win32"?join(process.env.SystemRoot||"C:\\Windows","System32","tar.exe"):"tar";
+const packed=spawnSync(tar,["-xOf",resolve(input),"package/package.json"],{encoding:"utf8",windowsHide:true});
 assert.equal(packed.status,0,"could not read archive metadata");
 const meta=JSON.parse(packed.stdout);
 for(const field of ["name","version","bin","dependencies","optionalDependencies"])assert.deepEqual(meta[field],pkg[field]);
@@ -64,7 +66,7 @@ macOS 可运行相应的 .command 文件。所有平台也可在 runtime 目录�
 客户端会引用本目录内的绝对路径，搬迁或删除前先检查注册。按 Ctrl+C 停止。
 端口占用时，在 runtime 目录运行 npm run studio -- --port 3390。
 首次启动完成后，在 runtime 目录运行 npm run --silent cli -- --version 可检查安装版本。
-升级前请关闭两种窗口和已连接的客户端，先备份数据，再将新版同名文件覆盖到原目录，保留现有目录结构。
+升级前关闭 Studio、示例和客户端并备份数据。保留旧目录作回退，在原路径新建空目录，再解压新版。请勿混用通用包和 Windows 离线包。
 示例数据位于 runtime/sample，真实默认库位于用户主目录下的 .cortexdb。
 
 Extract to a writable, permanent location. Node.js 22+ and npm are required.
@@ -74,7 +76,8 @@ First launch downloads pinned dependencies and builds the UI. Keep the terminal 
 Use Connect locally with the private code in the terminal. Close with Ctrl+C.
 Client registrations use absolute paths. Keep this folder in place.
 After first launch, check the local version with npm run --silent cli -- --version inside runtime.
-Before upgrading, close Studio, demo and connected clients, back up your data and extract new files over the existing location.
+Close Studio, the demo and connected clients before upgrading. Back up your data and keep the old folder for rollback.
+Extract into an empty folder at the original path. Keep universal and Windows offline builds separate.
 The default library is under .cortexdb in your home folder. Demo data stays in runtime/sample.
 `);
 console.log(root);

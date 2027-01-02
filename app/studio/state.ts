@@ -6,7 +6,8 @@ import type {Space} from "./spaces";
 export type View="inbox"|"pinned"|"archive"|"trash"|"network"|"agents";
 export type Location={view:View;group:string};
 export type StudioState={
-  lang:Language;t:Translate; spaces:Space[]; active:string;focusSpace:(id:string)=>void;
+  lang:Language;t:Translate; spaces:Space[];stores:string[]; active:string;focusSpace:(id:string)=>void;
+  profile:string;selectProfile:(name:string)=>Promise<void>;
   baseGroup:string|null;sample:boolean;token:string;status:MemoryGroupStatus|null;manager:boolean;readOnly:boolean;portable:boolean;
   restoreSpaces:(incoming:Space[])=>boolean;
   setStatus:(snapshot:MemoryGroupStatus,token:string)=>void;

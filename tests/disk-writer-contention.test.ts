@@ -39,3 +39,40 @@ test("a second disk writer waits through a 5.6s lock and replays the request onl
     rmSync(directory,{recursive:true,force:true,maxRetries:3});
   }
 });
+
+test("after a busy writer and a lost acknowledgment, keyed strict revisions reconcile once per chain",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"cortexdb-reconcile-"));
+  const dbPath=join(dir,"replay.db");
+  const owner=new MemoryService({dbPath});
+  const other=new MemoryService({dbPath});
+  try{
+    const seeds=Array.from({length:4},(_,i)=>owner.upsert({id:"seed"+i,topic:"chain"+i,
+      content:"First value "+i,valid_from:"2020-01-01T00:00:00.000Z",request_id:"seed:"+i}));
+    const payloads=seeds.map((seed,i)=>({topic:"chain"+i,content:"Revision "+i,
+      request_id:"revision:"+i,strict_replaces:true,replaces:[seed.node.id]}));
+    // These three committed before the caller lost the responses. The fourth
+    // cannot acquire the transaction while another connection owns the lock.
+    const ids=payloads.slice(1).map(input=>owner.upsert(input).node.id);
+    other.store.db.pragma("busy_timeout=30");
+    owner.store.db.exec("BEGIN IMMEDIATE");
+    try{
+      assert.throws(()=>other.upsert(payloads[0]),{code:"SQLITE_BUSY"});
+    }finally{owner.store.db.exec("ROLLBACK");}
+    assert.equal(other.stats().commits,7);
+    assert.equal(other.store.db.prepare("SELECT count(*) FROM memory_write_requests").pluck().get(),7);
+    const outcomes=payloads.map(input=>other.upsert(input));
+    assert.deepEqual(outcomes.slice(1).map(row=>row.node.id),ids);
+    assert.deepEqual(outcomes.map(row=>!!row.replayed),[false,true,true,true]);
+    for(const [i,input] of payloads.entries()){
+      assert.equal(owner.upsert(input).node.id,outcomes[i].node.id);
+      assert.throws(()=>owner.upsert({...input,request_id:"competitor:"+i}),/already invalidated/);
+    }
+    assert.equal(owner.stats().commits,8);
+    assert.equal(owner.store.db.prepare("SELECT count(*) FROM memory_write_requests").pluck().get(),8);
+    assert.equal(owner.store.db.prepare("SELECT count(*) FROM memory_nodes WHERE invalidated_at IS NULL").pluck().get(),4);
+    assert.equal(owner.store.db.pragma("quick_check",{simple:true}),"ok");
+  }finally{
+    other.close();owner.close();
+    rmSync(dir,{recursive:true,force:true,maxRetries:5});
+  }
+});

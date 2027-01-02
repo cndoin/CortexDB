@@ -58,12 +58,17 @@ export function operations(space:Space,snapshot:MemoryGroupStatus|null):MemoryBa
   return plan;
 }
 
-export async function post<T>(path:"studio"|"agent-groups",input:object,token="",signal?:AbortSignal):Promise<T>{
+export let workspace="";
+export async function post<T>(path:"studio"|"agent-groups",input:object,token="",signal?:AbortSignal,profile?:string):Promise<T>{
+  const mode=path==="studio"&&"action" in input&&input.action==="mode";
   const result=await fetch("/api/"+path,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",
-    referrerPolicy:"no-referrer",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},
+    referrerPolicy:"no-referrer",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{}),
+      ...(path==="agent-groups"&&profile&&profile!=="default"?{"X-Cortex-Profile":profile}:{}),
+      ...(path==="studio"&&!mode&&workspace?{"X-Cortex-Workspace":workspace}:{})},
     body:JSON.stringify(input),signal:signal??AbortSignal.timeout(90000)});
   const body=await result.json();
   if(!result.ok||body.ok===false)throw Error(result.status===403?"locked":result.status===409?"conflict":result.status===413?"size":result.status===400?"invalid":"error");
+  if(mode&&typeof body.workspace==="string")workspace=body.workspace;
   return body as T;
 }
 

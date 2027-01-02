@@ -225,3 +225,17 @@
 @media(max-width:419px){.inspector [data-testid=workspace-brand] span{display:none}}
 @media(max-height:530px) and (max-width:1023px){.inspector [data-testid=stats]{display:none}.inspector .ix-brand,.inspector .ix-header{padding-block:2px}}
 @media(prefers-reduced-motion:reduce){.inspector,.inspector *{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+.ix-title h1{display:inline;vertical-align:middle}
+.ix-library,.ix-graph-badge{display:inline-flex;align-items:center;vertical-align:middle;max-width:100%;background:var(--soft);color:var(--muted);border:1px solid var(--ix-seam);font-size:12px;font-weight:540;line-height:1.4;border-radius:20px;padding:4px 10px;overflow-wrap:anywhere}
+.ix-title .ix-library{margin-left:10px}
+.ix-mobile-library{display:none}
+.ix-graph-badge[data-state=current]{color:var(--incoming);background:color-mix(in srgb,var(--incoming) 8%,transparent)}
+.ix-graph-badge[data-state=future],.ix-graph-badge[data-state=paused]{color:var(--blue-text);background:var(--tint)}
+.inspector .ix-paging{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:12px 0 16px}
+.inspector .ix-paging button,.inspector .ix-example,.inspector .ix-reveal,.inspector .ix-proof-buttons button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;font-weight:570;line-height:1.4;color:var(--blue-text);background:var(--tint);border-radius:12px;padding:9px 12px;min-height:38px;overflow-wrap:anywhere}
+.inspector .ix-example{margin:10px 0 0;text-align:start}
+.inspector .ix-paging button:disabled{background:var(--soft);color:var(--muted);opacity:.55}
+.inspector .ix-evidence-link{font-size:12px;display:inline-block;padding:5px 7px;font-weight:550;color:var(--blue-text);border-radius:7px;background:var(--tint)}
+.inspector .ix-evidence-link:hover,.inspector .ix-proof-buttons button:hover,.inspector .ix-reveal:hover,.inspector .ix-example:hover{text-decoration:underline;text-underline-offset:3px}
+@media(max-width:1023px){.ix-mobile-library{display:inline-flex;justify-self:start;font-size:11px;margin-bottom:5px}}

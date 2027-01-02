@@ -13,10 +13,13 @@ const root=fileURLToPath(new URL(".",import.meta.url));
 const read=file=>JSON.parse(readFileSync(file,"utf8"));
 if(Number(process.versions.node.split(".")[0])<22)throw Error("Node.js 22+ required");
 const npm=process.env.npm_execpath;
-if(!npm)throw Error("Run npm run studio in the extracted runtime folder.");
 const opts=process.argv.slice(2);
+const prebuilt=opts.includes("--windows")||existsSync(join(root,"windows.json"));
+if(!prebuilt&&!npm)throw Error("Run npm run studio in the extracted runtime folder.");
 const demo=opts.includes("--demo");
-const args=opts.filter(v=>v!=="--no-open"&&v!=="--demo");
+const checkClients=opts.includes("--check-clients");
+const args=opts.filter(v=>!["--no-open","--demo","--windows","--check-clients"].includes(v));
+if(checkClients&&(!prebuilt||demo||args.length))throw Error("Run Check Clients.cmd separately.");
 if(args.length&&!(args.length===2&&args[0]==="--port"&&/^\d+$/.test(args[1])))throw Error("Use --port NUMBER or --no-open");
 const port=Number(args[1]??(demo?3334:3333));
 if(!Number.isInteger(port)||port<1024||port>65535)throw Error("Choose a port from 1024 to 65535.");
@@ -33,7 +36,15 @@ const modules=join(root,"node_modules");
 const app=join(modules,"@cndoin","cortexdb");
 const cli=join(app,"dist","cli.js");
 const stamp=join(modules,".studio-ready");
-const stampValue=[expected.integrity,process.platform,process.arch,process.versions.modules].join("/");
+// A matching npm package alone does not imply the correct UI, Node or native build.
+const windows=prebuilt?read(join(root,"windows.json")):null;
+if(prebuilt&&(!windows||process.platform!=="win32"||process.arch!=="x64"||
+  process.version!==windows.node||manifest.version!==windows.version||
+  resolve(process.execPath).toLowerCase()!==resolve(root,"node.exe").toLowerCase()||
+  !/^[a-f0-9]{64}$/.test(windows.sha256)||!windows.buildId||windows.integrity!==expected.integrity))
+  throw Error("Windows bundle mismatch. Extract the complete Windows x64 ZIP and run its .cmd file.");
+const stampValue=[expected.integrity,process.platform,process.arch,process.versions.modules,
+  ...(prebuilt?[windows.sha256]:[])].join("/");
 const pidPath=join(root,".studio-running-"+process.pid);
 const preparing=join(root,".studio-preparing");
 let ownsLock=false,registered=false,child,stopping=false;
@@ -99,11 +110,33 @@ function run(argv,cwd,env,pipe=false){
   return once(child,"close").then(([code])=>code);
 }
 
+function checkPrebuilt(pkg){
+  const id=join(pkg,".next","BUILD_ID");
+  const checks=[join(pkg,"dist","mcp","server.js"),join(pkg,".next","server","app","studio","page.js"),
+    join(pkg,"..","..","next","dist","bin","next"),
+    join(pkg,"..","..","better-sqlite3","prebuilds","win32-x64.node")];
+  if(!existsSync(id)||readFileSync(id,"utf8").trim()!==windows.buildId||checks.some(file=>!existsSync(file)))
+    throw Error("Incomplete prebuilt runtime. Extract the full ZIP in an empty folder.");
+}
+async function unpackWindows(stage){
+  const payload=join(root,"windows-runtime.tar.gz");
+  if(!existsSync(payload)||createHash("sha256").update(readFileSync(payload)).digest("hex")!==windows.sha256)
+    throw Error("Incomplete Windows runtime archive. Download and extract the complete ZIP again.");
+  const tar=join(process.env.SystemRoot||"C:\\Windows","System32","tar.exe");
+  if(!existsSync(tar))throw Error("System tar.exe is required. Use Windows 10 1803 or newer, or the universal Studio ZIP.");
+  console.log("Preparing the bundled Studio runtime offline...");
+  child=spawn(tar,["-xzf",payload,"-C",stage],{cwd:root,windowsHide:true,stdio:"inherit"});
+  return once(child,"close").then(([code])=>code);
+}
+
 async function install(){
   const info=lstatSync(modules,{throwIfNoEntry:false});
   if(info&&!info.isDirectory())throw Error("Cannot install over a linked node_modules directory.");
   if(existsSync(cli)&&existsSync(stamp)&&readFileSync(stamp,"utf8")===stampValue&&
-      read(join(app,"package.json")).version===expected.version)return;
+      read(join(app,"package.json")).version===expected.version){
+    if(prebuilt)checkPrebuilt(app);
+    return;
+  }
   for(const name of readdirSync(root)){
     const match=/^\.studio-running-(\d+)$/.exec(name);
     if(!match)continue;
@@ -118,12 +151,14 @@ async function install(){
   const stage=mkdtempSync(join(root,".studio-setup-"));
   const prior=join(root,".studio-previous-"+Date.now());
   try{
-    for(const file of ["package.json","package-lock.json",filename])copyFileSync(join(root,file),join(stage,file));
-    const code=await run([resolve(npm),"ci","--omit=dev","--ignore-scripts","--no-audit","--no-fund","--workspaces=false"],stage,process.env);
+    if(!prebuilt)for(const file of ["package.json","package-lock.json",filename])copyFileSync(join(root,file),join(stage,file));
+    const code=prebuilt?await unpackWindows(stage):await run([resolve(npm),"ci","--omit=dev","--ignore-scripts","--no-audit","--no-fund","--workspaces=false"],stage,process.env);
     if(stopping)return;
     const staged=join(stage,"node_modules"),pkg=join(staged,"@cndoin","cortexdb");
-    if(code!==0||!existsSync(join(pkg,"dist","cli.js")))throw Error("Installation incomplete. Check network and npm, then retry.");
+    if(code!==0||!existsSync(join(pkg,"dist","cli.js")))throw Error(prebuilt?
+      "Extraction incomplete. Check disk space and try a shorter local folder path.":"Installation incomplete. Check network and npm, then retry.");
     if(read(join(pkg,"package.json")).version!==expected.version)throw Error("Installed version mismatch.");
+    if(prebuilt)checkPrebuilt(pkg);
     writeFileSync(join(staged,".studio-ready"),stampValue);
     if(info)renameSync(modules,prior);
     try{renameSync(staged,modules);}
@@ -145,14 +180,29 @@ function openPage(url){
 }
 
 async function start(){
+  if(checkClients){
+    await install();
+    const {checkRegistrations}=await import("./check-clients.mjs");
+    await checkRegistrations(app);
+    return;
+  }
   const probe=createServer();
   probe.listen(port,host);
   try{await once(probe,"listening");}
-  catch{throw Error("Port unavailable. Try npm run "+(demo?"demo":"studio")+" -- --port 3390");}
+  catch{throw Error("Port unavailable. Try "+(prebuilt?'"'+(demo?'Try Demo':'Open Studio')+'.cmd" --port 3390':
+    "npm run "+(demo?"demo":"studio")+" -- --port 3390"));}
   try{await install();}
   finally{probe.close();await once(probe,"close");}
   if(stopping)return;
   const env={...process.env,NEXT_TELEMETRY_DISABLED:"1"};
+  if(prebuilt){
+    const homePath=join(root,".studio-location");
+    const location=createHash("sha256").update(resolve(root).toLowerCase()).digest("hex");
+    if(existsSync(homePath)){
+      if(readFileSync(homePath,"utf8")!==location)
+        console.warn("This Studio folder moved. Run Check Clients.cmd before deleting the previous version.");
+    }else writeFileSync(homePath,location,{flag:"wx",mode:0o600});
+  }
   let launch=["--manage-agents"];
   if(demo){
     const sample=join(root,"sample");

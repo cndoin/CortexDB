@@ -32,7 +32,7 @@ import { timingSafeEqual } from "node:crypto";
 
 import { HANDLERS } from "./handlers.js";
 import { RateLimiter, type RateLimitOptions } from "./rate-limit.js";
-import { WorkQueue, WorkQueueFull, workQueueFromEnv, type WorkQueueOptions } from "./work-queue.js";
+import { WorkQueue, workQueueFromEnv, type WorkQueueOptions } from "./work-queue.js";
 import { createHash } from "node:crypto";
 import { normaliseInput } from "./handlers.js";
 import { commitEvent, type WebhookDispatcher } from "./webhooks.js";
@@ -121,7 +121,7 @@ export function openApiDocument(options: { version?: string } = {}): Record<stri
                 },
               },
               "500": { description: "Unexpected server failure; mutation outcome may be unknown", content: errorEnvelope },
-              "503": { description: "Queue admission refusal (known error_info) or deadline expiration (outcome may be unknown)", content: errorEnvelope },
+              "503": { description: "Queue or writer admission refusal (known error_info) or deadline expiration (outcome may be unknown)", content: errorEnvelope },
             },
           }),
     };
@@ -360,6 +360,7 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
 
   const server = createServer((req, res) => {
     const abort = new AbortController();
+    const deadline = performance.now() + timeoutMs;
     const timer = setTimeout(() => {
       if (!req.complete) res.once("finish", () => req.destroy());
       send(res, 503, { error: "request timed out", timeout_ms: timeoutMs });
@@ -372,23 +373,22 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
 
     void (async () => {
       try {
-        await route(req, res, abort.signal);
+        await route(req, res, abort.signal, deadline);
       } catch (error) {
         const thrown = error instanceof Error ? error : undefined;
         const rejected = knownRejection(thrown);
         const status = rejected?.status ?? (thrown ? clientErrorStatus(thrown) : undefined) ?? 500;
-        // A 5xx does not echo the message, because an unexpected throw can contain a file path or a query. A 4xx
-        // does, because the caller needs to know which field was wrong.
-        if (thrown instanceof WorkQueueFull) res.setHeader("retry-after", "1");
-        const message = status >= 500 && !(thrown instanceof WorkQueueFull) ? "internal error" : (thrown?.message ?? "internal error");
-        if (!res.writableEnded) send(res, status, { error: message, ...(rejected && { error_info: rejected.info }) });
+        // Only explicit admission rejections may expose a 5xx message.
+        if (!res.headersSent && rejected?.status === 503) res.setHeader("retry-after", "1");
+        const message = status >= 500 && !rejected ? "internal error" : (thrown?.message ?? "internal error");
+        if (!res.writableEnded && !res.destroyed) send(res, status, { error: message, ...(rejected && { error_info: rejected.info }) });
       } finally {
         clearTimeout(timer);
       }
     })();
   });
 
-  async function route(req: IncomingMessage, res: ServerResponse, signal: AbortSignal): Promise<void> {
+  async function route(req: IncomingMessage, res: ServerResponse, signal: AbortSignal, deadline: number): Promise<void> {
     if (!requestOriginAllowed(req, host)) {
       send(res, 403, { error: "Request origin is not allowed" });
       return;
@@ -546,14 +546,19 @@ export async function startRestServer(options: RestServerOptions): Promise<Runni
     const invoke = async () => {
       const now = options.clock?.() ?? options.context?.now ?? Date.now();
       const context: HandlerContext = grant
-        ? { service: await options.tenancy!.service(grant), now }
+        ? { service: await options.tenancy!.service(grant, signal), now }
         : { ...options.context!, now };
       if (context.countTokens === undefined && (match.tool === "memory_context" || match.tool === "memory_search")) {
         context.countTokens = await prepareTokenizer();
       }
       signal.throwIfAborted();
       if (grant || options.clock !== undefined) context.service.pinClock(context.now);
-      return handler(input, { ...context, signal, serializeResult: (result) => JSON.stringify({ result }), allowSearchWorker: true, onWriteReplay: () => { writeReplayed = true; } });
+      return handler(input, {
+        ...context, signal, deadline, serializeResult: (result) => JSON.stringify({ result }),
+        allowSearchWorker: true, onWriteReplay: () => { writeReplayed = true; },
+        writeClock: options.clock ?? (grant ? Date.now : () => context.now),
+        mayWrite: grant ? () => options.tenancy!.isCurrent(grant) : undefined,
+      });
     };
     const outcome = await queue.run(signal, async () => grant
       ? await options.tenancy!.runTool(grant, "rest", match.tool!, input, invoke)

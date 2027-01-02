@@ -9,3 +9,20 @@
 .mv .mv-result{display:grid;text-align:center;justify-items:center;gap:12px;padding:20px;background:var(--tint);border-radius:14px;overflow-wrap:anywhere}
 .mv .mv-result svg{color:var(--blue-text)}
 .mv .st-upload{overflow-wrap:anywhere}
+
+.mv .mv-row+.mv-row{border-top:1px solid var(--border)}
+.mv .mv-list .mv-row .mv-rename{margin:0 6px 10px 36px;display:grid;gap:5px;justify-items:start;min-width:0}
+.mv .mv-list .mv-rename>button{font-size:13px;white-space:normal;text-align:start;min-height:32px}
+.mv .mv-list .mv-rename label{min-width:0;width:100%;display:grid;gap:4px;font-size:13px;padding:0}
+.mv .mv-list .mv-rename input{display:block;width:100%;min-height:40px;padding-inline:10px}
+.mv .mv-list .mv-rename input[aria-invalid=true]{border-color:var(--red,#cc4052)}
+.mv .mv-list .mv-row .mv-target{color:var(--blue-text);font-weight:550}
+.mv .mv-result[data-partial=true]{background:var(--soft)}
+.mv .mv-details{list-style:none;padding:0;margin:0;width:100%;text-align:start;min-width:0;max-height:min(38dvh,310px);overflow:auto}
+.mv .mv-details li{display:grid;gap:4px;padding:10px 0;border-top:1px solid var(--border)}
+.mv .mv-details b{font-size:14px;line-height:1.45}
+.mv .mv-details small{font-size:13px;line-height:1.5}
+.mv .mv-details code{font-size:12px;background:var(--panel);padding:10px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;min-width:0}
+.mv .st-controls{flex-wrap:wrap}
+.mv .st-controls button{white-space:normal}
+@media(max-width:530px){.mv .mv-list .mv-row .mv-rename{margin-inline:6px}.mv .mv-result{padding:13px}.mv .mv-list .mv-rename>button{min-height:44px}}

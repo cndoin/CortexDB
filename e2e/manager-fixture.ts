@@ -46,7 +46,7 @@ async function post(port:number,token:string,body:unknown,hostname="127.0.0.1",o
     req.end(payload);
   });
 }
-async function start(root:string,enabled:boolean){
+async function start(root:string,enabled:boolean,profiles?:string){
   const port=await freePort(),token=randomBytes(32).toString("hex");
   // Never inherit a real user's profile, memory store, API capability or
   // alternate Node hook into this independent production-server fixture.
@@ -56,6 +56,7 @@ async function start(root:string,enabled:boolean){
   Object.assign(env,{HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root,XDG_CONFIG_HOME:join(root,".config"),
     CLAUDE_CONFIG_DIR:root,CODEX_HOME:join(root,".codex"),CORTEXDB_PATH:join(root,"inspector.db"),
     CORTEXDB_NEURAL:"0",NEXT_TELEMETRY_DISABLED:"1",NO_COLOR:"1",NODE_ENV:"production"});
+  if(enabled&&profiles)env.CORTEXDB_GROUP_MANAGER_PROFILES=profiles;
   if(enabled)Object.assign(env,{CORTEXDB_GROUP_MANAGER_TOKEN:token,CORTEXDB_GROUP_MANAGER_CWD:root,CORTEXDB_GROUP_MANAGER_CLI:cli});
   const child:ChildProcess=spawn(process.execPath,[nextBin,"start","-H","127.0.0.1","-p",String(port)],{cwd:project,env,stdio:["ignore","pipe","pipe"]} as SpawnOptions);
   let logs="";

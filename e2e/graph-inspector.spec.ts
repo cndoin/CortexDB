@@ -33,7 +33,7 @@ test("the graph browser reads the actual demo memory inventory and directed rela
   await expect(graph.getByRole("heading", { name: /ninety seconds/ })).toBeVisible();
   await expect(graph.locator("canvas")).toBeVisible();
   await expect(graph.getByText("← REPLACED_BY")).toBeVisible();
-  await expect(graph.getByText("Invalidated", { exact: true })).toBeVisible();
+  await expect(graph.getByRole("list",{name:"Relationship list"}).getByText("Invalidated", { exact: true })).toBeVisible();
   await graph.getByRole("button", { name: /two hundred/ }).last().click();
   await expect(graph.getByRole("heading", { name: /two hundred/ })).toBeVisible();
 });

@@ -11,6 +11,7 @@ import {eraseFacts} from "../src/storage/erase.js";
 import {inspectDatabase} from "../src/storage/maintenance.js";
 import {captureLibrary,rehearseLibrary,restoreLibrary} from "../src/storage/device-transfer.js";
 import {runStudio} from "../app/lib/studio-library.js";
+import {workspaceId} from "../app/lib/studio-request.js";
 import {handleTransfer} from "../app/lib/studio-transfer.js";
 import {openTransfer,protectTransfer} from "../app/studio/device-file.js";
 import {examples} from "../app/studio/spaces.js";
@@ -204,4 +205,165 @@ test("two-device transfer previews without writes, binds receipts, preserves com
     assert.equal((await call("inventory",{}, {authorization:"Bearer bad"})).status,403);
     assert.equal((await (await call("inventory")).json()).libraries.length,1);
   }finally{process.env=old;rmSync(root,{recursive:true,force:true,maxRetries:8});}
+});
+
+test("new destinations, interruption receipts and retry preview are scoped to the selected libraries",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"transfer-rename-"));
+  const prior=process.env;
+  const device=(name:string)=>{
+    const home=join(root,name),current=join(home,"current.db");
+    process.env={...Object.fromEntries(Object.entries(prior).filter(([key])=>!key.startsWith("CORTEXDB_"))),
+      NODE_ENV:"test",CORTEXDB_PATH:current,CORTEXDB_STUDIO_SAMPLE_HOME:home};
+    const db=(kind:string,id:string)=>join(home,".cortexdb",kind,id,"memory.db");
+    return {current,db};
+  };
+  const write=(dbPath:string,content:string)=>{
+    const s=new MemoryService({dbPath});
+    try{s.upsert({content});}finally{s.close();}
+  };
+  const read=(dbPath:string)=>{
+    const s=new MemoryService({dbPath,readonly:true});
+    try{return s.timeline().map(node=>node.content);}finally{s.close();}
+  };
+  try{
+    const source=device("source");
+    write(source.current,"private");
+    write(source.db("shared","atelier"),"creative");
+    write(source.db("agents","codex"),"codex private");
+    const ids=["current","shared:atelier","agents:codex"];
+    const bytes=await (await call("export",{ids,spaces:examples})).arrayBuffer();
+    const oldTab={"X-Cortex-Workspace":workspaceId()};
+    const target=device("target");
+    assert.equal((await call("inventory",{},oldTab)).status,409);
+    assert.equal((await call("preview",bytes,oldTab)).status,409);
+    assert.equal((await call("export",{ids,spaces:examples},oldTab)).status,409);
+    assert.equal((await call("inventory",{},{"X-Cortex-Workspace":workspaceId()})).status,200);
+    write(target.current,"keep private");
+    write(target.db("shared","atelier"),"keep existing");
+    const orig=await (await call("preview",bytes)).json();
+    assert.deepEqual(orig.libraries.map((record:{occupied:boolean})=>record.occupied),[true,true,false]);
+    const changes="x-cortex-destinations",selected="x-cortex-libraries",key="x-cortex-preview";
+    for(const change of ["current=../other","current=con","current=abc,agents:codex=abc","current=old,current=second",
+      "current=agents:codex","shared:other=one","current=toolong12345678901","shared:atelier=atelier"]){
+      assert.equal((await call("preview",bytes,{[changes]:change})).status,400);
+    }
+    const rename="current=my-backup,shared:atelier=atelier-v2";
+    const plan=await (await call("preview",bytes,{[changes]:rename})).json();
+    assert.deepEqual(plan.libraries.map((record:{target:string})=>record.target),["restored:my-backup","shared:atelier-v2","agents:codex"]);
+    assert.equal(plan.spaces[0].name,"atelier-v2");
+    assert.match(plan.spaces[0].label,/atelier-v2/);
+    assert.deepEqual(plan.spaces[0].people,examples[0].people);
+    assert.ok(!existsSync(target.db("restored","my-backup")));
+    assert.ok(!existsSync(target.db("shared","atelier-v2")));
+    const headers={[key]:plan.receipt,[changes]:rename,[selected]:ids.join(",")};
+    assert.equal((await call("status",{},{[key]:plan.receipt})).status,409);
+    assert.equal((await call("restore",bytes,{...headers,...oldTab})).status,409);
+    assert.equal((await call("restore",bytes,{...headers,[changes]:"current=wrong"})).status,409);
+    assert.equal((await call("restore",bytes,{...headers,[selected]:ids.join(",")+",shared:unseen"})).status,409);
+    const raced=target.db("agents","codex");
+    write(raced,"created after preview");
+    const commit=await (await call("restore",bytes,headers)).json();
+    assert.deepEqual(commit.restored,ids.slice(0,2));
+    assert.deepEqual(commit.failed,["agents:codex"]);
+    assert.equal(commit.issues["agents:codex"],"occupied");
+    assert.equal((await call("restore",bytes,headers)).status,409);
+    const status=await (await call("status",{},{[key]:plan.receipt})).json();
+    assert.deepEqual(status.restored,commit.restored);
+    assert.deepEqual(status.failed,commit.failed);
+    assert.ok(!JSON.stringify(status).includes("creative"));
+    assert.ok(!status.spaces);
+    const retry={[selected]:"agents:codex",[changes]:"agents:codex=codex-old"};
+    const second=await (await call("preview",bytes,retry)).json();
+    assert.deepEqual(second.libraries.map((x:{id:string})=>x.id),["agents:codex"]);
+    assert.equal((await call("restore",bytes,{...retry,[key]:second.receipt,[selected]:"current"})).status,409);
+    const success=await (await call("restore",bytes,{...retry,[key]:second.receipt})).json();
+    assert.deepEqual(success.restored,["agents:codex"]);
+    assert.equal(success.destinations["agents:codex"],"restored:codex-old");
+    assert.deepEqual(read(target.db("restored","my-backup")),["private"]);
+    assert.deepEqual(read(target.db("restored","codex-old")),["codex private"]);
+    assert.deepEqual(read(target.db("shared","atelier-v2")),["creative"]);
+    assert.deepEqual(read(target.current),["keep private"]);
+    assert.deepEqual(read(target.db("shared","atelier")),["keep existing"]);
+    assert.deepEqual(read(raced),["created after preview"]);
+    assert.ok(!existsSync(target.db("shared","my-backup")));
+    assert.equal((await (await call("inventory")).json()).libraries.length,6);
+    const restoredFile=await call("export",{ids:["restored:my-backup"],spaces:[]});
+    assert.equal(restoredFile.status,200);
+    device("unrelated");
+    assert.equal((await call("status",{},{[key]:plan.receipt})).status,409);
+    delete process.env.CORTEXDB_STUDIO_SAMPLE_HOME;
+    assert.equal((await call("preview",await restoredFile.arrayBuffer())).status,403);
+    const only=await (await call("export",{ids:["current"],spaces:[]})).json();
+    assert.equal(only.error,"missing");
+    process.env.CORTEXDB_PATH=source.current;
+    const plain=await (await call("export",{ids:["current"],spaces:[]})).arrayBuffer();
+    assert.equal((await call("preview",plain,{[changes]:"current=local"})).status,403);
+  }finally{process.env=prior;rmSync(root,{recursive:true,force:true,maxRetries:8});}
+});
+
+test("legacy files open without optional Studio data and broken origin metadata rolls back atomically",()=>{
+  const source=isolated(),destination=isolated();
+  try{
+    const {id,original,current}=fill(source);
+    const {image}=captureLibrary(source,1_000_000);
+    const at="2026-01-02T12:00:00.000Z";
+    const metadata={...image,studio_entry:[[current,original,original,at,null,null]]};
+    assert.equal(rehearseLibrary(metadata).nodes,4);
+    for(const change of [
+      {studio_entry:[[current,"unallocated",original,at,null,null]]},
+      {studio_entry:[[current,original,original,at,"a".repeat(64),null]]},
+      {studio_entry:[[current,original,original,at,null,at]]},
+      {studio_entry:[[current,original,"unallocated",at,null,null]]},
+      {studio_entry:[[current,current,original,at,null,null]]},
+      {studio_entry:[[current,original,original,at,"not-a-reference",at]]},
+      {studio_paused:[["unknown",at]]},
+      {studio_paused:[[id,at]],studio_imports:[[id,"?".repeat(36),1,2,251,"a".repeat(64)]]},
+      {studio_sources:[["bad-ref",original,1]]},
+    ]){
+      assert.throws(()=>restoreLibrary(destination,{...metadata,...change}));
+      assert.equal(destination.stats().nodes,0);
+    }
+    const {studio_entry,studio_paused,studio_imports,studio_sources,...legacy}=image;
+    restoreLibrary(destination,legacy as typeof image);
+    assert.deepEqual(captureLibrary(destination,1_000_000).image,image);
+  }finally{source.close();destination.close();}
+});
+
+test("an interrupted restoration at the SQLite page limit rolls back and can be retried",()=>{
+  const root=mkdtempSync(join(tmpdir(),"transfer-capacity-"));
+  const source=isolated(),destination=new MemoryService({dbPath:join(root,"limited.db")});
+  try{
+    fill(source);
+    source.bulkLoad(Array.from({length:44},(_,i)=>({id:"fixture-"+i,content:"Long note "+i+" "+"x".repeat(4096),valid_from:"2024-02-02T02:02:00.000Z"})));
+    const {image}=captureLibrary(source,2_000_000);
+    const db=destination.store.db;
+    const before=Number(db.pragma("page_count",{simple:true}));
+    const normal=Number(db.pragma("max_page_count",{simple:true}));
+    db.pragma("max_page_count="+(before+4));
+    assert.throws(()=>restoreLibrary(destination,image),{code:"SQLITE_FULL"});
+    assert.equal(db.inTransaction,false);
+    assert.equal(destination.stats().nodes,0);
+    assert.equal(destination.stats().commits,0);
+    assert.equal(db.pragma("quick_check",{simple:true}),"ok");
+    db.pragma("max_page_count="+normal);
+    assert.equal(restoreLibrary(destination,image).nodes,48);
+    assert.deepEqual(captureLibrary(destination,2_000_000).image,image);
+  }finally{source.close();destination.close();rmSync(root,{recursive:true,force:true,maxRetries:8});}
+});
+
+test("scheduled corrections retain their clock and count one visible bookmark in the migration preview",()=>{
+  const s=isolated(),copy=isolated();
+  try{
+    s.pinClock(Date.now()-5000);
+    const {id,current}=fill(s);
+    const effective="2099-01-01T00:00:00.000Z";
+    const revision=runStudio(s,{action:"correct",id,node:current,original:"updated decision",content:"next decision",effective}) as {id:string};
+    const {image}=captureLibrary(s,1_000_000);
+    assert.equal(rehearseLibrary(image).bookmarks,1);
+    assert.equal(restoreLibrary(copy,image).bookmarks,1);
+    const active=runStudio(copy,{action:"read",id}) as {messages:{id:string;saved:boolean;until:string}[]};
+    assert.equal(active.messages.find(m=>m.id===current)?.until,effective);
+    assert.equal(active.messages.filter(m=>m.saved).length,1);
+    assert.equal(copy.store.getNode(revision.id)?.valid_from,effective);
+  }finally{s.close();copy.close();}
 });

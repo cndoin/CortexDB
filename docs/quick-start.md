@@ -1,21 +1,30 @@
-# Run CortexDB 2.1.0
+# Run CortexDB 2.2.0
 
 ## Open Studio
 
-Install Node.js 22 or newer and npm. Extract the [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip) into a writable, permanent folder. First launch installs the locked dependencies and builds the web app. Keep the terminal open. The printed address points to a local browser tab.
+On Windows x64 [download the offline ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0-windows-x64.zip). Extract it, double-click **Try Demo.cmd** and leave the terminal open. **Open Studio.cmd** starts your own workspace. Read the [Windows installation and rollback guide](windows-studio.md) before replacing an older installation.
+
+For the universal package, install Node.js 22 or newer and npm. Extract the [Studio ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0.zip) into a writable, permanent folder. First launch installs the locked dependencies and builds the web app. Keep the terminal open. The printed address points to a local browser tab.
 
 | Platform | Sample data | Your libraries |
 | --- | --- | --- |
 | Windows | Try Demo.cmd | Open Studio.cmd |
 | macOS | Try Demo.command | Open Studio.command |
-| Any platform, in `runtime` | `npm run demo` | `npm run studio` |
+| Universal ZIP, in `runtime` | `npm run demo` | `npm run studio` |
 
-Demo uses port 3334, regular Studio uses 3333. For a busy port use `npm run studio -- --port 3390`. Press Ctrl+C to stop. Run `npm run --silent cli -- --version` in `runtime` to check a portable install. [Studio guide (中文)](studio.zh-CN.md) · [Device migration](device-migration.md)
+The demo uses port 3334 and Studio uses 3333. Press Ctrl+C to stop. To change the port or check the installed version after the first launch, use the commands for your package.
+
+| Package and working directory | Use a different port | Check version |
+| --- | --- | --- |
+| Windows offline ZIP, Command Prompt in extracted folder | `"Open Studio.cmd" --port 3390` | `runtime\node.exe runtime\node_modules\@cndoin\cortexdb\dist\cli.js --version` |
+| Universal ZIP, in `runtime` | `npm run studio -- --port 3390` | `npm run --silent cli -- --version` |
+
+[Studio guide (中文)](studio.zh-CN.md) · [Device migration](device-migration.md)
 
 ## Install the CLI
 
 ```sh
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.2.0/cndoin-cortexdb-2.2.0.tgz
 cortexdb --version
 cortexdb studio --manage-agents
 ```
@@ -27,7 +36,7 @@ Choose **Connect locally** with the terminal code. Set per-agent access in Memor
 For the REST and MCP examples below, install Git and run the following commands.
 
 ```sh
-git clone --branch v2.1.0 https://github.com/cndoin/CortexDB.git
+git clone --branch v2.2.0 https://github.com/cndoin/CortexDB.git
 cd CortexDB
 npm ci --ignore-scripts
 npm run build:cli
