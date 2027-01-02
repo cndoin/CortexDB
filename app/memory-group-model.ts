@@ -58,6 +58,7 @@ type AgentState = typeof agentStates[number];
 type PrivateState = typeof privateStates[number];
 
 export type MemoryGroupStatus = {
+  profiles?:{name:string;targets:AgentId[]}[];
   schema_version: 1;
   scope?: "resolved_profiles_only";
   groups: {name:string; local_store?:"present"|"absent"|"unsafe"; members:{agent:AgentId; state:MatchState;access?:GroupAccess}[]}[];

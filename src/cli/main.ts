@@ -1392,6 +1392,9 @@ export function resolveUiOptions(
 async function uiCommand(args: ParsedArgs): Promise<void> {
   if (args.flags.has("manage-agents") && args.flags.get("manage-agents") !== true) fail("--manage-agents is a switch and does not take a value");
   const management = args.flags.has("manage-agents");
+  const profilePath=flagString(args.flags,"profiles");
+  if(args.flags.has("profiles")&&(!management||!profilePath))fail("Use --profiles <path.json> with --manage-agents.");
+  const profiles=profilePath?(await import("./studio-profiles.js")).readLaunchProfiles(profilePath):[];
   const managerCwd = process.cwd();
   const managerCli = join(PACKAGE_ROOT, "dist", "cli.js");
   if (management && (isRunningFromNpxCache() || !existsSync(managerCli))) fail("Agent management requires a stable installed/compiled CortexDB CLI");
@@ -1463,6 +1466,7 @@ async function uiCommand(args: ParsedArgs): Promise<void> {
   line();
   if (management) {
     const token = randomBytes(32).toString("hex");
+    if(profiles.length)childEnv.CORTEXDB_GROUP_MANAGER_PROFILES=JSON.stringify(profiles);
     Object.assign(childEnv,{CORTEXDB_GROUP_MANAGER_TOKEN:token,CORTEXDB_GROUP_MANAGER_CWD:managerCwd,CORTEXDB_GROUP_MANAGER_CLI:managerCli});
     line(yellow("  Local Agent configuration manager explicitly enabled for this Inspector session."));
     line(bold("  Connection code: "+token));
@@ -2001,6 +2005,8 @@ function helpCommand(): void {
   line(`  --share-group <name>  Inspect the selected shared memory group`);
   line(`  studio          Open conversations and shared memory spaces (alias of ui)`);
   line(`  --manage-agents  Explicitly enable session-authenticated local Agent configuration manager`);
+  line(`  --profiles FILE  Named Codex, Claude Code and Gemini CLI profile roots for the local manager`);
+  line(`  memory-group verify GROUP --roles read-write,read-only   Check isolated MCP readback and access`);
   line();
   line(bold("EXAMPLES"));
   line(dim("  cortexdb install"));

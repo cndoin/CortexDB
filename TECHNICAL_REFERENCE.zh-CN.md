@@ -1,22 +1,24 @@
-# CortexDB 2.1.0 中文技术参考
+# CortexDB 2.2.0 中文技术参考
 
 [安装指南](README.zh-CN.md) · [英文技术参考](TECHNICAL_REFERENCE.md) · [设备迁移](docs/device-migration.md) · [开发及验证状态](DEVELOPMENT_STATUS.md)
 
-本文的安装、接入和界面说明对应 2.1.0。历史评测保留各次实验的版本、语料和适用范围。查看实际支持的客户端与验证层级，请参阅[接入核验清单](docs/agent-compatibility-checklist.md)。
+本文的安装、接入和界面说明对应 2.2.0。历史评测保留各次实验的版本、语料和适用范围。查看实际支持的客户端与验证层级，请参阅[接入核验清单](docs/agent-compatibility-checklist.md)。
 
 CortexDB 用 SQLite 保存本地长期记忆，通过 MCP 供 Agent 调用。每条事实都能记录有效期和修订历史。编译上下文时，系统独立处理规则，并报告预算不足造成的约束缺口。在高级检查器的图谱里，可以沿着关系查看事实的来源和后续修订。
 
-![CortexDB 2.1.0 高级检查器中的记忆图谱](docs/images/inspector/graph-zh.png)
+![CortexDB 2.2.0 高级检查器中的记忆图谱](docs/images/inspector/graph-zh.png)
 
 ## 开始使用
 
-需要 Node.js 22 或更高版本及 npm。首次安装需访问依赖仓库或已有缓存。安装方式依赖当前平台支持的预编译组件。CortexDB 本身不需要模型 API 账号。
+[Windows x64 离线包](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0-windows-x64.zip)内置 Node.js 和已构建的界面。[安装与回退](docs/windows-studio.md) · [多实例与权限验证](docs/agent-group-management.zh-CN.md)
 
-- **使用界面**。将 [Studio 2.1.0 ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/CortexDB-Studio-2.1.0.zip) 解压到可写、长期保留的目录。用 **Try Demo** 体验独立示例库，用 **Open Studio** 打开正式工作区。各平台也可在 `runtime` 目录运行 `npm run demo` 或 `npm run studio`。首次启动会在本机安装依赖、构建界面。
-- **使用命令行**。安装 GitHub 发行页中的固定版本，按 [SHA256SUMS](https://github.com/cndoin/CortexDB/releases/download/v2.1.0/SHA256SUMS) 核对下载文件。发行包已包含编译好的 CLI。命令中的 `--ignore-scripts` 会跳过依赖安装脚本和可选加速器下载。npm 上名为 `cortexdb` 的无作用域包属于其他项目。
+通用 ZIP 和命令行需要 Node.js 22 或更高版本及 npm。首次安装需访问依赖仓库或已有缓存。安装方式依赖当前平台支持的预编译组件。CortexDB 本身不需要模型 API 账号。
+
+- **使用界面**。将 [Studio 2.2.0 ZIP](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/CortexDB-Studio-2.2.0.zip) 解压到可写、长期保留的目录。用 **Try Demo** 体验独立示例库，用 **Open Studio** 打开正式工作区。各平台也可在 `runtime` 目录运行 `npm run demo` 或 `npm run studio`。首次启动会在本机安装依赖、构建界面。
+- **使用命令行**。安装 GitHub 发行页中的固定版本，按 [SHA256SUMS](https://github.com/cndoin/CortexDB/releases/download/v2.2.0/SHA256SUMS) 核对下载文件。发行包已包含编译好的 CLI。命令中的 `--ignore-scripts` 会跳过依赖安装脚本和可选加速器下载。npm 上名为 `cortexdb` 的无作用域包属于其他项目。
 
 ```bash
-npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
+npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.2.0/cndoin-cortexdb-2.2.0.tgz
 cortexdb --version
 cortexdb install --target codex --isolated --dry-run
 ```
@@ -165,7 +167,7 @@ DeepSeek Harness 每组使用一个单独的 Cordis overlay，已有 patch 应�
 在项目目录安装 SDK。
 
 ```bash
-npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz
+npm install --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.2.0/cndoin-cortexdb-2.2.0.tgz
 ```
 
 在两个终端里设置同一个私密的 `CORTEXDB_HTTP_TOKEN`。下面的 Bash 命令在第一个终端启动本机 MCP HTTP 服务。请在独立目录使用新的示例数据库。
@@ -250,7 +252,7 @@ schema 迁移是**按列存在性**驱动的，不是按版本号：它读取 `t
 ## 开发与评测
 
 ```bash
-git clone --branch v2.1.0 https://github.com/cndoin/CortexDB.git
+git clone --branch v2.2.0 https://github.com/cndoin/CortexDB.git
 cd CortexDB
 npm ci --ignore-scripts
 npm run build
@@ -297,7 +299,7 @@ npm run benchmark     # 510 条查询 + 公平基线
 
 ## 当前功能边界与后续验证
 
-以下说明 2.1.0 的适用范围。历史试验与逐项状态见[开发及验证状态](DEVELOPMENT_STATUS.md)。
+以下说明 2.2.0 的适用范围。历史试验与逐项状态见[开发及验证状态](DEVELOPMENT_STATUS.md)。
 
 - **检索与模型**：本地词法、时间/关系图、多路混合和可选本地嵌入已实现。默认小型英文编码器不代表全部语言语义性能；可插拔模型、中文路线和公平对照见[本地操作与评测](docs/local-operations.md)。历史基准保留失败项。
 - **Agent 适配**：JSON/TOML 配置写入、备份、原子替换、幂等保护；真实客户端版本与协议实测范围见 [MCP 兼容性](docs/mcp-compatibility.md)。生成配置、客户端能解析、协议握手、实际模型调用是四个不同层级，不能混为一谈。正式使用前先 dry-run 和 doctor。

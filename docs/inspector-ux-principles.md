@@ -1,6 +1,6 @@
-# Inspector 2.1.0 · 高级检查器
+# Inspector 2.2.0 · 高级检查器
 
-[Studio](studio.zh-CN.md) · [Quick start](quick-start.md) · [设备迁移](device-migration.md) · [本版验收记录](experiments/release-2.1.0.zh-CN.md)
+[Studio](studio.zh-CN.md) · [Quick start](quick-start.md) · [设备迁移](device-migration.md) · [本版验收记录](experiments/release-2.2.0.zh-CN.md)
 
 Open **Inspector** from the Studio sidebar. The command `cortexdb ui --port 4000` starts both views. The printed link opens `/studio`. At the same address, `/` inspects the database selected at startup. Choose **Back to Studio** to return to your conversations.
 
@@ -59,7 +59,7 @@ The draft above puts MiniMax Code and DeepSeek Harness in `design`, and DeepSeek
 
 ## Appearance and capture · 外观与截图
 
-Studio supports eight languages. The Inspector supports English and Simplified Chinese. Switching between English and Chinese or changing the theme updates both surfaces. When another Studio language is selected, the Inspector uses English and preserves that Studio preference until you explicitly switch languages.
+Studio supports eight languages. Inspector navigation, graph controls and evidence follow that choice. Some specialist tools and diagnostics use English. Switching between English and Chinese in Inspector also updates Studio. Both views share the light and dark theme.
 
 桌面侧栏可折叠。窄屏使用顶部导航，图表和长表格在各自区域滚动。手机图来自 Chromium 的 390 像素视口。
 
@@ -106,6 +106,12 @@ The hourly chart additionally supports a relative-to-window-peak scale (explicit
 ### Activity color / precision
 
 Hourly cells default to a logarithmic, relative-to-window-peak scale so low activity remains legible beside rare bursts. Linear peak and fixed integer bands remain available. The legend displays the actual inclusive integer ranges, including unused levels; colors never substitute for a count. The optional value toggle hides cell text in both heatmaps without removing the accessible name, exact selection details, and future-hour hatch. The selected hour retains its UTC start as the primary timestamp and optionally shows the same instant in the viewer’s local time zone with its numeric UTC offset, including days that cross midnight or offsets that include minutes. Charts and daily totals remain grouped in UTC. Theme and metric changes update fill and contrast-safe text together. Commit-size distributions intentionally use a stable fixed count scale so the same counts retain the same colors across dates. These charts reflect persisted ledger events, not fabricated service calls or AI token usage.
+
+## Inspect a decision / 追溯决定
+
+Open a memory’s source and validity panel. Compare its original author, effective interval and previous revision. The graph separates ranked evidence from context inclusion. It cannot determine whether a model relied on that context. Return to the conversation where available.
+
+在直接关联中按关系、方向、状态或年份筛选。统计覆盖全部直接关联，列表分批加载。候选排名、是否进入上下文和模型是否采纳是不同问题。对话来源可定位时，从来源面板返回 Studio。更正只对完整正文生效，大库里的冲突条目先按 ID 定位到时间线。右上角的库标签显示当前检查范围。
 
 ## Archived evidence
 

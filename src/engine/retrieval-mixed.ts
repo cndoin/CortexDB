@@ -38,6 +38,7 @@
  */
 
 import { hanBM25 } from "./han-bm25.js";
+import { answerValueKey } from "./conflict.js";
 import { buildTermCounts, cosine, lexicalTokens, porterStem, tokenize, weigh } from "./text.js";
 import type { MemoryNode, ScoredNode, SynPPRConfig } from "./types.js";
 import { configForPlan, nestedRelation, type RoutePlan, type RoutePath } from "./router.js";
@@ -215,23 +216,88 @@ export interface AnswerabilityReport {
 // A subject match alone says nothing about the property being requested.
 // Limit the heuristic to short, explicit attribute questions. Open-ended
 // requests and broader semantic paraphrases keep the general scoring path.
-function requestedAttribute(query: string): { subject: string; terms: string[] } | undefined {
-  const text = query.trim();
+type Attribute = { subject: string; terms: string[]; phrase: string; chinese: boolean };
+function requestedAttribute(query: string): Attribute | undefined {
+  const text = query.normalize("NFKC").trim();
   if (text.length > 180) return;
   const english = /^(?:what|which) (?:is|was|are|were) ([^?]{1,80})['’]s ([\p{L}\p{N} -]{2,52})[?]?$/iu.exec(text);
   if (english && !/\b(?:and|or)\b/i.test(english[2])) {
     const phrase = english[2].replace(/^(?:current|latest|previous|new|former)\s+/i, "");
-    const terms = tokenize(phrase.split(/\s+(?:at|on|in|for|as|during|before|after|when|according)\s+/i)[0]);
+    const property = phrase.split(/\s+(?:at|on|in|for|as|during|before|after|when|according)\s+/i)[0]
+      .replace(/\s+(?:now|currently|today)$/i, "");
+    const terms = tokenize(property);
     if (terms.length && terms.length <= 3) {
-      const subject = /^[A-Z][a-z]+(?: [A-Z][a-z]+){0,2}$/.test(english[1]) ? english[1] : "";
-      return { subject, terms };
+      const subject = /^[A-Z][\w.-]+(?: [A-Z][\w.-]+){0,2}$/.test(english[1]) ? english[1] : "";
+      return { subject, terms, phrase: property, chinese: false };
     }
   }
-  const chinese = /^([^的？?]{1,40})的([\p{Script=Han}]{2,8}?)是(?:什么|多少|哪[个位天年])(?:[？?])?$/u.exec(text);
-  if (chinese) return {
-    subject: /^(?:我|你|他|她|我们|用户)$/.test(chinese[1]) ? "" : chinese[1],
-    terms: lexicalTokens(chinese[2]),
-  };
+  // 现在/目前/当前 can follow the attribute directly. Keeping them in its
+  // name made a correct, scoped answer fail when it omitted the word "now".
+  const chinese = /^([^的?]{1,40})的\s*([\p{Script=Han}a-z0-9_ -]{2,24}?)\s*(?:现在|目前|当前)?\s*(?:是(?:什么(?:时候)?|多少|谁|哪[个位天年])|定在什么时候|是?几点)\s*\??$/iu.exec(text);
+  if (chinese) {
+    const subject = chinese[1].trim().replace(/^(?:现在|目前|当前)[,\s]*/, "");
+    const phrase = chinese[2].trim().replace(/^(?:现在|目前|当前|最新)\s*/, "");
+    if (!phrase || /[的和或与及]/.test(phrase)) return;
+    return {
+      subject: /^(?:我|你|他|她|我们|用户)$/.test(subject) ? "" : subject,
+      terms: lexicalTokens(phrase), phrase, chinese: true,
+    };
+  }
+}
+
+// A subject may have several matching current records. A good margin over
+// an unrelated fifth hit says nothing about two different stated values.
+// Compare only explicit, short assignments, never prose or inferred synonyms.
+function directValue(attribute: Attribute, content: string): { key: string; denied: boolean } | undefined {
+  if (!attribute.subject || content.length > 240) return;
+  const compact = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, attribute.chinese ? "" : " ");
+  const sentence = compact(content.normalize("NFKC").trim()).replace(/^(?:更正|correction)\s*:\s*/, "");
+  const key = compact(attribute.subject + (attribute.chinese ? "的" : "'s ") + attribute.phrase);
+  if (!sentence.startsWith(key)) return;
+  const suffix = sentence.slice(key.length).trim();
+  const assertion = attribute.chinese
+    ? /^(?:现在|当前|目前)?(不是|是|为|改为|:)(.+)$/u.exec(suffix)
+    : /^(is\s+not\b|is\b|was\s+not\b|was\b|:)(.+)$/i.exec(suffix);
+  if (!assertion) return;
+  const value = assertion[2].trim().replace(/[。.]$/, "");
+  if (/[。!?;；,，\n]|\.\s/.test(value) || value.length > 60) return;
+  // Explicitly denying a candidate or saying the value is unknown does not
+  // establish a value. Distinguish this from unsupported sentence formats.
+  const missing = /^(?:未知|待定|暂无|不确定|尚未确定|未确认|未设置|unknown|undecided|unspecified|tbd)$/i.test(value);
+  return { key: missing ? "" : answerValueKey(value), denied: /不是|\bnot\b/.test(assertion[1]) };
+}
+
+function attributeEvidence(attribute: Attribute, ranked: FusedCandidate[], nodes: Map<string, MemoryNode>) {
+  const required = [...lexicalTokens(attribute.subject), ...attribute.terms].map(porterStem);
+  const normalized = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+  const subject = normalized(attribute.subject), phrase = normalized(attribute.phrase);
+  const values = new Set<string>();
+  const denied = new Set<string>();
+  let supported = false;
+  for (const { id } of ranked) {
+    const node = nodes.get(id);
+    if (!node) continue;
+    // Customer questions are also stored as turns. A single question echoed
+    // back by the index is an excellent word match but supplies no answer.
+    if (/^[^。！？?!.\n]{1,240}[?？]$/.test(node.content.trim())) continue;
+    if (attribute.chinese) {
+      const text = normalized(node.content);
+      if (!text.includes(subject) || !text.includes(phrase)) continue;
+    } else {
+      const terms = new Set(lexicalTokens(node.content).map(porterStem));
+      if (!required.every(term => terms.has(term))) continue;
+    }
+    const value = directValue(attribute, node.content);
+    if (value?.denied) {
+      if (value.key) denied.add(value.key);
+      continue;
+    }
+    if (value?.key === "") continue;
+    supported = true;
+    if (value !== undefined) values.add(value.key);
+    if (values.size > 1) break;
+  }
+  return { supported, ambiguous: values.size > 1 || [...values].some(value => denied.has(value)) };
 }
 
 // For a request for a particular detail, distinguish the detail from the
@@ -324,16 +390,8 @@ export function assessAnswerability(
   // Coverage of zero is not a weak signal; it is proof that the question cannot be answered from this store.
   const zeroCoverage = tokens.length > 0 && coverage === 0;
   const attribute = requestedAttribute(query);
-  const unsupportedAttribute = attribute && !ranked.some(({ id }) => {
-    const node = corpus.nodes.get(id);
-    if (!node) return false;
-    const terms = new Set(lexicalTokens(node.content).map(porterStem));
-    const subject = lexicalTokens(attribute.subject);
-    const sameSubject = !subject.length || (/\p{Script=Han}/u.test(attribute.subject)
-      ? node.content.includes(attribute.subject)
-      : subject.every(term => terms.has(porterStem(term))));
-    return sameSubject && attribute.terms.every(term => terms.has(porterStem(term)));
-  });
+  const evidence = attribute && attributeEvidence(attribute, ranked, corpus.nodes);
+  const unsupportedAttribute = attribute && !evidence?.supported;
   const unsupported = unsupportedAttribute ? attribute.terms : unsupportedDetail(query, ranked, corpus.nodes);
   if (unsupported) {
     signals.coverage.fired = true;
@@ -342,13 +400,14 @@ export function assessAnswerability(
 
   const verdict: Answerability =
     ranked.length === 0 || zeroCoverage || unsupportedAttribute || fired >= 2 ? "INSUFFICIENT"
-      : fired === 1 || unsupported ? "WEAK" : "ANSWERABLE";
+      : fired === 1 || unsupported || evidence?.ambiguous ? "WEAK" : "ANSWERABLE";
 
   return {
     verdict,
     signals,
     missing_terms: missing,
     summary:
+      evidence?.ambiguous ? "Conflicting statements were returned for the requested attribute. Ask for clarification or narrow the scope." :
       unsupported && verdict === "WEAK" ? "Check the requested detail against the sources: " + unsupported.join(" ") :
       unsupported ? "The retrieved evidence does not establish the requested attribute: " + unsupported.join(" ") :
       verdict === "ANSWERABLE"

@@ -267,6 +267,9 @@ export function taskHistory(service: MemoryService, input: Record<string, unknow
   const db = service.store.db;
   return db.transaction(() => {
     const instant = new Date(now).toISOString();
+    // Task history reads approved rows directly, outside the search index.
+    // Use this same SQLite snapshot for Studio visibility and pagination.
+    const paused = service.store.pausedSessions();
     const rows = db.prepare(`SELECT c.*, n.created_commit, n.session_id FROM memory_nodes n
       JOIN candidate_review c ON c.node_id = n.id
       WHERE n.session_id IN (?, ?) AND n.created_commit > ? AND n.archived_at IS NULL AND n.invalidated_at IS NULL
@@ -274,6 +277,7 @@ export function taskHistory(service: MemoryService, input: Record<string, unknow
         AND c.state = 'approved' AND c.payload IS NOT NULL
       ORDER BY n.created_commit, n.id`).iterate("task:" + id, "scoped-task:" + id, after, instant, instant, instant) as Iterable<Entry & { created_commit: number; session_id: string }>;
     for (const row of rows) {
+      if (paused.has(row.session_id)) continue;
       const { task, approved_digest, evidence } = decode(service, row);
       if (task?.id !== id || row.session_id !== (task.runtime ? "scoped-task:" : "task:") + id) continue;
       if (task.runtime && Object.entries(task.runtime).some(([key,value]) =>

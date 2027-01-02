@@ -1,13 +1,31 @@
 import { NextResponse } from "next/server";
-import { getService } from "@/app/lib/service";
+import { getService,inspectorReadOnly } from "@/app/lib/service";
+import { inventoryPage } from "@/app/lib/inspector-inventory";
 import { isLocalWrite } from "@/app/lib/local-write";
+import { correctMemory, StudioError } from "@/app/lib/studio-revisions";
 import type { EdgeKind } from "@/src/engine/types";
 
 export const dynamic = "force-dynamic";
 
 /** Memory inventory: every node with its bi-temporal state and current activity weight. */
-export async function GET() {
+export function GET():Promise<NextResponse>;
+export function GET(request:Request):Promise<NextResponse>;
+export async function GET(request?: Request) {
   const service = getService();
+  const view=request?.headers.get("X-Cortex-Inventory");
+  if(view&&request){
+    const cursor=request.headers.get("X-Cortex-Cursor")??"0";
+    let term:string;
+    try{term=decodeURIComponent(request.headers.get("X-Cortex-Filter")??"");}
+    catch{return NextResponse.json({error:"Invalid filter."},{status:400});}
+    if((view!=="preview"&&view!=="timeline")||!/^\d+$/.test(cursor)||!Number.isSafeInteger(+cursor)||term.length>500)
+      return NextResponse.json({error:"Invalid inventory page."},{status:400});
+    const env=process.env;
+    const demo=env.CORTEXDB_DEMO==="1"&&!env.CORTEXDB_PATH&&env.CORTEXDB_NAMESPACE===undefined;
+    return NextResponse.json({...inventoryPage(service,view,+cursor,term),
+      library:{demo,sample:!!env.CORTEXDB_STUDIO_SAMPLE_HOME,group:env.CORTEXDB_AGENT_GROUP??null,readOnly:inspectorReadOnly()}},
+      {headers:{"Cache-Control":"no-store","Vary":"X-Cortex-Inventory, X-Cortex-Cursor, X-Cortex-Filter"}});
+  }
 
   // Archive state is a storage/UI concern, distinct from bi-temporal validity. Keep
   // timeline() and the SDK contract unchanged; fetch archive flags in one query.
@@ -45,20 +63,15 @@ export async function POST(req: Request) {
 
       if (body.action === "correct") {
         const { id, original, content } = body;
-        if (typeof id !== "string" || typeof original !== "string" || typeof content !== "string" ||
-            !content.trim() || content.trim() === original || content.length > 64_000) {
-          return NextResponse.json({ error: "Enter a corrected memory of up to 64,000 characters." }, { status: 400 });
+        try {
+          return NextResponse.json(correctMemory(service,id,original,content,now));
+        } catch (error) {
+          if (!(error instanceof StudioError)) throw error;
+          return NextResponse.json({error: error.status===409
+            ? "This memory is unavailable for correction. Refresh the timeline."
+            : error.status===403 ? "The library is read-only."
+            : "Enter a corrected memory of up to 64,000 characters."}, {status:error.status});
         }
-        return service.store.db.transaction(() => {
-          const row = service.store.getNode(id);
-          if (!row || row.content !== original || row.invalidated_at !== null || row.archived_at ||
-              Number(row.is_guardrail) === 1 || row.valid_to !== null || Date.parse(String(row.valid_from)) >= now || Date.parse(String(row.recorded_at)) > now) {
-            return NextResponse.json({ error: "This memory is unavailable for correction. Refresh the timeline." }, { status: 409 });
-          }
-          const result = service.upsert({ content, source: "USER_STATED", topic: String(row.topic ?? ""), replaces: [id], strict_replaces:true });
-          if (!result.superseded.includes(id)) throw new Error("The replacement must begin after the original memory.");
-          return NextResponse.json({ id: result.node.id, superseded: result.superseded, replacement_outcomes:result.replacement_outcomes });
-        }).immediate();
       }
       if (body.action === "link") {
         const result = service.recordCausal(

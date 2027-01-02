@@ -19,6 +19,7 @@
 
 import { reconcileRedirectSource, redirectPredecessors } from "./redirect-coordinates.js";
 import type Database from "better-sqlite3";
+import { SchemaLockBusy } from "./operation-errors.js";
 import { databaseFileKey, openDatabase } from "./database-connection.js";
 import { encryptText, decryptText, isEncrypted } from "./encryption.js";
 import { decodeEmbedding, quantizeEmbedding } from "./embedding-codec.js";
@@ -142,6 +143,8 @@ export interface StorageOptions {
   path: string;
   /** Create the schema if missing. Off only for schema-migration tooling. */
   migrate?: boolean;
+  /** Lazy HTTP projects must not park the event loop on an initial schema lock. */
+  nonBlockingOpen?: boolean;
   /** Inspect an existing database without migrating it. */
   readonly?: boolean;
   embeddingStorage?: "float32" | "int8";
@@ -358,6 +361,13 @@ const MIGRATE_V2_BACKFILL = `
  * missing column: on a v1 file it raises "no such column: valid_to" and aborts the whole
  * migration transaction, which is exactly the failure the test caught.
  */
+// Cover Studio's grouped activity query without indexing message text.
+// Optional indexes only, older read-only databases keep their query path.
+const STUDIO_INDEXES = `
+  CREATE INDEX IF NOT EXISTS idx_studio_activity ON memory_nodes(session_id, recorded_at, valid_from, valid_to)
+    WHERE archived_at IS NULL AND invalidated_at IS NULL AND is_guardrail=0;
+  CREATE INDEX IF NOT EXISTS idx_studio_expiry ON memory_nodes(valid_to) WHERE valid_to IS NOT NULL;
+`;
 const MIGRATE_V2_INDEXES = `
   CREATE INDEX IF NOT EXISTS idx_nodes_valid ON memory_nodes(valid_from, valid_to);
   CREATE INDEX IF NOT EXISTS idx_nodes_recorded ON memory_nodes(recorded_at);
@@ -415,22 +425,38 @@ export class Store {
       // stalls in SQLite itself, without resubmitting an uncertain write.
       this.db = openDatabase(resolved, {
         fileMustExist: options.migrate === false,
-        timeout: 10_000,
+        timeout: options.nonBlockingOpen ? 0 : 10_000,
       }, this.wholeFileKey);
     } else {
       this.db = openDatabase(":memory:", {}, options.fileKey ?? null);
     }
 
+    let checkingSchema = Boolean(options.nonBlockingOpen && !options.readonly && options.migrate !== false);
     try {
       this.db.pragma("foreign_keys = ON");
 
       if (!options.readonly && options.migrate !== false) {
-        this.db.transaction(() => {
+        // A current database normally needs no DDL. Reading the schema in one
+        // snapshot also lets a cold tenant open while another process writes.
+        // Recheck the version under the writer lock on every migration path.
+        const ready = this.db.prepare(`
+          SELECT 1 FROM pragma_user_version
+          WHERE user_version = ? AND (
+            SELECT COUNT(*) FROM sqlite_schema
+            WHERE type = 'index' AND tbl_name = 'memory_nodes'
+              AND name IN ('idx_studio_activity', 'idx_studio_expiry')
+          ) = 2
+        `).get(STORAGE_SCHEMA_VERSION);
+        if (!ready) this.db.transaction(() => {
+          checkingSchema = false;
           const version = this.db.pragma("user_version", { simple: true }) as number;
           if (version > STORAGE_SCHEMA_VERSION) {
             throw new Error(`Database schema ${version} is newer than this CortexDB (supports ${STORAGE_SCHEMA_VERSION})`);
           }
-          if (version === STORAGE_SCHEMA_VERSION) return;
+          if (version === STORAGE_SCHEMA_VERSION) {
+            this.db.exec(STUDIO_INDEXES);
+            return;
+          }
 
           if (version === 2 || version === 3) {
             if (version === 2) this.db.exec(EMBEDDING_SECURITY_SCHEMA);
@@ -438,6 +464,7 @@ export class Store {
             if (!columns.some(({ name }) => name === "archived_at")) {
               this.db.exec("ALTER TABLE memory_nodes ADD COLUMN archived_at TEXT");
             }
+            this.db.exec(STUDIO_INDEXES);
             this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
             return;
           }
@@ -523,12 +550,14 @@ export class Store {
           }
           this.db.exec(MIGRATE_V2_BACKFILL);
           this.db.exec(MIGRATE_V2_INDEXES);
+          this.db.exec(STUDIO_INDEXES);
           if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'memory_embedding_security'").get()) {
             this.db.exec(EMBEDDING_SECURITY_SCHEMA);
           }
           this.db.pragma(`user_version = ${STORAGE_SCHEMA_VERSION}`);
         }).immediate();
 
+        checkingSchema = false;
         this.db.pragma("journal_mode = WAL");
         this.db.pragma("synchronous = FULL");
       }
@@ -583,8 +612,12 @@ export class Store {
           );
         }
       }
+      if (options.nonBlockingOpen && !options.readonly && options.path !== ":memory:") {
+        this.db.pragma("busy_timeout = 10000");
+      }
     } catch (error) {
       this.db.close();
+      if (checkingSchema && (error as { code?: string })?.code === "SQLITE_BUSY") throw new SchemaLockBusy();
       throw error;
     }
   }
@@ -805,16 +838,26 @@ export class Store {
       .some(({ name }) => name === "archived_at");
   }
 
-  corpusNodes(): Record<string, unknown>[] {
+  /** Studio can suspend a whole conversation, including later arrivals. Read
+   * the optional table inside the corpus transaction, never cache its absence
+   * across connections. Guardrails remain effective in every session. */
+  pausedSessions(): Map<string,string> {
+    if(!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='studio_paused'").get())return new Map();
+    return new Map(this.db.prepare("SELECT id,paused_at FROM studio_paused").raw().all() as [string,string][]);
+  }
+
+  corpusNodes(paused=this.pausedSessions()): Record<string, unknown>[] {
     if (!this.hasArchiveColumn()) return this.allNodes();
-    const rows = this.db.prepare("SELECT * FROM memory_nodes WHERE archived_at IS NULL AND (is_guardrail = 1 OR session_id NOT GLOB 'scoped-task:*') ORDER BY id").all() as Record<string, unknown>[];
+    const visible=paused.size?" AND NOT EXISTS (SELECT 1 FROM studio_paused p WHERE p.id=memory_nodes.session_id)":"";
+    const rows = this.db.prepare(`SELECT * FROM memory_nodes WHERE archived_at IS NULL
+      AND (is_guardrail=1 OR (session_id NOT GLOB 'scoped-task:*'${visible})) ORDER BY id`).all() as Record<string, unknown>[];
     if (this.encryptionKey !== undefined) {
       for (let i = 0; i < rows.length; i++) rows[i] = this.decryptRow(rows[i]);
     }
     return rows;
   }
 
-  corpusEdges(): Record<string, unknown>[] {
+  corpusEdges(paused=this.pausedSessions()): Record<string, unknown>[] {
     if (!this.hasArchiveColumn()) return this.allEdges();
     return this.db.prepare(`
       SELECT edge.* FROM memory_edges AS edge
@@ -823,6 +866,8 @@ export class Store {
       WHERE origin.archived_at IS NULL AND dest.archived_at IS NULL
         AND (origin.is_guardrail = 1 OR origin.session_id NOT GLOB 'scoped-task:*')
         AND (dest.is_guardrail = 1 OR dest.session_id NOT GLOB 'scoped-task:*')
+        ${paused.size?`AND (origin.is_guardrail=1 OR NOT EXISTS (SELECT 1 FROM studio_paused p WHERE p.id=origin.session_id))
+          AND (dest.is_guardrail=1 OR NOT EXISTS (SELECT 1 FROM studio_paused p WHERE p.id=dest.session_id))`:""}
       ORDER BY edge.id
     `).all() as Record<string, unknown>[];
   }
@@ -1268,12 +1313,19 @@ export class Store {
     const match = tokens.map((token) => `"${token}"`).join(" OR ");
 
     try {
-      const rows = this.db
-        .prepare(
+      const rows = this.db.transaction(() => {
+        // Raw BM25 retains historical versions for baseline experiments.
+        // Respect a conversation pause before LIMIT, even on an existing
+        // connection which opened before Studio first created the table.
+        const visible = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='studio_paused'").get()
+          ? `AND NOT EXISTS (SELECT 1 FROM memory_nodes n JOIN studio_paused p ON n.session_id=p.id
+                WHERE n.id=memory_fts.id AND n.is_guardrail=0)`
+          : "";
+        return this.db.prepare(
           `SELECT id, bm25(memory_fts) AS score FROM memory_fts
-           WHERE memory_fts MATCH ? ORDER BY score LIMIT ?`
-        )
-        .all(match, limit) as { id: string; score: number }[];
+           WHERE memory_fts MATCH ? ${visible} ORDER BY score LIMIT ?`
+        ).all(match, limit) as { id: string; score: number }[];
+      })();
       // bm25() in SQLite returns a NEGATIVE score where more negative is better. Flip it
       // so callers always deal with "higher is better".
       return rows.map((row) => ({ id: row.id, bm25: -row.score }));

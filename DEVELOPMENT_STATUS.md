@@ -1,5 +1,13 @@
 # V2 验证状态
 
+## 2027-01-02 · 2.2.0 正式版
+
+[本地验收与范围](docs/experiments/release-2.2.0.zh-CN.md) · [检索质量对照](docs/experiments/retrieval-quality-2.2.0.zh-CN.md) · [离线安装](docs/windows-studio.md)
+
+在独立安装环境中复查了 2.1.0 修订脱离原会话和丢失收藏的问题。在 2.2.0 原会话可以读到保留收藏的新版本。共享验证、迁移恢复和安装包检查分层记录，历史结果仍属于各自的构建。
+
+SQLite 写入会在事务开始前异步等待并复查权限。独立持锁约 11.3 秒时，REST、MCP 共 8 次写入成功，跨接口回执一致。持续占锁超过 15 秒的两次尝试均在写入前返回 `database_busy`。本次发布核对[独立 600 秒报告](docs/experiments/runtime-2.2.0-600s.json)与打包后的 CLI。连续 24 小时测试未完成，最长一轮的 6,444 次写入已在独立副本验证备份还原。各轮时间不合并。[运行方法](docs/runtime-stability-probe.md)
+
 ## 2026-12-30 · 2.1.0 高级检查器
 
 [当前使用指南](docs/inspector-ux-principles.md) · [测试与适用范围](docs/experiments/release-2.1.0.zh-CN.md) · [正式版附件](https://github.com/cndoin/CortexDB/releases/tag/v2.1.0)

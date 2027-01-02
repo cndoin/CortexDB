@@ -3,7 +3,7 @@
  * error: the latter may have been thrown after a mutation.
  */
 import {
-  CandidateDecisionConflict, InvalidWriteRequestId, StrictReplacementConflict, WriteRequestKeyConflict,
+  CandidateDecisionConflict, InvalidWriteRequestId, StrictReplacementConflict, WriteRequestKeyConflict, WriteAdmissionTimeout,
 } from "../storage/operation-errors.js";
 import { WorkQueueFull } from "./work-queue.js";
 import { rejectionInfo, type OperationErrorInfo } from "./error-contract.js";
@@ -14,7 +14,8 @@ export function knownRejection(error: unknown): { status: number; info: Operatio
   // Preserve the existing REST 400 response for conflicting write keys.
   if (error instanceof WriteRequestKeyConflict) return { status: 400, info: rejectionInfo("write_request_key_conflict") };
   if (error instanceof InvalidWriteRequestId) return { status: 400, info: rejectionInfo("invalid_write_request_id") };
-  // WorkQueueFull is only thrown by the admission check, before work runs.
+  // Neither admission error can originate from the mutation or its commit.
+  if (error instanceof WriteAdmissionTimeout) return { status: 503, info: rejectionInfo("database_busy") };
   if (error instanceof WorkQueueFull) return { status: 503, info: rejectionInfo("request_queue_full") };
   return undefined;
 }

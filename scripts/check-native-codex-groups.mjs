@@ -60,7 +60,10 @@ try{
     assert.deepEqual(Object.keys(server.tools).sort(),[...expected].sort());
    }
    await job(async(server,tool,args)=>{invocations++;const response=await rpc('mcpServer/tool/call',{threadId,server,tool,arguments:args});assert.ok(!response.isError,`${server} ${tool} failed`);return response.structuredContent??JSON.parse(response.content.find(value=>value.type==='text').text)});
-  }finally{lines.close();child.stdin.end();await Promise.race([exited,new Promise(resolve=>setTimeout(resolve,1200))]);if(child.exitCode===null)child.kill();await Promise.race([exited,new Promise(resolve=>setTimeout(resolve,1200))])}
+  }finally{lines.close();child.stdin.end();await Promise.race([exited,new Promise(resolve=>setTimeout(resolve,1200))]);if(child.exitCode===null)child.kill();await Promise.race([exited,new Promise(resolve=>setTimeout(resolve,1200))]);
+    // A background native helper may inherit the stdio handles on Windows.
+    child.stdout.destroy();child.stderr.destroy();child.stdin.destroy();
+  }
  }
  const marker='Synthetic unique group alpha fixture';
  await client(async call=>{

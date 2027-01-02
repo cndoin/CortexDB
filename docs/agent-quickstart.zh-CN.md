@@ -1,13 +1,15 @@
 # Agent 接入：从第一次安装到可核验的共享记忆
 
-[Studio 2.1.0 安装与导入](studio.zh-CN.md) · [设备迁移](device-migration.md) · [交叉记忆管理](agent-group-management.zh-CN.md)
+[Studio 2.2.0 安装与导入](studio.zh-CN.md) · [设备迁移](device-migration.md) · [交叉记忆管理](agent-group-management.zh-CN.md)
 
 配置保存、MCP 握手、Agent 实际调用是三个独立检查点。先用独立测试库走通流程，再连接真实项目。
+
+Windows x64 可直接使用[离线版](windows-studio.md)。要在同一个客户端切换个人和工作配置，参见[多实例和验证步骤](agent-group-management.zh-CN.md)。先用 `cortexdb memory-group verify atelier --roles read-write,read-only` 检查临时角色，再在重启后的实际客户端读回测试消息。
 
 ## 一、准备工作
 
 - Windows、macOS 或 Linux 上安装 Node.js 22 及以上。
-- 安装固定 GitHub 发行包：`npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.1.0/cndoin-cortexdb-2.1.0.tgz`。从源码开始则见 [Quick start](quick-start.md)。不依赖 npm 上的无作用域同名包。
+- 安装固定 GitHub 发行包：`npm install -g --ignore-scripts https://github.com/cndoin/CortexDB/releases/download/v2.2.0/cndoin-cortexdb-2.2.0.tgz`。从源码开始则见 [Quick start](quick-start.md)。不依赖 npm 上的无作用域同名包。
 - 下面的命令在 PowerShell 和常用 POSIX shell 中都可以执行。路径包含空格时使用引号。
 - 完整安装包含 Inspector 界面、神经模型等依赖，独立 Linux 缓存安装实测依赖占用约 1.05 GiB，不代表所有平台或版本的安装大小。[实测记录](installed-agent-smoke.md)
 
@@ -97,7 +99,7 @@ cortexdb doctor --target codex --db "./memory.db" --json --probe
 
 ### 兼容模式 · 切换单个默认库
 
-**2.1.0 的默认路径**随 Agent 类型区分。没有指定数据库时，每种 Agent 使用 `~/.cortexdb/agents/<agent>/memory.db`，默认互不读取。对于已安装的 beta.3，更新程序本身不会覆盖注册或迁移 `~/.cortexdb/memory.db`，旧库仍保留。先备份，停止有关 Agent，检查每份配置，然后选择下列方案。
+**2.2.0 的默认路径**随 Agent 类型区分。没有指定数据库时，每种 Agent 使用 `~/.cortexdb/agents/<agent>/memory.db`，默认互不读取。对于已安装的 beta.3，更新程序本身不会覆盖注册或迁移 `~/.cortexdb/memory.db`，旧库仍保留。先备份，停止有关 Agent，检查每份配置，然后选择下列方案。
 
 | 选择 | 操作 |
 |---|---|

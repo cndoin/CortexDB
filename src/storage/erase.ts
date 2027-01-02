@@ -158,6 +158,9 @@ export function eraseFacts(
     }
     const clearCandidate = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='candidate_review' AND type='table'").get()
       ? db.prepare("UPDATE candidate_review SET node_id = NULL, payload = NULL, fingerprint = NULL WHERE node_id = ?") : undefined;
+    const studioCleanup=["studio_line_info","studio_entry","studio_sources"].filter(name=>
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'").get(name)
+    ).map(name=>db.prepare("DELETE FROM "+name+" WHERE node=?"));
     const models = db.prepare("SELECT DISTINCT model, dimensions FROM memory_embeddings").all() as
       { model: string; dimensions: number }[];
     for (const target of targets) {
@@ -223,6 +226,7 @@ export function eraseFacts(
         scrubOps.run(id);
         scrubRequestFingerprints(id);
         clearCandidate?.run(id);
+        for(const remove of studioCleanup)remove.run(id);
         deleteNode.run(id);
         // Erasing the newest successor may leave a historical branch in the
         // graph. Restore the matching derived redirect inside the same erase.

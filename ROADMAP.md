@@ -1,5 +1,9 @@
 # CortexDB 2 路线图
 
+## 2027-01-02 · CortexDB 2.2.0
+
+[本地验收记录](docs/experiments/release-2.2.0.zh-CN.md)覆盖对话更正与检索、已打开库搜索、跨库副本、换机冲突、实例管理、图谱来源和 Windows 离线包。发布检查包含独立的写锁争用、[600 秒读写与恢复](docs/experiments/runtime-2.2.0-600s.json)和[跨平台构建](https://github.com/cndoin/CortexDB/actions)。后续继续验证可持续供电环境中的连续 24 小时运行、MiniMax Code 登录后的原生调用和新用户实际首次成功率。
+
 ## 2026-12-30 · CortexDB 2.1.0
 
 [高级检查器](docs/inspector-ux-principles.md)与 Studio 统一了外观和导航。图谱提供起点、方向、编号卡片和访问历史。时间线与提交支持筛选，所有管理子页都做了窄屏和明暗主题检查。[版本验收记录](docs/experiments/release-2.1.0.zh-CN.md)

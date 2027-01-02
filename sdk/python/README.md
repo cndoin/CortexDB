@@ -161,7 +161,7 @@ real `cortexdb serve` with `CORTEXDB_HTTP_RATE_LIMIT=2` and asserts the client s
 The recognized codes and their recovery advice are:
 `strict_replacement_conflict` and `candidate_decision_conflict` → `refresh_state`,
 `write_request_key_conflict` → `inspect_request_key`, `invalid_write_request_id` →
-`correct_input`, and `request_queue_full` / `rate_limited` → `bounded_backoff`.
+`correct_input`, and `request_queue_full` / `database_busy` (mutations only) / `rate_limited` → `bounded_backoff`.
 A known response has `outcome == "rejected"` for this attempted operation only;
 an earlier operation with the same idempotency key may already have committed.
 Without a recognized V1 envelope matching the HTTP status and requested operation,

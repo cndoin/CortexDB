@@ -1,19 +1,27 @@
 #!/usr/bin/env node
 // End-to-end synthetic stability probe of an actual installed package, not source.
-// Usage: node scripts/verify-runtime-stability.mjs <installed package root> <new output dir> <expected version> [seconds=90]
+// Usage: node scripts/verify-runtime-stability.mjs <installed package root> <new output dir> <expected version> [seconds=90|--contention]
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { runtimeDigest } from './runtime-digest.mjs';
 
 const [pkgArg, outputArg, expectedVersion, seconds = '90', ...extra] = process.argv.slice(2);
-if (!pkgArg || !outputArg || !expectedVersion || extra.length || !/^\d+$/.test(seconds) || +seconds < 25 || +seconds > 3600) {
-  throw Error('usage: verify-runtime-stability.mjs <installed package root> <new output dir> <expected version> [25..3600 seconds]');
+const lockProbe = seconds === '--contention';
+if (!pkgArg || !outputArg || !expectedVersion || extra.length || (!lockProbe && (!/^\d+$/.test(seconds) || +seconds < 25 || +seconds > 259200))) {
+  throw Error('usage: verify-runtime-stability.mjs <installed package root> <new output dir> <expected version> [25..259200 seconds|--contention]');
 }
+// For day-scale runs, space writes out so we test service lifetime and
+// memory pressure without turning one replacement chain into a stress test
+// of a different bound. Keep reads active between writes.
+const soak = +seconds > 3600;
+const period = soak ? Math.max(30000, Math.ceil(+seconds / 3000) * 1000) : 1000;
+const restartPeriod = soak ? 1800000 : 15000;
 const pkg = resolve(pkgArg), root = resolve(outputArg);
 assert.ok(!existsSync(root), 'output directory must not exist (never reuse another database)');
 assert.ok(pkg.split(/[\\/]/).includes('node_modules'), 'use an installed package');
@@ -23,6 +31,16 @@ assert.equal(manifest.version, expectedVersion);
 const cli = join(pkg, manifest.bin.cortexdb);
 const { CortexClient } = await import(pathToFileURL(join(pkg, 'dist/sdk/client.js')).href);
 const sha256 = p => createHash('sha256').update(readFileSync(p)).digest('hex');
+const runtimeHashes = () => Object.fromEntries([
+  'package.json', manifest.bin.cortexdb, 'dist/storage/write-admission.js', 'dist/storage/service.js',
+  'dist/storage/store.js', 'dist/storage/operation-errors.js', 'dist/mcp/error-response.js', 'dist/mcp/error-contract.js',
+  'dist/mcp/tenancy.js', 'dist/mcp/mutations.js',
+  'dist/mcp/server.js', 'dist/mcp/rest.js', 'dist/mcp/handlers.js', 'dist/mcp/listen.js', 'dist/sdk/client.js',
+].map(file => [file, existsSync(join(pkg, file)) ? sha256(join(pkg, file)) : null]));
+const initialHashes = runtimeHashes();
+const runtime = runtimeDigest(pkg);
+const probeSHA256 = createHash('sha256')
+  .update(readFileSync(new URL(import.meta.url), 'utf8').replaceAll('\r\n', '\n')).digest('hex');
 mkdirSync(root, { recursive: true });
 const home = join(root, 'home'), temp = join(root, 'tmp');
 mkdirSync(home); mkdirSync(temp);
@@ -35,6 +53,15 @@ const tally = {
   rssSamples: 0, externalModelCallsRequested: 0
 };
 const latency = [];
+let lastRss = -Infinity, sampling=false;
+const monitor={maxIntervalDelayMs:0,rssMisses:0};
+let lastInterval;
+const startedAt=new Date().toISOString();
+const contention={busyErrors:0,timeouts:0,connectionResets:0,maxInFlight:0};
+let activeStart, activeEnd;
+let cycles = 0;
+let inFlight=0;
+const sizes={walPeakBytes:0,dbPeakBytes:0};
 const states = [];
 let live = null, timer;
 const allChildren = [];
@@ -85,6 +112,12 @@ async function connect(database) {
   live = { rest, mcp, clients };
   await Promise.all(clients.map(c => c.initialize()));
 }
+function assertServersRunning() {
+  for (const { child, role } of [live.rest, live.mcp]) {
+    assert.equal(child.exitCode, null, role + ' exited before planned shutdown');
+    assert.equal(child.signalCode, null, role + ' terminated before planned shutdown');
+  }
+}
 async function disconnect() {
   if (!live) return;
   const group = live;
@@ -92,10 +125,30 @@ async function disconnect() {
   try { await Promise.all(group.clients.map(c => c.close())); }
   finally { await Promise.all([stopChild(group.rest), stopChild(group.mcp)]); }
 }
+// Keep diagnostics for the actual operation that threw. Expected conflicts
+// and concurrent requests must not overwrite another request's evidence.
+const failedOperations = new WeakMap();
+function failureDetails(error) {
+  const cause = error?.cause ?? error?.detail?.cause ?? error?.detail;
+  return {
+    operation: failedOperations.get(error),
+    name: error?.name, status: error?.status, code: error?.code,
+    cause: cause?.code, errno: cause?.errno, systemCall: cause?.syscall,
+  };
+}
 async function timed(kind, fn) {
   const begin = performance.now();
+  contention.maxInFlight=Math.max(contention.maxInFlight,++inFlight);
   try { return await fn(); }
-  finally { latency.push({ kind, ms: performance.now() - begin }); }
+  catch(e){
+    if (e instanceof Error) failedOperations.set(e, kind);
+    const cause = e?.cause?.code ?? e?.detail?.cause?.code ?? e?.detail?.code ?? e?.code;
+    if (cause === 'ECONNRESET') contention.connectionResets++;
+    if(/SQLITE_BUSY|database is locked|database_busy/i.test(String(e?.code)+' '+String(e?.message)))contention.busyErrors++;
+    if(/timeout|timed out/i.test(String(e?.name)+' '+String(e?.message)))contention.timeouts++;
+    throw e;
+  }
+  finally { inFlight--;latency.push({ kind, ms: performance.now() - begin }); }
 }
 async function apiRaw(name, payload, bearer = token) {
   return fetch(live.rest.url + '/v1/' + name, {
@@ -109,7 +162,10 @@ async function api(name, payload) {
     const response = await apiRaw(name, payload), body = await response.json();
     if (!response.ok) {
       const error = Error(body?.error ?? 'HTTP ' + response.status);
-      error.status = response.status; error.code = body?.error_info?.code; throw error;
+      error.status = response.status;
+      error.errorInfo = body?.error_info;
+      error.code = error.errorInfo?.code;
+      throw error;
     }
     return body.result;
   });
@@ -119,10 +175,12 @@ function via(i, payload, transport) {
     : timed('mcp_write', () => live.clients[i].write(payload));
 }
 async function healthAndAuth() {
-  const unauthorizedHealth = await fetch(live.rest.url + '/health', { signal: AbortSignal.timeout(10000) });
+  const unauthorizedHealth = await timed('rest_health', () =>
+    fetch(live.rest.url + '/health', { signal: AbortSignal.timeout(10000) }));
   assert.equal(unauthorizedHealth.status, 200);
   assert.deepEqual(await unauthorizedHealth.json(), { ok: true });
-  const denied = await apiRaw('write', { content: 'Must not persist synthetic unauthorized write', request_id: 'denied:' + tally.deniedWrites }, 'wrong-token');
+  const denied = await timed('rest_unauthorized_write', () =>
+    apiRaw('write', { content: 'Must not persist synthetic unauthorized write', request_id: 'denied:' + tally.deniedWrites }, 'wrong-token'));
   assert.equal(denied.status, 401); await denied.text();
   tally.deniedWrites++; tally.health++;
 }
@@ -142,11 +200,16 @@ async function replayCurrentAndHistory(i) {
   // Seed starts in the past and later corrections occur at true server time.
   // Query an instant strictly between those clocks rather than relying on
   // a millisecond race around same-time validity transitions.
-  const historic = await live.clients[i].search(s.seed.content, { topic: s.payload.topic, mode: 'lexical', at: '2000-01-02T00:00:00.000Z', topK: 20 });
+  const historic = await timed('mcp_history', () =>
+    live.clients[i].search(s.seed.content, { topic: s.payload.topic, mode: 'lexical', at: '2000-01-02T00:00:00.000Z', topK: 20 }));
   assert.ok(historic.ranked.some(x => x.id === s.seed.id && x.content === s.seed.content), 'seed missing in historical query');
   assert.ok(historic.ranked.every(x => x.id === s.seed.id), 'future fact leaked into historical query');
   tally.historyReads++;
-  await assert.rejects(via(i, { ...s.payload, content: s.payload.content + ' different input' }, 'rest'), e => e?.code === 'write_request_key_conflict' && e.status === 400);
+  await assert.rejects(via(i, { ...s.payload, content: s.payload.content + ' different input' }, 'rest'), e => {
+    assert.equal(e.status, 400);
+    assert.deepEqual(e.errorInfo, { version: 1, code: 'write_request_key_conflict', outcome: 'rejected', recovery: 'inspect_request_key' });
+    return true;
+  });
   tally.keyConflicts++;
 }
 async function round(i) {
@@ -158,16 +221,15 @@ async function round(i) {
   }));
   const outcomes = await Promise.allSettled([via(i, pair[0], 'rest'), via(i, pair[1], 'mcp')]);
   const winners = outcomes.map((x, j) => x.status === 'fulfilled' ? j : -1).filter(j => j >= 0);
-  if (winners.length !== 1) {
+  if (winners.length !== 1 || outcomes.some(x=>x.status==="rejected" && x.reason?.code!=="strict_replacement_conflict")) {
     // JSON.stringify(Error) hides the cause of a failed transport. Keep
     // diagnostics bounded and omit URLs, response bodies and credentials.
     const attempts = outcomes.map((x, j) => {
       const role = j ? "mcp" : "rest";
       const child = live[role].child;
       const e = x.status === "rejected" ? x.reason : undefined;
-      return { role, result:x.status, name:e?.name, status:e?.status, code:e?.code,
+      return { role, result:x.status, ...failureDetails(e),
         message:String(e?.message ?? "").slice(0,180),
-        cause:e?.cause?.code ?? e?.detail?.cause?.code ?? e?.detail?.code,
         exit:child.exitCode, signal:child.signalCode };
     });
     assert.fail(JSON.stringify({chain:i,round:n,winners:winners.length,attempts}));
@@ -175,7 +237,12 @@ async function round(i) {
   const winner = winners[0], loser = outcomes[1 - winner];
   assert.equal(loser.status, 'rejected');
   assert.equal(loser.reason.code, 'strict_replacement_conflict', String(loser.reason));
+  if (winner === 1) assert.equal(loser.reason.status, 409, 'REST strict conflict status');
+  assert.deepEqual(loser.reason.errorInfo, {
+    version: 1, code: 'strict_replacement_conflict', outcome: 'rejected', recovery: 'refresh_state',
+  });
   const receipt = outcomes[winner].value;
+  assert.equal(receipt.content, pair[winner].content, 'unmodified correction text');
   assert.deepEqual(receipt.superseded, [s.receipt.id]);
   assert.equal(receipt.replacement_outcomes[0].status, 'superseded');
   tally.strictConflicts++; tally.corrections++; tally.writes++;
@@ -184,15 +251,44 @@ async function round(i) {
   tally.replays++;
   await current(i);
 }
-function sample() {
+function windowsRss(pid){
+  // Synchronous tasklist calls used to block all fetch callbacks. Keep each
+  // measurement optional and allow at most one pair of helpers at a time.
+  return new Promise(resolve=>{
+    if(!Number.isSafeInteger(pid))return resolve(0);
+    execFile('tasklist.exe',['/FI','PID eq '+pid,'/FO','CSV','/NH'],
+      {encoding:'utf8',windowsHide:true,timeout:4000},(err,row)=>{
+        const field=!err&&/,"([^"]+)"\s*$/.exec(row)?.[1];
+        resolve(field?Number(field.replace(/\D/g,'')):0);
+      });
+  });
+}
+async function sample() {
+  const now=performance.now();
+  if(lastInterval!==undefined)monitor.maxIntervalDelayMs=Math.max(monitor.maxIntervalDelayMs,Math.round(now-lastInterval-1000));
+  lastInterval=now;
   if (!live) return;
-  for (const p of [live.rest, live.mcp]) {
-    try {
-      const value = +/VmRSS:\s+(\d+)/.exec(readFileSync('/proc/' + p.child.pid + '/status', 'utf8'))[1];
-      tally.peakRssKiB[p.role] = Math.max(tally.peakRssKiB[p.role], value);
-    } catch { /* RSS is Linux-only; not a correctness assertion. */ }
+  for(const [kind,file] of [['walPeakBytes',db+'-wal'],['dbPeakBytes',db]]){
+    try{sizes[kind]=Math.max(sizes[kind],statSync(file).size);}catch{/* checkpoints may truncate/remove the WAL */}
   }
-  tally.rssSamples++;
+  if(sampling||(process.platform==='win32' && now-lastRss<(soak?60000:10000)))return;
+  lastRss=now;
+  sampling=true;
+  const group=live;
+  try{
+    const readings=await Promise.all([group.rest,group.mcp].map(async p=>{
+      try{
+        const pid=p.child.pid;
+        const kib=process.platform==='win32'?await windowsRss(pid):
+          Number(/VmRSS:\s+(\d+)/.exec(readFileSync('/proc/'+pid+'/status','utf8'))?.[1]);
+        if(!(kib>0)||live!==group||p.child.exitCode!==null||p.child.signalCode!==null)return false;
+        tally.peakRssKiB[p.role]=Math.max(tally.peakRssKiB[p.role],kib);
+        return true;
+      }catch{return false;}
+    }));
+    if(readings.every(Boolean))tally.rssSamples++;
+    else monitor.rssMisses++;
+  }finally{sampling=false;}
 }
 function summary() {
   const groups = {};
@@ -200,18 +296,28 @@ function summary() {
   const latenciesMs = {};
   for (const [kind, rows] of Object.entries(groups)) {
     rows.sort((a, b) => a - b);
-    latenciesMs[kind] = { n: rows.length, p50: +rows[Math.floor((rows.length - 1) * .5)].toFixed(2), p95: +rows[Math.floor((rows.length - 1) * .95)].toFixed(2), max: +rows.at(-1).toFixed(2) };
+    latenciesMs[kind] = { n: rows.length, p50: +rows[Math.floor((rows.length - 1) * .5)].toFixed(2), p95: +rows[Math.floor((rows.length - 1) * .95)].toFixed(2), p99: +rows[Math.floor((rows.length - 1) * .99)].toFixed(2), max: +rows.at(-1).toFixed(2) };
   }
   return { version: manifest.version, packageJsonSHA256: sha256(join(pkg, 'package.json')), cliSHA256: sha256(cli), serverSHA256: sha256(join(pkg, 'dist/mcp/server.js')), node: process.version, platform: process.platform, arch: process.arch,
-    configuredDurationMs: +seconds * 1000, elapsedMs: Math.round(performance.now() - start), ...tally, latenciesMs };
+    runtime, runtimeSHA256: initialHashes, probeSHA256, startedAt, measuredAt:new Date().toISOString(), cycles,
+    activeMs: activeStart === undefined ? 0 : Math.floor((activeEnd ?? performance.now()) - activeStart),
+    periodMs:period, restartPeriodMs:restartPeriod, sizes, contention, monitor,
+    configuredDurationMs: lockProbe ? null : +seconds * 1000, elapsedMs: Math.round(performance.now() - start), ...tally, latenciesMs };
 }
 function integrity(database) {
   const report = JSON.parse(runCli(database, ['db-check', '--db', database]));
   assert.equal(report.ok, true); assert.deepEqual(report.issues, []);
-  const py = `import sqlite3,json,sys
+  const py = `import sqlite3,json,sys,hashlib
 c=sqlite3.connect(sys.argv[1]); o={'quick_check':c.execute('pragma quick_check').fetchall(),'foreign_key_check':c.execute('pragma foreign_key_check').fetchall()}
+o['rowSHA256']={}
 for t in ['memory_nodes','memory_commits','memory_write_requests','memory_edges']:
- o[t]=c.execute('select count(*) from '+t).fetchone()[0]
+ key='request_id' if t=='memory_write_requests' else 'id'
+ h=hashlib.sha256()
+ o[t]=0
+ for row in c.execute('select * from '+t+' order by '+key):
+  h.update(json.dumps(row,default=lambda b:{'blob':b.hex()},separators=(',',':')).encode()+bytes([10]))
+  o[t]+=1
+ o['rowSHA256'][t]=h.hexdigest()
 o['current_nodes']=c.execute('select count(*) from memory_nodes where invalidated_at is null and valid_to is null').fetchone()[0]
 print(json.dumps(o))`;
   const result = JSON.parse(execFileSync('python3', ['-c', py, database], { encoding: 'utf8', timeout: 60000 }));
@@ -223,39 +329,65 @@ print(json.dumps(o))`;
   assert.equal(result.current_nodes, workers);
   return { ...result, cliDbCheck: report };
 }
-try {
-  assert.equal(runCli(db, ['--version']), expectedVersion);
-  await connect(db);
+async function runStability() {
   timer = setInterval(sample, 1000);
   for (let i = 0; i < workers; i++) {
     const payload = { content: 'synthetic zircon observatory chain ' + i + ' revision seed', topic: 'synthetic-chain-' + i, request_id: 'stable:' + i + ':seed', valid_from: '2000-01-01T00:00:00.000Z' };
     const seed = await api('write', payload);
+    assert.equal(seed.content, payload.content, 'unmodified seed text');
     states.push({ round: 0, payload, receipt: seed, seed });
     tally.writes++;
   }
-  let cycle = 0, lastRestart = performance.now(), deadline = performance.now() + +seconds * 1000;
+  activeStart = performance.now();
+  let nextRestart = activeStart + restartPeriod;
+  const deadline = activeStart + +seconds * 1000;
   while (performance.now() < deadline) {
     const begin = performance.now();
     await Promise.all(states.map((_, i) => round(i)));
     await healthAndAuth();
-    cycle++;
-    if (performance.now() - lastRestart >= 15000 && performance.now() + 2000 < deadline) {
+    cycles++;
+    if (performance.now() >= nextRestart && performance.now() + 2000 < deadline) {
+      assertServersRunning();
       await disconnect(); await connect(db);
-      tally.restarts += 2; lastRestart = performance.now();
+      tally.restarts += 2; nextRestart += restartPeriod;
       for (let i = 0; i < workers; i++) await replayCurrentAndHistory(i);
     }
-    if (cycle % 10 === 0) {
+    if (cycles % (soak ? 2 : 10) === 0 || cycles === 1) {
       console.log(JSON.stringify(summary()));
       writeFileSync(join(root, 'progress.json'), JSON.stringify(summary(), null, 2));
     }
-    await sleep(Math.max(0, 1000 - (performance.now() - begin)));
+    const until=Math.min(deadline,begin+period);
+    if(soak){
+      while(performance.now()+5000<until){
+        await sleep(5000);
+        await current(Math.floor((performance.now()-begin)/5000)%workers);
+      }
+    }
+    await sleep(Math.max(0,until-performance.now()));
+  }
+  activeEnd = performance.now();
+  assert.ok(activeEnd - activeStart >= +seconds * 1000, 'short observation window');
+  assert.equal(contention.busyErrors + contention.timeouts + contention.connectionResets, 0);
+  assert.equal(tally.strictConflicts, cycles * workers);
+  assert.equal(tally.corrections, cycles * workers);
+  assert.equal(tally.writes, workers + cycles * workers);
+  if (soak) {
+    // A suspended machine must not pass on elapsed wall time alone.
+    assert.ok(cycles >= Math.floor(0.95 * +seconds * 1000 / period), 'incomplete cycle coverage');
+    assert.ok(monitor.maxIntervalDelayMs < 60000, 'monitoring gap of at least one minute');
+    assert.ok(tally.restarts >= 2 * (Math.floor(+seconds * 1000 / restartPeriod) - 1), 'missing restarts');
   }
   assert.ok(tally.restarts >= 2, 'must exercise a complete service restart');
   assert.ok(tally.corrections >= 4, 'must exercise all correction chains');
   // Take an online snapshot with both services still open, but no mutation in
   // flight. Do not imply this tests a physically concurrent copy and write.
+  assertServersRunning();
+  await healthAndAuth();
   runCli(db, ['db-backup', backup, '--db', db]);
+  await healthAndAuth();
+  assertServersRunning();
   const backupIntegrity = integrity(backup); tally.backupChecks++;
+  assertServersRunning();
   await disconnect();
   const originalIntegrity = integrity(db);
   assert.deepEqual(backupIntegrity, originalIntegrity);
@@ -264,17 +396,42 @@ try {
   await connect(restored);
   for (let i = 0; i < workers; i++) await replayCurrentAndHistory(i);
   await healthAndAuth();
+  assertServersRunning();
   await disconnect();
   const restoredIntegrity = integrity(restored); tally.restoreChecks++;
   assert.deepEqual(restoredIntegrity, originalIntegrity);
   assert.deepEqual(integrity(db), originalIntegrity); // source never modified by restored replay
   clearInterval(timer);
-  const result = { ...summary(), originalIntegrity, backupIntegrity, restoredIntegrity, success: true };
+  return { ...summary(), originalIntegrity, backupIntegrity, restoredIntegrity, success: true };
+}
+try {
+  assert.equal(runCli(db, ['--version']), expectedVersion);
+  await connect(db);
+  let result;
+  if (lockProbe) {
+    const { verifyWriterContention } = await import('./verify-writer-contention.mjs');
+    const details = await verifyWriterContention({ pkg, db, live, via, apiRaw });
+    await disconnect();
+    const check = JSON.parse(runCli(db, ['db-check', '--db', db]));
+    assert.equal(check.ok, true);
+    assert.deepEqual(check.issues, []);
+    result = { version: expectedVersion, node: process.version, platform: process.platform,
+      startedAt, ...details, cliDbCheck: check, success: true };
+  } else {
+    result = await runStability();
+  }
+  assert.deepEqual(runtimeHashes(), initialHashes, 'runtime changed during validation');
+  assert.deepEqual(runtimeDigest(pkg), runtime, 'compiled JS changed during validation');
   writeFileSync(join(root, 'result.json'), JSON.stringify(result, null, 2));
   console.log('FINAL', JSON.stringify(result));
 } catch (error) {
   tally.failed++;
-  const failure = { ...summary(), error: String(error), stack: error.stack, success: false };
+  // Capture before shutdown so our own cleanup never looks like a service crash.
+  const services = live ? [live.rest, live.mcp].map(({ role, child }) => ({
+    role, exit: child.exitCode, signal: child.signalCode,
+  })) : [];
+  const failure = { ...summary(), error: String(error), stack: error?.stack,
+    failureDetails: failureDetails(error), services, success: false };
   writeFileSync(join(root, 'failure.json'), JSON.stringify(failure, null, 2));
   console.error('FAILED', JSON.stringify(failure)); process.exitCode = 1;
 } finally {

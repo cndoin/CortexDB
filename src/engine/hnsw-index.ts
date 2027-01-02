@@ -58,11 +58,15 @@ export function searchHnsw(
     });
     const ids: string[] = [];
     const batch = 1024;
+    // A single small batch built by competing inserters can produce a poor
+    // graph on clustered data. Keep its insertion order, without serializing
+    // the build of larger snapshots. Queries still use one thread.
+    const threads = vectors.size <= batch ? 1 : 0;
     const buffer = new Float32Array(query.length * batch);
     const keys = new BigUint64Array(batch);
     let used = 0;
     const flush = () => {
-      index.add(keys.subarray(0, used), buffer.subarray(0, used * query.length), 0);
+      index.add(keys.subarray(0, used), buffer.subarray(0, used * query.length), threads);
       used = 0;
     };
     for (const [id, vector] of vectors) {

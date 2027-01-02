@@ -282,6 +282,22 @@ function stripNegation(value: string): string {
     .join(" ");
 }
 
+function translateUnit(value: string): string {
+  const units: Record<string, string> = { 毫秒: "ms", 秒: "s", 分钟: "min", 小时: "h", 天: "d", 字节: "bytes" };
+  return value.normalize("NFKC").trim().replace(/^(-?\d+(?:\.\d+)?)\s*(毫秒|秒|分钟|小时|天|字节)$/,
+    (_, number, unit) => number + " " + units[unit]);
+}
+
+/** Preserve names, word order and version labels when comparing short answers.
+ * Reuse the conflict engine's unit conversions for actual measurements. */
+export function answerValueKey(value: string): string {
+  const normalized = translateUnit(value).toLowerCase().replace(/\s+/g, " ");
+  const numeric = parseMeasurement(normalized);
+  return numeric && numeric.unit !== "number" && !numeric.unit.startsWith("unknown:")
+    ? JSON.stringify([numeric.unit, numeric.amount])
+    : normalized;
+}
+
 function matchPattern(sentence: string, topicFallback?: string): PatternMatch | null {
   // Explicit configuration statements only. Keep free-form Chinese prose unparsed.
   const config = /^([\p{L}\d._-]{1,80}?)(?:的|\s+)?(超时时间|超时|版本号|版本|副本数|端口|容量|延迟|状态)\s*(不是|是|为|[:：])\s*(.+)$/u.exec(sentence);
@@ -290,9 +306,7 @@ function matchPattern(sentence: string, topicFallback?: string): PatternMatch | 
       超时时间: "timeout", 超时: "timeout", 版本号: "version", 版本: "version", 副本数: "replicas",
       端口: "port", 容量: "capacity", 延迟: "latency", 状态: "status",
     };
-    const units: Record<string, string> = { 毫秒: "ms", 秒: "s", 分钟: "min", 小时: "h", 天: "d", 字节: "bytes" };
-    const value = config[4].normalize("NFKC").trim().replace(/^(-?\d+(?:\.\d+)?)\s*(毫秒|秒|分钟|小时|天|字节)$/,
-      (_, number, unit) => number + " " + units[unit]);
+    const value = translateUnit(config[4]);
     return { entity: config[1], attribute: attributes[config[2]], value, negated: config[3] === "不是" };
   }
   // "<entity> <attribute> is <value>" and "<entity> <attribute> is not <value>".
@@ -389,7 +403,7 @@ function parseMeasurement(value: string): { amount: number; unit: string } | und
     return { amount, unit: "number" };
   }
 
-  const unit = UNITS[rawUnit];
+  const unit = Object.hasOwn(UNITS, rawUnit) ? UNITS[rawUnit] : undefined;
   if (!unit) {
     // An unknown unit is kept distinct rather than assumed compatible.
     return { amount, unit: `unknown:${rawUnit}` };

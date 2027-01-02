@@ -37,13 +37,15 @@ it("adds archive markers to v3 stores that skipped the column", () => {
   const before = new MemoryService({ dbPath: path, fullTextIndex: false });
   try {
     before.upsert({ id: "kept", content: "Existing memory survives the migration." });
-    before.store.db.exec("ALTER TABLE memory_nodes DROP COLUMN archived_at; PRAGMA user_version = 3;");
+    // A real v3 file has neither Studio index. Remove dependent indexes before simulating that layout.
+    before.store.db.exec("DROP INDEX idx_studio_activity; DROP INDEX idx_studio_expiry; ALTER TABLE memory_nodes DROP COLUMN archived_at; PRAGMA user_version = 3;");
   } finally {
     before.close();
   }
   const service = new MemoryService({ dbPath: path, fullTextIndex: false });
   try {
     assert.equal(service.store.db.pragma("user_version", { simple: true }), STORAGE_SCHEMA_VERSION);
+    assert.equal(service.store.db.prepare("SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('idx_studio_activity','idx_studio_expiry')").pluck().get(),2);
     const archivedAt = new Date(NOW).toISOString();
     service.store.setArchived("kept", archivedAt);
     assert.equal(service.exportStore().nodes[0]?.archived_at, archivedAt);

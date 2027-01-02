@@ -1,5 +1,7 @@
 "use client";
 
+import type {Copy} from "./inspector-copy";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, Minus, Plus, Scan } from "lucide-react";
 import type { Neighbourhood } from "./graph-explorer";
@@ -7,7 +9,7 @@ import type { ThemeMode } from "./theme";
 
 type Point = { x:number; y:number };
 type Box = Point & { w:number; h:number; index:number; node:Neighbourhood["center"] };
-type Options = { graph:Neighbourhood; zh:boolean; mode:ThemeMode; select:(id:string)=>void; highlighted:string; highlight:(id:string)=>void };
+type Options = { ix:Copy; graph:Neighbourhood; zh:boolean; mode:ThemeMode; select:(id:string)=>void; highlighted:string; highlight:(id:string)=>void };
 
 // Keep card hit areas and drawing in the same logical coordinate system.
 // Large groups use numbered circles keyed to the adjacent, accessible list.
@@ -41,7 +43,7 @@ function arrange(graph: Neighbourhood, space: number) {
   return { width,height,dense,center,boxes };
 }
 
-function paint(ctx:CanvasRenderingContext2D, layout:ReturnType<typeof arrange>, { graph, zh, mode, highlighted }:Pick<Options,"graph"|"zh"|"mode"|"highlighted">) {
+function paint(ctx:CanvasRenderingContext2D, layout:ReturnType<typeof arrange>, { graph, zh, mode, highlighted, ix }:Pick<Options,"graph"|"zh"|"mode"|"highlighted"|"ix">) {
   const { width, height, dense, center, boxes } = layout;
   const night = mode === "dark";
   const ink = night ? "#eff0ff" : "#192641", surface = night ? "#292e40" : "#fff";
@@ -136,7 +138,7 @@ function paint(ctx:CanvasRenderingContext2D, layout:ReturnType<typeof arrange>, 
       }
       ctx.textAlign="left";
       ctx.fillStyle=main?"#f5f7ff":hint;
-      const label= main ? zh?"当前记忆":"Selected memory" : node.topic || (zh?"记忆":"Memory");
+      const label= main ? zh?"当前记忆":ix("Selected memory") : node.topic || (zh?"记忆":ix("Memory"));
       const offset=main?15:24;
       ctx.fillText(ellipsize(label,w-inset*2-offset),left+inset+offset,labelY);
       ctx.font=(main?"600 14px ":w<135?"500 12px ":"500 13px ")+font;
@@ -171,7 +173,7 @@ function paint(ctx:CanvasRenderingContext2D, layout:ReturnType<typeof arrange>, 
 }
 
 export default function RelationMap(props: Options) {
-  const { graph, zh, mode, select, highlighted, highlight } = props;
+  const { graph, zh, mode, select, highlighted, highlight, ix } = props;
   const viewport = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [space,setSpace] = useState(0);
@@ -193,8 +195,8 @@ export default function RelationMap(props: Options) {
     const w=Math.round(layout.width*scale), h=Math.round(layout.height*scale);
     if(el.width!==w || el.height!==h){el.width=w;el.height=h}
     ctx.setTransform(scale,0,0,scale,0,0);
-    paint(ctx,layout,{graph,zh,mode,highlighted});
-  },[layout,zoom,space,graph,zh,mode,highlighted]);
+    paint(ctx,layout,{graph,zh,mode,highlighted,ix});
+  },[layout,zoom,space,graph,zh,mode,highlighted,ix]);
 
   function hit(event: React.MouseEvent<HTMLCanvasElement>) {
     const rect=event.currentTarget.getBoundingClientRect();
@@ -212,22 +214,22 @@ export default function RelationMap(props: Options) {
   const hovered = graph.neighbours.find(n=>n.id===highlighted);
   return <div className="ix-map">
     <div className="ix-map-tools">
-      <div className="ix-key"><span><ArrowDownLeft size={16}/>{zh?"传入":"Incoming"}</span><span><ArrowUpRight size={16}/>{zh?"传出":"Outgoing"}</span></div>
+      <div className="ix-key"><span><ArrowDownLeft size={16}/>{zh?"传入":ix("Incoming")}</span><span><ArrowUpRight size={16}/>{zh?"传出":ix("Outgoing")}</span></div>
       <div className="ix-map-zoom">
-        <button type="button" aria-label={zh?"缩小关系图":"Zoom out"} disabled={zoom===100} onClick={()=>updateZoom(zoom-50)}><Minus size={16}/></button>
+        <button type="button" aria-label={zh?"缩小关系图":ix("Zoom out")} disabled={zoom===100} onClick={()=>updateZoom(zoom-50)}><Minus size={16}/></button>
         <span aria-live="polite">{zoom}%</span>
-        <button type="button" aria-label={zh?"放大关系图":"Zoom in"} disabled={zoom===200} onClick={()=>updateZoom(zoom+50)}><Plus size={16}/></button>
-        <button type="button" aria-label={zh?"重置缩放":"Reset zoom"} title={zh?"重置缩放":"Reset zoom"} disabled={zoom===100} onClick={()=>updateZoom(100)}><Scan size={16}/></button>
+        <button type="button" aria-label={zh?"放大关系图":ix("Zoom in")} disabled={zoom===200} onClick={()=>updateZoom(zoom+50)}><Plus size={16}/></button>
+        <button type="button" aria-label={zh?"重置缩放":ix("Reset zoom")} title={zh?"重置缩放":ix("Reset zoom")} disabled={zoom===100} onClick={()=>updateZoom(100)}><Scan size={16}/></button>
       </div>
     </div>
     <div ref={viewport} data-testid="graph-map-viewport" tabIndex={0} role="region"
-      aria-label={zh?"可滚动关系图":"Scrollable relation map"} className="ix-map-viewport">
+      aria-label={zh?"可滚动关系图":ix("Scrollable relation map")} className="ix-map-viewport">
       <canvas ref={canvas} aria-hidden="true"
         style={{width:space ? layout.width*zoom/100 : "100%",height:layout.height*zoom/100,cursor:hovered?"pointer":"default"}}
         title={hovered ? hovered.content || hovered.id : undefined}
         onMouseMove={e=>highlight(hit(e)?.id ?? "")} onMouseLeave={()=>highlight("")}
         onClick={e=>{const node=hit(e);if(node)select(node.id)}} />
     </div>
-    <p>{zh?"点击编号记忆继续探索。虚线表示已失效或归档，箭头指向关系的目标。":"Select a numbered memory to explore. Dashed outlines mark invalidated or archived memories. Arrows point to the target."}</p>
+    <p>{zh?"点击编号记忆继续探索。虚线表示已失效或归档，箭头指向关系的目标。":ix("Select a numbered memory to explore. Dashed outlines mark invalidated or archived memories. Arrows point to the target.")}</p>
   </div>;
 }

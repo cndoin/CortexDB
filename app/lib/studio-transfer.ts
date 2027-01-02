@@ -11,6 +11,7 @@ import {isValidAgentGroupName} from "../../src/cli/memory-group-name";
 import {parseSpaces,type Space} from "../studio/spaces";
 import {isAgentId} from "../memory-group-model";
 import {managerAuthorized} from "./agent-group-control";
+import {workspaceId} from "./studio-request";
 import {isLocalWrite} from "./local-write";
 
 const MAX=32*1024*1024,PLAIN=128*1024*1024;
@@ -41,14 +42,20 @@ function directory(path:string){
   requireValid(!st||st.isDirectory()&&!st.isSymbolicLink(),"unsupported");
   return !!st;
 }
+// All destination paths come from local, managed roots. A different name
+// for a private library stays private, even when shared spaces are enabled.
+function pathFor(scope:Scope,id:string){
+  if(id==="current")return scope.current;
+  requireValid(scope.multi,"locked");
+  const [kind,name,...rest]=id.split(":");
+  requireValid(!rest.length&&name&&((kind==="shared"||kind==="restored")?isValidAgentGroupName(name):kind==="agents"&&isAgentId(name)));
+  return join(scope.home,".cortexdb",kind,name,"memory.db");
+}
 function location(scope:Scope,id:string){
-  let path=scope.current;
+  const path=pathFor(scope,id);
   if(id!=="current"){
-    requireValid(scope.multi,"locked");
-    const [kind,name,...rest]=id.split(":");
-    requireValid(!rest.length&&name&&(kind==="shared"?isValidAgentGroupName(name):kind==="agents"&&isAgentId(name)));
+    const [kind,name]=id.split(":");
     const home=join(scope.home,".cortexdb");
-    path=join(home,kind,name,"memory.db");
     directory(home);directory(dirname(dirname(path)));directory(dirname(path));
     if(kind==="shared")assertAgentGroupLocation(path,name);
   }
@@ -70,11 +77,11 @@ function inventory(scope:Scope){
   const ids:string[]=[];
   if(scope.multi){
     const home=join(scope.home,".cortexdb");
-    if(directory(home))for(const kind of ["shared","agents"]){
+    if(directory(home))for(const kind of ["shared","agents","restored"]){
       const folder=join(home,kind);
       if(!directory(folder))continue;
       for(const item of readdirSync(folder,{withFileTypes:true})){
-        if(!item.isDirectory()||item.isSymbolicLink()||!(kind==="shared"?isValidAgentGroupName(item.name):isAgentId(item.name)))continue;
+        if(!item.isDirectory()||item.isSymbolicLink()||!(kind==="agents"?isAgentId(item.name):isValidAgentGroupName(item.name)))continue;
         if(existsSync(join(folder,item.name,"memory.db")))ids.push(kind+":"+item.name);
       }
     }
@@ -95,6 +102,7 @@ function selection(ids:unknown):asserts ids is string[]{
 }
 function build(scope:Scope,ids:unknown,spaces:unknown){
   selection(ids);
+  requireValid(new Set(ids.map(id=>canonical(pathFor(scope,id)))).size===ids.length);
   let remaining=PLAIN;
   const entries=ids.map(id=>read(scope,id,service=>{
     const {image,bytes}=captureLibrary(service,remaining);
@@ -111,17 +119,69 @@ function build(scope:Scope,ids:unknown,spaces:unknown){
   return new Response(new Uint8Array(packed),{headers:{...cache,"Content-Type":"application/octet-stream"}});
 }
 function unpack(scope:Scope,packed:Buffer){
-  const doc=parseUniqueJson(new TextDecoder("utf-8",{fatal:true}).decode(gunzipSync(packed,{maxOutputLength:PLAIN}))) as Archive;
+  let bytes:Buffer;
+  try{bytes=gunzipSync(packed,{maxOutputLength:PLAIN});}
+  catch(error){
+    if((error as NodeJS.ErrnoException).code==="ERR_BUFFER_TOO_LARGE")throw new TransferError("size");
+    throw error;
+  }
+  const doc=parseUniqueJson(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as Archive;
   requireValid(doc?.kind==="cortexdb-device"&&doc.version===1&&Array.isArray(doc.entries)&&
     typeof doc.created==="string"&&Number.isFinite(Date.parse(doc.created)));
   const ids=doc.entries.map(e=>e.id);
   selection(ids);
-  const paths=ids.map(id=>location(scope,id));
+  const paths=ids.map(id=>pathFor(scope,id));
   requireValid(new Set(paths.map(canonical)).size===ids.length);
   return {...doc,spaces:settings(doc.spaces,ids)};
 }
 
-const receipts=new Map<string,{expires:number;binding:string;available:string[]}>();
+type Mappings=Record<string,string>;
+type Outcome={restored:string[];failed:string[];issues:Mappings;destinations:Mappings};
+type Receipt={expires:number;binding:string;identity:string;available:string[];destinations:Mappings;changes:string;
+  outcome?:Outcome};
+// Keep no file, passphrase, message, draft label or token. A one-use receipt
+// remains queryable briefly if the response was lost after the last COMMIT.
+const receipts=new Map<string,Receipt>();
+function targets(scope:Scope,ids:string[],changes:string){
+  const destinations:Mappings=Object.fromEntries(ids.map(id=>[id,id]));
+  const seen=new Set<string>();
+  if(changes)for(const pair of changes.split(",")){
+    const [id,name,...rest]=pair.split("=");
+    requireValid(!rest.length&&name&&ids.includes(id)&&!seen.has(id)&&isValidAgentGroupName(name));
+    seen.add(id);
+    const fresh=(id.startsWith("shared:")?"shared:":"restored:")+name;
+    requireValid(!ids.includes(fresh)&&canonical(pathFor(scope,fresh))!==canonical(scope.current));
+    destinations[id]=fresh;
+  }
+  const paths=Object.values(destinations).map(id=>canonical(pathFor(scope,id)));
+  requireValid(new Set(paths).size===ids.length);
+  return destinations;
+}
+function remapSpaces(doc:Archive,ids:string[],destinations:Mappings){
+  const saved=settings(doc.spaces,ids);
+  for(const id of ids){
+    if(!id.startsWith("shared:"))continue;
+    const name=destinations[id].slice("shared:".length);
+    const draft=saved.find(s=>"shared:"+s.name===id);
+    if(draft&&id!==destinations[id]){
+      draft.name=name;
+      // Ensure the user can distinguish the restored copy from the local
+      // conversation with its old name, even if both drafts had one label.
+      const suffix=" · "+name;
+      draft.label=draft.label.slice(0,64-suffix.length).replace(/[\uD800-\uDFFF]$/u,"")+suffix;
+    }else if(!draft&&saved.length<50){
+      saved.push({name,label:name,color:saved.length%7,people:{},removed:[]});
+    }
+  }
+  return saved;
+}
+function issue(error:unknown){
+  if(error instanceof TransferError)return error.message;
+  const code=(error as NodeJS.ErrnoException)?.code??"";
+  if(code==="SQLITE_FULL"||code==="ENOSPC")return "space";
+  if(code.startsWith("SQLITE_BUSY")||code.startsWith("SQLITE_LOCKED"))return "busy";
+  return "failed";
+}
 async function bodyBytes(request:Request,max:number){
   requireValid(Number(request.headers.get("content-length")??0)<=max,"size");
   const reader=request.body?.getReader();
@@ -143,54 +203,75 @@ export async function handleTransfer(req:Request){
     const action=req.headers.get("x-cortex-action");
     const binary=action==="preview"||action==="restore";
     const scope=scopeFor(req,binary);
+    // Reject a tab left open while a different library or server takes over
+    // the same port. Check before opening a file or reading a transfer body.
+    const workspace=workspaceId(),client=req.headers.get("x-cortex-workspace");
+    requireValid(client===null||client===workspace,"conflict");
     const bytes=await bodyBytes(req,binary?MAX:192*1024);
+    const now=Date.now();
+    for(const [key,value] of receipts)if(value.expires<=now)receipts.delete(key);
+    const identity=createHash("sha256").update(JSON.stringify([workspace,scope,req.headers.get("authorization")])).digest("hex");
+    const key=req.headers.get("x-cortex-preview")??"";
+    const pending=receipts.get(key);
     if(!binary){
       if(action==="inventory")return reply({libraries:inventory(scope),multi:scope.multi});
+      if(action==="status"){
+        requireValid(pending&&pending.identity===identity&&pending.outcome,"conflict");
+        return reply(pending.outcome);
+      }
       requireValid(action==="export");
       const options=parseUniqueJson(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as {ids:unknown;spaces:unknown};
       return build(scope,options.ids,options.spaces);
     }
-    const binding=createHash("sha256").update(JSON.stringify([scope,req.headers.get("authorization")])).update(bytes).digest("hex");
-    const now=Date.now();
-    for(const [key,value] of receipts)if(value.expires<=now)receipts.delete(key);
+    const binding=createHash("sha256").update(identity).update(bytes).digest("hex");
+    const changes=req.headers.get("x-cortex-destinations")??"";
+    const selected=req.headers.get("x-cortex-libraries");
     if(action==="preview"){
       const doc=unpack(scope,bytes);
-      const libraries=doc.entries.map(({id,image})=>{
+      const ids=selected===null?doc.entries.map(e=>e.id):selected.split(",");
+      selection(ids);
+      requireValid(ids.every(id=>doc.entries.some(entry=>entry.id===id)));
+      const destinations=targets(scope,ids,changes);
+      const libraries=doc.entries.filter(entry=>ids.includes(entry.id)).map(({id,image})=>{
         const stats=rehearseLibrary(image);
-        const path=location(scope,id);
+        const target=destinations[id];
         let occupied=false,blocked=false;
-        if(existsSync(path)){
-          try{occupied=read(scope,id,s=>overview(s.store.db).occupied);}catch{blocked=true;}
-        }
-        return {id,...stats,occupied,blocked};
+        try{
+          const path=location(scope,target);
+          if(existsSync(path))occupied=id!==target||read(scope,target,s=>overview(s.store.db).occupied);
+        }catch{blocked=true;}
+        return {id,target,...stats,occupied,blocked};
       });
       const receipt=randomBytes(32).toString("hex");
       if(receipts.size>=32)receipts.delete(receipts.keys().next().value!);
-      receipts.set(receipt,{binding,expires:now+600000,available:libraries.filter(l=>!l.occupied&&!l.blocked).map(l=>l.id)});
-      return reply({libraries,receipt,created:doc.created,spaces:doc.spaces});
+      receipts.set(receipt,{identity,binding,expires:Date.now()+600000,changes,destinations,
+        available:libraries.filter(l=>!l.occupied&&!l.blocked).map(l=>l.id)});
+      return reply({libraries,receipt,created:doc.created,spaces:remapSpaces(doc,ids,destinations),multi:scope.multi});
     }
-    const key=req.headers.get("x-cortex-preview")??"";
-    const pending=receipts.get(key);
-    requireValid(pending&&pending.binding===binding,"conflict");
-    receipts.delete(key);
-    const ids=(req.headers.get("x-cortex-libraries")??"").split(",");
+    requireValid(pending&&!pending.outcome&&pending.binding===binding&&pending.changes===changes,"conflict");
+    const ids=(selected??"").split(",");
     selection(ids);
     requireValid(ids.every(id=>pending.available.includes(id)),"conflict");
     const doc=unpack(scope,bytes);
-    const restored:string[]=[],failed:string[]=[];
-    // Each database gets an independent atomic transaction. A concurrent writer
-    // may have populated a destination since preview. Report only verified commits.
+    const destinations=Object.fromEntries(ids.map(id=>[id,pending.destinations[id]]));
+    const outcome:Outcome={restored:[],failed:[],issues:{},destinations};
+    // Recheck under the same SQLite writer lock as insertion. Open failures
+    // remain isolated to one library. A changed target can never be replaced.
     for(const {id,image} of doc.entries){
       if(!ids.includes(id))continue;
+      const target=destinations[id];
       let service:MemoryService|undefined;
       try{
-        service=new MemoryService({dbPath:location(scope,id),fileKey:null,persistGraph:false});
-        restoreLibrary(service,image);
-        restored.push(id);
-      }catch{failed.push(id);}
-      finally{service?.close();}
+        const path=location(scope,target);
+        requireValid(id===target||!existsSync(path),"occupied");
+        service=new MemoryService({dbPath:path,fileKey:null,persistGraph:false});
+        restoreLibrary(service,image,{refresh:false});
+        outcome.restored.push(id);
+      }catch(error){outcome.failed.push(id);outcome.issues[id]=issue(error);}
+      finally{try{service?.close();}catch{/* An already verified commit remains durable. */}}
     }
-    return reply({restored,failed,spaces:settings(doc.spaces,restored)});
+    pending.outcome=outcome;pending.expires=Date.now()+600000;
+    return reply({...outcome,spaces:remapSpaces(doc,outcome.restored,destinations)});
   }catch(error){
     const code=error instanceof TransferError?error.message:"invalid";
     return reply({error:code},code==="locked"?403:code==="conflict"?409:code==="size"?413:400);

@@ -73,12 +73,13 @@ export function verifyDocAssets(root: string, version: string): string[] {
   const releases = "https://github.com/cndoin/CortexDB/releases/";
   const download = releases + "download/v" + version + "/";
   const zip = download + "CortexDB-Studio-" + version + ".zip";
+  const windows = download + "CortexDB-Studio-" + version + "-windows-x64.zip";
   const tgz = download + "cndoin-cortexdb-" + version + ".tgz";
   const tag = releases + "tag/v" + version;
   const pages = ["README.md", "README.zh-CN.md", "TECHNICAL_REFERENCE.md", "TECHNICAL_REFERENCE.zh-CN.md",
     "docs/index.md", "docs/quick-start.md", "docs/studio.zh-CN.md", "docs/device-migration.md",
     "docs/agent-quickstart.zh-CN.md", "docs/agent-group-management.zh-CN.md", "docs/agent-compatibility-checklist.md",
-    "docs/runtime-stability-probe.md", "docs/inspector-ux-principles.md"];
+    "docs/windows-studio.md", "docs/runtime-stability-probe.md", "docs/inspector-ux-principles.md"];
   for (const page of pages) {
     const issue = (message: string) => problems.push(page + ": " + message);
     const path = join(root, page);
@@ -86,14 +87,14 @@ export function verifyDocAssets(root: string, version: string): string[] {
     const text = readFileSync(path, "utf8");
     for (const [link] of text.matchAll(/https:\/\/github\.com\/cndoin\/CortexDB\/releases\/(?:tag|download)\/[\w./-]+/g)) {
       const url = link.replace(/\.$/, "");
-      if (url === tag || url === zip || url === tgz) continue;
+      if (url === tag || url === windows || url === zip || url === tgz) continue;
       if (!url.startsWith(download) || /\.(zip|tgz)\b/i.test(url)) issue("outdated release link " + url);
     }
     for (const [, badge] of text.matchAll(/img\.shields\.io\/badge\/release-v([\w.-]+)-[\w]+/g)) {
       if (badge !== version) issue("outdated release badge " + badge);
     }
     for (const [asset] of text.matchAll(/(?:CortexDB-Studio-[\w.-]+\.zip|cndoin-cortexdb-[\w.-]+\.tgz)/g)) {
-      if (!zip.endsWith("/" + asset) && !tgz.endsWith("/" + asset)) issue("outdated filename " + asset);
+      if (!windows.endsWith("/" + asset) && !zip.endsWith("/" + asset) && !tgz.endsWith("/" + asset)) issue("outdated filename " + asset);
     }
     for (const [, branch] of text.matchAll(/git clone --branch (v[\w.-]+)/g)) {
       if (branch !== "v" + version) issue("outdated checkout " + branch);
@@ -113,7 +114,7 @@ export function verifyDocAssets(root: string, version: string): string[] {
     if (/\bnpx cortexdb\b|npm install -g(?: --ignore-scripts)? cortexdb\b/.test(text)) {
       issue("unscoped package belongs to another project");
     }
-    for (const expected of [tag, zip, "npm install -g --ignore-scripts " + tgz, "npm install --ignore-scripts " + tgz,
+    for (const expected of [tag, zip, windows, "npm install -g --ignore-scripts " + tgz, "npm install --ignore-scripts " + tgz,
       "cortexdb studio --manage-agents", "cortexdb ui", "docs/device-migration.md"]) {
       if (!text.includes(expected)) issue("missing " + expected);
     }

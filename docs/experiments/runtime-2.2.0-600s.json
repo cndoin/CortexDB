@@ -1,0 +1,189 @@
+{
+  "version": "2.2.0",
+  "packageJsonSHA256": "580813ddfb7b80a61d6d1458d817a696bd925cc2a8e52551f4a9efa89d248d1c",
+  "cliSHA256": "5415525744ac77a68d3b7fdc86e47e152f6ae57f80df1cec7a04cee35a698f5a",
+  "serverSHA256": "12cc66053595a8388521ba213ccf9d51e8550c00ec38fbf162f7a4545b5bc904",
+  "node": "v26.13.1",
+  "platform": "win32",
+  "arch": "x64",
+  "runtime": {
+    "jsFiles": 129,
+    "sha256LF": "35e7506fd8e41972bfb6b664499727004a8d9338b0e07cc29eeae6554b05ff7d"
+  },
+  "runtimeSHA256": {
+    "package.json": "580813ddfb7b80a61d6d1458d817a696bd925cc2a8e52551f4a9efa89d248d1c",
+    "dist/cli.js": "5415525744ac77a68d3b7fdc86e47e152f6ae57f80df1cec7a04cee35a698f5a",
+    "dist/storage/write-admission.js": "aa1c39a49700c6e8eec91c961999a572cc556ed9ed6eaa7e87963096b2b5d6fa",
+    "dist/storage/service.js": "35f824992651a0dedcc83e7c5bf2b8e5ae333dd636a4595b42ea35058f5b20eb",
+    "dist/storage/store.js": "8a86d477b95a749312965b66ba9888d6d927059bb8d528a2bad0159c250bc177",
+    "dist/storage/operation-errors.js": "e182896dd0d1495c85ff19a3de6e358e7b2699f3e3ec74d230f9002cf5942911",
+    "dist/mcp/error-response.js": "34696bd1c396a3cdd5a6486cbfa1f233efa6ddfe443f54a7df40776c2c7d4dcc",
+    "dist/mcp/error-contract.js": "df44a97f1b64c29629736bc2afcad0761109e955f5274a834189b5536a6d3b52",
+    "dist/mcp/tenancy.js": "88f50ce2dd7cd51c918b1172546e18153eddaba2c66259e0fc70699333fd1522",
+    "dist/mcp/mutations.js": "3f06f666fce26a23e8f4329d69852d29ccc89b7b1db620118f8637dcabf8083c",
+    "dist/mcp/server.js": "12cc66053595a8388521ba213ccf9d51e8550c00ec38fbf162f7a4545b5bc904",
+    "dist/mcp/rest.js": "37872fd4aa01bcb56d93c868f5847557ff69d69bfb2537265692b3a5d1132dea",
+    "dist/mcp/handlers.js": "0a8883a0de02148ff4b10bafec2bffc383f396109f5648d95cde9a6ec744ec49",
+    "dist/mcp/listen.js": "cb878a2934376794fbbeb3b987375b5c6e938a55ae3642a4fb296c8fdd8fd2af",
+    "dist/sdk/client.js": "4aaaafe01b4485a6d7d9021a0e48ea8cd855af60af03408ae6099e9df15d1146"
+  },
+  "probeSHA256": "afbc3d24fc7436232b76c7d7591e79e90bfb3ac5956521c27525b411d914e44e",
+  "startedAt": "2027-01-02T01:13:51.939Z",
+  "measuredAt": "2027-01-02T01:23:56.358Z",
+  "cycles": 594,
+  "activeMs": 600002,
+  "periodMs": 1000,
+  "restartPeriodMs": 15000,
+  "sizes": {
+    "walPeakBytes": 4898712,
+    "dbPeakBytes": 9637888
+  },
+  "contention": {
+    "busyErrors": 0,
+    "timeouts": 0,
+    "connectionResets": 0,
+    "maxInFlight": 8
+  },
+  "monitor": {
+    "maxIntervalDelayMs": 858,
+    "rssMisses": 0
+  },
+  "configuredDurationMs": 600000,
+  "elapsedMs": 604418,
+  "writes": 2380,
+  "corrections": 2376,
+  "strictConflicts": 2376,
+  "keyConflicts": 160,
+  "replays": 2536,
+  "currentReads": 2536,
+  "historyReads": 160,
+  "health": 597,
+  "deniedWrites": 597,
+  "restarts": 78,
+  "backupChecks": 1,
+  "restoreChecks": 1,
+  "failed": 0,
+  "peakRssKiB": {
+    "rest": 223296,
+    "mcp": 181744
+  },
+  "rssSamples": 60,
+  "externalModelCallsRequested": 0,
+  "latenciesMs": {
+    "rest_write": {
+      "n": 2660,
+      "p50": 7.79,
+      "p95": 24.29,
+      "p99": 46.51,
+      "max": 73.43
+    },
+    "mcp_write": {
+      "n": 4792,
+      "p50": 8.15,
+      "p95": 32.32,
+      "p99": 37.23,
+      "max": 78.36
+    },
+    "rest_search": {
+      "n": 2536,
+      "p50": 16.63,
+      "p95": 73.55,
+      "p99": 107.73,
+      "max": 169.33
+    },
+    "rest_health": {
+      "n": 597,
+      "p50": 0.41,
+      "p95": 1.95,
+      "p99": 5.01,
+      "max": 17.44
+    },
+    "rest_unauthorized_write": {
+      "n": 597,
+      "p50": 0.33,
+      "p95": 0.56,
+      "p99": 0.76,
+      "max": 5.11
+    },
+    "mcp_history": {
+      "n": 160,
+      "p50": 15.79,
+      "p95": 71.93,
+      "p99": 140.01,
+      "max": 152.4
+    }
+  },
+  "originalIntegrity": {
+    "quick_check": [
+      [
+        "ok"
+      ]
+    ],
+    "foreign_key_check": [],
+    "rowSHA256": {
+      "memory_nodes": "5733e5bd42145218e5237afb9cd0e32b014cd6647e08ddd9903e8505b5800036",
+      "memory_commits": "9549bc59aa2bab786b1b71975ae4edd34b3ecf47d000ff22d6def723d1da1054",
+      "memory_write_requests": "3fd746157d6bf2e413847d930c4113e81f29f6f3a7faec9b766c336ae0b4cecc",
+      "memory_edges": "0d929bcacce7a2643aba76d12687042a7a49e8608caf676f933a3e07df22e174"
+    },
+    "memory_nodes": 2380,
+    "memory_commits": 2380,
+    "memory_write_requests": 2380,
+    "memory_edges": 2376,
+    "current_nodes": 4,
+    "cliDbCheck": {
+      "ok": true,
+      "schemaVersion": 4,
+      "issues": []
+    }
+  },
+  "backupIntegrity": {
+    "quick_check": [
+      [
+        "ok"
+      ]
+    ],
+    "foreign_key_check": [],
+    "rowSHA256": {
+      "memory_nodes": "5733e5bd42145218e5237afb9cd0e32b014cd6647e08ddd9903e8505b5800036",
+      "memory_commits": "9549bc59aa2bab786b1b71975ae4edd34b3ecf47d000ff22d6def723d1da1054",
+      "memory_write_requests": "3fd746157d6bf2e413847d930c4113e81f29f6f3a7faec9b766c336ae0b4cecc",
+      "memory_edges": "0d929bcacce7a2643aba76d12687042a7a49e8608caf676f933a3e07df22e174"
+    },
+    "memory_nodes": 2380,
+    "memory_commits": 2380,
+    "memory_write_requests": 2380,
+    "memory_edges": 2376,
+    "current_nodes": 4,
+    "cliDbCheck": {
+      "ok": true,
+      "schemaVersion": 4,
+      "issues": []
+    }
+  },
+  "restoredIntegrity": {
+    "quick_check": [
+      [
+        "ok"
+      ]
+    ],
+    "foreign_key_check": [],
+    "rowSHA256": {
+      "memory_nodes": "5733e5bd42145218e5237afb9cd0e32b014cd6647e08ddd9903e8505b5800036",
+      "memory_commits": "9549bc59aa2bab786b1b71975ae4edd34b3ecf47d000ff22d6def723d1da1054",
+      "memory_write_requests": "3fd746157d6bf2e413847d930c4113e81f29f6f3a7faec9b766c336ae0b4cecc",
+      "memory_edges": "0d929bcacce7a2643aba76d12687042a7a49e8608caf676f933a3e07df22e174"
+    },
+    "memory_nodes": 2380,
+    "memory_commits": 2380,
+    "memory_write_requests": 2380,
+    "memory_edges": 2376,
+    "current_nodes": 4,
+    "cliDbCheck": {
+      "ok": true,
+      "schemaVersion": 4,
+      "issues": []
+    }
+  },
+  "success": true
+}

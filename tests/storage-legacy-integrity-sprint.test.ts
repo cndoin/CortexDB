@@ -26,7 +26,7 @@ for (const version of [2, 3]) {
           DROP TRIGGER seal_embedding_insert; DROP TRIGGER seal_embedding_update;
           DROP TABLE memory_embedding_security; ALTER TABLE memory_embeddings DROP COLUMN encrypted
         `);
-        service.store.db.exec(`ALTER TABLE memory_nodes DROP COLUMN archived_at; PRAGMA user_version=${version};`);
+        service.store.db.exec(`DROP INDEX idx_studio_activity; DROP INDEX idx_studio_expiry; ALTER TABLE memory_nodes DROP COLUMN archived_at; PRAGMA user_version=${version};`);
       } finally { service.close(); }
       assert.equal(inspectDatabase(source).ok, true);
       assert.equal(cli("db-backup", good, "--db", source).status, 0);

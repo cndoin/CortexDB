@@ -750,8 +750,13 @@ New servers return optional, additive `error_info` in known refusal responses. R
 | `candidate_decision_conflict` | 409 | `refresh_state`: read the candidate's existing final decision |
 | `write_request_key_conflict` | 400 | `inspect_request_key`: reconcile the original request/receipt; never generate a fresh key just to bypass the conflict |
 | `invalid_write_request_id` | 400 | `correct_input`: correct the invalid key before submitting |
+| `database_busy` | 503 | `bounded_backoff` applies if a write, link, feedback or mutating management operation never acquired the SQLite writer. Observe the REST `Retry-After` interval. Preserve the exact input and key for a keyed memory write. |
 | `request_queue_full` | 503 | `bounded_backoff`: this queue refused before dispatch; caller may choose bounded waiting |
 | `rate_limited` | 429 | `bounded_backoff`: REST's own limiter refused before dispatch; honor its interval |
+
+For disk-backed REST and MCP mutations, only the initial lock attempt is repeated during the 15-second wait. A cancellation during that wait stops the pending write. Once the transaction begins, any unexpected error, including a failed commit or a lost connection, requires outcome verification. A raw SQLite message has no typed rejection guarantee. [Contention test and recovery](runtime-stability-probe.md)
+
+For MCP, send an explicit cancellation if the client no longer wants the operation. A disconnected client may still have a committed result. See the [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 
 The SDKs expose `code`, `outcome`, `recovery`, and the recognized metadata as TypeScript `errorInfo` or Python `error_info`, while retaining existing error classes, messages and Python status. The explicit `rejected` outcome refers only to **this attempt**: e.g. an idempotency-key conflict does not imply the earlier key never committed. The recovery is advisory, never an automatic retry instruction. Only recognized, applicable V1 metadata from a trusted intended server is considered proof of rejection; a reverse proxy is not inherently authoritative. Raw TypeScript HTTP JSON-RPC messages and tool text payloads reject duplicate decoded object members (including escaped names), non-finite values and excessive nesting before being trusted. For a custom transport or the official local stdio framing library, the SDK receives an already-decoded outer object: duplicate wire fields lost by that parser cannot be reconstructed, so the outer parser is part of the transport trust boundary; tool text is still checked independently.
 

@@ -3,6 +3,7 @@
  * or environment. Explicit CLI launch supplies a per-process bearer capability;
  * every request also has to originate from the literal loopback Inspector.
  */
+import type {LaunchProfile} from "../../src/cli/studio-profiles";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdtempSync, lstatSync, rmSync, writeFileSync } from "node:fs";
@@ -23,6 +24,7 @@ const TIMEOUT = 30_000;
 // One privileged write at a time within this Inspector process. The CLI
 // retains its independent filesystem locks for other processes.
 let applyInFlight = false;
+let checkRunning = false;
 let applyEpoch = 0;
 const PREVIEW_TTL_MS=10*60*1000;
 const PREVIEW_CAPACITY=64;
@@ -57,7 +59,7 @@ const HEX = /^[0-9a-f]{64}$/;
 type Env = Record<string, string | undefined>;
 type Operation = GroupOperation<AgentId>;
 type Plan = {schema_version:1;operations:Operation[]};
-type Input = {action:"status"} | {action:"export";group:string;target:AgentId;access?:GroupAccess} | {action:"probe";group:string;target:AgentId} | {action:"preview";plan:Plan} |
+type Input = {action:"verify";group:string;roles:GroupAccess[]} | {action:"status"} | {action:"export";group:string;target:AgentId;access?:GroupAccess} | {action:"probe";group:string;target:AgentId} | {action:"preview";plan:Plan} |
   {action:"apply";plan:Plan;receipt:string};
 type ControlConfig = {token:string; cwd:string; cli:string; env:NodeJS.ProcessEnv};
 
@@ -161,6 +163,9 @@ function validatePlan(value:unknown):Plan|null {
 function validateInput(value:unknown):Input|null{
   if(!record(value))return null;
   if(value.action==="status"&&exactKeys(value,["action"]))return {action:"status"};
+  if(value.action==="verify"&&exactKeys(value,["action","group","roles"])&&typeof value.group==="string"&&
+    isValidAgentGroupName(value.group)&&Array.isArray(value.roles)&&value.roles.length>=2&&value.roles.length<=8&&value.roles.every(isGroupAccess))
+    return {action:"verify",group:value.group,roles:value.roles};
   if(value.action==="probe"&&exactKeys(value,["action","group","target"])&&typeof value.group==="string"&&
     isValidAgentGroupName(value.group)&&isAgentId(value.target)&&!memoryManual.has(value.target)){
     return {action:"probe",group:value.group,target:value.target};
@@ -246,11 +251,27 @@ export async function handleAgentGroupControl(request:Request,env:Env=process.en
   try {input=validateInput(await readInput(request));}
   catch(e){return e instanceof BodyTooLarge?error("Request exceeds 128 KiB.",413):error("Malformed Agent group management request.",400);}
   if(!input)return error("Invalid Agent group management request.",400);
+  const alias=request.headers.get("X-Cortex-Profile")??"default";
+  let profiles:LaunchProfile[]=[];
+  try{if(env.CORTEXDB_GROUP_MANAGER_PROFILES)profiles=JSON.parse(env.CORTEXDB_GROUP_MANAGER_PROFILES);}
+  catch{return error("Profile configuration unavailable.",503);}
+  const selected=profiles.find(p=>p.name===alias);
+  const inProfile=(target:string)=>!selected||selected.targets.some(id=>id===target);
+  if(alias!=="default"&&!selected||input.action==="probe"&&!inProfile(input.target)||
+    "plan" in input&&input.plan.operations.some(o=>!inProfile(o.target)))return error("Client profile not available.",409);
+  if(selected){
+    for(const [key,path] of Object.entries(selected.overrides)){
+      if(!["CODEX_HOME","CLAUDE_CONFIG_DIR","GEMINI_CLI_HOME"].includes(key)||!isAbsolute(path)||!lstatSync(path,{throwIfNoEntry:false})?.isDirectory())
+        return error("Profile directory not available.",409);
+      launch.env[key]=path;
+    }
+  }
+  const capability=selected?digest(launch.token+"|"+alias):launch.token;
   // Parsing is asynchronous, so check/set synchronously after validation and
   // before the first CLI await. No duplicate apply may reach the subprocess.
   if(applyInFlight)return error("An Agent group apply is already running. Wait for it to finish and refresh status.",409);
   if(input.action==="apply"){
-    if(!consumePreview(launch.token,input.receipt,input.plan,now()))return error("A fresh matching preview from this management session is required. Preview again.",409);
+    if(!consumePreview(capability,input.receipt,input.plan,now()))return error("A fresh matching preview from this management session is required. Preview again.",409);
     applyInFlight=true;
     applyEpoch++;
   }
@@ -264,8 +285,29 @@ export async function handleAgentGroupControl(request:Request,env:Env=process.en
       const status=parseMemoryStatus(result.stdout);
       if(!status||status.scope!=="resolved_profiles_only")return error("Invalid Agent group status response.",503);
       if(startingEpoch!==applyEpoch)return error("Configuration changed during status read. Refresh again.",409);
-      return reply({ok:true,status});
+      if(selected){
+        status.agents=status.agents.filter(a=>inProfile(a.agent));
+        status.groups=status.groups.map(g=>({...g,members:g.members.filter(m=>inProfile(m.agent))})).filter(g=>g.members.length);
+      }
+      return reply({ok:true,status,...(profiles.length?{profiles:profiles.map(({name,targets})=>({name,targets}))}:{})});
     }catch{return error("Unable to read resolved Agent group status.",503);}
+  }
+  if(input.action==="verify"){
+    if(checkRunning)return error("A link check is already running.",409);
+    checkRunning=true;
+    try{
+      const r=await run(launch,["verify",input.group,"--roles",input.roles.join(",")],executionTimeout,8192);
+      if(!r.ok||startingEpoch!==applyEpoch)return error("Could not complete isolated MCP checks.",409);
+      const data=parseUniqueJson(r.stdout) as Record<string,unknown>;
+      const rows=input.roles.map((access,i)=>({tools:access==="read-only"?5:8,access,read:true,
+        write:access==="read-only"?"denied":"confirmed",received:input.roles.flatMap((role,j)=>role==="read-write"&&j!==i?[j]:[])}));
+      const checkedAt=data.checkedAt;
+      if(data.scope!=="isolated-mcp"||data.group!==input.group||data.isolated!==true||
+        typeof checkedAt!=="string"||Math.abs(Date.now()-Date.parse(checkedAt))>90000||new Date(checkedAt).toISOString()!==checkedAt||
+        !isDeepStrictEqual(data.members,rows))return error("Unexpected link check response.",503);
+      return reply({ok:true,scope:"isolated-mcp",checkedAt,members:rows,isolated:true});
+    }catch{return error("Link verification failed.",503);}
+    finally{checkRunning=false;}
   }
   if(input.action==="probe"){
     // Connect only to a generated, matching stdio registration using the
@@ -307,7 +349,7 @@ export async function handleAgentGroupControl(request:Request,env:Env=process.en
       // A preview already running when an apply began must not publish
       // a receipt that could be used as an accidental replay.
       if(startingEpoch!==applyEpoch)return error("An apply ran during this preview. Refresh status and preview again.",409);
-      recordPreview(launch.token,safe.receipt,input.plan,now());
+      recordPreview(capability,safe.receipt,input.plan,now());
     }
     return reply({ok:true,...safe});
   }catch{

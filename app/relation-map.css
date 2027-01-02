@@ -75,3 +75,34 @@
  .ix-trail:has(button:disabled+button:disabled){display:none}
  .ix-trail button{padding-inline:0}
 }
+
+.ix-reveal{margin-top:14px}
+.ix-rel-filters,.ix-rel-filters b,.ix-rel-filters button,.ix-proof-head,.ix-proof-head b,.ix-proof-buttons{display:flex;align-items:center;gap:8px}
+.ix-rel-filters{grid-column:1/-1;flex-wrap:wrap;gap:10px;padding:11px 14px;border:1px solid var(--ix-seam);background:var(--panel);border-radius:17px;box-shadow:var(--raise)}
+.ix-rel-filters b{font-variant-numeric:tabular-nums;color:var(--blue-text);font-size:14px;font-weight:650;margin-right:4px}
+.ix-rel-filters label{min-width:110px;flex:1 1 130px;display:flex;flex-direction:column;color:var(--muted);font-size:11px;gap:3px}
+.ix-rel-filters label span{padding-left:6px}
+.ix-rel-filters select{background:var(--soft);border-radius:10px;min-width:0;padding:7px 10px;min-height:34px;font-size:13px;color:var(--text)}
+.ix-rel-filters button{color:var(--muted);width:36px;height:36px;justify-content:center;border-radius:10px}
+.ix-rel-filters button:hover{background:var(--soft);color:var(--text)}
+.ix-evidence{border-top:1px solid var(--border);margin-top:14px;padding-top:12px;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.ix-proof-head,.ix-proof-buttons{flex-wrap:wrap}
+.ix-proof-head{gap:6px 10px}
+.ix-proof-head b{font-weight:620;font-size:13px}
+.ix-proof-head code,.ix-proof-head span,.ix-evidence dt,.ix-run small{color:var(--muted)}
+.ix-evidence dl{display:grid;gap:4px;margin-top:8px}
+.ix-evidence dl>div{display:flex;gap:12px;justify-content:space-between}
+.ix-evidence dd{text-align:end;font-variant-numeric:tabular-nums}
+.ix-evidence dt{flex:none;max-width:42%}
+.ix-proof-buttons:not(:empty){margin-top:12px}
+.inspector .ix-proof-buttons button{font-size:12px;padding:8px 10px;border-radius:10px;min-height:34px}
+.ix-run{background:var(--soft);border-radius:12px;display:grid;gap:8px;padding:12px;margin-top:12px}
+.ix-run div{display:grid;gap:3px}
+.ix-run span{color:var(--blue-text)}
+.ix-run small{font-size:11px}
+@container explorer (max-width:640px){
+  .ix-rel-filters{padding:10px;gap:8px}
+  .ix-rel-filters b{width:100%;padding:3px}
+  .ix-rel-filters label{flex-basis:104px;min-width:min(100%,100px)}
+  .ix-rel-filters select{min-height:44px}
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import manifest from "../package.json";
 import {
   ArrowLeftRight, Database, Bot, Vote, ChartPie, Share2, BookCheck, Moon, Sun, Globe2, ArrowUpRight, PanelsTopLeft, PanelLeftClose, PanelLeftOpen, History, Waypoints, ScanSearch,
@@ -26,7 +26,9 @@ import {
   ChevronDown,
 } from "lucide-react";
 
-import { localeOf, otherLocale, stringsFor, type Locale } from "./i18n.js";
+import { inspectorCopy } from "./inspector-copy";
+import { detectLanguage, type Language } from "./studio/languages";
+import { otherLocale, stringsFor, type Locale } from "./i18n.js";
 import { otherMode, resolveMode, type ThemeMode } from "./theme.js";
 import RetrievalComparison from "./retrieval-comparison";
 import PortabilityPanel from "./portability-panel";
@@ -36,6 +38,9 @@ import DatabaseStatusPanel from "./database-status-panel";
 import TokenUsagePanel from "./token-usage-panel";
 import CandidateReviewPanel from "./candidate-review-panel";
 import { Mark } from "./brand";
+import {useRouter} from "next/navigation";
+import {handOff} from "./studio/return";
+import {useInventory,type MemoryNode} from "./use-inventory";
 import GraphExplorer from "./graph-explorer";
 import { comparisonBounds, validComparison, validConflictReport, validDirectory, validRules, validVerification, verifyDraftError } from "./lib/inspection-result";
 import OverviewPanel from "./overview-panel";
@@ -64,30 +69,6 @@ interface RollbackPreview {
   commits: { id: number; message: string }[];
   changes: { target: string; summary: string }[];
   receipt: string;
-}
-
-interface MemoryNode {
-  id: string;
-  content: string;
-  valid_from: string;
-  valid_to: string | null;
-  recorded_at: string;
-  invalidated_at: string | null;
-  archived_at: string | null;
-  current: boolean;
-  future: boolean;
-  topic: string;
-  is_guardrail: boolean;
-  activity: number;
-}
-
-interface Edge {
-  id: number;
-  from: string;
-  to: string;
-  kind: string;
-  weight: number;
-  coactivation_count: number;
 }
 
 interface Ranked {
@@ -148,7 +129,7 @@ interface CompileResult {
   deduplicated: string[];
 }
 
-export default function Inspector() {
+export default function Inspector({onStudio}:{onStudio?:(node?:string)=>void}={}) {
   const [verifyAction_, setVerifyAction_] = useState("git push --force origin main");
   const [verifyScope, setVerifyScope] = useState({ project: "", environment: "", principal: "" });
   const [verifyResult, setVerifyResult] = useState<{
@@ -383,24 +364,37 @@ export default function Inspector() {
   const mainRegion = useRef<HTMLElement>(null);
   // The server and first client render agree, then read the user's explicit
   // preference (or their browser locale) once. Persist only after hydration.
-  const [locale, setLocale] = useState<Locale>("en");
+  const router=useRouter();
+  const [graphTarget,setGraphTarget]=useState({id:"",nonce:0});
+  function graphAt(id:string){
+    setGraphTarget(old=>({id,nonce:old.nonce+1}));setTab("graph");
+    requestAnimationFrame(()=>document.querySelector(".ix-explorer")?.scrollIntoView({block:"start"}));
+  }
+  function openConversation(node:string){
+    handOff(node);
+    if(onStudio)onStudio(node);
+    else router.push("/studio");
+  }
+  const [language,setLanguage] = useState<Language>("en");
+  const locale:Locale = language==="zh-CN"?"zh":"en";
+  const ix = useMemo(()=>inspectorCopy(language),[language]);
   const [localeReady, setLocaleReady] = useState(false);
   useEffect(() => {
     let stored: string | null = null;
     try {
       const language=localStorage.getItem("cortex.studio.language");
-      stored=language ? (language==="zh-CN"?"zh":"en") : localStorage.getItem("cortexdb.locale");
+      stored=language || localStorage.getItem("cortexdb.locale");
       setRail(localStorage.getItem("cortexdb.rail")==="1");
     } catch { /* storage may be disabled */ }
-    setLocale(stored === "en" || stored === "zh" ? stored : localeOf(navigator.language));
+    setLanguage(detectLanguage(stored || navigator.language));
     setLocaleReady(true);
   }, []);
   useEffect(() => {
     if (!localeReady) return;
-    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+    document.documentElement.lang = language;
     try { localStorage.setItem("cortexdb.locale", locale); } catch { /* preference does not persist */ }
-  }, [locale, localeReady]);
-  const t = stringsFor(locale);
+  }, [locale, language, localeReady]);
+  const t = useMemo(()=>Object.fromEntries(Object.entries(stringsFor(locale)).map(([key,value])=>[key,ix(value)])) as unknown as ReturnType<typeof stringsFor>,[locale,ix]);
 
   // Match the server render during hydration. Browser preferences can change
   // button text and icon labels, not just <html> styling, so reading storage in
@@ -431,16 +425,15 @@ export default function Inspector() {
     }
   }, [mode, themeReady]);
 
-  const [inventoryState, setInventoryState] = useState<"loading" | "ready" | "error">("loading");
-  const inventoryRequest = useRef(0);
   const [listQuery, setListQuery] = useState("");
-  useEffect(()=>setListQuery(""), [tab]);
-  const [nodes, setNodes] = useState<MemoryNode[]>([]);
-  const [edges, setEdges] = useState<Edge[]>([]);
-  const [stats, setStats] = useState({ nodes: 0, live: 0, invalidated: 0, edges: 0, commits: 0 });
+  const requestedId=useRef("");
+  useEffect(()=>{setListQuery(tab==="timeline"?requestedId.current:"");requestedId.current="";}, [tab]);
+  const {inventoryState,loadMemories,library,nodes,edges,stats,paging,moreEdges,previewOnly}=useInventory(tab==="timeline",listQuery);
   const [error, setError] = useState<string | null>(null);
 
-  const [query, setQuery] = useState("Where do compliance records get written?");
+  const [draftQuery,setQuery]=useState<string|null>(null);
+  const demoQuestion=locale==="zh"?"账单服务现在的超时时间是多少？":ix("Where do compliance records get written?");
+  const query=draftQuery??(library?.demo?demoQuestion:"");
   const [result, setResult] = useState<RetrieveResult | null>(null);
   const [pendingQuery, setPendingQuery] = useState<"retrieve" | "compile" | null>(null);
   const queryRequest = useRef<"retrieve" | "compile" | null>(null);
@@ -492,41 +485,6 @@ export default function Inspector() {
     if (rollbackPreview) rollbackHeading.current?.focus();
   }, [rollbackPreview, tab]);
 
-  const loadMemories = useCallback(async () => {
-    const request = ++inventoryRequest.current;
-    setInventoryState("loading");
-    try {
-      const response = await fetch("/api/memories", { cache: "no-store" });
-      if (!response.ok) throw new Error("Memory inventory unavailable");
-      const data = await response.json();
-      if (!Array.isArray(data.nodes) || !data.nodes.every((node: MemoryNode) => node && typeof node.id === "string" &&
-          typeof node.content === "string" && typeof node.valid_from === "string" &&
-          (node.valid_to === null || typeof node.valid_to === "string") &&
-          (node.invalidated_at === null || typeof node.invalidated_at === "string") &&
-          typeof node.current === "boolean" && typeof node.future === "boolean" &&
-          typeof node.is_guardrail === "boolean" && Number.isFinite(node.activity) &&
-          (node.archived_at === null || typeof node.archived_at === "string")) ||
-          !Array.isArray(data.edges) || !data.edges.every((edge: Edge) => edge &&
-            Number.isSafeInteger(edge.id) && typeof edge.from === "string" &&
-            typeof edge.to === "string" && typeof edge.kind === "string" && Number.isFinite(edge.weight)) ||
-          !data.stats ||
-          !["nodes", "live", "invalidated", "edges", "commits"].every(key =>
-            Number.isSafeInteger(data.stats[key]) && data.stats[key] >= 0)) {
-        throw new Error("Invalid memory inventory");
-      }
-      if (request !== inventoryRequest.current) return;
-      setNodes(data.nodes);
-      setEdges(data.edges);
-      setStats(data.stats);
-      setInventoryState("ready");
-    } catch {
-      if (request !== inventoryRequest.current) return;
-      setNodes([]);
-      setEdges([]);
-      setInventoryState("error");
-    }
-  }, []);
-
   const loadCommits = useCallback(async () => {
     const request = ++commitsRequest.current;
     setCommitsState("loading");
@@ -560,9 +518,8 @@ export default function Inspector() {
   }, [tab, loadVerifyRules]);
 
   useEffect(() => {
-    loadMemories();
     loadCommits();
-  }, [loadMemories, loadCommits]);
+  }, [loadCommits]);
 
   async function runRetrieve() {
     if (queryRequest.current || !queryValid) return;
@@ -745,7 +702,7 @@ export default function Inspector() {
 
   async function applyCorrection() {
     if (!correction || correctionRequest.current) return;
-    if (!nodes.some(node => node.id === correction.id && node.current && node.archived_at === null && !node.is_guardrail && node.valid_to === null)) {
+    if (!paging && !nodes.some(node => node.id === correction.id && node.current && node.archived_at === null && !node.is_guardrail && node.valid_to === null)) {
       setCorrection(null);
       setError(isChinese ? "此记忆已不再是当前记录，请刷新时间线。" : "This memory is no longer current. Refresh the timeline.");
       return;
@@ -807,32 +764,32 @@ export default function Inspector() {
   const isChinese = locale === "zh";
   const panelIcons = {portability:ArrowLeftRight,policies:BookCheck,candidates:Vote,models:Bot,tokens:ChartPie,database:Database,"memory-scope":Share2};
   const managementTabs = [
-    ["portability", isChinese ? "导入导出" : "Import & export"],
-    ["policies", isChinese ? "策略" : "Policies"],
-    ["candidates", isChinese ? "候选审批" : "Candidate review"],
-    ["models", isChinese ? "模型" : "Models"],
-    ["tokens", isChinese ? "Token 统计" : "Token usage"],
-    ["database", isChinese ? "数据库状态" : "Database status"],
-    ["memory-scope", isChinese ? "Agent 记忆互通" : "Agent memory sharing"],
+    ["portability", isChinese ? "导入导出" : ix("Import & export")],
+    ["policies", isChinese ? "策略" : ix("Policies")],
+    ["candidates", isChinese ? "候选审批" : ix("Candidate review")],
+    ["models", isChinese ? "模型" : ix("Models")],
+    ["tokens", isChinese ? "Token 统计" : ix("Token usage")],
+    ["database", isChinese ? "数据库状态" : ix("Database status")],
+    ["memory-scope", isChinese ? "Agent 记忆互通" : ix("Agent memory sharing")],
   ] as const;
 
   const navigation = [
-    { label: isChinese ? "工作台" : "Workspace", items: [
-      ["overview", isChinese ? "概览" : "Overview", LayoutDashboard],
+    { label: isChinese ? "工作台" : ix("Workspace"), items: [
+      ["overview", isChinese ? "概览" : ix("Overview"), LayoutDashboard],
       ["graph", t.tabGraph, Waypoints],
       ["context", t.tabContext, Package],
       ["comparison", t.tabComparison, ScanSearch],
     ] },
-    { label: isChinese ? "记忆历史" : "Memory history", items: [
+    { label: isChinese ? "记忆历史" : ix("Memory history"), items: [
       ["timeline", t.tabTimeline, History],
       ["commits", t.tabCommits, GitCommitVertical],
       ["diff", t.tabDiff, GitCompareArrows],
       ["conflicts", t.tabConflicts, AlertTriangle],
     ] },
-    { label: isChinese ? "工具与管理" : "Tools & management", items: [
+    { label: isChinese ? "工具与管理" : ix("Tools & management"), items: [
       ["verify", t.tabVerify, ShieldCheck],
       ["benchmark", t.tabBenchmark, BarChart3],
-      ["management", isChinese ? "管理" : "Management", Settings],
+      ["management", isChinese ? "管理" : ix("Management"), Settings],
     ] },
   ] as { label: string; items: [Tab, string, typeof Network][] }[];
   const pageDescriptions: Record<Tab, [string, string]> = {
@@ -889,7 +846,7 @@ export default function Inspector() {
       select: () => navigate(key),
     }))),
     ...managementTabs.map(([key, label]) => ({
-      id: "management-" + key, label, group: isChinese ? "管理" : "Management",
+      id: "management-" + key, label, group: isChinese ? "管理" : ix("Management"),
       keywords: managementKeywords[key], current: tab === "management" && managementTab === key,
       select: () => { setManagementTab(key); navigate("management"); },
     })),
@@ -900,7 +857,7 @@ export default function Inspector() {
 
   function changeLanguage(){
     const next=otherLocale(locale);
-    setLocale(next);
+    setLanguage(next==="zh"?"zh-CN":"en");
     try { localStorage.setItem("cortex.studio.language",next==="zh"?"zh-CN":"en"); } catch {}
   }
   function changeTheme(){
@@ -927,7 +884,7 @@ export default function Inspector() {
         <input aria-label={label} type="search" maxLength={500} value={listQuery} placeholder={label} onChange={e=>setListQuery(e.target.value)} />
       </label>
       <span role="status">{isChinese?`显示 ${count} / ${total} 条`:`Showing ${count} of ${total}`}</span>
-      {listQuery && <button className="border px-3" onClick={e=>{setListQuery("");e.currentTarget.parentElement?.querySelector("input")?.focus()}}>{isChinese?"清除筛选":"Clear filter"}</button>}
+      {listQuery && <button className="border px-3" onClick={e=>{setListQuery("");e.currentTarget.parentElement?.querySelector("input")?.focus()}}>{isChinese?"清除筛选":ix("Clear filter")}</button>}
     </div>;
   }
 
@@ -944,11 +901,12 @@ export default function Inspector() {
         <button className="ix-collapse" data-testid="rail-toggle" onClick={()=>{
           setRail(!rail);
           try{localStorage.setItem("cortexdb.rail",rail?"0":"1");}catch{}
-        }} title={rail?(isChinese?"展开侧栏":"Expand sidebar"):(isChinese?"收起侧栏":"Collapse sidebar")}
+        }} title={rail?(isChinese?"展开侧栏":ix("Expand sidebar")):(isChinese?"收起侧栏":ix("Collapse sidebar"))}
           aria-expanded={!rail} aria-controls="workspace-nav-groups">
           {rail?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}
         </button>
-        <a href="/studio" className="studio-entry" aria-label={isChinese?"返回 Studio":"Back to Studio"} title="Studio"><PanelsTopLeft size={17}/><span>{isChinese?"返回 Studio":"Back to Studio"}</span><ArrowUpRight size={15}/></a>
+        <a href="/studio" className="studio-entry" aria-label={isChinese?"返回 Studio":ix("Back to Studio")} title="Studio"
+          onClick={event=>{if(onStudio&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&event.button===0){event.preventDefault();onStudio();}}}><PanelsTopLeft size={17}/><span>{isChinese?"返回 Studio":ix("Back to Studio")}</span><ArrowUpRight size={15}/></a>
       </div>
       <nav aria-label={isChinese ? "工作台导航" : "Workspace navigation"}
         onKeyDown={event => {
@@ -994,8 +952,8 @@ export default function Inspector() {
 
       <header className="ix-header">
         <div className="ix-title">
-          <h1 data-testid="workspace-current">{activeLabel}</h1>
-          <p>{pageDescriptions[tab][isChinese?1:0]}</p>
+          <h1 data-testid="workspace-current">{activeLabel}</h1>{library&&<span className="ix-library" title={isChinese?"当前检查的库":"Inspecting"}>{library.group?"#"+library.group:library.demo||library.sample?(isChinese?"示例库":ix("Demo library")):(isChinese?"启动时选定的库":ix("Launch library"))}{library.readOnly&&(isChinese?" · 只读":ix(" · Read-only"))}</span>}
+          <p>{ix(pageDescriptions[tab][isChinese?1:0])}</p>
         </div>
         <div className="ix-tools">
           <QuickNavigation locale={locale} destinations={destinations} />
@@ -1009,12 +967,13 @@ export default function Inspector() {
         </div>
       </header>
       <div className="ix-body">
+        {library&&<span className="ix-library ix-mobile-library">{library.group?"#"+library.group:library.demo||library.sample?(isChinese?"示例库":ix("Demo library")):(isChinese?"启动时选定的库":ix("Launch library"))}{library.readOnly&&(isChinese?" · 只读":ix(" · Read-only"))}</span>}
         <span data-testid="stats" className="flex basis-full flex-wrap items-center gap-2 text-xs font-mono text-muted sm:ml-auto sm:basis-auto">
           {inventoryState === "ready" ? <>
           <span title={isChinese ? "未失效是记录标记，不保证当前时刻有效。" : "Not invalidated is a record flag, not proof of current validity."}
             className="flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-text">
             <CircleDot size={9} aria-hidden="true" />
-            {stats.live} {isChinese ? "未失效" : "not invalidated"}
+            {stats.live} {isChinese ? "未失效" : ix("not invalidated")}
             <span className="sr-only">{isChinese ? "不保证当前时刻有效。" : "This does not establish current validity."}</span>
           </span>
           <span className="flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/10 px-2.5 py-0.5 text-text">
@@ -1032,7 +991,7 @@ export default function Inspector() {
             : <span role="alert" className="flex flex-wrap items-center gap-2">
               {isChinese ? "无法读取数据库统计。" : "Memory inventory unavailable."}
               <button data-testid="inventory-retry" type="button" onClick={() => void loadMemories()} className="rounded border border-line px-2 py-1">
-                {isChinese ? "重试" : "Retry"}
+                {isChinese ? "重试" : ix("Retry")}
               </button>
             </span>}
         </span>
@@ -1073,9 +1032,12 @@ export default function Inspector() {
         </div>}
         {tab === "graph" ? (
           <div className="ix-graph-page mx-auto max-w-6xl">
-            <GraphExplorer locale={locale} mode={mode} nodes={nodes} edges={edges} ready={inventoryState==="ready"} />
+            <GraphExplorer ix={ix} key={graphTarget.nonce} target={graphTarget.id} moreEdges={moreEdges}
+              group={library?.group} open={openConversation} run={{retrieval:result,compilation:context?{
+                query:compiledQuery,ids:context.blocks.flatMap(block=>block.items.map(item=>item.id)),
+                omitted:context.omitted.map(item=>item.id)}:null}} locale={locale} mode={mode} nodes={nodes} edges={edges} ready={inventoryState==="ready"} />
             <form id="memory-search" className="ix-search mb-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void runRetrieve(); }}>
-              <label htmlFor="retrieve-query" className="block text-[14px] font-medium text-text"><Search aria-hidden="true"/>{isChinese ? "检索记忆" : "Search memories"}</label>
+              <label htmlFor="retrieve-query" className="block text-[14px] font-medium text-text"><Search aria-hidden="true"/>{isChinese ? "检索记忆" : ix("Search memories")}</label>
               <div className="flex flex-wrap gap-2">
                 <input
                   id="retrieve-query"
@@ -1083,7 +1045,7 @@ export default function Inspector() {
                   disabled={pendingQuery !== null}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={isChinese ? "输入要检索的问题" : "Ask the memory a question"}
+                  placeholder={isChinese ? "输入要检索的问题" : ix("Ask the memory a question")}
                   aria-describedby="retrieve-help"
                   className="min-h-[44px] min-w-0 basis-full rounded border border-line bg-panel px-3 py-2 text-[16px] text-text placeholder:text-faint outline-none focus:border-blue-600 sm:flex-1 sm:basis-0"
                 />
@@ -1093,13 +1055,14 @@ export default function Inspector() {
                   disabled={pendingQuery !== null || !queryValid}
                   className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded bg-blue-600 px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50 sm:flex-none"
                 >
-                  <Search size={14} /> {pendingQuery === "retrieve" ? (isChinese ? "检索中…" : "Retrieving…") : (isChinese ? "检索" : "Retrieve")}
+                  <Search size={14} /> {pendingQuery === "retrieve" ? (isChinese ? "检索中…" : ix("Retrieving…")) : (isChinese ? "检索" : ix("Retrieve"))}
                 </button>
               </div>
+              {library?.demo&&<button className="ix-example" type="button" onClick={()=>setQuery(demoQuestion)}>{isChinese?"示例":ix("Example")} · {demoQuestion}</button>}
               <p id="retrieve-help" className="text-[14px] text-muted">
                 {pendingQuery === "compile" ? (isChinese ? "请等待当前上下文编译完成。" : "Wait for the context compilation to finish.") :
                   !queryValid ? (isChinese ? "请输入问题后再检索。" : "Enter a question before retrieving.") :
-                  (isChinese ? "输入问题，查看排名、种子以及检索路径。按回车提交。" : "Enter a question to inspect ranked memories, seeds and retrieval paths. Press Enter to submit.")}
+                  (isChinese ? "输入问题，查看排名、种子以及检索路径。按回车提交。" : ix("Enter a question to inspect ranked memories, seeds and retrieval paths. Press Enter to submit."))}
               </p>
             </form>
 
@@ -1110,7 +1073,7 @@ export default function Inspector() {
                 <Network size={30} className="mx-auto mb-2 opacity-30" />
                 <p className="text-[14px]">{retrieveInvalidated ? (isChinese ? "记忆已更新。重新检索以获取当前结果。" : "Memory changed. Retrieve again for current results.") :
                   retrieveFailed ? (isChinese ? "未获得检索结果，请修改问题或重试。" : "No current result. Edit the question or retry.") :
-                  (isChinese ? "运行检索，查看记忆的排名及来源。" : "Run a query to see where the graph walk landed and why each memory ranked where it did.")}</p>
+                  (isChinese ? "运行检索，查看记忆的排名及来源。" : ix("Run a query to see where the graph walk landed and why each memory ranked where it did."))}</p>
               </div>
             ) : (
               <>
@@ -1128,7 +1091,7 @@ export default function Inspector() {
                 <div className="min-w-0 space-y-4 lg:col-span-2">
                   <section className="rounded border border-line bg-panel p-3">
                     <h3 className="mb-1 text-[16px] font-semibold text-text">
-                      {isChinese ? "记忆排名" : "Ranked memories"}
+                      {isChinese ? "记忆排名" : ix("Ranked memories")}
                     </h3>
                     <p className="mb-3 text-[14px] text-muted">{isChinese ? "排名分用于比较本次检索的条目，不是正确概率。" : "Ranking scores compare items within this retrieval; they are not probabilities of correctness."}</p>
                     <ul data-testid="ranked-list" className="space-y-2">
@@ -1149,6 +1112,7 @@ export default function Inspector() {
                             <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted">
                               <span className="min-w-0 break-all"><span className="font-medium">ID: </span><code className="select-text">{entry.id}</code></span>
                               <span className="min-w-0 break-all">{isChinese ? "来源" : "via"} {entry.via}</span>
+                              <button type="button" className="ix-evidence-link" onClick={()=>graphAt(entry.id)}>{isChinese?"查看记忆来源":ix("Inspect memory source")}</button>
                               {entry.is_guardrail ? (
                                 <span className="flex items-center gap-1 font-medium text-text">
                                   <ShieldAlert size={12} /> {isChinese ? "约束规则" : "guardrail"}
@@ -1157,8 +1121,8 @@ export default function Inspector() {
                             </span>
                           </span>
                           <span className="col-start-2 flex flex-wrap gap-x-4 gap-y-1 border-t border-line/40 pt-2 text-[12px] text-muted">
-                            <span>{isChinese ? "排名分" : "Rank score"} <strong className="font-mono font-semibold text-text">{entry.score.toFixed(5)}</strong></span>
-                            <span>{isChinese ? "原始分" : "Raw score"} <code>{entry.rawScore.toFixed(5)}</code></span>
+                            <span>{isChinese ? "排名分" : ix("Rank score")} <strong className="font-mono font-semibold text-text">{entry.score.toFixed(5)}</strong></span>
+                            <span>{isChinese ? "原始分" : ix("Raw score")} <code>{entry.rawScore.toFixed(5)}</code></span>
                           </span>
                         </li>
                       ))}
@@ -1290,21 +1254,21 @@ export default function Inspector() {
         {tab === "context" ? (
           <div className="mx-auto max-w-5xl">
             <form className="mb-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void runCompile(); }}>
-              <label htmlFor="compile-question" className="block text-[14px] font-medium text-text"><Package aria-hidden="true"/>{isChinese ? "编译上下文" : "Compile context"}</label>
+              <label htmlFor="compile-question" className="block text-[14px] font-medium text-text"><Package aria-hidden="true"/>{isChinese ? "编译上下文" : ix("Compile context")}</label>
               <div className="flex flex-wrap items-end gap-2">
-                <input id="compile-question" data-testid="compile-query" maxLength={MAX_INSPECTOR_QUERY} aria-label={isChinese ? "编译问题" : "Context question"}
+                <input id="compile-question" data-testid="compile-query" maxLength={MAX_INSPECTOR_QUERY} aria-label={isChinese ? "编译问题" : ix("Context question")}
                   disabled={pendingQuery !== null} value={query} onChange={(e) => setQuery(e.target.value)}
-                  placeholder={isChinese ? "输入要编译的问题" : "Question to compile"} aria-describedby="compile-help"
+                  placeholder={isChinese ? "输入要编译的问题" : ix("Question to compile")} aria-describedby="compile-help"
                   className="min-h-[44px] min-w-0 basis-full rounded border border-line bg-panel px-3 py-2 text-[16px] text-text outline-none focus:border-blue-600 sm:flex-1 sm:basis-0" />
                 <label className="flex flex-col gap-1 text-[12px] text-muted">
-                  {isChinese ? "最大 Token 数" : "Max tokens"}
+                  {isChinese ? "最大 Token 数" : ix("Max tokens")}
                   <input data-testid="budget-input" disabled={pendingQuery !== null} type="number" min={1} max={MAX_INSPECTOR_BUDGET} step={1} required value={budget}
                     aria-invalid={!budgetValid} aria-describedby="compile-help" onChange={(e) => setBudget(e.target.value)}
                     className="min-h-[44px] w-28 rounded border border-line bg-panel px-2 py-2 text-[16px] text-text outline-none focus:border-blue-600" />
                 </label>
                 <button data-testid="run-compile" type="submit" disabled={pendingQuery !== null || !queryValid || !budgetValid}
                   className="min-h-[44px] flex-1 rounded bg-blue-600 px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50 sm:flex-none">
-                  {pendingQuery === "compile" ? (isChinese ? "编译中…" : "Compiling…") : (isChinese ? "编译" : "Compile")}
+                  {pendingQuery === "compile" ? (isChinese ? "编译中…" : "Compiling…") : (isChinese ? "编译" : ix("Compile"))}
                 </button>
               </div>
               <p id="compile-help" className="text-[14px] text-muted">
@@ -1356,9 +1320,9 @@ export default function Inspector() {
                     : (isChinese ? "输出超出预算，请检查后再使用。" : "Output exceeds the budget; review before use.")}</p>
                   <div className="mb-2 flex flex-wrap items-center gap-2">
                     <button data-testid="copy-context" type="button" disabled={!context.text || contextDraftChanged || context.tokens > context.max_tokens || context.missing_constraint_ids.length > 0} onClick={() => void copyContext()}
-                      className="min-h-[44px] rounded border border-line px-3 py-2 text-[14px] font-medium text-text hover:bg-ink disabled:opacity-50">{isChinese ? "复制上下文" : "Copy context"}</button>
+                      className="min-h-[44px] rounded border border-line px-3 py-2 text-[14px] font-medium text-text hover:bg-ink disabled:opacity-50">{isChinese ? "复制上下文" : ix("Copy context")}</button>
                     {copyStatus && !contextDraftChanged && <span data-testid="copy-context-feedback" role="status" className="text-[12px] text-muted">
-                      {copyStatus === "copied" ? (isChinese ? "已复制。" : "Copied.") : (isChinese ? "无法自动复制，请手动选择文本。" : "Clipboard unavailable. Select the text to copy manually.")}
+                      {copyStatus === "copied" ? (isChinese ? "已复制。" : ix("Copied.")) : (isChinese ? "无法自动复制，请手动选择文本。" : "Clipboard unavailable. Select the text to copy manually.")}
                     </span>}
                   </div>
                   <pre data-testid="compiled-text" tabIndex={0} aria-label={isChinese ? "编译输出" : "Compiled output"}
@@ -1446,24 +1410,30 @@ export default function Inspector() {
           <section className="mx-auto max-w-5xl rounded border border-line bg-panel p-3 text-[14px]">
             {inventoryState === "loading" ? <p role="status">{isChinese ? "正在加载时间线…" : "Loading timeline…"}</p> :
               <p role="alert" className="flex flex-wrap items-center gap-2">{isChinese ? "时间线不可用，未确认记忆数量。" : "Timeline unavailable. Memory counts are unverified."}
-                <button data-testid="timeline-retry" type="button" onClick={() => void loadMemories()} className="min-h-[44px] rounded border border-line px-3 py-2">{isChinese ? "重试" : "Retry"}</button>
+                <button data-testid="timeline-retry" type="button" onClick={() => void loadMemories()} className="min-h-[44px] rounded border border-line px-3 py-2">{isChinese ? "重试" : ix("Retry")}</button>
               </p>}
           </section>
         ) : (
           <div className="mx-auto max-w-5xl">
-            {filterBar(isChinese?"按内容、主题或 ID 查找记忆":"Filter by memory, topic or ID",visibleNodes.length,nodes.length)}
-            {corrected && <p role="status" className="mb-3 text-[14px]">{isChinese ? "已保存新版本。" : "Corrected memory saved."}</p>}
+            {filterBar(isChinese?"按内容、主题或 ID 查找记忆":ix("Filter by memory, topic or ID"),visibleNodes.length,stats.nodes)}
+            {paging&&<div className="ix-paging" data-testid="inventory-paging">
+              <button disabled={paging.reading||!paging.canBack} onClick={paging.back}>{isChinese?"上一页":ix("Previous page")}</button>
+              <span role="status">{paging.reading?(isChinese?"正在读取…":ix("Loading…")):paging.failed?(isChinese?"读取失败":"Read failed"):(isChinese?"第 "+paging.page+" 页 · 当前页计数":"Page "+paging.page+" · Counts on this page")}</span>
+              {paging.failed?<button onClick={paging.retry}>{isChinese?"重试":ix("Retry")}</button>:
+                <button disabled={paging.reading||!paging.canNext} onClick={paging.next}>{isChinese?"下一页":ix("Next page")}</button>}
+            </div>}
+            {corrected && <p role="status" className="mb-3 text-[14px]">{isChinese ? "已保存新版本。" : ix("Corrected memory saved.")}</p>}
             {correction && <form className="mb-3 space-y-3 rounded border border-line bg-panel p-3" data-testid="correction-form"
               onSubmit={(event) => { event.preventDefault(); void applyCorrection(); }}
               onKeyDown={(event) => { if (event.key === "Escape" && !correcting) { event.preventDefault(); cancelCorrection(); } }}>
-              <label className="grid gap-2 text-[14px]">{isChinese ? "修正后的记忆" : "Corrected memory"}
-                <textarea ref={correctionField} aria-label={isChinese ? "修正后的记忆" : "Corrected memory"} value={correctedText} onChange={(event) => setCorrectedText(event.target.value)}
+              <label className="grid gap-2 text-[14px]">{isChinese ? "修正后的记忆" : ix("Corrected memory")}
+                <textarea ref={correctionField} aria-label={isChinese ? "修正后的记忆" : ix("Corrected memory")} value={correctedText} onChange={(event) => setCorrectedText(event.target.value)}
                   disabled={correcting} rows={3} required maxLength={64_000} className="rounded border border-line bg-ink p-2" />
               </label>
-              <p className="text-[14px] text-muted">{isChinese ? "原始版本" : "Original version"} · {correction.content}</p>
+              <p className="text-[14px] text-muted">{isChinese ? "原始版本" : ix("Original version")} · {correction.content}</p>
               <div className="flex gap-3 text-[14px]">
-                <button disabled={correcting || correctedText.trim() === correction.content || !correctedText.trim()} type="submit" className="min-h-[44px] rounded border border-line px-3 py-2 disabled:opacity-50">{correcting ? (isChinese ? "保存中…" : "Saving…") : (isChinese ? "保存修正" : "Save correction")}</button>
-                <button disabled={correcting} type="button" onClick={cancelCorrection} className="min-h-[44px] rounded border border-line px-3 py-2">{isChinese ? "取消" : "Cancel"}</button>
+                <button disabled={correcting || correctedText.trim() === correction.content || !correctedText.trim()} type="submit" className="min-h-[44px] rounded border border-line px-3 py-2 disabled:opacity-50">{correcting ? (isChinese ? "保存中…" : ix("Saving…")) : (isChinese ? "保存修正" : ix("Save correction"))}</button>
+                <button disabled={correcting} type="button" onClick={cancelCorrection} className="min-h-[44px] rounded border border-line px-3 py-2">{isChinese ? "取消" : ix("Cancel")}</button>
               </div>
             </form>}
             <p className="mb-3 text-[14px] leading-relaxed text-muted">
@@ -1475,7 +1445,7 @@ export default function Inspector() {
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <section className="rounded border border-line bg-panel p-3">
                 <h3 className="mb-2 flex items-center gap-2 text-[14px] font-semibold text-text">
-                  <CircleDot size={14} /> {isChinese ? "当前有效" : "Current"} ({liveNodes.length})
+                  <CircleDot size={14} /> {isChinese ? "当前有效" : ix("Current")} ({liveNodes.length})
                 </h3>
                 <ul data-testid="live-list" className="space-y-1">
                   {liveNodes.length === 0 && <li className="text-[14px] text-muted">{term ? noMatch : isChinese ? "没有当前记忆。" : "No live memories yet."}</li>}
@@ -1492,6 +1462,8 @@ export default function Inspector() {
                       )}
                       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-text">
                         {node.content}
+                        {node.paused&&<span className="ix-graph-badge" data-state="paused">{isChinese?"已暂停检索":ix("Retrieval paused")}</span>}
+                        <button type="button" className="ix-evidence-link" onClick={()=>graphAt(node.id)}>{isChinese?"查看记忆来源":ix("Inspect memory source")}</button>
                         <span className="mt-1 block text-[12px] text-muted">{isChinese ? "有效起始：" : "Valid from: "}<time dateTime={node.valid_from}>{node.valid_from.slice(0, 19).replace("T", " ")}</time></span>
                         {node.valid_to && <span className="block text-[12px] text-muted">{isChinese ? "有效截止：" : "Valid until: "}<time dateTime={node.valid_to}>{node.valid_to.slice(0, 19).replace("T", " ")}</time></span>}
                       </span>
@@ -1499,7 +1471,7 @@ export default function Inspector() {
                         {node.activity.toFixed(3)}
                       </span>
                       {!node.is_guardrail && (node.valid_to === null ? <button disabled={correcting} onClick={(event) => beginCorrection(node, event.currentTarget)} className="min-h-[44px] shrink-0 rounded border border-line px-3 py-2 text-[14px] text-text hover:bg-panel disabled:opacity-50">
-                        {isChinese ? "修正" : "Correct"}
+                        {isChinese ? "修正" : ix("Correct")}
                       </button> : <span className="text-[12px] leading-relaxed text-muted" data-testid={`bounded-correction-${node.id}`}>
                         {isChinese ? "已设定有效截止时间；无法直接修正。" : "Validity has an end date; direct correction is unavailable."}
                       </span>)}
@@ -1510,7 +1482,7 @@ export default function Inspector() {
 
               <section className="rounded border border-line bg-panel p-3">
                 <h3 className="mb-2 flex items-center gap-2 text-[14px] font-semibold text-text">
-                  <CircleSlash size={14} /> {isChinese ? "已替代／失效" : "Superseded"} ({deadNodes.length})
+                  <CircleSlash size={14} /> {isChinese ? "已替代／失效" : ix("Superseded")} ({deadNodes.length})
                 </h3>
                 <ul data-testid="dead-list" className="space-y-[3px]">
                   {deadNodes.map((node) => (
@@ -1536,8 +1508,8 @@ export default function Inspector() {
 
             <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
               {([
-                { key: "future", title: isChinese ? "待生效" : "Scheduled", nodes: futureNodes, empty: isChinese ? "没有待生效记忆。" : "No scheduled memories.", useEnd: false },
-                { key: "expired", title: isChinese ? "已过期" : "Expired", nodes: expiredNodes, empty: isChinese ? "没有已过期记忆。" : "No expired memories.", useEnd: true },
+                { key: "future", title: isChinese ? "待生效" : ix("Scheduled"), nodes: futureNodes, empty: isChinese ? "没有待生效记忆。" : "No scheduled memories.", useEnd: false },
+                { key: "expired", title: isChinese ? "已过期" : ix("Expired"), nodes: expiredNodes, empty: isChinese ? "没有已过期记忆。" : "No expired memories.", useEnd: true },
               ]).map(group => <section key={group.key} className="min-w-0 rounded border border-line bg-panel p-3">
                 <h3 className="mb-2 text-[14px] font-semibold text-text">{group.title} ({group.nodes.length})</h3>
                 <ul data-testid={`${group.key}-list`} className="space-y-1">
@@ -1553,7 +1525,7 @@ export default function Inspector() {
             </div>
 
             <section className="mt-3 min-w-0 rounded border border-line bg-panel p-3">
-              <h3 className="mb-1 text-[14px] font-semibold text-text">{isChinese ? "已归档" : "Archived"} ({archivedNodes.length})</h3>
+              <h3 className="mb-1 text-[14px] font-semibold text-text">{isChinese ? "已归档" : ix("Archived")} ({archivedNodes.length})</h3>
               <p className="mb-2 text-[12px] text-muted">{isChinese ? "归档记录保留用于回顾，不参与当前检索，也不能直接修正。" : "Archived records remain available for review, but are excluded from retrieval and direct correction."}</p>
               <ul data-testid="archived-list" className="space-y-1">
                 {archivedNodes.length === 0 && <li className="text-[14px] text-muted">{term ? noMatch : isChinese ? "尚无归档记忆。" : "No archived memories."}</li>}
@@ -1566,7 +1538,7 @@ export default function Inspector() {
 
             <section className="mt-3 rounded border border-line bg-panel p-3">
               <h3 className="mb-2 text-[14px] font-semibold text-text">
-                {isChinese ? "因果关系" : "Causal edges"} ({visibleEdges.length})
+                {isChinese ? "因果关系" : "Causal edges"} ({visibleEdges.length}{moreEdges?"+":""})
               </h3>
               <ul data-testid="edge-list" className="grid grid-cols-1 gap-1 md:grid-cols-2">
                 {visibleEdges.length === 0 && <li className="text-[14px] text-muted">{term ? (isChinese?"没有匹配的关系。":"No matching relationships.") : isChinese ? "尚无因果关系。" : "No causal relationships yet."}</li>}
@@ -1591,7 +1563,7 @@ export default function Inspector() {
           <section className="mx-auto max-w-4xl rounded border border-line bg-panel p-3 text-[14px]">
             {commitsState === "loading" ? <p role="status">{isChinese ? "正在加载提交…" : "Loading commit history…"}</p> :
               <p role="alert" className="flex flex-wrap items-center gap-2">{isChinese ? "无法读取提交历史。" : "Commit history unavailable."}
-                <button data-testid="commits-retry" type="button" onClick={() => void loadCommits()} className="min-h-[44px] rounded border border-line px-3 py-2">{isChinese ? "重试" : "Retry"}</button>
+                <button data-testid="commits-retry" type="button" onClick={() => void loadCommits()} className="min-h-[44px] rounded border border-line px-3 py-2">{isChinese ? "重试" : ix("Retry")}</button>
               </p>}
           </section>
         ) : (
@@ -1623,7 +1595,7 @@ export default function Inspector() {
                 <button disabled={rollbackBusy || rollbackPreview.commits.length === 0}
                   onClick={() => void doRollback(rollbackPreview.commitId, rollbackPreview.receipt)}
                   className="min-h-[44px] rounded border border-rose-600 px-3 py-2 disabled:opacity-50">{isChinese ? "确认回滚" : "Confirm rollback"}</button>
-                <button className="min-h-[44px] rounded border border-line px-3 py-2" onClick={cancelRollback}>{isChinese ? "取消" : "Cancel"}</button>
+                <button className="min-h-[44px] rounded border border-line px-3 py-2" onClick={cancelRollback}>{isChinese ? "取消" : ix("Cancel")}</button>
               </div>
             </section>}
             <ul data-testid="commit-list" className="space-y-1">
@@ -1763,7 +1735,8 @@ export default function Inspector() {
                           <div className="text-[10px] text-muted">{side.authority}</div>
                           {(() => {
                             const memory = liveNodes.find((node) => node.id === side.nodeId && !node.is_guardrail);
-                            return memory && (memory.valid_to === null ? <button className="mt-1 rounded border border-line px-2 py-1 text-xs disabled:opacity-50" disabled={correcting} onClick={() => beginCorrection(memory)}>
+                            if(!memory||previewOnly)return <button className="ix-evidence-link" onClick={()=>{requestedId.current=side.nodeId;setTab("timeline");}}>{isChinese?"在时间线定位":"Locate on timeline"}</button>;
+                            return (memory.valid_to === null ? <button className="mt-1 rounded border border-line px-2 py-1 text-xs disabled:opacity-50" disabled={correcting} onClick={() => beginCorrection(memory)}>
                               {isChinese ? "查看原文并修正" : "Review evidence and correct"}
                             </button> : <p data-testid={`bounded-conflict-correction-${memory.id}`} className="mt-1 text-xs text-muted">
                               {isChinese ? "已设定有效截止时间；无法直接修正。" : "Validity has an end date; direct correction is unavailable."}
@@ -2099,10 +2072,10 @@ export default function Inspector() {
                   {isChinese ? "规则库" : "Rule library"}
                 </h3>
                 <span className="font-mono text-[10px] text-faint">
-                  {verifyLibraryState === "ready" ? `${verifyRules.filter((rule) => rule.enforceable).length}/${verifyRules.length} enforceable` : verifyLibraryState === "loading" ? (isChinese ? "加载中…" : "Loading…") : (isChinese ? "不可用" : "Unavailable")}
+                  {verifyLibraryState === "ready" ? `${verifyRules.filter((rule) => rule.enforceable).length}/${verifyRules.length} enforceable` : verifyLibraryState === "loading" ? (isChinese ? "加载中…" : ix("Loading…")) : (isChinese ? "不可用" : "Unavailable")}
                 </span>
               </div>
-              {verifyLibraryState === "error" && <p role="alert" className="text-[14px] text-text">{isChinese ? "规则库不可用。" : "Rule library unavailable."} <button type="button" onClick={() => void loadVerifyRules()}>{isChinese ? "重试" : "Retry"}</button></p>}
+              {verifyLibraryState === "error" && <p role="alert" className="text-[14px] text-text">{isChinese ? "规则库不可用。" : "Rule library unavailable."} <button type="button" onClick={() => void loadVerifyRules()}>{isChinese ? "重试" : ix("Retry")}</button></p>}
               <ul className="space-y-1">
                 {verifyRules.map((rule) => (
                   <li key={rule.id} className="flex items-baseline gap-2 text-[11px]">

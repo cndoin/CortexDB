@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { SchemaLockBusy } from "../storage/operation-errors.js";
+import { writerWaitMs } from "../storage/write-admission.js";
 import { lstatSync, mkdirSync } from "node:fs";
 import type { IncomingHttpHeaders } from "node:http";
 import { dirname, join, resolve } from "node:path";
@@ -165,7 +168,7 @@ export class TenantAccess {
     }
   }
 
-  private current(grant: ProjectGrant) {
+  isCurrent(grant: ProjectGrant) {
     return this.refreshGrants() && this.credentials.get(grant.credential) === grant;
   }
 
@@ -188,15 +191,40 @@ export class TenantAccess {
     input: Record<string, unknown>,
     invoke: () => Promise<T>,
   ): Promise<{ allowed: boolean; result?: T }> {
-    const allowed = this.current(grant) && permitsProjectTool(grant.role, tool, input, grant.requireReview);
+    const allowed = this.isCurrent(grant) && permitsProjectTool(grant.role, tool, input, grant.requireReview);
     const result = this.audit
       ? await this.audit.run(grant, transport, projectMutation(tool, input), allowed, invoke)
       : allowed ? await invoke() : undefined;
     return { allowed, result };
   }
 
-  service(grant: ProjectGrant): Promise<MemoryService> {
-    if (!this.current(grant)) throw new Error("Project service unavailable");
+  service(grant: ProjectGrant, signal?: AbortSignal): Promise<MemoryService> {
+    // Preserve the synchronous failure contract for an invalid initial grant.
+    if (!this.isCurrent(grant)) throw new Error("Project service unavailable");
+    return this.waitForService(grant, signal);
+  }
+
+  private async waitForService(grant: ProjectGrant, signal?: AbortSignal): Promise<MemoryService> {
+    // Callers can share an opening attempt but not cancellation or deadlines.
+    // An old project may need new indexes. Only back off before any DDL runs.
+    const deadline = performance.now() + writerWaitMs;
+    let pause = 8;
+    for (;;) {
+      signal?.throwIfAborted();
+      try {
+        return await this.serviceOnce(grant);
+      } catch (error) {
+        const remaining = deadline - performance.now();
+        if (!(error instanceof SchemaLockBusy) || remaining <= 0) throw error;
+        await delay(Math.min(remaining, pause + Math.random() * pause), undefined, { signal });
+        if (performance.now() >= deadline) throw error;
+        if (!this.isCurrent(grant)) throw Object.assign(new Error("Project service unavailable"), { statusCode: 403 });
+        pause = Math.min(128, pause * 2);
+      }
+    }
+  }
+
+  private serviceOnce(grant: ProjectGrant): Promise<MemoryService> {
     const scope = `${grant.tenant}/${grant.project}`;
     let pending = this.stores.get(scope);
     if (!pending) {
@@ -223,6 +251,7 @@ export class TenantAccess {
     const encryption = resolveEncryption(dbPath, { env: this.env, requested: this.env.CORTEXDB_ENCRYPT === "1" || undefined });
     const service = new MemoryService({
       dbPath,
+      nonBlockingOpen: true,
       embeddingStorage: embeddingStorage(this.env),
       fileKey: databaseFileKey(this.env),
       persistGraph: this.env.CORTEXDB_GRAPH_CACHE === "1",
